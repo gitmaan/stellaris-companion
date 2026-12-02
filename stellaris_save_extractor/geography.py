@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import contextlib
 import logging
 import math
 from typing import Any
 
-from .save_values import block
+from .save_values import is_yes, repeated
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +35,7 @@ class GeographyMixin:
         station ship_id (via starbase_mgr) -> fleet_id (via ships) -> country_id
         (via country.fleets_manager.owned_fleets).
         """
-        from stellaris_companion.rust_bridge import _get_active_session, extract_sections
+        from stellaris_companion.rust_bridge import _get_active_session
 
         owner_map: dict[str, int] = {}
 
@@ -57,9 +58,8 @@ class GeographyMixin:
                     if fid is not None:
                         fleet_to_country[str(fid)] = int(cid)
 
-        # Step 2: starbase -> station ship_id from starbase_mgr
-        data = extract_sections(self.gamestate_path, ["starbase_mgr"])
-        starbases = block(block(data.get("starbase_mgr")).get("starbases"))
+        # Step 2: starbase -> station ship_id from cached starbase_mgr
+        starbases = self._get_starbase_mgr_cached()
         starbase_stations: dict[str, str] = {}  # sb_id -> station ship_id
         for sb_id, sb_data in starbases.items():
             if isinstance(sb_data, dict):
@@ -178,14 +178,22 @@ class GeographyMixin:
         if centroid_x is not None:
             result["empire_centroid"] = {"x": round(centroid_x, 1), "y": round(centroid_y, 1)}
 
-        # Border neighbors: non-player empires sharing a hyperlane border
+        # Determine contacted empires (spoiler gate) and allied/subject empires
+        # (so allies and vassals are never labeled as enemy_neighbors).
+        contacted_ids = self._get_contacted_country_ids()
+        friendly_ids = self._get_friendly_empire_ids(player_id)
+
+        # Border neighbors: non-player contacted empires sharing a hyperlane border
         border_counts: dict[int, int] = {}  # empire_id -> shared border systems
 
         for sys_id in player_systems:
             for neighbor_id in adjacency.get(sys_id, []):
                 neighbor_owner = owner_map.get(neighbor_id)
-                if neighbor_owner is not None and neighbor_owner != player_id:
-                    border_counts[neighbor_owner] = border_counts.get(neighbor_owner, 0) + 1
+                if neighbor_owner is None or neighbor_owner == player_id:
+                    continue
+                if contacted_ids is not None and neighbor_owner not in contacted_ids:
+                    continue
+                border_counts[neighbor_owner] = border_counts.get(neighbor_owner, 0) + 1
 
         border_neighbors: list[dict[str, Any]] = []
         for empire_id, shared_count in sorted(border_counts.items(), key=lambda x: -x[1]):
@@ -201,55 +209,118 @@ class GeographyMixin:
                     "empire_id": empire_id,
                     "direction": direction,
                     "shared_border_systems": shared_count,
+                    "is_friendly": empire_id in friendly_ids,
                 }
             )
 
         result["border_neighbors"] = border_neighbors[:15]
 
         # Chokepoints: border entry point analysis.
-        # For each enemy empire, find which player systems they border.
-        # If an enemy has <=2 entry points, those systems are chokepoints
-        # (mandatory bottlenecks the enemy must pass through).
+        # For each contacted border empire, find which player systems they border.
+        # Only non-allied/non-subject empires are labeled in `enemy_neighbors`
+        # (allies, defensive pact partners, federation members, and subjects/overlords
+        # are tracked in `border_neighbors` / `allied_neighbors` instead).
         player_set = set(player_systems)
 
-        # enemy_empire_id -> set of player system IDs bordering that enemy
-        enemy_entry_points: dict[int, set[str]] = {}
+        # empire_id -> set of player system IDs bordering that empire
+        border_entry_points: dict[int, set[str]] = {}
         for sys_id in player_systems:
             for neighbor_id in adjacency.get(sys_id, []):
                 neighbor_owner = owner_map.get(neighbor_id)
-                if neighbor_owner is not None and neighbor_owner != player_id:
-                    if neighbor_owner not in enemy_entry_points:
-                        enemy_entry_points[neighbor_owner] = set()
-                    enemy_entry_points[neighbor_owner].add(sys_id)
+                if neighbor_owner is None or neighbor_owner == player_id:
+                    continue
+                if contacted_ids is not None and neighbor_owner not in contacted_ids:
+                    continue
+                border_entry_points.setdefault(neighbor_owner, set()).add(sys_id)
 
-        # Collect systems that are chokepoints (entry points for enemies with <=2 borders)
-        chokepoint_map: dict[str, list[str]] = {}  # sys_id -> [enemy names]
-        for empire_id, entry_systems in enemy_entry_points.items():
-            if len(entry_systems) <= 2:
-                empire_name = country_names.get(empire_id, f"Empire #{empire_id}")
-                for sys_id in entry_systems:
-                    if sys_id not in chokepoint_map:
-                        chokepoint_map[sys_id] = []
-                    chokepoint_map[sys_id].append(empire_name)
+        chokepoint_enemies: dict[str, list[str]] = {}
+        chokepoint_allies: dict[str, list[str]] = {}
+        for empire_id, entry_systems in border_entry_points.items():
+            if len(entry_systems) > 2:
+                continue
+            empire_name = country_names.get(empire_id, f"Empire #{empire_id}")
+            target_map = chokepoint_allies if empire_id in friendly_ids else chokepoint_enemies
+            for sys_id in entry_systems:
+                target_map.setdefault(sys_id, []).append(empire_name)
 
+        chokepoint_sys_ids = set(chokepoint_enemies) | set(chokepoint_allies)
         chokepoints: list[dict[str, Any]] = []
-        for sys_id, enemy_names in chokepoint_map.items():
+        for sys_id in chokepoint_sys_ids:
+            enemy_names = chokepoint_enemies.get(sys_id, [])
+            ally_names = chokepoint_allies.get(sys_id, [])
             name = self._resolve_system_name(int(sys_id))
             friendly_connections = sum(1 for n in adjacency.get(sys_id, []) if n in player_set)
-            chokepoints.append(
-                {
-                    "system_name": name or f"System #{sys_id}",
-                    "system_id": int(sys_id),
-                    "friendly_connections": friendly_connections,
-                    "enemy_neighbors": enemy_names,
-                }
-            )
+            entry: dict[str, Any] = {
+                "system_name": name or f"System #{sys_id}",
+                "system_id": int(sys_id),
+                "friendly_connections": friendly_connections,
+                "neighbor_empires": [*enemy_names, *ally_names],
+            }
+            if enemy_names:
+                entry["enemy_neighbors"] = enemy_names
+            if ally_names:
+                entry["allied_neighbors"] = ally_names
+            chokepoints.append(entry)
 
-        # Sort by fewest friendly connections (most vulnerable first)
-        chokepoints.sort(key=lambda c: c["friendly_connections"])
+        # Prioritize chokepoints facing non-allied neighbors, then fewest friendly connections
+        chokepoints.sort(
+            key=lambda c: (not c.get("enemy_neighbors"), c["friendly_connections"], c["system_id"])
+        )
         result["chokepoints"] = chokepoints[:10]
 
         return result
+
+    def _get_friendly_empire_ids(self, player_id: int) -> set[int]:
+        """Return country IDs of allies, federation members, defensive pact partners,
+        and subjects/overlords so they are not mislabeled as enemy neighbors."""
+        friendly: set[int] = set()
+        player_country = self._get_player_country_entry(player_id)
+        if not isinstance(player_country, dict):
+            return friendly
+
+        # Allies and defensive pact partners from relations_manager
+        rm = player_country.get("relations_manager")
+        if isinstance(rm, dict):
+            for rel in repeated(rm.get("relation")):
+                if not isinstance(rel, dict) or str(rel.get("owner")) != str(player_id):
+                    continue
+                if is_yes(rel.get("alliance")) or is_yes(rel.get("defensive_pact")):
+                    with contextlib.suppress(KeyError, ValueError, TypeError):
+                        friendly.add(int(rel["country"]))
+
+        # Same federation members
+        fed_val = player_country.get("federation")
+        if fed_val not in (None, "4294967295", 4294967295):
+            for cid, cdata in self._get_countries_cached().items():
+                if isinstance(cdata, dict) and str(cdata.get("federation")) == str(fed_val):
+                    with contextlib.suppress(ValueError, TypeError):
+                        cid_int = int(cid)
+                        if cid_int != player_id:
+                            friendly.add(cid_int)
+
+        # Subjects and overlords from agreements section
+        agreements_data = self._extract_sections_if_session(["agreements"])
+        if agreements_data:
+            with contextlib.suppress(Exception):
+                agreements_root = agreements_data.get("agreements")
+                inner = (
+                    agreements_root.get("agreements") if isinstance(agreements_root, dict) else None
+                )
+                if isinstance(inner, dict):
+                    for adata in inner.values():
+                        if not isinstance(adata, dict):
+                            continue
+                        try:
+                            owner_id = int(adata["owner"])
+                            target_id = int(adata["target"])
+                        except (KeyError, ValueError, TypeError):
+                            continue
+                        if owner_id == player_id and target_id != 4294967295:
+                            friendly.add(target_id)
+                        elif target_id == player_id and owner_id != 4294967295:
+                            friendly.add(owner_id)
+
+        return friendly
 
     def _resolve_system_name(self, system_id: int) -> str | None:
         """Resolve galactic_object ID to a display name."""

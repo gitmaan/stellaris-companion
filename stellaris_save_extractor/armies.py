@@ -5,7 +5,20 @@ import logging
 # Rust bridge for Clausewitz parsing (required for session mode)
 from stellaris_companion.rust_bridge import ParserError, _get_active_session
 
+from .save_values import one, text
+
 logger = logging.getLogger(__name__)
+
+
+def _safe_float(value: object, default: float | None = 0.0) -> float | None:
+    """Parse a Clausewitz numeric value to float safely (handles 'none'/lists/invalid)."""
+    raw = one(value)
+    if raw is None or isinstance(raw, bool):
+        return default
+    try:
+        return float(raw)
+    except (ValueError, TypeError):
+        return default
 
 
 class ArmiesMixin:
@@ -67,16 +80,14 @@ class ArmiesMixin:
                 continue
 
             # Extract army type
-            army_type = army_data.get("type", "unknown")
+            army_type = text(army_data.get("type")) or "unknown"
 
-            # Extract health values
-            health = float(army_data.get("health", 0.0))
-            max_health = float(army_data.get("max_health", 0.0))
+            # Extract health values (safe for damaged/non-numeric strings)
+            health = _safe_float(army_data.get("health"), 0.0) or 0.0
+            max_health = _safe_float(army_data.get("max_health"), 0.0) or 0.0
 
             # Extract morale
-            morale = army_data.get("morale")
-            if morale is not None:
-                morale = float(morale)
+            morale = _safe_float(army_data.get("morale"), None)
 
             # Determine location - planet or ship
             planet_id = army_data.get("planet")
@@ -95,7 +106,7 @@ class ArmiesMixin:
             leader_id = army_data.get("leader")
 
             # Extract experience
-            experience = float(army_data.get("experience", 0.0))
+            experience = _safe_float(army_data.get("experience"), 0.0) or 0.0
 
             # Extract species if present
             species_id = army_data.get("species")
@@ -140,8 +151,10 @@ class ArmiesMixin:
             # Sum strength
             total_strength += max_health
 
-        # Sort by army ID to ensure consistent ordering (Rust returns in numeric ID order)
-        armies_list.sort(key=lambda x: int(x["id"]))
+        # Sort by army ID to ensure consistent ordering (safe for non-numeric IDs)
+        armies_list.sort(
+            key=lambda x: (0, int(x["id"])) if str(x["id"]).isdigit() else (1, str(x["id"]))
+        )
 
         result["armies"] = armies_list
         result["count"] = len(armies_list)
@@ -207,8 +220,8 @@ class ArmiesMixin:
             if not isinstance(army_data, dict):
                 continue
 
-            army_type = army_data.get("type", "unknown")
-            max_health = float(army_data.get("max_health", 0.0))
+            army_type = text(army_data.get("type")) or "unknown"
+            max_health = _safe_float(army_data.get("max_health"), 0.0) or 0.0
 
             count += 1
             total_strength += max_health

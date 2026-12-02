@@ -291,7 +291,10 @@ def _rule_applies(condition: str, number: int) -> bool:
     match = _MULTIPLE_RULE.match(condition)
     if not match:
         return False
-    remainder = number % int(match.group(1))
+    modulus = int(match.group(1))
+    if modulus <= 0:
+        return False
+    remainder = number % modulus
     base = sum(int(part) for part in match.group(2).split("+") if part)
     low, high = (int(match.group(3)), int(match.group(4))) if match.group(3) else (0, 0)
     return base + low <= remainder <= base + high
@@ -308,7 +311,10 @@ def _digits(definition: str, number: int) -> str | None:
         if not match:
             return None
         base, optional, prefix, digits, suffix = match.groups()
-        index, remainder = divmod(remainder, int(base))
+        base_int = int(base)
+        if base_int <= 0:
+            return None
+        index, remainder = divmod(remainder, base_int)
         symbols = digits.split()
         if index >= len(symbols):
             return None

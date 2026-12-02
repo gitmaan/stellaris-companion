@@ -22,17 +22,37 @@ def test_linux_saves_are_looked_for_natively_in_flatpak_and_under_proton(
     empty_home, monkeypatch
 ) -> None:
     monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
 
     assert [path.relative_to(empty_home).as_posix() for path in save_dirs()] == [
         ".local/share/Paradox Interactive/Stellaris/save games",
         ".local/share/Paradox Interactive/Stellaris Plaza/save games",
+        ".var/app/com.valvesoftware.Steam/data/Paradox Interactive/Stellaris/save games",
         ".var/app/com.valvesoftware.Steam/.local/share/Paradox Interactive/Stellaris/save games",
+        "snap/steam/common/.local/share/Paradox Interactive/Stellaris/save games",
         f".steam/steam/{PROTON}",
         f".local/share/Steam/{PROTON}",
         f".var/app/com.valvesoftware.Steam/data/Steam/{PROTON}",
         f".var/app/com.valvesoftware.Steam/.local/share/Steam/{PROTON}",
         f"snap/steam/common/.local/share/Steam/{PROTON}",
     ]
+
+
+def test_linux_honors_xdg_data_home_ahead_of_default_share(
+    empty_home, tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr(sys, "platform", "linux")
+    xdg_data = tmp_path / "custom_xdg_data"
+    monkeypatch.setenv("XDG_DATA_HOME", str(xdg_data))
+
+    folders = save_dirs()
+
+    assert folders[:2] == [
+        xdg_data / PARADOX / "Stellaris" / "save games",
+        xdg_data / PARADOX / "Stellaris Plaza" / "save games",
+    ]
+    assert xdg_data / "Steam" in steam_libraries()
+    assert empty_home / ".local" / "share" / PARADOX / "Stellaris" / "save games" in folders
 
 
 def test_proton_saves_in_a_steam_library_on_another_drive_are_looked_for(

@@ -95,24 +95,57 @@ class MetadataMixin:
     def _quoted_names_block(self, key: str) -> tuple[list[str], str]:
         """The quoted names of a ``key={ "A" "B" }`` block of the save's header.
 
-        The status is ``reported``, ``not_recorded`` when the header has no such block,
-        or ``invalid`` when the block holds anything but quoted names.
+        Handles braces and escaped quotes inside quoted names (for example
+        mod titles like ``Mod {4.5} "Beta"``). The status is ``reported``,
+        ``not_recorded`` when the header has no such block, or ``invalid`` when
+        the block holds anything but quoted names.
         """
         meta = getattr(self, "_meta", None) or ""
         # Ignore comments without stripping a # inside a quoted name.
         meta = re.sub(r'("(?:\\.|[^"\\])*")|#[^\n]*', lambda m: m.group(1) or "", meta)
-        if not re.search(rf"\b{key}\s*=", meta):
+        if not re.search(rf"\b{re.escape(key)}\s*=", meta):
             return [], "not_recorded"
 
-        match = re.search(rf"\b{key}\s*=\s*\{{([^{{}}]*)\}}", meta, re.DOTALL)
-        if not match:
+        open_match = re.search(rf"\b{re.escape(key)}\s*=\s*\{{", meta)
+        if not open_match:
             return [], "invalid"
-        block = match.group(1)
-        dlcs = re.findall(r'"([^"\n]+)"', block)
-        residue = re.sub(r'"([^"\n]+)"', "", block)
-        if residue.strip() or any(not name.strip() for name in dlcs):
+
+        # Walk to the matching closing brace while respecting quoted strings and escapes.
+        in_quotes = False
+        escaped = False
+        close_idx: int | None = None
+        for idx in range(open_match.end(), len(meta)):
+            ch = meta[idx]
+            if in_quotes:
+                if escaped:
+                    escaped = False
+                elif ch == "\\":
+                    escaped = True
+                elif ch == '"':
+                    in_quotes = False
+                continue
+
+            if ch == '"':
+                in_quotes = True
+            elif ch == "{":
+                return [], "invalid"
+            elif ch == "}":
+                close_idx = idx
+                break
+
+        if close_idx is None or in_quotes:
             return [], "invalid"
-        return dlcs, "reported"
+
+        block = meta[open_match.end() : close_idx]
+        token_re = re.compile(r'"((?:\\.|[^"\\\n])*)"')
+        raw_names = token_re.findall(block)
+        residue = token_re.sub("", block)
+        if residue.strip():
+            return [], "invalid"
+        names = [re.sub(r'\\(["\\])', r"\1", name) for name in raw_names]
+        if any(not name.strip() for name in names):
+            return [], "invalid"
+        return names, "reported"
 
     def get_missing_dlcs(self) -> list[str]:
         """Return known standalone packs not reported by this save (legacy API).

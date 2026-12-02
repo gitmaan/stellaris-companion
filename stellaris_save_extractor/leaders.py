@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import logging
 
 # Rust bridge for fast Clausewitz parsing (required - no fallback)
@@ -8,7 +9,7 @@ from stellaris_companion.rust_bridge import (
     _get_active_session,
 )
 from stellaris_companion.stored_names import stored_name
-from stellaris_save_extractor.save_values import repeated
+from stellaris_save_extractor.save_values import one, repeated, text
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +31,7 @@ class LeadersMixin:
     """Domain methods extracted from the original SaveExtractor."""
 
     def get_leaders(self) -> dict:
-        """Get the player's leader information.
+        """Get the player's leader information (cached per extraction).
 
         Requires Rust session mode for extraction.
 
@@ -40,7 +41,12 @@ class LeadersMixin:
         Raises:
             ParserError: If no Rust session is active
         """
-        return self._get_leaders_rust()
+        cached = getattr(self, "_leaders_result_cache", None)
+        if cached is not None:
+            return cached
+        result = self._get_leaders_rust()
+        self._leaders_result_cache = result
+        return result
 
     def _get_leaders_rust(self) -> dict:
         """Read the player's leaders from the parsed ``leaders`` section.
@@ -55,38 +61,49 @@ class LeadersMixin:
         if not session:
             raise ParserError("Rust session required for get_leaders()")
 
-        result = {"leaders": [], "count": 0, "by_class": {}}
+        result = {"leaders": [], "envoys": [], "count": 0, "envoy_count": 0, "by_class": {}}
 
         player_id = self.get_player_empire_id()
         class_counts = {}
 
         # Authoritative hired-leader roster. In 4.x the leaders section also holds
         # unrecruited recruitment-pool candidates tagged with the player's country,
-        # so we filter to owned_leaders (matches the in-game Leaders screen). Falls
-        # back to the legacy country scan when the field is absent (older saves).
+        # so we fetch only owned_leaders via get_entries (absent -> None falls back
+        # to the legacy country scan; empty set -> 0 leaders with zero IPC).
         owned_leader_ids = self._get_player_owned_leader_ids()
 
         player_leaders_data = []
-        for leader_id, leader_data in session.iter_section("leaders"):
-            # P010: entry might be string "none" for deleted entries
-            if not isinstance(leader_data, dict):
-                continue
-
-            # Check if this leader belongs to the player
-            if owned_leader_ids is not None:
-                if str(leader_id) not in owned_leader_ids:
+        if owned_leader_ids is not None:
+            if not owned_leader_ids:
+                return result
+            for row in session.get_entries("leaders", sorted(owned_leader_ids)):
+                leader_id = row.get("_key")
+                leader_data = row.get("_value") if "_value" in row else row
+                if leader_id is None or not isinstance(leader_data, dict):
                     continue
-            else:
+                leader_class = text(leader_data.get("class"))
+                if not leader_class:
+                    continue
+                player_leaders_data.append((str(leader_id), leader_data, leader_class))
+        else:
+            for leader_id, leader_data in session.iter_section("leaders"):
+                # P010: entry might be string "none" for deleted entries
+                if not isinstance(leader_data, dict):
+                    continue
+
                 country_id = leader_data.get("country")
-                if country_id is None or int(country_id) != player_id:
+                try:
+                    if country_id is None or int(one(country_id)) != player_id:
+                        continue
+                except (ValueError, TypeError):
                     continue
 
-            # P011: Extract class using .get() with defaults
-            leader_class = leader_data.get("class")
-            if not leader_class:
-                continue
+                # P011: Extract class using .get() with defaults
+                leader_class = text(leader_data.get("class"))
+                if not leader_class:
+                    continue
 
-            player_leaders_data.append((str(leader_id), leader_data, leader_class))
+                player_leaders_data.append((str(leader_id), leader_data, leader_class))
 
         leaders_found = []
         for leader_id, leader_data, leader_class in player_leaders_data:
@@ -100,24 +117,27 @@ class LeadersMixin:
             if name:
                 leader_info["name"] = name
 
-            # P012: Extract level, handle type variations
+            # P012: Extract level, handle float/malformed variations safely
             level = leader_data.get("level")
             if level is not None:
-                leader_info["level"] = int(level)
+                with contextlib.suppress(ValueError, TypeError):
+                    leader_info["level"] = int(float(one(level)))
 
-            # Extract age
+            # Extract age safely
             age = leader_data.get("age")
             if age is not None:
-                leader_info["age"] = int(age)
+                with contextlib.suppress(ValueError, TypeError):
+                    leader_info["age"] = int(float(one(age)))
 
             traits = [str(trait) for trait in repeated(leader_data.get("traits"))]
             if traits:
                 leader_info["traits"] = traits
 
-            # Extract experience
+            # Extract experience safely
             experience = leader_data.get("experience")
             if experience is not None:
-                leader_info["experience"] = float(experience)
+                with contextlib.suppress(ValueError, TypeError):
+                    leader_info["experience"] = float(one(experience))
 
             # Extract date fields for history diffing (hire/death events)
             # death_date: When leader died (null for living leaders)
@@ -147,8 +167,10 @@ class LeadersMixin:
                 class_counts[leader_class] = 0
             class_counts[leader_class] += 1
 
-        # Sort by leader ID to ensure consistent ordering
-        leaders_found.sort(key=lambda x: int(x["id"]))
+        # Sort by leader ID to ensure consistent ordering (safe for non-numeric IDs)
+        leaders_found.sort(
+            key=lambda x: (0, int(x["id"])) if str(x["id"]).isdigit() else (1, str(x["id"]))
+        )
 
         # Envoys are diplomatic units shown separately from the Leaders screen, so
         # the roster count excludes them (matches the in-game count).
@@ -161,6 +183,25 @@ class LeadersMixin:
 
         return result
 
+    @staticmethod
+    def _clean_leader_name_part(value: object) -> str | None:
+        """Extract a readable name token from a leader variable value."""
+        if not isinstance(value, dict):
+            return None
+        val_key = value.get("key", "")
+        if not isinstance(val_key, str) or not val_key.strip():
+            return None
+        val_key = val_key.strip()
+        if value.get("literal") == "yes":
+            return val_key
+        if "_CHR_" in val_key:
+            return val_key.split("_CHR_")[-1].replace("_", " ").strip() or None
+        if val_key.startswith("NAME_"):
+            return val_key[5:].replace("_", " ").strip() or None
+        if not val_key.startswith("%"):
+            return val_key.replace("_", " ").strip() or None
+        return None
+
     def _extract_leader_name_rust(self, leader_data: dict) -> str | None:
         """Extract leader name from Rust-parsed leader data.
 
@@ -168,12 +209,6 @@ class LeadersMixin:
         - name={ full_names={ key="XXX_CHR_Name" } }
         - name={ full_names={ key="%LEADER_2%" variables=[...] } }
         - NAME_* format for special characters
-
-        Args:
-            leader_data: Dict of parsed leader data
-
-        Returns:
-            Human-readable name or None
         """
         name_block = leader_data.get("name")
         if not isinstance(name_block, dict):
@@ -190,28 +225,34 @@ class LeadersMixin:
             return shown
 
         key = full_names.get("key", "")
+        if not isinstance(key, str):
+            key = ""
+
+        if full_names.get("literal") == "yes" and key.strip():
+            return key.strip()
 
         # Check for direct _CHR_ pattern (e.g., "HUMAN1_CHR_Miriam")
         if "_CHR_" in key:
-            return key.split("_CHR_")[-1]
+            return key.split("_CHR_")[-1].replace("_", " ").strip() or None
 
         # Check for NAME_ pattern (special characters like NAME_Skrand_Sharpbeak)
         if key.startswith("NAME_"):
-            # Remove NAME_ prefix and convert underscores to spaces
-            return key[5:].replace("_", " ")
+            return key[5:].replace("_", " ").strip() or None
 
-        # Check variables for the actual name (template format like %LEADER_2%)
+        # Check variables for first name (key="1") and surname (key="2")
         variables = full_names.get("variables", [])
         if isinstance(variables, list):
-            # Look for the first name variable (usually key="1")
+            parts_by_key: dict[str, str] = {}
             for var in variables:
-                if isinstance(var, dict):
-                    var_key = var.get("key")
-                    if var_key == "1":  # First name is usually key="1"
-                        value = var.get("value", {})
-                        if isinstance(value, dict):
-                            val_key = value.get("key", "")
-                            if "_CHR_" in val_key:
-                                return val_key.split("_CHR_")[-1]
+                if not isinstance(var, dict):
+                    continue
+                var_key = str(var.get("key", ""))
+                if var_key in ("1", "2"):
+                    cleaned = self._clean_leader_name_part(var.get("value"))
+                    if cleaned:
+                        parts_by_key[var_key] = cleaned
+            ordered = [parts_by_key[k] for k in ("1", "2") if k in parts_by_key]
+            if ordered:
+                return " ".join(ordered)
 
         return None

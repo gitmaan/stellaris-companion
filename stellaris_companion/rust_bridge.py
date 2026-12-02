@@ -238,6 +238,7 @@ class RustSession:
         self._stderr_thread: threading.Thread | None = None
         self._stderr_lines: deque[str] = deque(maxlen=200)
         self._closed = False
+        self._poisoned = False
         self._in_stream = False  # Track if we're in a stream (iter_section)
 
         # Start the session process
@@ -307,31 +308,46 @@ class RustSession:
         """Drain any remaining stream entries from a previous iter_section call.
 
         This is necessary when a caller breaks out of iter_section early,
-        leaving unread entries in the queue.
+        leaving unread entries in the queue. If draining fails (timeout, EOF,
+        reader error, or corrupt JSON), the session is poisoned and cleaned up
+        so subsequent requests cannot read stale frames.
         """
         if not self._in_stream:
             return
 
-        # Read until we see the done marker
+        drained = False
+        failure_reason: str | None = None
         while True:
             try:
                 item = self._response_queue.get(timeout=self._timeout)
             except queue.Empty:
-                # Timeout - assume stream ended badly
+                failure_reason = f"timed out after {self._timeout}s"
                 break
 
-            if item is None or isinstance(item, Exception):
+            if item is None:
+                failure_reason = "unexpected EOF"
+                break
+            if isinstance(item, Exception):
+                failure_reason = f"reader error: {item}"
                 break
 
             try:
                 response = _json_loads(item)
-                if response.get("done"):
+                if isinstance(response, dict) and response.get("done"):
+                    drained = True
                     break
-            except (ValueError, TypeError):
+            except (ValueError, TypeError) as exc:
                 # orjson raises ValueError, json raises JSONDecodeError (subclass of ValueError)
+                failure_reason = f"invalid JSON frame: {exc}"
                 break
 
         self._in_stream = False
+        if not drained:
+            self._closed = True
+            self._cleanup()
+            raise ParserError(
+                f"Session stream desynchronized while draining ({failure_reason or 'incomplete'})"
+            )
 
     def _send(self, request: dict) -> None:
         """Send a JSON request to the subprocess."""
@@ -355,6 +371,12 @@ class RustSession:
         except BrokenPipeError:
             raise ParserError("Session crashed unexpectedly")
 
+    def _poison_and_close(self) -> None:
+        """Mark the session unusable and terminate it without draining or handshake."""
+        self._in_stream = False
+        self._poisoned = True
+        self.close()
+
     def _recv(self, *, timeout: float | None = None) -> dict:
         """Receive a JSON response from the subprocess with timeout."""
         effective_timeout = self._timeout if timeout is None else timeout
@@ -368,6 +390,7 @@ class RustSession:
                 msg += f" (exit_code={exit_code})"
             if tail:
                 msg += f"\n[stderr tail]\n{tail}"
+            self._poison_and_close()
             raise ParserError(msg, exit_code=exit_code)
 
         if item is None:
@@ -378,8 +401,10 @@ class RustSession:
                 msg += f" (exit_code={exit_code})"
             if tail:
                 msg += f"\n[stderr tail]\n{tail}"
+            self._poison_and_close()
             raise ParserError(msg, exit_code=exit_code)
         if isinstance(item, Exception):
+            self._poison_and_close()
             raise ParserError(f"Session reader error: {item}")
 
         response = _json_loads(item)
@@ -436,6 +461,7 @@ class RustSession:
         # First frame: stream header
         header = self._recv(timeout=timeout)
         if not header.get("stream"):
+            self._poison_and_close()
             raise ParserError("Expected stream header from iter_section")
 
         # Mark that we're in a stream (for drain logic)
@@ -646,28 +672,45 @@ class RustSession:
         """Close the session and terminate the subprocess."""
         if self._closed:
             return
-        self._closed = True
 
         try:
-            if self._proc and self._proc.poll() is None:
+            if not getattr(self, "_poisoned", False) and self._proc and self._proc.poll() is None:
                 self._send({"op": "close"})
+                self._closed = True
                 self._proc.wait(timeout=5)
         except Exception:
             pass
         finally:
+            self._closed = True
             self._cleanup()
 
     def _cleanup(self):
-        """Forcefully clean up subprocess if still running."""
+        """Forcefully clean up subprocess, pipes, and reader threads."""
         with suppress(Exception):
             atexit.unregister(self._cleanup)
 
-        if self._proc and self._proc.poll() is None:
-            self._proc.terminate()
-            try:
-                self._proc.wait(timeout=2)
-            except subprocess.TimeoutExpired:
-                self._proc.kill()
+        proc = self._proc
+        if proc is not None:
+            if proc.poll() is None:
+                with suppress(Exception):
+                    proc.terminate()
+                try:
+                    proc.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    with suppress(Exception):
+                        proc.kill()
+                    with suppress(Exception):
+                        proc.wait(timeout=2)
+            for pipe in (proc.stdin, proc.stdout, proc.stderr):
+                if pipe is not None:
+                    with suppress(Exception):
+                        pipe.close()
+
+        current = threading.current_thread()
+        for thread in (self._reader_thread, self._stderr_thread):
+            if thread is not None and thread is not current and thread.is_alive():
+                with suppress(Exception):
+                    thread.join(timeout=2.0)
 
     def __enter__(self):
         return self
@@ -743,11 +786,47 @@ def _parse_error(stderr: bytes, exit_code: int | None = None) -> dict:
         }
 
 
+def _terminate_and_reap(proc: subprocess.Popen) -> None:
+    """Terminate a child parser process and reap it cleanly."""
+    if proc.poll() is None:
+        with suppress(Exception):
+            proc.terminate()
+        try:
+            proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            with suppress(Exception):
+                proc.kill()
+            with suppress(Exception):
+                proc.wait(timeout=2)
+
+
+def get_active_session_for(save_path: str | Path) -> RustSession | None:
+    """Return the active thread-local session only if it matches ``save_path``."""
+    sess = _get_active_session()
+    if sess is not None and _session_matches_save(sess, save_path):
+        return sess
+    return None
+
+
+def _session_matches_save(sess: object, save_path: str | Path) -> bool:
+    """Return True if an active session matches ``save_path``.
+
+    Test doubles without ``_save_path`` are allowed for backwards compatibility.
+    """
+    sess_path = getattr(sess, "_save_path", None)
+    if sess_path is None:
+        return True
+    try:
+        return Path(save_path).resolve() == Path(sess_path).resolve()
+    except OSError:
+        return Path(save_path) == Path(sess_path)
+
+
 def extract_sections(save_path: str | Path, sections: list[str]) -> dict:
     """Extract specific sections from a save file as parsed JSON.
 
-    If called within a session() context, uses the session's cached parsed data.
-    Otherwise, spawns a new subprocess for this call.
+    If called within a session() context for the same save file, uses the
+    session's cached parsed data. Otherwise, spawns a new subprocess for this call.
 
     Args:
         save_path: Path to .sav file (recommended) or extracted gamestate (debug only)
@@ -766,9 +845,9 @@ def extract_sections(save_path: str | Path, sections: list[str]) -> dict:
         >>> print(data["meta"]["date"])
         "2431.02.18"
     """
-    # Use active session if available
+    # Use active session if available and bound to this save path
     sess = _get_active_session()
-    if sess is not None:
+    if sess is not None and _session_matches_save(sess, save_path):
         return sess.extract_sections(list(sections))
 
     # Fallback to spawn-per-call
@@ -833,9 +912,9 @@ def iter_section_entries(save_path: str | Path, section: str) -> Iterator[tuple[
         >>> for key, country in iter_section_entries("save.sav", "country"):
         ...     print(f"Country {key}: {country.get('name', 'Unknown')}")
     """
-    # Use active session if available
+    # Use active session if available and bound to this save path
     sess = _get_active_session()
-    if sess is not None:
+    if sess is not None and _session_matches_save(sess, save_path):
         yield from sess.iter_section(section)
         return
 
@@ -870,12 +949,43 @@ def _spawn_iter_section_entries(save_path: str | Path, section: str) -> Iterator
         **_windows_subprocess_kwargs(),
     )
 
-    for line in proc.stdout:
-        if line.strip():
-            entry = _json_loads(line)
-            yield entry["key"], entry["value"]
+    stderr_chunks: list[bytes] = []
 
-    proc.wait()
+    def _drain_stderr() -> None:
+        if proc.stderr is None:
+            return
+        with suppress(Exception):
+            while True:
+                chunk = proc.stderr.read(4096)
+                if not chunk:
+                    break
+                stderr_chunks.append(chunk)
+
+    stderr_thread = threading.Thread(target=_drain_stderr, daemon=True, name="iter-save-stderr")
+    stderr_thread.start()
+
+    completed_normally = False
+    try:
+        if proc.stdout is not None:
+            for line in proc.stdout:
+                if line.strip():
+                    entry = _json_loads(line)
+                    yield entry["key"], entry["value"]
+        completed_normally = True
+    finally:
+        if not completed_normally:
+            _terminate_and_reap(proc)
+        else:
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                _terminate_and_reap(proc)
+        for pipe in (proc.stdout, proc.stderr):
+            if pipe is not None:
+                with suppress(Exception):
+                    pipe.close()
+        stderr_thread.join(timeout=2.0)
+
     if proc.returncode != 0:
-        error_info = _parse_error(proc.stderr.read(), proc.returncode)
+        error_info = _parse_error(b"".join(stderr_chunks), proc.returncode)
         raise ParserError(**error_info)

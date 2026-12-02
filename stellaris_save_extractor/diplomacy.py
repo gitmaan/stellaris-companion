@@ -42,10 +42,16 @@ def _summarize_relation_types(relations: list[dict]) -> dict:
     Returns ``{"empire_count": int, "by_type": {type: count}}``. ``empire_count`` is
     the count the in-game contacts list roughly reflects; ``relation_count`` (kept
     separately) remains the raw total including special entities.
+
+    When relation entries include explicit ``has_contact`` flags, uncontacted
+    entries are excluded from the contacted empire tally and breakdown.
     """
+    has_contact_flags = any("has_contact" in rel for rel in relations)
     by_type: dict[str, int] = {}
     empire_count = 0
     for rel in relations:
+        if has_contact_flags and not rel.get("has_contact"):
+            continue
         ctype = rel.get("country_type") or "unknown"
         by_type[ctype] = by_type.get(ctype, 0) + 1
         if _is_diplomatic_empire(rel.get("country_type")):
@@ -102,10 +108,15 @@ def _format_resolution_name(type_key: str) -> str:
 class DiplomacyMixin:
     """Domain methods extracted from the original SaveExtractor."""
 
-    def get_diplomacy(self) -> dict:
+    def get_diplomacy(self, *, include_uncontacted: bool = False) -> dict:
         """Get the player's diplomatic relations.
 
         Requires Rust session mode to be active.
+
+        Args:
+            include_uncontacted: If False (default), gate relations on
+                ``communications=yes`` when contact tracking is present in the
+                save to prevent pre-contact spoilers.
 
         Returns:
             Dict with relations, treaties, and diplomatic status with other empires
@@ -113,9 +124,9 @@ class DiplomacyMixin:
         Raises:
             ParserError: If no Rust session is active
         """
-        return self._get_diplomacy_rust()
+        return self._get_diplomacy_rust(include_uncontacted=include_uncontacted)
 
-    def _get_diplomacy_rust(self) -> dict:
+    def _get_diplomacy_rust(self, *, include_uncontacted: bool = False) -> dict:
         """Get the player's relations and treaties from the parsed country entry."""
         result = {
             "relations": [],
@@ -160,6 +171,8 @@ class DiplomacyMixin:
             result["error"] = "Could not find relations_manager section"
             return result
 
+        contacted_ids = self._get_contacted_country_ids()
+
         relations_found: list[dict] = []
         allies: list[dict] = []
         treaties: list[dict] = []
@@ -171,6 +184,12 @@ class DiplomacyMixin:
             try:
                 target_country_id = int(relation["country"])
             except (KeyError, TypeError, ValueError):
+                continue
+
+            has_contact = is_yes(relation.get("communications")) or (
+                contacted_ids is not None and target_country_id in contacted_ids
+            )
+            if not include_uncontacted and contacted_ids is not None and not has_contact:
                 continue
 
             empire_name = country_names.get(target_country_id, f"Empire {target_country_id}")
@@ -229,8 +248,10 @@ class DiplomacyMixin:
                 relation_info["embassy"] = True
             if "truce" in relation:
                 relation_info["has_truce"] = True
-            if is_yes(relation.get("communications")):
+            if has_contact:
                 relation_info["has_contact"] = True
+            elif contacted_ids is not None:
+                relation_info["has_contact"] = False
 
             relations_found.append(relation_info)
 
@@ -812,17 +833,22 @@ class DiplomacyMixin:
 
         return result
 
-    def get_fallen_empires(self) -> dict:
-        """Get information about all Fallen Empires in the galaxy (both dormant and awakened).
+    def get_fallen_empires(self, *, include_uncontacted: bool = False) -> dict:
+        """Get information about Fallen Empires (both dormant and awakened).
 
         Fallen Empires are ancient, powerful civilizations. They start dormant but can
         awaken in the late game, becoming major threats or allies.
 
         Requires Rust session mode to be active.
 
+        Args:
+            include_uncontacted: If False (default), gate Fallen Empires on
+                ``communications=yes`` when contact tracking is present in the
+                save to avoid spoiling uncontacted FEs.
+
         Returns:
             Dict with:
-                - fallen_empires: List of all FEs with status
+                - fallen_empires: List of visible FEs with status
                 - dormant_count: Number still dormant
                 - awakened_count: Number that have awakened
                 - war_in_heaven: Whether War in Heaven is active
@@ -830,14 +856,10 @@ class DiplomacyMixin:
         Raises:
             ParserError: If no Rust session is active
         """
-        return self._get_fallen_empires_rust()
+        return self._get_fallen_empires_rust(include_uncontacted=include_uncontacted)
 
-    def _get_fallen_empires_rust(self) -> dict:
-        """Optimized Rust-based implementation of get_fallen_empires.
-
-        Uses iter_section to iterate countries once instead of regex scanning
-        the 84MB gamestate multiple times.
-        """
+    def _get_fallen_empires_rust(self, *, include_uncontacted: bool = False) -> dict:
+        """Optimized Rust-based implementation of get_fallen_empires."""
         session = _get_active_session()
         if not session:
             raise ParserError("Rust session required - use 'with session(save_path):' context")
@@ -854,24 +876,43 @@ class DiplomacyMixin:
         player_status = self.get_player_status()
         player_military = player_status.get("military_power", 0)
         player_id = self.get_player_empire_id()
+        contacted_ids = None if include_uncontacted else self._get_contacted_country_ids()
 
         result["war_in_heaven"] = WAR_IN_HEAVEN_FLAG in self._get_global_flags()
 
-        # FE archetype mapping
-        FE_ARCHETYPES = {
+        # FE archetype mapping by ethic and dormant/awakened status.
+        fe_archetypes_dormant = {
             "xenophile": (
-                "Benevolent Interventionists",
-                'May awaken to "guide" younger races',
+                "Enigmatic Observers",
+                "Protect younger species, oppose purges and slavery",
             ),
             "xenophobe": (
                 "Militant Isolationists",
                 "Hostile if you colonize near them",
             ),
             "materialist": (
-                "Ancient Caretakers",
-                "Protect galaxy from synthetic threats",
+                "Keepers of Knowledge",
+                "Hoard ancient technology and oppose dangerous AI research",
             ),
             "spiritualist": ("Holy Guardians", "Protect holy worlds, hate tomb worlds"),
+        }
+        fe_archetypes_awakened = {
+            "xenophile": (
+                "Benevolent Interventionists",
+                'Awakened to "guide" and impose peace on younger races',
+            ),
+            "xenophobe": (
+                "Jingoistic Reclaimers",
+                "Awakened expansionists demanding submission",
+            ),
+            "materialist": (
+                "Watchful Regulators",
+                "Awakened empire policing advanced technology and AI",
+            ),
+            "spiritualist": (
+                "Doctrinal Enforcers",
+                "Awakened zealots enforcing spiritualist orthodoxy",
+            ),
         }
 
         # Iterate countries once and filter for fallen empires
@@ -881,11 +922,23 @@ class DiplomacyMixin:
             if ctype not in ("fallen_empire", "awakened_fallen_empire"):
                 continue
 
+            try:
+                cid_int = int(cid)
+            except (ValueError, TypeError):
+                continue
+
+            if contacted_ids is not None and cid_int not in contacted_ids:
+                continue
+
             status = "awakened" if ctype == "awakened_fallen_empire" else "dormant"
 
             empire_info = {
-                "country_id": int(cid),
-                "name": "Unknown Fallen Empire",
+                "country_id": cid_int,
+                "name": self.resolve_name(
+                    country.get("name"),
+                    default="Unknown Fallen Empire",
+                    context="country",
+                ).display,
                 "status": status,
                 "archetype": "Unknown",
                 "archetype_behavior": "",
@@ -894,29 +947,32 @@ class DiplomacyMixin:
                 "ethics": None,
             }
 
-            # Extract name from nested structure
-            name_data = country.get("name")
-            if isinstance(name_data, dict):
-                variables = name_data.get("variables", [])
-                for var in variables:
-                    if isinstance(var, dict) and var.get("key") == "adjective":
-                        value = var.get("value", {})
-                        if isinstance(value, dict):
-                            raw_name = value.get("key", "")
-                            empire_info["name"] = (
-                                raw_name.replace("SPEC_", "").replace("_", " ").title()
-                            )
-                            break
-
             # A Fallen Empire is known by one ethic: the fanatic one when it has several.
             written = ethics_of(country)
+            archetypes = fe_archetypes_awakened if status == "awakened" else fe_archetypes_dormant
             if written:
                 empire_info["ethics"] = next((e for e in written if "fanatic" in e), written[0])
-                for key, (archetype, behavior) in FE_ARCHETYPES.items():
-                    if key in empire_info["ethics"]:
-                        empire_info["archetype"] = archetype
-                        empire_info["archetype_behavior"] = behavior
-                        break
+                ethic_str = empire_info["ethics"]
+                if "gestalt" in ethic_str:
+                    gov = country.get("government")
+                    authority = text(gov.get("authority")) if isinstance(gov, dict) else ""
+                    gov_type = text(gov.get("type")) if isinstance(gov, dict) else ""
+                    if "hive" in authority or "hive" in gov_type:
+                        empire_info["archetype"] = "Hive Fallen Empire"
+                        empire_info["archetype_behavior"] = (
+                            "Ancient fragmented hive consciousness guarding its territory"
+                        )
+                    else:
+                        empire_info["archetype"] = "Ancient Caretakers"
+                        empire_info["archetype_behavior"] = (
+                            "Custodian machines monitoring the galaxy for threats"
+                        )
+                else:
+                    for key, (archetype, behavior) in archetypes.items():
+                        if key in ethic_str:
+                            empire_info["archetype"] = archetype
+                            empire_info["archetype_behavior"] = behavior
+                            break
 
             # Extract military power
             mil_power = country.get("military_power")
@@ -950,39 +1006,41 @@ class DiplomacyMixin:
 
         return result
 
-    def get_espionage(self, limit: int = 20) -> dict:
+    def get_espionage(self, limit: int = 20, *, include_all: bool = False) -> dict:
         """Get active espionage operations (summary-first, capped).
 
         Requires Rust session mode to be active.
 
+        Args:
+            limit: Maximum number of operations to return (1-50).
+            include_all: If False (default), restrict operations to player-owned
+                spy networks so AI-on-AI and enemy-on-player operations are not
+                leaked.
+
         Raises:
             ParserError: If no Rust session is active
         """
-        return self._get_espionage_rust(limit)
+        return self._get_espionage_rust(limit, include_all=include_all)
 
-    def _get_espionage_rust(self, limit: int = 20) -> dict:
-        """Rust-optimized version using extract_sections.
-
-        Uses direct parsed JSON access instead of regex on raw gamestate.
-        Benefits:
-        - No regex parsing on raw text
-        - No truncation limits
-        - Handles nested structures correctly
-        """
+    def _get_espionage_rust(self, limit: int = 20, *, include_all: bool = False) -> dict:
+        """Rust-optimized version using extract_sections."""
         session = _get_active_session()
         if not session:
             raise ParserError("Rust session required - use 'with session(save_path):' context")
 
         limit = max(1, min(int(limit or 20), 50))
+        player_id = self.get_player_empire_id()
 
         result = {
-            "player_id": self.get_player_empire_id(),
+            "player_id": player_id,
             "operations": [],
             "count": 0,
         }
 
-        # Use extract_sections to get the espionage_operations section
-        data = session.extract_sections(["espionage_operations"])
+        sections_to_fetch = ["espionage_operations"]
+        if not include_all:
+            sections_to_fetch.append("spy_networks")
+        data = session.extract_sections(sections_to_fetch)
         espionage_section = data.get("espionage_operations")
 
         # Section might not exist if no espionage operations
@@ -994,6 +1052,29 @@ class DiplomacyMixin:
         if not operations_dict or not isinstance(operations_dict, dict):
             return result
 
+        player_network_ids: set[int] = set()
+        if not include_all:
+            spy_networks_sec = data.get("spy_networks")
+            if isinstance(spy_networks_sec, dict):
+                inner_networks = spy_networks_sec.get("spy_networks")
+                if not isinstance(inner_networks, dict):
+                    inner_networks = spy_networks_sec
+                for net_id, net_data in inner_networks.items():
+                    if not isinstance(net_data, dict):
+                        continue
+                    owner = net_data.get("owner")
+                    if owner is not None and str(owner) == str(player_id):
+                        with contextlib.suppress(ValueError, TypeError):
+                            player_network_ids.add(int(net_id))
+            player_country = self._get_player_country_entry(player_id)
+            if isinstance(player_country, dict):
+                for raw_net in repeated(player_country.get("spy_networks")):
+                    if isinstance(raw_net, dict):
+                        raw_net = raw_net.get("id") or raw_net.get("network")
+                    if raw_net is not None:
+                        with contextlib.suppress(ValueError, TypeError):
+                            player_network_ids.add(int(raw_net))
+
         operations_found: list[dict] = []
         country_names = self._get_country_names_map()
 
@@ -1002,10 +1083,24 @@ class DiplomacyMixin:
             if not isinstance(op_data, dict):
                 continue
 
+            spy_network_id: int | None = None
+            spy_network = op_data.get("spy_network")
+            if spy_network is not None:
+                with contextlib.suppress(ValueError, TypeError):
+                    spy_network_id = int(spy_network)
+
+            if not include_all:
+                op_owner = op_data.get("owner")
+                owned_by_player = (
+                    spy_network_id is not None and spy_network_id in player_network_ids
+                ) or (op_owner is not None and str(op_owner) == str(player_id))
+                if not owned_by_player:
+                    continue
+
             entry = {
                 "operation_id": op_id,
                 "target_country_id": None,
-                "spy_network_id": None,
+                "spy_network_id": spy_network_id,
                 "type": None,
                 "difficulty": None,
                 "days_left": None,
@@ -1026,12 +1121,6 @@ class DiplomacyMixin:
                             target_id_int, f"Empire {target_id_int}"
                         )
 
-            # Extract spy_network ID
-            spy_network = op_data.get("spy_network")
-            if spy_network is not None:
-                with contextlib.suppress(ValueError, TypeError):
-                    entry["spy_network_id"] = int(spy_network)
-
             # Extract type
             op_type = op_data.get("type")
             if op_type and isinstance(op_type, str):
@@ -1042,7 +1131,7 @@ class DiplomacyMixin:
                 val = op_data.get(key)
                 if val is not None:
                     with contextlib.suppress(ValueError, TypeError):
-                        entry[key] = int(val)
+                        entry[key] = int(float(val))
 
             # Extract log entries
             log_data = op_data.get("log")
@@ -1062,7 +1151,7 @@ class DiplomacyMixin:
                         val = last_entry.get(log_key)
                         if val is not None:
                             with contextlib.suppress(ValueError, TypeError):
-                                entry["last_log"][log_key] = int(val)
+                                entry["last_log"][log_key] = int(float(val))
 
             operations_found.append(entry)
             if len(operations_found) >= limit:
@@ -1112,13 +1201,15 @@ class DiplomacyMixin:
 
         player_id = self.get_player_empire_id()
 
-        # Build system -> owner mapping from sectors
-        # This is more reliable than the regex starbase_owner approach
-        system_owners: dict[str, int] = {}
-        sectors_data = session.extract_sections(["sectors"])
+        # Reuse cached starbase-chain system ownership map (stringify keys to match
+        # galactic_object IDs) and always backfill any missing systems from sectors.
+        system_owners = {
+            str(sys_id): owner_id for sys_id, owner_id in self._get_system_owner_map().items()
+        }
+        sectors_data = self._extract_sections_if_session(["sectors"])
         sectors = sectors_data.get("sectors")
         if sectors and isinstance(sectors, dict):
-            for sector_id, sector_data in sectors.items():
+            for sector_data in sectors.values():
                 if not isinstance(sector_data, dict):
                     continue
                 owner = sector_data.get("owner")
@@ -1127,7 +1218,7 @@ class DiplomacyMixin:
                     try:
                         owner_id = int(owner)
                         for sys_id in systems:
-                            system_owners[str(sys_id)] = owner_id
+                            system_owners.setdefault(str(sys_id), owner_id)
                     except (ValueError, TypeError):
                         continue
 

@@ -150,40 +150,64 @@ class ExtractionValidator:
             fleet_ids.append(int(match.group(1)))
         return fleet_ids
 
+    @staticmethod
+    def _extract_balanced_brace_block(text: str, open_brace_index: int) -> str | None:
+        """Return the inner text of a balanced ``{ ... }`` block starting at ``open_brace_index``."""
+        if open_brace_index < 0 or open_brace_index >= len(text) or text[open_brace_index] != "{":
+            return None
+        depth = 0
+        in_quotes = False
+        escaped = False
+        for idx in range(open_brace_index, len(text)):
+            ch = text[idx]
+            if in_quotes:
+                if escaped:
+                    escaped = False
+                elif ch == "\\":
+                    escaped = True
+                elif ch == '"':
+                    in_quotes = False
+                continue
+            if ch == '"':
+                in_quotes = True
+            elif ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    return text[open_brace_index + 1 : idx]
+        return None
+
     def _get_raw_war_participants(
         self, war_section: str, war_id: int
     ) -> tuple[list[int], list[int]]:
-        """Extract attacker and defender IDs from raw war block."""
+        """Extract attacker and defender IDs from a raw war block using balanced braces."""
         # Find this war's block
         pattern = rf"\n\t{war_id}=\n\t\{{"
         match = re.search(pattern, war_section)
         if not match:
             return [], []
 
-        start = match.start()
-        # Find end of war block (limited search)
-        end = min(start + 50000, len(war_section))
-        block = war_section[start:end]
+        open_idx = match.end() - 1
+        war_block = self._extract_balanced_brace_block(war_section, open_idx)
+        if war_block is None:
+            start = match.start()
+            war_block = war_section[start : min(start + 50000, len(war_section))]
 
-        # Extract attackers
-        attackers = []
-        attackers_match = re.search(r"attackers=\s*\{", block)
+        # Extract attackers using balanced braces so nested participant blocks don't truncate.
+        attackers: list[int] = []
+        attackers_match = re.search(r"\battackers=\s*\{", war_block)
         if attackers_match:
-            att_start = attackers_match.end()
-            att_end = block.find("}", att_start)
-            if att_end > att_start:
-                # Find inner blocks and extract country IDs
-                att_block = block[attackers_match.start() : att_end + 100]
+            att_block = self._extract_balanced_brace_block(war_block, attackers_match.end() - 1)
+            if att_block is not None:
                 attackers = [int(m.group(1)) for m in re.finditer(r"\bcountry=(\d+)", att_block)]
 
-        # Extract defenders
-        defenders = []
-        defenders_match = re.search(r"defenders=\s*\{", block)
+        # Extract defenders using balanced braces.
+        defenders: list[int] = []
+        defenders_match = re.search(r"\bdefenders=\s*\{", war_block)
         if defenders_match:
-            def_start = defenders_match.end()
-            def_end = block.find("}", def_start)
-            if def_end > def_start:
-                def_block = block[defenders_match.start() : def_end + 100]
+            def_block = self._extract_balanced_brace_block(war_block, defenders_match.end() - 1)
+            if def_block is not None:
                 defenders = [int(m.group(1)) for m in re.finditer(r"\bcountry=(\d+)", def_block)]
 
         return attackers, defenders

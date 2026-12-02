@@ -87,8 +87,7 @@ class BriefingMixin:
             raise ParserError("Rust session required for _extract_campaign_id")
 
         try:
-            sections = session.extract_sections(["galaxy"])
-            galaxy = sections.get("galaxy", {})
+            galaxy = self._get_galaxy_section_cached()
             if isinstance(galaxy, dict):
                 name = galaxy.get("name")
                 if isinstance(name, str) and name:
@@ -158,13 +157,21 @@ class BriefingMixin:
         fleets = self.get_fleets()
         naval_capacity = self.get_naval_capacity()
         megastructures = self.get_megastructures()
-        # Trimmed species: player species + contacted empire founders + galaxy summary
-        # (~2-4k tokens instead of ~55k for full species dump)
-        contacted_country_ids: set[int] = set()
-        for rel in diplomacy.get("relations", []):
-            cid = rel.get("country_id")
-            if cid is not None:
-                contacted_country_ids.add(int(cid))
+        # Trimmed species: player species + contacted empire founders only
+        # (no uncontacted empire species or galaxy-wide species spoiler counts)
+        get_contacted = getattr(self, "_get_contacted_country_ids", None)
+        contacted_country_ids = get_contacted() if callable(get_contacted) else None
+        if contacted_country_ids is None:
+            relations_list = diplomacy.get("relations", [])
+            contacted_country_ids = set()
+            for rel in relations_list:
+                if not isinstance(rel, dict):
+                    continue
+                if rel.get("has_contact") is False:
+                    continue
+                cid = rel.get("country_id")
+                if cid is not None:
+                    contacted_country_ids.add(int(cid))
         species = self.get_species_for_briefing(contacted_country_ids)
         species_rights = self.get_species_rights()
         claims = self.get_claims()
@@ -331,10 +338,18 @@ class BriefingMixin:
         except (ValueError, IndexError):
             pass
 
-        # Check war status
+        # Check war status (compact summary — full war details live under military.wars.wars)
         result["war_count"] = wars.get("count", 0)
         result["at_war"] = wars.get("player_at_war", False)
-        result["wars"] = wars.get("wars", [])
+        result["wars"] = [
+            {
+                key: war[key]
+                for key in ("id", "name", "our_side", "war_goal", "status")
+                if key in war
+            }
+            for war in wars.get("wars", [])
+            if isinstance(war, dict)
+        ]
 
         # Check diplomatic situation
         result["contact_count"] = diplomacy.get("relation_count", 0)
@@ -342,34 +357,14 @@ class BriefingMixin:
         result["allies"] = diplomacy.get("allies", [])
         result["rivals"] = diplomacy.get("rivals", [])
 
-        # Get economy data
+        # Economy summary (full monthly net values live under economy.net_monthly)
         net_monthly = resources.get("net_monthly", {})
+        deficit_keys = ("energy", "minerals", "food", "consumer_goods", "alloys", "trade")
+        deficit_resources = [res for res in deficit_keys if net_monthly.get(res, 0) < 0]
         result["economy"] = {
-            "energy_net": net_monthly.get("energy", 0),
-            "minerals_net": net_monthly.get("minerals", 0),
-            "alloys_net": net_monthly.get("alloys", 0),
-            "consumer_goods_net": net_monthly.get("consumer_goods", 0),
-            "research_net": (
-                net_monthly.get("physics_research", 0)
-                + net_monthly.get("society_research", 0)
-                + net_monthly.get("engineering_research", 0)
-            ),
-            "_note": "Raw monthly net values - interpret based on empire size and game phase",
+            "resources_in_deficit": len(deficit_resources),
+            "deficit_resources": deficit_resources,
         }
-
-        # Count negative resources
-        negative_resources = sum(
-            1
-            for v in [
-                net_monthly.get("energy", 0),
-                net_monthly.get("minerals", 0),
-                net_monthly.get("food", 0),
-                net_monthly.get("consumer_goods", 0),
-                net_monthly.get("alloys", 0),
-            ]
-            if v < 0
-        )
-        result["economy"]["resources_in_deficit"] = negative_resources
 
         # Check for crisis
         result["crisis_active"] = crisis.get("crisis_active", False)
@@ -378,22 +373,13 @@ class BriefingMixin:
         if crisis.get("crises_defeated"):
             result["crises_defeated"] = crisis["crises_defeated"]
 
-        # Check for Fallen Empires
+        # Check for Fallen Empires (counts only — full list lives under fallen_empires)
         if fallen.get("total_count", 0) > 0:
             result["fallen_empires"] = {
                 "total_count": fallen["total_count"],
                 "dormant_count": fallen["dormant_count"],
                 "awakened_count": fallen["awakened_count"],
                 "war_in_heaven": fallen["war_in_heaven"],
-                "empires": [
-                    {
-                        "name": e["name"],
-                        "status": e["status"],
-                        "archetype": e["archetype"],
-                        "power_ratio": e["power_ratio"],
-                    }
-                    for e in fallen.get("fallen_empires", [])
-                ],
             }
 
         return result
@@ -472,20 +458,12 @@ class BriefingMixin:
             "_note": "Raw monthly net values - interpret based on empire size and game phase",
         }
 
-        # Count negative resources as a simple indicator
-        negative_resources = sum(
-            1
-            for v in [
-                net_monthly.get("energy", 0),
-                net_monthly.get("minerals", 0),
-                net_monthly.get("food", 0),
-                net_monthly.get("consumer_goods", 0),
-                net_monthly.get("alloys", 0),
-            ]
-            if v < 0
-        )
+        # Count negative resources (including Trade, the 4.x market/logistics currency)
+        deficit_keys = ("energy", "minerals", "food", "consumer_goods", "alloys", "trade")
+        deficit_resources = [res for res in deficit_keys if net_monthly.get(res, 0) < 0]
 
-        result["economy"]["resources_in_deficit"] = negative_resources
+        result["economy"]["resources_in_deficit"] = len(deficit_resources)
+        result["economy"]["deficit_resources"] = deficit_resources
 
         # Check for crisis using dedicated extractor
         crisis_status = self.get_crisis_status()

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import io
 import logging
 import re
@@ -10,6 +11,7 @@ from pathlib import Path
 from stellaris_companion.rust_bridge import (
     ParserError,
     _get_active_session,
+    _session_matches_save,
     extract_sections,
     iter_section_entries,
 )
@@ -22,9 +24,13 @@ from .colony_resolver import (
 from .fleet_classification import classify_owned_fleet
 from .name_resolution import ResolvedName
 from .name_resolution import resolve_name as _resolve_name
-from .save_values import block, ethics_of
+from .save_values import block, ethics_of, is_yes, repeated
 
 logger = logging.getLogger(__name__)
+
+_UNSET = object()
+_MAX_META_BYTES = 4 * 1024 * 1024  # 4 MiB guard against spoofed/zip-bomb meta entries
+_MAX_GAMESTATE_BYTES = 512 * 1024 * 1024  # 512 MiB guard for raw text fallback
 
 
 class SaveExtractorBase:
@@ -54,13 +60,23 @@ class SaveExtractorBase:
         self._global_flags = None  # Lazy-loaded top-level flags block
         self._galactic_objects_cache = None  # Lazy-loaded galactic_object section cache
         self._fleets_cache = None  # Lazy-loaded fleet section cache
+        self._player_fleets_cache: dict[str, dict] = {}  # Lazy-loaded targeted player fleets
         self._pop_groups_cache = None  # Lazy-loaded pop_groups section cache
         self._planet_names = None  # Lazy-loaded planet ID→name map
+        self._planets_section_cache = None  # Lazy-loaded raw planets.planet section cache
         self._planets_cache = None  # Lazy-loaded get_planets() result
+        self._starbase_mgr_cache = None  # Lazy-loaded starbase_mgr.starbases section cache
+        self._galaxy_section_cache = None  # Lazy-loaded top-level galaxy section cache
+        self._species_names_cache = None  # Lazy-loaded species_db ID→name cache
+        self._starbases_result_cache = None  # Lazy-loaded get_starbases() result
+        self._megastructures_result_cache = None  # Lazy-loaded get_megastructures() result
+        self._leaders_result_cache = None  # Lazy-loaded get_leaders() result
+        self._contacted_country_ids_cache = _UNSET  # Lazy-loaded contacted country IDs
+        self._player_visited_systems_cache = _UNSET  # Lazy-loaded visited system IDs
         self._system_owner_map_cache = None  # Lazy-loaded system_id->owner country_id map
         self._player_status_cache = None  # Cached player status (expensive to compute)
-        self._player_country_entry_cache = None  # Cached player country from Rust get_entry
-        self._player_country_content_cache = None  # Cached player country string content
+        self._player_country_entry_cache: dict[int, dict] = {}  # Cached by player_id
+        self._player_country_content_cache: dict[int, str] = {}  # Cached by player_id
         self._player_entries_cache = None  # Cached normalized `player` block entries
         self._player_empire_id_cache = None  # Cached selected player country ID
         self._player_colony_resolution_cache = None  # Cached legacy/4.4 colony mapping
@@ -82,13 +98,23 @@ class SaveExtractorBase:
         self._global_flags = None
         self._galactic_objects_cache = None
         self._fleets_cache = None
+        self._player_fleets_cache = {}
         self._pop_groups_cache = None
         self._planet_names = None
+        self._planets_section_cache = None
         self._planets_cache = None
+        self._starbase_mgr_cache = None
+        self._galaxy_section_cache = None
+        self._species_names_cache = None
+        self._starbases_result_cache = None
+        self._megastructures_result_cache = None
+        self._leaders_result_cache = None
+        self._contacted_country_ids_cache = _UNSET
+        self._player_visited_systems_cache = _UNSET
         self._system_owner_map_cache = None
         self._player_status_cache = None
-        self._player_country_entry_cache = None
-        self._player_country_content_cache = None
+        self._player_country_entry_cache = {}
+        self._player_country_content_cache = {}
         self._player_entries_cache = None
         self._player_empire_id_cache = None
         self._player_colony_resolution_cache = None
@@ -153,15 +179,31 @@ class SaveExtractorBase:
 
     def _load_meta(self) -> None:
         """Extract meta from the save file (cheap, used for Tier 0 status)."""
-        with zipfile.ZipFile(self.save_path, "r") as z, z.open("meta") as raw:
-            with io.TextIOWrapper(raw, encoding="utf-8", errors="replace") as text:
-                self._meta = text.read()
+        with zipfile.ZipFile(self.save_path, "r") as z:
+            info = z.getinfo("meta")
+            if info.file_size > _MAX_META_BYTES:
+                raise ValueError(
+                    f"Save metadata exceeds maximum allowed size ({_MAX_META_BYTES} bytes)"
+                )
+            with z.open(info) as raw:
+                raw_bytes = raw.read(_MAX_META_BYTES + 1)
+                if len(raw_bytes) > _MAX_META_BYTES:
+                    raise ValueError(
+                        f"Save metadata exceeds maximum allowed size ({_MAX_META_BYTES} bytes)"
+                    )
+                self._meta = raw_bytes.decode("utf-8", errors="replace")
 
     def _load_gamestate(self) -> None:
         """Extract the full gamestate from the save file (expensive)."""
-        with zipfile.ZipFile(self.save_path, "r") as z, z.open("gamestate") as raw:
-            with io.TextIOWrapper(raw, encoding="utf-8", errors="replace") as text:
-                self._gamestate = text.read()
+        with zipfile.ZipFile(self.save_path, "r") as z:
+            info = z.getinfo("gamestate")
+            if info.file_size > _MAX_GAMESTATE_BYTES:
+                raise ValueError(
+                    f"Save gamestate exceeds maximum allowed size ({_MAX_GAMESTATE_BYTES} bytes)"
+                )
+            with z.open(info) as raw:
+                with io.TextIOWrapper(raw, encoding="utf-8", errors="replace") as text:
+                    self._gamestate = text.read()
 
     def _get_section_bounds(self, section_name: str) -> tuple[int, int] | None:
         """Get cached (start, end) bounds for a top-level section."""
@@ -227,8 +269,8 @@ class SaveExtractorBase:
     def _find_player_country_content(self, player_id: int = 0) -> str | None:
         """Get the content of the player's country block.
 
-        Results are cached since this is an expensive operation and the
-        player country content doesn't change within a single analysis.
+        Results are cached by ``player_id`` since this is an expensive operation
+        and country content doesn't change within a single analysis.
 
         Args:
             player_id: The player's country ID (usually 0)
@@ -236,9 +278,12 @@ class SaveExtractorBase:
         Returns:
             String content of the country block, or None if not found
         """
-        # Return cached result if available
-        if self._player_country_content_cache is not None:
-            return self._player_country_content_cache
+        cache = getattr(self, "_player_country_content_cache", None)
+        if not isinstance(cache, dict):
+            cache = {}
+            self._player_country_content_cache = cache
+        if player_id in cache:
+            return cache[player_id]
 
         bounds = self._get_section_bounds("country")
         if not bounds:
@@ -265,7 +310,7 @@ class SaveExtractorBase:
                 brace_count -= 1
                 if started and brace_count == 0:
                     result = self.gamestate[start : i + 1]
-                    self._player_country_content_cache = result
+                    cache[player_id] = result
                     return result
 
         return None
@@ -274,7 +319,7 @@ class SaveExtractorBase:
         """Get the player's country entry as a parsed dict using Rust get_entry.
 
         This is much faster than _find_player_country_content (0.004s vs 0.45s)
-        when a Rust session is active. Results are cached.
+        when a Rust session is active. Results are cached by ``player_id``.
 
         Args:
             player_id: The player's country ID (usually 0)
@@ -283,9 +328,12 @@ class SaveExtractorBase:
             Parsed country dict if found, None otherwise.
             Note: Returns None if no active session (use _find_player_country_content instead).
         """
-        # Return cached result if available
-        if self._player_country_entry_cache is not None:
-            return self._player_country_entry_cache
+        cache = getattr(self, "_player_country_entry_cache", None)
+        if not isinstance(cache, dict):
+            cache = {}
+            self._player_country_entry_cache = cache
+        if player_id in cache:
+            return cache[player_id]
 
         session = _get_active_session()
         if not session:
@@ -293,7 +341,7 @@ class SaveExtractorBase:
 
         entry = session.get_entry("country", str(player_id))
         if entry and isinstance(entry, dict):
-            self._player_country_entry_cache = entry
+            cache[player_id] = entry
             return entry
 
         return None
@@ -423,17 +471,16 @@ class SaveExtractorBase:
         if not owned_fleet_ids:
             return result
 
-        # Batch-fetch only player's fleets and extract their ship IDs
-        # This is 17x faster than iterating all 10K+ ships
+        # Batch-fetch only player's fleets (cached) and extract their ship IDs.
+        # This is 17x faster than iterating all 10K+ ships.
         session = _get_active_session()
         if not session:
             return result
 
-        fleet_entries = session.get_entries("fleet", list(owned_fleet_ids))
+        player_fleets = self._get_player_fleets_cached(owned_fleet_ids)
 
         player_ship_ids = set()
-        for entry in fleet_entries:
-            fleet_data = entry.get("_value")
+        for fleet_data in player_fleets.values():
             if not isinstance(fleet_data, dict):
                 continue
             ships = fleet_data.get("ships", [])
@@ -448,9 +495,8 @@ class SaveExtractorBase:
         if not player_ship_ids:
             return result
 
-        # Get starbases and check if station is a player ship
-        data = extract_sections(self.save_path, ["starbase_mgr"])
-        starbases = block(block(data.get("starbase_mgr")).get("starbases"))
+        # Get starbases from cached starbase_mgr and check if station is a player ship
+        starbases = self._get_starbase_mgr_cached()
 
         for sb_id, sb_data in starbases.items():
             if not isinstance(sb_data, dict):
@@ -494,6 +540,225 @@ class SaveExtractorBase:
 
         return result
 
+    def _get_matching_session(self):
+        """Return the active Rust session only if it is bound to ``self.save_path``."""
+        session = _get_active_session()
+        if session is not None and _session_matches_save(session, self.save_path):
+            return session
+        return None
+
+    def _extract_sections_for_save(self, sections: list[str]) -> dict:
+        """Extract sections via the active matching session or path-checked bridge."""
+        session = self._get_matching_session()
+        if session is not None:
+            return session.extract_sections(list(sections))
+        return extract_sections(self.save_path, list(sections))
+
+    def _extract_sections_if_session(self, sections: list[str]) -> dict:
+        """Extract sections when a session is active, avoiding cross-save contamination."""
+        session = _get_active_session()
+        if not session:
+            return {}
+        if _session_matches_save(session, self.save_path):
+            return session.extract_sections(list(sections))
+        return extract_sections(self.save_path, list(sections))
+
+    def _iter_section_if_session(self, section: str):
+        """Iterate a section when a session is active, avoiding cross-save contamination."""
+        session = _get_active_session()
+        if not session:
+            return iter(())
+        if _session_matches_save(session, self.save_path):
+            return session.iter_section(section)
+        return iter_section_entries(self.save_path, section)
+
+    def _get_starbase_mgr_cached(self) -> dict[str, dict]:
+        """Extract and cache ``starbase_mgr.starbases`` once per extraction."""
+        cached = getattr(self, "_starbase_mgr_cache", None)
+        if cached is not None:
+            return cached
+
+        data = self._extract_sections_for_save(["starbase_mgr"])
+        starbases = block(block(data.get("starbase_mgr")).get("starbases"))
+        self._starbase_mgr_cache = starbases
+        return starbases
+
+    def _get_planets_section_cached(self) -> dict[str, dict]:
+        """Extract and cache ``planets.planet`` once per extraction."""
+        cached = getattr(self, "_planets_section_cache", None)
+        if cached is not None:
+            return cached
+
+        data = self._extract_sections_for_save(["planets"])
+        planets_root = block(data.get("planets"))
+        planets = block(planets_root.get("planet")) if "planet" in planets_root else planets_root
+        self._planets_section_cache = planets
+        return planets
+
+    def _get_galaxy_section_cached(self) -> dict:
+        """Extract and cache the top-level ``galaxy`` section once per extraction."""
+        cached = getattr(self, "_galaxy_section_cache", None)
+        if cached is not None:
+            return cached
+
+        galaxy = block(self._extract_sections_if_session(["galaxy"]).get("galaxy"))
+        self._galaxy_section_cache = galaxy
+        return galaxy
+
+    def _get_player_fleets_cached(self, fleet_ids: list[str] | set[str]) -> dict[str, dict]:
+        """Batch-fetch and cache only the requested player fleets via ``get_entries``."""
+        cache = getattr(self, "_player_fleets_cache", None)
+        if not isinstance(cache, dict):
+            cache = {}
+            self._player_fleets_cache = cache
+
+        requested = [str(fid) for fid in fleet_ids]
+        missing = [fid for fid in dict.fromkeys(requested) if fid not in cache]
+        if missing:
+            session = self._get_matching_session()
+            if session is not None:
+                for entry in session.get_entries("fleet", missing):
+                    fid = entry.get("_key")
+                    fleet = entry.get("_value")
+                    if fid is not None and isinstance(fleet, dict):
+                        cache[str(fid)] = fleet
+        return {fid: cache[fid] for fid in requested if fid in cache}
+
+    def _get_contacted_country_ids(self) -> set[int] | None:
+        """Return country IDs with established communications, or None if untracked.
+
+        Real Stellaris saves record ``communications=yes`` on contacted entries
+        and include visibility fields (``intel_manager``, ``surveyed``,
+        ``visited_objects``, ``first_contact``). Minimal synthetic saves that omit
+        all contact-tracking fields return ``None`` so legacy fixtures keep working
+        without false negatives.
+        """
+        cached = getattr(self, "_contacted_country_ids_cache", _UNSET)
+        if cached is not _UNSET:
+            return cached
+
+        player_id = self.get_player_empire_id()
+        player_country = self._get_player_country_entry(player_id)
+        if not isinstance(player_country, dict):
+            self._contacted_country_ids_cache = None
+            return None
+
+        has_tracking = any(
+            key in player_country
+            for key in ("intel_manager", "surveyed", "visited_objects", "first_contact")
+        )
+        contacted: set[int] = set()
+
+        rm = player_country.get("relations_manager")
+        if isinstance(rm, dict):
+            for rel in repeated(rm.get("relation")):
+                if not isinstance(rel, dict):
+                    continue
+                if "communications" in rel:
+                    has_tracking = True
+                if is_yes(rel.get("communications")):
+                    with contextlib.suppress(KeyError, TypeError, ValueError):
+                        contacted.add(int(rel["country"]))
+
+        # Also check foreign countries' relation blocks pointing back at the player.
+        player_id_str = str(player_id)
+        for cid, country in self._get_countries_cached().items():
+            if str(cid) == player_id_str or not isinstance(country, dict):
+                continue
+            other_rm = country.get("relations_manager")
+            if not isinstance(other_rm, dict):
+                continue
+            for rel in repeated(other_rm.get("relation")):
+                if not isinstance(rel, dict) or str(rel.get("country")) != player_id_str:
+                    continue
+                if "communications" in rel:
+                    has_tracking = True
+                if is_yes(rel.get("communications")):
+                    with contextlib.suppress(TypeError, ValueError):
+                        contacted.add(int(cid))
+                break
+
+        result = contacted if has_tracking else None
+        self._contacted_country_ids_cache = result
+        return result
+
+    def _get_player_surveyed_planets(self) -> set[str]:
+        """Return planet IDs surveyed by the player empire."""
+        player_id = self.get_player_empire_id()
+        player_country = self._get_player_country_entry(player_id)
+        if not isinstance(player_country, dict):
+            return set()
+        return {
+            str(pid)
+            for pid in repeated(player_country.get("surveyed"))
+            if pid is not None and str(pid) != "4294967295"
+        }
+
+    def _get_player_visited_systems(self) -> set[str] | None:
+        """Return system IDs visited/surveyed/owned by the player, or None if untracked."""
+        cached = getattr(self, "_player_visited_systems_cache", _UNSET)
+        if cached is not _UNSET:
+            return cached
+
+        player_id = self.get_player_empire_id()
+        player_country = self._get_player_country_entry(player_id)
+        if not isinstance(player_country, dict):
+            self._player_visited_systems_cache = None
+            return None
+
+        has_visibility = any(
+            key in player_country
+            for key in ("visited_objects", "surveyed", "intel_manager", "first_contact")
+        )
+
+        visited: set[str] = {
+            str(sid)
+            for sid in repeated(player_country.get("visited_objects"))
+            if sid is not None and str(sid) != "4294967295"
+        }
+
+        # Include player-owned systems from ownership map.
+        owner_map = self._get_system_owner_map()
+        for sid, owner in owner_map.items():
+            if owner == player_id:
+                visited.add(str(sid))
+
+        # Include systems containing surveyed planets.
+        surveyed_planets = self._get_player_surveyed_planets()
+        if surveyed_planets:
+            planets = self._get_planets_section_cached()
+            for pid in surveyed_planets:
+                pdata = planets.get(pid)
+                if isinstance(pdata, dict):
+                    coord = pdata.get("coordinate")
+                    if isinstance(coord, dict) and coord.get("origin") is not None:
+                        visited.add(str(coord["origin"]))
+
+        # Check system-level surveyed_by / visited_by / discovered_by markers even when
+        # the country entry omits visibility/communications fields.
+        has_system_visibility = False
+        player_id_str = str(player_id)
+        for sid, sdata in self._get_galactic_objects_cached().items():
+            if not isinstance(sdata, dict):
+                continue
+            for field in ("surveyed_by", "visited_by", "discovered_by"):
+                if field in sdata:
+                    has_system_visibility = True
+                    vals = repeated(sdata.get(field))
+                    if any(str(v) == player_id_str for v in vals):
+                        visited.add(str(sid))
+
+        if (
+            not has_visibility
+            and not has_system_visibility
+            and self._get_contacted_country_ids() is None
+        ):
+            self._player_visited_systems_cache = None
+            return None
+
+        self._player_visited_systems_cache = visited
+        return visited
+
     def _get_global_flags(self) -> dict:
         """The save's global flags (`set_global_flag` in game scripts), by name.
 
@@ -502,10 +767,7 @@ class SaveExtractorBase:
         exact answer where searching the save for a word is a guess.
         """
         if self._global_flags is None:
-            from stellaris_companion.rust_bridge import _get_active_session
-
-            session = _get_active_session()
-            flags = session.extract_sections(["flags"]).get("flags") if session else None
+            flags = self._extract_sections_if_session(["flags"]).get("flags")
             self._global_flags = flags if isinstance(flags, dict) else {}
         return self._global_flags
 
@@ -522,14 +784,11 @@ class SaveExtractorBase:
         if self._countries_cache is not None:
             return self._countries_cache
 
-        from stellaris_companion.rust_bridge import _get_active_session
-
-        session = _get_active_session()
-        if not session:
+        if not _get_active_session():
             return {}
 
         self._countries_cache = {}
-        for country_id, country_data in session.iter_section("country"):
+        for country_id, country_data in self._iter_section_if_session("country"):
             if isinstance(country_data, dict):
                 self._countries_cache[country_id] = country_data
 
@@ -546,14 +805,11 @@ class SaveExtractorBase:
         if self._galactic_objects_cache is not None:
             return self._galactic_objects_cache
 
-        from stellaris_companion.rust_bridge import _get_active_session
-
-        session = _get_active_session()
-        if not session:
+        if not _get_active_session():
             return {}
 
         self._galactic_objects_cache = {}
-        for system_id, system_data in session.iter_section("galactic_object"):
+        for system_id, system_data in self._iter_section_if_session("galactic_object"):
             if isinstance(system_data, dict):
                 self._galactic_objects_cache[system_id] = system_data
 
@@ -570,14 +826,11 @@ class SaveExtractorBase:
         if self._fleets_cache is not None:
             return self._fleets_cache
 
-        from stellaris_companion.rust_bridge import _get_active_session
-
-        session = _get_active_session()
-        if not session:
+        if not _get_active_session():
             return {}
 
         self._fleets_cache = {}
-        for fleet_id, fleet_data in session.iter_section("fleet"):
+        for fleet_id, fleet_data in self._iter_section_if_session("fleet"):
             if isinstance(fleet_data, dict):
                 self._fleets_cache[fleet_id] = fleet_data
 
@@ -594,14 +847,11 @@ class SaveExtractorBase:
         if self._pop_groups_cache is not None:
             return self._pop_groups_cache
 
-        from stellaris_companion.rust_bridge import _get_active_session
-
-        session = _get_active_session()
-        if not session:
+        if not _get_active_session():
             return {}
 
         self._pop_groups_cache = {}
-        for group_id, group_data in session.iter_section("pop_groups"):
+        for group_id, group_data in self._iter_section_if_session("pop_groups"):
             if isinstance(group_data, dict):
                 self._pop_groups_cache[group_id] = group_data
 
@@ -751,10 +1001,7 @@ class SaveExtractorBase:
             return self._planet_names
 
         planet_names = {}
-
-        # Use Rust extract_sections for planet parsing
-        data = extract_sections(self.save_path, ["planets"])
-        planets = data.get("planets", {}).get("planet", {})
+        planets = self._get_planets_section_cached()
 
         for planet_id, planet_data in planets.items():
             if not isinstance(planet_data, dict):
@@ -822,14 +1069,13 @@ class SaveExtractorBase:
             "military_fleets": [],
         }
 
-        # Use get_entries to fetch only owned fleets directly (not all 10K+ fleets)
+        # Use cached targeted fetch to read only owned fleets directly (not all 10K+ fleets)
         # Limit to max_to_analyze for performance in huge saves
         ids_to_fetch = [str(fid) for fid in fleet_ids[:max_to_analyze]]
-        entries = session.get_entries("fleet", ids_to_fetch)
+        fleets_by_id = self._get_player_fleets_cached(ids_to_fetch)
 
-        for entry in entries:
-            fid = entry.get("_key", "")
-            fleet = entry.get("_value")
+        for fid in ids_to_fetch:
+            fleet = fleets_by_id.get(fid)
 
             # P010: entry might be string "none" for deleted entries
             if not isinstance(fleet, dict):
@@ -847,8 +1093,11 @@ class SaveExtractorBase:
                 ship_count = 0
 
             # Get military power
-            mp = fleet.get("military_power")
-            mp = float(mp) if mp is not None else 0.0
+            mp_raw = fleet.get("military_power")
+            try:
+                mp = float(mp_raw) if mp_raw is not None else 0.0
+            except (ValueError, TypeError):
+                mp = 0.0
 
             if fleet_kind == "starbase":
                 result["starbase_count"] += 1
@@ -891,31 +1140,39 @@ class SaveExtractorBase:
         return self.resolve_name(name_data, default=f"Fleet {fid}", context="fleet").display
 
     def _get_species_names(self) -> dict:
-        """Build a mapping of species IDs to their display names.
+        """Build a mapping of species IDs to their display names (cached).
 
         Uses Rust extract_sections for parsing (session mode required).
 
         Returns:
             Dict mapping species ID (as string) to species name
         """
+        cached = getattr(self, "_species_names_cache", None)
+        if cached is not None:
+            return cached
+
         sections = extract_sections(self.gamestate_path, ["species_db"])
         species_db = sections.get("species_db", {})
         species_names = {}
-        for species_id, data in species_db.items():
-            if isinstance(data, dict):
-                # Name can be a string or a dict with key field
+        if isinstance(species_db, dict):
+            for species_id, data in species_db.items():
+                if not isinstance(data, dict):
+                    continue
+                # Pass full name block (including template variables) to resolve_name.
                 name = data.get("name")
-                if isinstance(name, dict):
-                    name = name.get("key")
-                if name:
-                    species_names[species_id] = self.resolve_name(
-                        name, default=f"Species {species_id}", context="species"
-                    ).display
-                elif data.get("class"):
+                if name is not None and name != "":
+                    resolved = self.resolve_name(
+                        name, default="", context="species"
+                    ).display.strip()
+                    if resolved:
+                        species_names[species_id] = resolved
+                        continue
+                if data.get("class"):
                     # Fallback to class name
                     species_names[species_id] = self.resolve_name(
                         data["class"], default=f"Species {species_id}", context="species"
                     ).display
+        self._species_names_cache = species_names
         return species_names
 
     def _get_player_colony_resolution(self) -> ColonyResolution:
@@ -938,10 +1195,24 @@ class SaveExtractorBase:
         if not ship_colonies and isinstance(country, dict):
             ship_colonies = country.get("ship_colonies", {})
         planets_section = data.get("planets", {})
+        if getattr(self, "_planets_section_cache", None) is None and isinstance(
+            planets_section, dict
+        ):
+            planets_inner = (
+                block(planets_section.get("planet"))
+                if "planet" in planets_section
+                else planets_section
+            )
+            self._planets_section_cache = planets_inner
 
         # A late-game save can contain thousands of ships. Colony records carry
-        # their carrier IDs, so fetch only those candidate ship records.
-        ship_ids = candidate_carrier_ids(colonies_section, ship_colonies)
+        # their carrier IDs, so fetch only candidate ship records for player colonies.
+        ship_ids = candidate_carrier_ids(
+            colonies_section,
+            ship_colonies,
+            country=country if isinstance(country, dict) else None,
+            player_id=player_id,
+        )
         ships: dict[str, dict] = {}
         if ship_ids:
             for entry in session.get_entries("ships", ship_ids):

@@ -10,7 +10,7 @@ when present; fall back to the legacy heuristic for older saves that lack it.
 
 from __future__ import annotations
 
-from .save_values import is_yes
+from .save_values import is_yes, one, text
 
 MILITARY_SHIP_CLASS = "shipclass_military"
 STARBASE_SHIP_CLASS = "shipclass_starbase"
@@ -38,7 +38,7 @@ def classify_owned_fleet(fleet_data: dict, *, military_power_threshold: float = 
             ``ship_class`` and no ``station``/``civilian`` markers (filters out
             tiny space-fauna fleets).
     """
-    ship_class = fleet_data.get("ship_class")
+    ship_class = text(fleet_data.get("ship_class"))
     if ship_class == STARBASE_SHIP_CLASS:
         return "starbase"
     if ship_class == MILITARY_SHIP_CLASS:
@@ -53,7 +53,7 @@ def classify_owned_fleet(fleet_data: dict, *, military_power_threshold: float = 
         return "civilian"
 
     try:
-        military_power = float(fleet_data.get("military_power", "0") or 0)
+        military_power = float(one(fleet_data.get("military_power")) or 0)
     except (ValueError, TypeError):
         military_power = 0.0
     return "military" if military_power > military_power_threshold else "civilian"
