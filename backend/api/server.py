@@ -7,8 +7,9 @@ the Python backend. All endpoints require Bearer token authentication.
 
 from __future__ import annotations
 
-import asyncio
 import contextlib
+import hmac
+import json
 import os
 import sqlite3
 import threading
@@ -20,20 +21,55 @@ from typing import Annotated, Any, NoReturn
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi import Path as ApiPath
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from backend.core.advisor_providers import (
     AdvisorProviderConfig,
     AdvisorProviderError,
+    SharedProviderPool,
     normalize_advisor_provider,
 )
 from backend.core.chronicle_store import ChronicleConflict, cached_chronicle_response
+from backend.core.database import PlaythroughNotTrashedError
 from backend.core.story_continuity import NO_STORY, StoryContinuity, story_prompt
 
 _chronicle_in_flight: set[str] = set()
 _chronicle_in_flight_lock = threading.Lock()
 _advisor_locks: dict[str, tuple[threading.Lock, int]] = {}
 _advisor_locks_guard = threading.Lock()
+
+
+@contextlib.contextmanager
+def _chronicle_operation_guard(
+    save_id: str,
+    *,
+    language: str | None = None,
+    whole_save: bool = False,
+):
+    """Serialize Chronicle generation, regeneration, reset, undo, and deletion per save."""
+    save_prefix = f"{save_id}:"
+    wildcard_key = f"{save_id}:*"
+    op_key = wildcard_key if whole_save else f"{save_id}:{language or 'en'}"
+    with _chronicle_in_flight_lock:
+        if whole_save:
+            conflict = any(key.startswith(save_prefix) for key in _chronicle_in_flight)
+        else:
+            conflict = op_key in _chronicle_in_flight or wildcard_key in _chronicle_in_flight
+        if conflict:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": "Chronicle generation already in progress",
+                    "code": "CHRONICLE_IN_PROGRESS",
+                    "retry_after_ms": 2000,
+                },
+            )
+        _chronicle_in_flight.add(op_key)
+    try:
+        yield
+    finally:
+        with _chronicle_in_flight_lock:
+            _chronicle_in_flight.discard(op_key)
 
 
 @contextlib.contextmanager
@@ -71,7 +107,7 @@ def _extract_war_diagnostics(save_path: Path) -> dict[str, Any]:
 class ChatRequest(BaseModel):
     """Request body for /api/chat endpoint."""
 
-    message: str
+    message: str = Field(min_length=1, max_length=4000)
     session_key: str = "default"
     model: str | None = None
     model_routing_mode: str | None = None
@@ -79,6 +115,13 @@ class ChatRequest(BaseModel):
     conversation_id: str | None = Field(default=None, min_length=1, max_length=200)
     save_id: str | None = Field(default=None, min_length=1, max_length=200)
     request_id: str | None = Field(default=None, min_length=1, max_length=200)
+
+    @field_validator("message")
+    @classmethod
+    def _reject_blank_message(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Message cannot be blank")
+        return value
 
 
 class AdvisorConversationRequest(BaseModel):
@@ -118,7 +161,7 @@ class RegenerateChapterRequest(BaseModel):
     chapter_number: int
     expected_revision: str | None = None
     confirm: bool = False
-    regeneration_instructions: str | None = None
+    regeneration_instructions: str | None = Field(default=None, max_length=2000)
     model_routing_mode: str | None = None
     language: str | None = None
 
@@ -145,6 +188,7 @@ class ChronicleCustomRequest(BaseModel):
     """Request body for /api/chronicle-custom-instructions endpoint."""
 
     custom_instructions: str | None = None
+    save_id: str | None = Field(default=None, max_length=200)
 
 
 class PlaythroughLabelRequest(BaseModel):
@@ -304,13 +348,33 @@ async def verify_token(
             detail={"error": "Invalid or missing authorization token"},
         )
 
-    if credentials.credentials != expected_token:
+    if not hmac.compare_digest(
+        credentials.credentials.encode("utf-8"),
+        expected_token.encode("utf-8"),
+    ):
         raise HTTPException(
             status_code=401,
             detail={"error": "Invalid or missing authorization token"},
         )
 
     return credentials.credentials
+
+
+def _shared_chronicle_provider_generator(request: Request) -> Any | None:
+    """Reuse a process-wide pooled provider generator across Chronicle requests."""
+    pool = getattr(request.app.state, "chronicle_provider_pool", None)
+    if pool is None:
+        return None
+    try:
+        config = AdvisorProviderConfig.from_environment()
+    except ValueError:
+        return None
+    if not config.is_configured:
+        return None
+    try:
+        return pool.get(config)
+    except Exception:
+        return None
 
 
 def create_app() -> FastAPI:
@@ -334,53 +398,86 @@ def create_app() -> FastAPI:
         docs_url=None,  # Disable Swagger UI in production
         redoc_url=None,  # Disable ReDoc in production
     )
+    app.state.chronicle_provider_pool = SharedProviderPool()
 
     # Register routes with auth dependency
     @app.get("/api/health", dependencies=[Depends(verify_token)])
-    async def health_check(request: Request) -> dict[str, Any]:
+    def health_check(request: Request) -> dict[str, Any]:
         """Health check endpoint.
 
         Returns server status and current game state info.
         """
+        instance_nonce = (os.environ.get("STELLARIS_BACKEND_INSTANCE_NONCE") or "").strip() or None
         ingestion = getattr(request.app.state, "ingestion", None)
         if ingestion is not None:
             payload = ingestion.get_health_payload()
             companion = getattr(request.app.state, "companion", None)
-            return {
+            result: dict[str, Any] = {
                 "status": "ok",
                 **payload,
                 **_provider_health_fields(companion),
             }
+            if instance_nonce:
+                result["instance_nonce"] = instance_nonce
+            return result
 
         companion = getattr(request.app.state, "companion", None)
         if companion is None or not getattr(companion, "is_loaded", False):
-            return {
+            result = {
                 "status": "ok",
                 "save_loaded": False,
+                "snapshot_count": 0,
                 "empire_name": None,
                 "game_date": None,
                 "precompute_ready": False,
                 **_provider_health_fields(companion),
             }
+            if instance_nonce:
+                result["instance_nonce"] = instance_nonce
+            return result
 
         precompute_status = companion.get_precompute_status()
+        snapshot_count = 0
+        db = getattr(request.app.state, "db", None)
+        if db is not None:
+            current_save_id, _ = _resolve_current_save_id(request)
+            if current_save_id:
+                with contextlib.suppress(Exception):
+                    snapshot_range = db.get_snapshot_range_for_save(current_save_id)
+                    snapshot_count = int((snapshot_range or {}).get("snapshot_count") or 0)
 
-        return {
+        result = {
             "status": "ok",
             "save_loaded": True,
+            "snapshot_count": snapshot_count,
             "empire_name": companion.metadata.get("name"),
             "game_date": companion.metadata.get("date"),
             "precompute_ready": precompute_status.get("ready", False),
             **_provider_health_fields(companion),
         }
+        if instance_nonce:
+            result["instance_nonce"] = instance_nonce
+        return result
 
     @app.get("/api/ingestion-status", dependencies=[Depends(verify_token)])
-    async def ingestion_status(request: Request) -> dict[str, Any]:
+    def ingestion_status(request: Request) -> dict[str, Any]:
         """Detailed ingestion status (staged progress, cancellation, timestamps)."""
         ingestion = getattr(request.app.state, "ingestion", None)
         if ingestion is None:
             return {"enabled": False}
         return {"enabled": True, "status": ingestion.get_status()}
+
+    @app.post("/api/ingestion/retry", dependencies=[Depends(verify_token)])
+    def retry_ingestion(request: Request) -> dict[str, Any]:
+        """Trigger an on-demand Tier 2 retry after an ingestion error or stall."""
+        ingestion = getattr(request.app.state, "ingestion", None)
+        if ingestion is None:
+            raise HTTPException(
+                status_code=503,
+                detail={"error": "Ingestion manager not initialized"},
+            )
+        requeued = bool(ingestion.request_t2_on_demand())
+        return {"ok": True, "requeued": requeued}
 
     @app.get("/api/report-save", dependencies=[Depends(verify_token)])
     def report_save(request: Request) -> dict[str, Any]:
@@ -410,7 +507,7 @@ def create_app() -> FastAPI:
             ) from error
 
     @app.get("/api/diagnostics", dependencies=[Depends(verify_token)])
-    async def get_diagnostics(request: Request) -> dict[str, Any]:
+    def get_diagnostics(request: Request) -> dict[str, Any]:
         """Get comprehensive diagnostic info for bug reports.
 
         Returns DLCs, Stellaris version, empire type, save file size, etc.
@@ -455,7 +552,7 @@ def create_app() -> FastAPI:
             diagnostics["gameYear"] = meta.get("date") or status.get("t2_game_date")
             diagnostics["saveFileSizeMb"] = meta.get("file_size_mb")
 
-            # Empire identity from t2 metadata
+            # Empire identity from t2 metadata, backfilled from companion identity/briefing
             diagnostics["empireEthics"] = meta.get("ethics", [])
             diagnostics["empireCivics"] = meta.get("civics", [])
             diagnostics["empireOrigin"] = meta.get("origin")
@@ -491,6 +588,66 @@ def create_app() -> FastAPI:
                     diagnostics["empireOrigin"] = identity.get("origin")
                     diagnostics["empireType"] = identity.get("authority")
 
+        # Backfill identity and galaxy fields from active companion state when missing
+        # from t0/t2 meta (t2_meta is intentionally lightweight and omits identity/galaxy).
+        if companion is not None:
+            comp_identity: dict[str, Any] = {}
+            raw_briefing: str | None = None
+            with getattr(companion, "_briefing_lock", contextlib.nullcontext()):
+                if isinstance(getattr(companion, "identity", None), dict):
+                    comp_identity = dict(companion.identity)
+                raw_briefing = getattr(companion, "_complete_briefing_json", None)
+
+            if comp_identity:
+                if not diagnostics["empireEthics"] and isinstance(
+                    comp_identity.get("ethics"), list
+                ):
+                    diagnostics["empireEthics"] = comp_identity["ethics"]
+                if not diagnostics["empireCivics"] and isinstance(
+                    comp_identity.get("civics"), list
+                ):
+                    diagnostics["empireCivics"] = comp_identity["civics"]
+                if not diagnostics["empireOrigin"] and comp_identity.get("origin"):
+                    diagnostics["empireOrigin"] = comp_identity["origin"]
+                if not diagnostics["empireType"]:
+                    if comp_identity.get("is_machine"):
+                        diagnostics["empireType"] = "machine_intelligence"
+                    elif comp_identity.get("is_hive_mind"):
+                        diagnostics["empireType"] = "hive_mind"
+                    elif comp_identity.get("authority"):
+                        diagnostics["empireType"] = comp_identity["authority"]
+
+            if isinstance(raw_briefing, str) and raw_briefing:
+                with contextlib.suppress(Exception):
+                    parsed_briefing = json.loads(raw_briefing)
+                    if isinstance(parsed_briefing, dict):
+                        if not diagnostics["empireName"]:
+                            b_meta = parsed_briefing.get("meta")
+                            if isinstance(b_meta, dict):
+                                diagnostics["empireName"] = b_meta.get("empire_name") or b_meta.get(
+                                    "name"
+                                )
+                        if diagnostics["galaxySize"] is None:
+                            history = parsed_briefing.get("history")
+                            galaxy = (
+                                history.get("galaxy")
+                                if isinstance(history, dict)
+                                and isinstance(history.get("galaxy"), dict)
+                                else {}
+                            )
+                            systems = (
+                                history.get("systems")
+                                if isinstance(history, dict)
+                                and isinstance(history.get("systems"), dict)
+                                else {}
+                            )
+                            diagnostics["galaxySize"] = (
+                                galaxy.get("num_stars")
+                                or galaxy.get("galaxy_size")
+                                or galaxy.get("size")
+                                or systems.get("galaxy_size")
+                            )
+
         # Battle-side traces are opt-in through the report modal's diagnostics
         # checkbox. Compute them on demand so the full save is never uploaded or
         # retained in the issue payload.
@@ -504,10 +661,7 @@ def create_app() -> FastAPI:
             path = Path(current_save_path)
             if path.is_file():
                 with contextlib.suppress(Exception):
-                    diagnostics["warDiagnostics"] = await asyncio.to_thread(
-                        _extract_war_diagnostics,
-                        path,
-                    )
+                    diagnostics["warDiagnostics"] = _extract_war_diagnostics(path)
 
         return diagnostics
 
@@ -570,7 +724,7 @@ def create_app() -> FastAPI:
         return f"thread:{raw}"
 
     @app.get("/api/session-advisor-custom", dependencies=[Depends(verify_token)])
-    async def get_session_advisor_custom(request: Request) -> dict[str, Any]:
+    def get_session_advisor_custom(request: Request) -> dict[str, Any]:
         """Get advisor custom instructions for the current playthrough (active session)."""
         db = getattr(request.app.state, "db", None)
         if db is None:
@@ -599,7 +753,7 @@ def create_app() -> FastAPI:
         }
 
     @app.post("/api/session-advisor-custom", dependencies=[Depends(verify_token)])
-    async def set_session_advisor_custom(
+    def set_session_advisor_custom(
         request: Request,
         body: AdvisorCustomRequest,
     ) -> dict[str, Any]:
@@ -616,10 +770,12 @@ def create_app() -> FastAPI:
         custom = custom[:300]
 
         ingestion = getattr(request.app.state, "ingestion", None)
-        if ingestion is not None and not ingestion.get_status().get("t2_ready"):
-            raise HTTPException(
-                status_code=409, detail={"error": "Wait for the save to finish loading"}
-            )
+        if ingestion is not None:
+            ing_status = ingestion.get_status()
+            if not ing_status.get("t2_ready") or bool(ing_status.get("pending_save_path")):
+                raise HTTPException(
+                    status_code=409, detail={"error": "Wait for the save to finish loading"}
+                )
 
         save_id, err = _resolve_current_save_id(request)
         if err or not save_id:
@@ -634,39 +790,60 @@ def create_app() -> FastAPI:
         return {"custom_instructions": custom or None, "persisted": True}
 
     @app.get("/api/chronicle-custom-instructions", dependencies=[Depends(verify_token)])
-    async def get_chronicle_custom_instructions(request: Request) -> dict[str, Any]:
-        """Get chronicle custom instructions for the current playthrough."""
+    def get_chronicle_custom_instructions(
+        request: Request,
+        save_id: Annotated[str | None, Query(max_length=200)] = None,
+    ) -> dict[str, Any]:
+        """Get chronicle custom instructions for a specified or active playthrough."""
         db = getattr(request.app.state, "db", None)
         if db is None:
             raise HTTPException(status_code=503, detail={"error": "Database not initialized"})
 
-        save_id, err = _resolve_current_save_id(request)
-        if err or not save_id:
-            return {"custom_instructions": None, "persisted": False, "error": err}
+        target_save_id = save_id.strip() if isinstance(save_id, str) and save_id.strip() else None
+        if target_save_id is None:
+            target_save_id, err = _resolve_current_save_id(request)
+            if err or not target_save_id:
+                return {"custom_instructions": None, "persisted": False, "error": err}
+        elif db.get_playthrough(target_save_id) is None:
+            return {
+                "custom_instructions": None,
+                "persisted": False,
+                "error": "Playthrough not found",
+            }
 
         return {
-            "custom_instructions": db.get_chronicle_custom_instructions(save_id),
+            "custom_instructions": db.get_chronicle_custom_instructions(target_save_id),
             "persisted": True,
         }
 
     @app.post("/api/chronicle-custom-instructions", dependencies=[Depends(verify_token)])
-    async def set_chronicle_custom_instructions(
+    def set_chronicle_custom_instructions(
         request: Request,
         body: ChronicleCustomRequest,
     ) -> dict[str, Any]:
-        """Set chronicle custom instructions for the current playthrough."""
+        """Set chronicle custom instructions for a specified or active playthrough."""
         db = getattr(request.app.state, "db", None)
         if db is None:
             raise HTTPException(status_code=503, detail={"error": "Database not initialized"})
 
-        save_id, err = _resolve_current_save_id(request)
-        if err or not save_id:
-            return {"custom_instructions": None, "persisted": False, "error": err}
+        target_save_id = (
+            body.save_id.strip() if isinstance(body.save_id, str) and body.save_id.strip() else None
+        )
+        if target_save_id is None:
+            target_save_id, err = _resolve_current_save_id(request)
+            if err or not target_save_id:
+                return {"custom_instructions": None, "persisted": False, "error": err}
+        elif db.get_playthrough(target_save_id) is None:
+            return {
+                "custom_instructions": None,
+                "persisted": False,
+                "error": "Playthrough not found",
+            }
 
         custom = (body.custom_instructions or "").strip()
         custom = custom[:500]
 
-        db.update_chronicle_custom_instructions(save_id, custom or None)
+        db.update_chronicle_custom_instructions(target_save_id, custom or None)
         return {"custom_instructions": custom or None, "persisted": True}
 
     def _advisor_history_unavailable(error: Exception) -> NoReturn:
@@ -889,6 +1066,7 @@ def create_app() -> FastAPI:
         from backend.core.language import normalize_language
 
         output_language = normalize_language(body.language)
+        bounded_message = body.message.strip()[:4000]
         with (
             _advisor_conversation_lock(f"request:{save_id}:{request_id}"),
             _advisor_conversation_lock(scoped_session_key),
@@ -907,7 +1085,7 @@ def create_app() -> FastAPI:
                     if previous:
                         if (
                             previous["conversation_id"] != conversation_id
-                            or previous["question"] != body.message.strip()
+                            or previous["question"] != bounded_message
                         ):
                             raise HTTPException(
                                 status_code=409,
@@ -977,7 +1155,7 @@ def create_app() -> FastAPI:
                         except (sqlite3.Error, ValueError):
                             history_available = False
                     reply = companion.ask_precomputed_with_context(
-                        question=body.message,
+                        question=bounded_message,
                         session_key=scoped_session_key,
                         save_id=save_id,
                         model_name=requested_model,
@@ -992,7 +1170,7 @@ def create_app() -> FastAPI:
                 else:
                     # Compatibility for older/custom companion implementations.
                     response_text, elapsed = companion.ask_precomputed(
-                        question=body.message,
+                        question=bounded_message,
                         session_key=scoped_session_key,
                         save_id=save_id,
                         model_name=requested_model,
@@ -1059,7 +1237,7 @@ def create_app() -> FastAPI:
                         save_id=result["save_id"],
                         conversation_id=conversation_id,
                         request_id=request_id,
-                        question=body.message.strip(),
+                        question=bounded_message,
                         answer=response_text,
                         language=output_language,
                         game_date=result["game_date"],
@@ -1073,69 +1251,8 @@ def create_app() -> FastAPI:
                     pass
             return result
 
-    @app.get("/api/status", dependencies=[Depends(verify_token)])
-    async def get_status(request: Request) -> dict[str, Any]:
-        """Get empire status summary.
-
-        Returns key metrics: military power, economy, colonies, population, active wars.
-        This is a fast endpoint that doesn't require LLM processing.
-        """
-        companion = getattr(request.app.state, "companion", None)
-
-        if companion is None or not companion.is_loaded:
-            raise HTTPException(
-                status_code=503,
-                detail={"error": "No save file loaded"},
-            )
-
-        # Get status data from companion (uses get_status_data internally)
-        status_data = companion.get_status_data()
-
-        if "error" in status_data:
-            raise HTTPException(
-                status_code=503,
-                detail={"error": status_data["error"]},
-            )
-
-        # Get active wars from the extractor
-        wars_data = companion.extractor.get_wars()
-        active_wars = wars_data.get("wars", [])
-
-        # Extract key metrics per API-004 criteria
-        colonies_data = status_data.get("colonies", {})
-        net_resources = status_data.get("net_resources", {})
-
-        return {
-            "empire_name": status_data.get("empire_name"),
-            "game_date": status_data.get("date"),
-            "military_power": status_data.get("military_power", 0),
-            "economy": {
-                "energy": net_resources.get("energy", 0),
-                "minerals": net_resources.get("minerals", 0),
-                "alloys": net_resources.get("alloys", 0),
-                "food": net_resources.get("food", 0),
-                "consumer_goods": net_resources.get("consumer_goods", 0),
-                "tech_power": status_data.get("tech_power", 0),
-                "economy_power": status_data.get("economy_power", 0),
-            },
-            "colonies": (
-                colonies_data.get("total_count", 0) if isinstance(colonies_data, dict) else 0
-            ),
-            "pops": (
-                colonies_data.get("total_population", 0) if isinstance(colonies_data, dict) else 0
-            ),
-            "active_wars": [
-                {
-                    "name": war.get("name"),
-                    "attackers": war.get("attackers", []),
-                    "defenders": war.get("defenders", []),
-                }
-                for war in active_wars
-            ],
-        }
-
     @app.get("/api/sessions", dependencies=[Depends(verify_token)])
-    async def get_sessions(request: Request) -> dict[str, Any]:
+    def get_sessions(request: Request) -> dict[str, Any]:
         """Get list of all sessions with snapshot stats.
 
         Returns sessions ordered by started_at DESC with empire name, dates, and snapshot counts.
@@ -1174,7 +1291,7 @@ def create_app() -> FastAPI:
         return {"sessions": sessions}
 
     @app.get("/api/playthroughs", dependencies=[Depends(verify_token)])
-    async def get_playthroughs(
+    def get_playthroughs(
         request: Request,
         language: str = "en",
         include_trashed: bool = True,
@@ -1203,7 +1320,7 @@ def create_app() -> FastAPI:
         "/api/playthroughs/{save_id}/chronicle",
         dependencies=[Depends(verify_token)],
     )
-    async def get_cached_playthrough_chronicle(
+    def get_cached_playthrough_chronicle(
         request: Request,
         save_id: str,
         language: str = "en",
@@ -1278,7 +1395,7 @@ def create_app() -> FastAPI:
         "/api/playthroughs/{save_id}/label",
         dependencies=[Depends(verify_token)],
     )
-    async def set_playthrough_label(
+    def set_playthrough_label(
         request: Request,
         save_id: str,
         body: PlaythroughLabelRequest,
@@ -1296,7 +1413,7 @@ def create_app() -> FastAPI:
         "/api/playthroughs/{save_id}/trash",
         dependencies=[Depends(verify_token)],
     )
-    async def trash_playthrough(request: Request, save_id: str) -> dict[str, Any]:
+    def trash_playthrough(request: Request, save_id: str) -> dict[str, Any]:
         db = getattr(request.app.state, "db", None)
         if db is None:
             raise HTTPException(status_code=503, detail={"error": "Database not initialized"})
@@ -1316,7 +1433,7 @@ def create_app() -> FastAPI:
         "/api/playthroughs/{save_id}/restore",
         dependencies=[Depends(verify_token)],
     )
-    async def restore_playthrough(request: Request, save_id: str) -> dict[str, Any]:
+    def restore_playthrough(request: Request, save_id: str) -> dict[str, Any]:
         db = getattr(request.app.state, "db", None)
         if db is None:
             raise HTTPException(status_code=503, detail={"error": "Database not initialized"})
@@ -1330,7 +1447,7 @@ def create_app() -> FastAPI:
         "/api/playthroughs/{save_id}/reset-chronicle",
         dependencies=[Depends(verify_token)],
     )
-    async def reset_playthrough_chronicle(
+    def reset_playthrough_chronicle(
         request: Request,
         save_id: str,
         body: ChronicleResetRequest,
@@ -1343,36 +1460,31 @@ def create_app() -> FastAPI:
         from backend.core.language import normalize_language
 
         output_language = normalize_language(body.language)
-        with _chronicle_in_flight_lock:
-            if any(key.startswith(f"{save_id}:") for key in _chronicle_in_flight):
-                raise HTTPException(
-                    status_code=409,
-                    detail={"error": "Chronicle generation is in progress; try again shortly"},
+        with _chronicle_operation_guard(save_id, whole_save=True):
+            try:
+                rows_reset = db.reset_chronicle(
+                    save_id, language=output_language, expected_revision=body.expected_revision
                 )
-        try:
-            rows_reset = db.reset_chronicle(
-                save_id, language=output_language, expected_revision=body.expected_revision
-            )
-        except ChronicleConflict as exc:
-            _raise_chronicle_value_error(exc)
-        except ValueError as exc:
-            raise HTTPException(status_code=404, detail={"error": str(exc)}) from exc
-        return {
-            "chronicle_revision": cached_chronicle_response(
-                db.get_cached_chronicle_for_save(save_id, language=output_language)
-            )["chronicle_revision"],
-            "save_id": save_id,
-            "language": output_language,
-            "reset": True,
-            "rows_reset": rows_reset,
-            "can_undo": True,
-        }
+            except ChronicleConflict as exc:
+                _raise_chronicle_value_error(exc)
+            except ValueError as exc:
+                raise HTTPException(status_code=404, detail={"error": str(exc)}) from exc
+            return {
+                "chronicle_revision": cached_chronicle_response(
+                    db.get_cached_chronicle_for_save(save_id, language=output_language)
+                )["chronicle_revision"],
+                "save_id": save_id,
+                "language": output_language,
+                "reset": True,
+                "rows_reset": rows_reset,
+                "can_undo": True,
+            }
 
     @app.post(
         "/api/playthroughs/{save_id}/undo-reset",
         dependencies=[Depends(verify_token)],
     )
-    async def undo_playthrough_chronicle_reset(
+    def undo_playthrough_chronicle_reset(
         request: Request,
         save_id: str,
         body: ChronicleResetRequest,
@@ -1383,18 +1495,19 @@ def create_app() -> FastAPI:
         from backend.core.language import normalize_language
 
         output_language = normalize_language(body.language)
-        try:
-            restored = db.undo_chronicle_reset(
-                save_id, language=output_language, expected_revision=body.expected_revision
-            )
-        except ChronicleConflict as exc:
-            _raise_chronicle_value_error(exc)
-        if not restored:
-            raise HTTPException(status_code=404, detail={"error": "No Chronicle reset to undo"})
-        return {"save_id": save_id, "language": output_language, "restored": True}
+        with _chronicle_operation_guard(save_id, language=output_language):
+            try:
+                restored = db.undo_chronicle_reset(
+                    save_id, language=output_language, expected_revision=body.expected_revision
+                )
+            except ChronicleConflict as exc:
+                _raise_chronicle_value_error(exc)
+            if not restored:
+                raise HTTPException(status_code=404, detail={"error": "No Chronicle reset to undo"})
+            return {"save_id": save_id, "language": output_language, "restored": True}
 
     @app.delete("/api/playthroughs/{save_id}", dependencies=[Depends(verify_token)])
-    async def delete_playthrough(
+    def delete_playthrough(
         request: Request,
         save_id: str,
         confirm: bool = False,
@@ -1418,27 +1531,24 @@ def create_app() -> FastAPI:
                 status_code=409,
                 detail={"error": "Move the campaign to Trash before deleting it permanently"},
             )
-        with _chronicle_in_flight_lock:
-            if any(key.startswith(f"{save_id}:") for key in _chronicle_in_flight):
-                raise HTTPException(
-                    status_code=409,
-                    detail={"error": "Chronicle generation is in progress; try again shortly"},
-                )
-        try:
-            deleted = db.delete_playthrough(save_id)
-        except ValueError as exc:
-            raise HTTPException(status_code=404, detail={"error": str(exc)}) from exc
-        return {"save_id": save_id, "deleted": True, "counts": deleted}
+        with _chronicle_operation_guard(save_id, whole_save=True):
+            try:
+                deleted = db.delete_playthrough(save_id, require_trashed=True)
+            except PlaythroughNotTrashedError as exc:
+                raise HTTPException(status_code=409, detail={"error": str(exc)}) from exc
+            except ValueError as exc:
+                raise HTTPException(status_code=404, detail={"error": str(exc)}) from exc
+            return {"save_id": save_id, "deleted": True, "counts": deleted}
 
     @app.get("/api/history/storage", dependencies=[Depends(verify_token)])
-    async def get_history_storage(request: Request) -> dict[str, Any]:
+    def get_history_storage(request: Request) -> dict[str, Any]:
         db = getattr(request.app.state, "db", None)
         if db is None:
             raise HTTPException(status_code=503, detail={"error": "Database not initialized"})
         return db.get_db_stats()
 
     @app.post("/api/history/backup", dependencies=[Depends(verify_token)])
-    async def backup_history(
+    def backup_history(
         request: Request,
         body: HistoryBackupRequest,
     ) -> dict[str, Any]:
@@ -1451,10 +1561,10 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=400, detail={"error": str(exc)}) from exc
 
     @app.get("/api/sessions/{session_id}/events", dependencies=[Depends(verify_token)])
-    async def get_session_events(
+    def get_session_events(
         request: Request,
         session_id: str,
-        limit: int = 50,
+        limit: Annotated[int, Query(ge=1, le=200)] = 50,
     ) -> dict[str, Any]:
         """Get events for a specific session.
 
@@ -1477,8 +1587,6 @@ def create_app() -> FastAPI:
             )
 
         # Get events for the session
-        import json as json_module
-
         events_data = db.get_recent_events(session_id=session_id, limit=limit)
 
         # Format response according to API spec
@@ -1488,7 +1596,7 @@ def create_app() -> FastAPI:
             data = {}
             if data_json:
                 with contextlib.suppress(Exception):
-                    data = json_module.loads(data_json)
+                    data = json.loads(data_json)
 
             events.append(
                 {
@@ -1503,17 +1611,12 @@ def create_app() -> FastAPI:
         return {"events": events}
 
     @app.post("/api/end-session", dependencies=[Depends(verify_token)])
-    async def end_session(request: Request) -> dict[str, Any]:
+    def end_session(request: Request) -> dict[str, Any]:
         """End the current active session.
 
         Returns the session ID, ended_at timestamp, and snapshot count.
         Returns 400 if no active session exists.
         """
-        import time as time_module
-
-        from backend.core.history import compute_save_id
-
-        companion = getattr(request.app.state, "companion", None)
         ingestion = getattr(request.app.state, "ingestion", None)
         db = getattr(request.app.state, "db", None)
 
@@ -1523,11 +1626,6 @@ def create_app() -> FastAPI:
                 detail={"error": "Database not initialized"},
             )
 
-        save_path: Path | None = None
-        campaign_id: str | None = None
-        player_id: int | None = None
-        empire_name: str | None = None
-
         if ingestion is not None:
             status = ingestion.get_status()
             if not status.get("t2_ready"):
@@ -1535,25 +1633,13 @@ def create_app() -> FastAPI:
                     status_code=400,
                     detail={"error": "No active session - briefing not ready yet"},
                 )
-            t2_meta = status.get("t2_meta") if isinstance(status.get("t2_meta"), dict) else {}
-            campaign_id = t2_meta.get("campaign_id")
-            player_id = t2_meta.get("player_id")
-            empire_name = t2_meta.get("empire_name")
-            sp = status.get("current_save_path")
-            if isinstance(sp, str) and sp:
-                save_path = Path(sp)
-        elif companion is not None and companion.is_loaded:
-            extractor = getattr(companion, "extractor", None)
-            player_id = extractor.get_player_empire_id() if extractor else None
-            empire_name = (companion.metadata or {}).get("name")
-            save_path = getattr(companion, "save_path", None)
 
-        save_id = compute_save_id(
-            campaign_id=campaign_id,
-            player_id=player_id,
-            empire_name=empire_name,
-            save_path=save_path,
-        )
+        save_id, err = _resolve_current_save_id(request)
+        if err or not save_id:
+            raise HTTPException(
+                status_code=400,
+                detail={"error": "No active session found for current save"},
+            )
 
         # Check for active session
         active_session_id = db.get_active_session_id(save_id)
@@ -1570,7 +1656,7 @@ def create_app() -> FastAPI:
         stats = db.get_session_snapshot_stats(active_session_id)
 
         # Get ended_at timestamp (current time since we just ended it)
-        ended_at = int(time_module.time())
+        ended_at = int(time.time())
 
         return {
             "session_id": active_session_id,
@@ -1624,7 +1710,11 @@ def create_app() -> FastAPI:
         # Use ChronicleGenerator for both styles
         from backend.core.chronicle import ChronicleGenerator
 
-        generator = ChronicleGenerator(db=db, model_routing_mode=body.model_routing_mode)
+        shared_gen = _shared_chronicle_provider_generator(request)
+        gen_kwargs: dict[str, Any] = {"db": db, "model_routing_mode": body.model_routing_mode}
+        if shared_gen is not None:
+            gen_kwargs["provider_generator"] = shared_gen
+        generator = ChronicleGenerator(**gen_kwargs)
 
         try:
             result = generator.generate_recap(
@@ -1682,46 +1772,39 @@ def create_app() -> FastAPI:
         from backend.core.language import normalize_language
 
         language = normalize_language(body.language)
-        in_flight_key = f"{save_id}:{language}"
-        with _chronicle_in_flight_lock:
-            if in_flight_key in _chronicle_in_flight:
-                raise HTTPException(
-                    status_code=409,
-                    detail={
-                        "error": "Chronicle generation already in progress",
-                        "code": "CHRONICLE_IN_PROGRESS",
-                        "retry_after_ms": 2000,
-                    },
+        with _chronicle_operation_guard(save_id, language=language):
+            from backend.core.chronicle import ChronicleGenerator
+
+            shared_gen = _shared_chronicle_provider_generator(request)
+            gen_kwargs: dict[str, Any] = {
+                "db": db,
+                "model_routing_mode": body.model_routing_mode,
+            }
+            if shared_gen is not None:
+                gen_kwargs["provider_generator"] = shared_gen
+            generator = ChronicleGenerator(**gen_kwargs)
+
+            try:
+                result = generator.generate_chronicle(
+                    session_id=body.session_id,
+                    force_refresh=body.force_refresh,
+                    chapter_only=body.chapter_only,
+                    refresh_mode=body.refresh_mode,
+                    model_routing_mode=body.model_routing_mode,
+                    language=language,
                 )
-            _chronicle_in_flight.add(in_flight_key)
-
-        from backend.core.chronicle import ChronicleGenerator
-
-        generator = ChronicleGenerator(db=db, model_routing_mode=body.model_routing_mode)
-
-        try:
-            result = generator.generate_chronicle(
-                session_id=body.session_id,
-                force_refresh=body.force_refresh,
-                chapter_only=body.chapter_only,
-                refresh_mode=body.refresh_mode,
-                model_routing_mode=body.model_routing_mode,
-                language=language,
-            )
-            return result
-        except AdvisorProviderError as e:
-            _raise_provider_error(e)
-        except ValueError as e:
-            _raise_chronicle_value_error(e)
-        except Exception as e:
-            raise HTTPException(
-                status_code=500,
-                detail={"error": f"Chronicle generation failed: {str(e)}"},
-            )
-        finally:
-            generator.close()
-            with _chronicle_in_flight_lock:
-                _chronicle_in_flight.discard(in_flight_key)
+                return result
+            except AdvisorProviderError as e:
+                _raise_provider_error(e)
+            except ValueError as e:
+                _raise_chronicle_value_error(e)
+            except Exception as e:
+                raise HTTPException(
+                    status_code=500,
+                    detail={"error": f"Chronicle generation failed: {str(e)}"},
+                )
+            finally:
+                generator.close()
 
     @app.post("/api/chronicle/regenerate-chapter", dependencies=[Depends(verify_token)])
     def regenerate_chapter(
@@ -1751,31 +1834,45 @@ def create_app() -> FastAPI:
                 detail={"error": "Session not found"},
             )
 
-        from backend.core.chronicle import ChronicleGenerator
+        save_id = (
+            db.get_save_id_for_session(body.session_id) or session.get("save_id") or body.session_id
+        )
+        from backend.core.language import normalize_language
 
-        generator = ChronicleGenerator(db=db, model_routing_mode=body.model_routing_mode)
+        language = normalize_language(body.language)
+        with _chronicle_operation_guard(save_id, language=language):
+            from backend.core.chronicle import ChronicleGenerator
 
-        try:
-            result = generator.regenerate_chapter(
-                session_id=body.session_id,
-                chapter_number=body.chapter_number,
-                confirm=body.confirm,
-                expected_revision=body.expected_revision,
-                regeneration_instructions=body.regeneration_instructions,
-                model_routing_mode=body.model_routing_mode,
-                language=body.language,
-            )
-            return result
-        except AdvisorProviderError as e:
-            _raise_provider_error(e)
-        except ValueError as e:
-            _raise_chronicle_value_error(e)
-        except Exception as e:
-            raise HTTPException(
-                status_code=500,
-                detail={"error": f"Chapter regeneration failed: {str(e)}"},
-            )
-        finally:
-            generator.close()
+            shared_gen = _shared_chronicle_provider_generator(request)
+            gen_kwargs: dict[str, Any] = {
+                "db": db,
+                "model_routing_mode": body.model_routing_mode,
+            }
+            if shared_gen is not None:
+                gen_kwargs["provider_generator"] = shared_gen
+            generator = ChronicleGenerator(**gen_kwargs)
+
+            try:
+                result = generator.regenerate_chapter(
+                    session_id=body.session_id,
+                    chapter_number=body.chapter_number,
+                    confirm=body.confirm,
+                    expected_revision=body.expected_revision,
+                    regeneration_instructions=body.regeneration_instructions,
+                    model_routing_mode=body.model_routing_mode,
+                    language=language,
+                )
+                return result
+            except AdvisorProviderError as e:
+                _raise_provider_error(e)
+            except ValueError as e:
+                _raise_chronicle_value_error(e)
+            except Exception as e:
+                raise HTTPException(
+                    status_code=500,
+                    detail={"error": f"Chapter regeneration failed: {str(e)}"},
+                )
+            finally:
+                generator.close()
 
     return app

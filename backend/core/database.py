@@ -13,7 +13,7 @@ import sqlite3
 import threading
 import time
 import uuid
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from contextlib import nullcontext
 from copy import deepcopy
 from dataclasses import dataclass
@@ -34,6 +34,11 @@ from backend.core.json_utils import json_dumps
 DEFAULT_DB_FILENAME = "stellaris_history.db"
 ENV_DB_PATH = "STELLARIS_DB_PATH"
 PRE_CAMPAIGN_HISTORY_SCHEMA_VERSION = 10
+
+
+class PlaythroughNotTrashedError(RuntimeError):
+    """Raised when permanent deletion is requested for a non-trashed campaign."""
+
 
 # Default DB retention (no user-facing knobs).
 # Keep the earliest full briefing (baseline). The latest briefing is stored on the session row
@@ -129,7 +134,13 @@ class GameDatabase:
             return self._conn.executemany(sql, rows)
 
     @contextlib.contextmanager
-    def transaction(self, *, immediate: bool = False) -> Iterable[GameDatabase]:
+    def transaction(
+        self,
+        *,
+        immediate: bool = False,
+        commit_lock: Any | None = None,
+        before_commit: Callable[[], None] | None = None,
+    ) -> Iterable[GameDatabase]:
         """Hold the connection lock for one explicit atomic transaction.
 
         ``BEGIN IMMEDIATE`` is useful for read-modify-write operations that must
@@ -140,11 +151,14 @@ class GameDatabase:
             self._conn.execute("BEGIN IMMEDIATE;" if immediate else "BEGIN;")
             try:
                 yield self
+                lock_ctx = commit_lock if commit_lock is not None else nullcontext()
+                with lock_ctx:
+                    if before_commit is not None:
+                        before_commit()
+                    self._conn.commit()
             except BaseException:
                 self._conn.rollback()
                 raise
-            else:
-                self._conn.commit()
 
     def commit(self) -> None:
         with self._lock:
@@ -167,19 +181,25 @@ class GameDatabase:
     def init_schema(self) -> None:
         """Create schema and apply migrations (idempotent)."""
         with self._lock:
-            self._conn.execute("""
-                CREATE TABLE IF NOT EXISTS schema_version (
-                    version INTEGER NOT NULL,
-                    updated_at INTEGER NOT NULL
-                );
-                """)
-            # Ensure schema_version has a row (version 0) before migrations.
-            row = self._conn.execute("SELECT version FROM schema_version LIMIT 1;").fetchone()
-            if row is None:
-                self._conn.execute(
-                    "INSERT INTO schema_version (version, updated_at) VALUES (0, strftime('%s','now'));"
-                )
-                self._conn.execute("PRAGMA user_version = 0;")
+            self._conn.execute("BEGIN IMMEDIATE;")
+            try:
+                self._conn.execute("""
+                    CREATE TABLE IF NOT EXISTS schema_version (
+                        version INTEGER NOT NULL,
+                        updated_at INTEGER NOT NULL
+                    );
+                    """)
+                # Ensure schema_version has a row (version 0) before migrations.
+                row = self._conn.execute("SELECT version FROM schema_version LIMIT 1;").fetchone()
+                if row is None:
+                    self._conn.execute(
+                        "INSERT INTO schema_version (version, updated_at) VALUES (0, strftime('%s','now'));"
+                    )
+                    self._conn.execute("PRAGMA user_version = 0;")
+                self._conn.execute("COMMIT;")
+            except Exception:
+                self._conn.execute("ROLLBACK;")
+                raise
 
         self.apply_migrations()
 
@@ -377,7 +397,7 @@ class GameDatabase:
             11: [
                 # Completed Advisor exchanges are an archive, separate from bounded prompt memory.
                 """
-                CREATE TABLE advisor_conversations (
+                CREATE TABLE IF NOT EXISTS advisor_conversations (
                     id TEXT PRIMARY KEY,
                     save_id TEXT NOT NULL,
                     title TEXT NOT NULL DEFAULT '',
@@ -385,9 +405,9 @@ class GameDatabase:
                     updated_at REAL NOT NULL
                 );
                 """,
-                "CREATE INDEX idx_advisor_conversations_save ON advisor_conversations(save_id, updated_at DESC);",
+                "CREATE INDEX IF NOT EXISTS idx_advisor_conversations_save ON advisor_conversations(save_id, updated_at DESC);",
                 """
-                CREATE TABLE advisor_turns (
+                CREATE TABLE IF NOT EXISTS advisor_turns (
                     id TEXT PRIMARY KEY,
                     conversation_id TEXT NOT NULL REFERENCES advisor_conversations(id) ON DELETE CASCADE,
                     save_id TEXT NOT NULL,
@@ -403,7 +423,7 @@ class GameDatabase:
                     UNIQUE(save_id, request_id)
                 );
                 """,
-                "CREATE INDEX idx_advisor_turns_conversation ON advisor_turns(conversation_id, created_at);",
+                "CREATE INDEX IF NOT EXISTS idx_advisor_turns_conversation ON advisor_turns(conversation_id, created_at);",
             ],
             12: [
                 # Narrative ancestry is separate from empire-scoped snapshots, events and chats.
@@ -423,6 +443,35 @@ class GameDatabase:
                     history_json TEXT NOT NULL DEFAULT '[]'
                 );""",
             ],
+            13: [
+                # Indexed event snapshot linkage, advisor turn timeline index, and
+                # separate Chronicle auto-sync cooldown state (so no-op sync checks
+                # never rotate revision_id).
+                "ALTER TABLE events ADD COLUMN to_snapshot_id INTEGER;",
+                """
+                UPDATE events
+                SET to_snapshot_id = CASE
+                    WHEN data_json IS NOT NULL AND json_valid(data_json)
+                    THEN CAST(json_extract(data_json, '$.to_snapshot_id') AS INTEGER)
+                END
+                WHERE to_snapshot_id IS NULL
+                  AND data_json IS NOT NULL
+                  AND json_valid(data_json);
+                """,
+                "CREATE INDEX IF NOT EXISTS idx_events_session_to_snapshot ON events(session_id, to_snapshot_id);",
+                "CREATE INDEX IF NOT EXISTS idx_advisor_turns_save_created ON advisor_turns(save_id, created_at);",
+                """
+                CREATE TABLE IF NOT EXISTS chronicle_sync_state (
+                    save_id TEXT NOT NULL,
+                    language TEXT NOT NULL DEFAULT 'en',
+                    pending_chapters INTEGER NOT NULL DEFAULT 0,
+                    interval_seconds INTEGER NOT NULL DEFAULT 300,
+                    next_allowed_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (save_id, language)
+                );
+                """,
+            ],
         }
 
         current = self.get_schema_version()
@@ -438,9 +487,33 @@ class GameDatabase:
             if not statements:
                 continue
             with self._lock:
-                self._conn.execute("BEGIN;")
+                self._conn.execute("BEGIN IMMEDIATE;")
                 try:
+                    # Re-check schema_version inside the write lock so concurrent
+                    # processes (e.g. Electron backend + MCP server) cannot race DDL.
+                    live_row = self._conn.execute(
+                        "SELECT version FROM schema_version LIMIT 1;"
+                    ).fetchone()
+                    live_version = int(live_row["version"]) if live_row else 0
+                    if live_version >= next_version:
+                        self._conn.execute("COMMIT;")
+                        continue
+
+                    existing_event_cols: set[str] | None = None
+                    if next_version == 13:
+                        existing_event_cols = {
+                            str(row["name"])
+                            for row in self._conn.execute("PRAGMA table_info(events);").fetchall()
+                        }
+
                     for stmt in statements:
+                        if (
+                            next_version == 13
+                            and existing_event_cols is not None
+                            and "ADD COLUMN to_snapshot_id" in stmt
+                            and "to_snapshot_id" in existing_event_cols
+                        ):
+                            continue
                         self._conn.execute(stmt)
                     if next_version == 12:
                         from backend.core.story_continuity import backfill_campaign_sources
@@ -462,6 +535,26 @@ class GameDatabase:
         if self.path == Path(":memory:"):
             return None
         backup_path = self.path.with_name(f"{self.path.name}.pre-v{int(target_version)}.backup")
+        if backup_path.exists():
+            try:
+                existing_conn = sqlite3.connect(str(backup_path))
+                try:
+                    integrity = existing_conn.execute("PRAGMA integrity_check;").fetchone()
+                    ver_row = existing_conn.execute(
+                        "SELECT version FROM schema_version LIMIT 1;"
+                    ).fetchone()
+                    if (
+                        integrity is not None
+                        and str(integrity[0]).lower() == "ok"
+                        and ver_row is not None
+                        and 0 < int(ver_row[0]) < int(target_version)
+                    ):
+                        return backup_path
+                finally:
+                    existing_conn.close()
+            except Exception:
+                pass
+
         pending_path = backup_path.with_name(f".{backup_path.name}.{uuid.uuid4().hex}.tmp")
         try:
             backup_conn = sqlite3.connect(str(pending_path))
@@ -472,8 +565,17 @@ class GameDatabase:
                 if integrity is None or str(integrity[0]).lower() != "ok":
                     detail = str(integrity[0]) if integrity else "no integrity result"
                     raise sqlite3.DatabaseError(f"backup integrity check failed: {detail}")
+                ver_row = backup_conn.execute(
+                    "SELECT version FROM schema_version LIMIT 1;"
+                ).fetchone()
+                backed_up_version = int(ver_row[0]) if ver_row is not None else 0
             finally:
                 backup_conn.close()
+            if backed_up_version >= int(target_version):
+                # Another process completed the migration first; never overwrite an existing pre-upgrade backup.
+                with contextlib.suppress(OSError):
+                    pending_path.unlink()
+                return backup_path if backup_path.exists() else None
             os.replace(pending_path, backup_path)
             return backup_path
         except Exception as exc:
@@ -1179,6 +1281,12 @@ class GameDatabase:
             return 0
         rows = []
         for e in events:
+            data = e.get("data") if isinstance(e.get("data"), dict) else {}
+            to_snap_raw = data.get("to_snapshot_id")
+            to_snapshot_id: int | None = None
+            if to_snap_raw is not None:
+                with contextlib.suppress(ValueError, TypeError):
+                    to_snapshot_id = int(to_snap_raw)
             rows.append(
                 (
                     session_id,
@@ -1186,14 +1294,17 @@ class GameDatabase:
                     game_date,
                     e["event_type"],
                     e["summary"],
-                    json_dumps(e.get("data") or {}),
+                    json_dumps(data),
+                    to_snapshot_id,
                 )
             )
         with self._lock:
             self._conn.executemany(
                 """
-                INSERT INTO events (session_id, captured_at, game_date, event_type, summary, data_json)
-                VALUES (?, COALESCE(?, strftime('%s','now')), ?, ?, ?, ?);
+                INSERT INTO events (
+                    session_id, captured_at, game_date, event_type, summary, data_json, to_snapshot_id
+                )
+                VALUES (?, COALESCE(?, strftime('%s','now')), ?, ?, ?, ?, ?);
                 """,
                 rows,
             )
@@ -1308,7 +1419,7 @@ class GameDatabase:
 
     def get_recent_events(self, *, session_id: str, limit: int = 20) -> list[dict[str, Any]]:
         """Most recent events on the session's live timeline (see get_snapshot_timeline)."""
-        lim = max(1, min(int(limit), 100))
+        lim = max(1, min(int(limit), 200))
         _, superseded = self.get_snapshot_timeline(session_id=session_id)
         events: list[dict[str, Any]] = []
         with self._lock:
@@ -1399,6 +1510,92 @@ class GameDatabase:
                 (lim,),
             ).fetchall()
             return [dict(r) for r in rows]
+
+    @staticmethod
+    def _assemble_playthrough_summaries(
+        rows: list[Any],
+        cache_rows: list[Any],
+        revision_rows: list[Any],
+        *,
+        language: str,
+    ) -> list[dict[str, Any]]:
+        cache_summary: dict[str, dict[str, Any]] = {}
+        for raw_row in cache_rows:
+            cache = dict(raw_row)
+            save_id = str(cache.get("resolved_save_id") or "")
+            if not save_id:
+                continue
+            cache_language = str(cache.get("language") or "en")
+            chapters_data: dict[str, Any] = {}
+            chapters_json = cache.get("chapters_json")
+            if isinstance(chapters_json, str) and chapters_json:
+                with contextlib.suppress(json.JSONDecodeError):
+                    parsed = json.loads(chapters_json)
+                    if isinstance(parsed, dict):
+                        chapters_data = parsed
+            chapters = chapters_data.get("chapters")
+            chapter_count = len(chapters) if isinstance(chapters, list) else 0
+            era_cache = chapters_data.get("current_era_cache")
+            has_current_era = bool(
+                isinstance(era_cache, dict) and isinstance(era_cache.get("current_era"), dict)
+            )
+            has_content = bool(
+                (isinstance(cache.get("chronicle_text"), str) and cache["chronicle_text"].strip())
+                or chapter_count
+                or has_current_era
+            )
+            summary = cache_summary.setdefault(
+                save_id,
+                {
+                    "has_chronicle": False,
+                    "cached_languages": set(),
+                    "chapter_count_by_language": {},
+                    "has_content_by_language": {},
+                    "has_current_era": False,
+                },
+            )
+            if has_content:
+                summary["has_chronicle"] = True
+                summary["cached_languages"].add(cache_language)
+                summary["has_content_by_language"][cache_language] = True
+                summary["chapter_count_by_language"][cache_language] = max(
+                    int(summary["chapter_count_by_language"].get(cache_language, 0)),
+                    chapter_count,
+                )
+                summary["has_current_era"] = bool(summary["has_current_era"] or has_current_era)
+
+        revision_counts = {
+            (str(row["save_id"]), str(row["language"])): int(row["revision_count"])
+            for row in revision_rows
+        }
+
+        result: list[dict[str, Any]] = []
+        for raw_row in rows:
+            item = dict(raw_row)
+            save_id = str(item["save_id"])
+            summary = cache_summary.get(save_id, {})
+            languages = sorted(summary.get("cached_languages", set()))
+            chapter_counts = summary.get("chapter_count_by_language", {})
+            has_content_by_language = summary.get("has_content_by_language", {})
+            item.update(
+                {
+                    "display_name": item.get("display_label")
+                    or item.get("empire_name")
+                    or "Unknown Empire",
+                    "is_trashed": item.get("trashed_at") is not None,
+                    "has_chronicle": bool(summary.get("has_chronicle")),
+                    "cached_languages": languages,
+                    "chapter_count": int(chapter_counts.get(language, 0)),
+                    "total_chapter_count": max(chapter_counts.values(), default=0),
+                    "has_current_era": bool(summary.get("has_current_era")),
+                    "can_undo_reset": (
+                        revision_counts.get((save_id, language), 0) > 0
+                        and not bool(has_content_by_language.get(language))
+                    ),
+                }
+            )
+            result.append(item)
+        return result
 
     def get_playthroughs(
         self,
@@ -1496,93 +1693,112 @@ class GameDatabase:
                 """
             ).fetchall()
 
-        cache_summary: dict[str, dict[str, Any]] = {}
-        for raw_row in cache_rows:
-            cache = dict(raw_row)
-            save_id = str(cache.get("resolved_save_id") or "")
-            if not save_id:
-                continue
-            cache_language = str(cache.get("language") or "en")
-            chapters_data: dict[str, Any] = {}
-            chapters_json = cache.get("chapters_json")
-            if isinstance(chapters_json, str) and chapters_json:
-                with contextlib.suppress(json.JSONDecodeError):
-                    parsed = json.loads(chapters_json)
-                    if isinstance(parsed, dict):
-                        chapters_data = parsed
-            chapters = chapters_data.get("chapters")
-            chapter_count = len(chapters) if isinstance(chapters, list) else 0
-            era_cache = chapters_data.get("current_era_cache")
-            has_current_era = bool(
-                isinstance(era_cache, dict) and isinstance(era_cache.get("current_era"), dict)
-            )
-            has_content = bool(
-                (isinstance(cache.get("chronicle_text"), str) and cache["chronicle_text"].strip())
-                or chapter_count
-                or has_current_era
-            )
-            summary = cache_summary.setdefault(
-                save_id,
-                {
-                    "has_chronicle": False,
-                    "cached_languages": set(),
-                    "chapter_count_by_language": {},
-                    "has_content_by_language": {},
-                    "has_current_era": False,
-                },
-            )
-            if has_content:
-                summary["has_chronicle"] = True
-                summary["cached_languages"].add(cache_language)
-                summary["has_content_by_language"][cache_language] = True
-                summary["chapter_count_by_language"][cache_language] = max(
-                    int(summary["chapter_count_by_language"].get(cache_language, 0)),
-                    chapter_count,
-                )
-                summary["has_current_era"] = bool(summary["has_current_era"] or has_current_era)
-
-        revision_counts = {
-            (str(row["save_id"]), str(row["language"])): int(row["revision_count"])
-            for row in revision_rows
-        }
-
-        result: list[dict[str, Any]] = []
-        for raw_row in rows:
-            item = dict(raw_row)
-            save_id = str(item["save_id"])
-            summary = cache_summary.get(save_id, {})
-            languages = sorted(summary.get("cached_languages", set()))
-            chapter_counts = summary.get("chapter_count_by_language", {})
-            has_content_by_language = summary.get("has_content_by_language", {})
-            item.update(
-                {
-                    "display_name": item.get("display_label")
-                    or item.get("empire_name")
-                    or "Unknown Empire",
-                    "is_trashed": item.get("trashed_at") is not None,
-                    "has_chronicle": bool(summary.get("has_chronicle")),
-                    "cached_languages": languages,
-                    "chapter_count": int(chapter_counts.get(language, 0)),
-                    "total_chapter_count": max(chapter_counts.values(), default=0),
-                    "has_current_era": bool(summary.get("has_current_era")),
-                    "can_undo_reset": (
-                        revision_counts.get((save_id, language), 0) > 0
-                        and not bool(has_content_by_language.get(language))
-                    ),
-                }
-            )
-            result.append(item)
-        return result
+        return self._assemble_playthrough_summaries(
+            rows, cache_rows, revision_rows, language=language
+        )
 
     def get_playthrough(self, save_id: str, *, language: str = "en") -> dict[str, Any] | None:
-        for item in self.get_playthroughs(
-            language=language,
-            include_trashed=True,
-            limit=1000,
-        ):
-            if item.get("save_id") == save_id:
-                return item
-        return None
+        """Query one save-scoped campaign summary directly without scanning all campaigns."""
+        if not save_id:
+            return None
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                WITH session_rollup AS (
+                    SELECT
+                        save_id,
+                        COUNT(*) AS session_count,
+                        MIN(started_at) AS first_seen_at,
+                        MAX(COALESCE(last_updated_at, started_at)) AS last_played_at,
+                        MIN(last_game_date) AS first_session_game_date,
+                        MAX(last_game_date) AS last_session_game_date
+                    FROM sessions
+                    WHERE save_id = ?
+                    GROUP BY save_id
+                ),
+                snapshot_rollup AS (
+                    SELECT
+                        s.save_id,
+                        COUNT(snap.id) AS snapshot_count,
+                        MIN(snap.game_date) AS first_snapshot_game_date,
+                        MAX(snap.game_date) AS last_snapshot_game_date
+                    FROM sessions s
+                    LEFT JOIN snapshots snap ON snap.session_id = s.id
+                    WHERE s.save_id = ?
+                    GROUP BY s.save_id
+                ),
+                event_rollup AS (
+                    SELECT s.save_id, COUNT(e.id) AS event_count
+                    FROM sessions s
+                    LEFT JOIN events e ON e.session_id = s.id
+                    WHERE s.save_id = ?
+                    GROUP BY s.save_id
+                )
+                SELECT
+                    sr.save_id,
+                    (
+                        SELECT s2.empire_name
+                        FROM sessions s2
+                        WHERE s2.save_id = sr.save_id
+                        ORDER BY COALESCE(s2.last_updated_at, s2.started_at) DESC, s2.started_at DESC
+                        LIMIT 1
+                    ) AS empire_name,
+                    (
+                        SELECT s2.id
+                        FROM sessions s2
+                        WHERE s2.save_id = sr.save_id
+                        ORDER BY COALESCE(s2.last_updated_at, s2.started_at) DESC, s2.started_at DESC
+                        LIMIT 1
+                    ) AS latest_session_id,
+                    sr.session_count,
+                    sr.first_seen_at,
+                    sr.last_played_at,
+                    COALESCE(sn.first_snapshot_game_date, sr.first_session_game_date) AS first_game_date,
+                    CASE
+                        WHEN sn.last_snapshot_game_date > sr.last_session_game_date
+                            THEN sn.last_snapshot_game_date
+                        ELSE COALESCE(sr.last_session_game_date, sn.last_snapshot_game_date)
+                    END AS last_game_date,
+                    COALESCE(sn.snapshot_count, 0) AS snapshot_count,
+                    COALESCE(er.event_count, 0) AS event_count,
+                    pm.display_label,
+                    pm.trashed_at
+                FROM session_rollup sr
+                LEFT JOIN snapshot_rollup sn ON sn.save_id = sr.save_id
+                LEFT JOIN event_rollup er ON er.save_id = sr.save_id
+                LEFT JOIN playthrough_metadata pm ON pm.save_id = sr.save_id;
+                """,
+                (save_id, save_id, save_id),
+            ).fetchall()
+            if not rows:
+                return None
+
+            cache_rows = self._conn.execute(
+                """
+                SELECT
+                    c.*,
+                    COALESCE(NULLIF(c.save_id, ''), s.save_id) AS resolved_save_id
+                FROM cached_chronicles c
+                LEFT JOIN sessions s ON s.id = c.session_id
+                WHERE c.save_id = ?
+                   OR ((c.save_id IS NULL OR c.save_id = '') AND s.save_id = ?);
+                """,
+                (save_id, save_id),
+            ).fetchall()
+            revision_rows = self._conn.execute(
+                """
+                SELECT save_id, language, COUNT(*) AS revision_count
+                FROM chronicle_revisions
+                WHERE save_id = ?
+                GROUP BY save_id, language;
+                """,
+                (save_id,),
+            ).fetchall()
+
+        items = self._assemble_playthrough_summaries(
+            rows, cache_rows, revision_rows, language=language
+        )
+        return items[0] if items else None
 
     def set_playthrough_label(self, save_id: str, display_label: str | None) -> None:
         value = (display_label or "").strip()[:80]
@@ -1772,45 +1988,54 @@ class GameDatabase:
             self._conn.execute("DELETE FROM chronicle_revisions WHERE id=?", (revision["id"],))
             return True
 
-    def delete_playthrough(self, save_id: str) -> dict[str, int]:
+    def delete_playthrough(self, save_id: str, *, require_trashed: bool = False) -> dict[str, int]:
         """Permanently delete all local data for one playthrough transactionally."""
         with self._lock:
-            session_count = int(
-                self._conn.execute(
-                    "SELECT COUNT(*) AS count FROM sessions WHERE save_id = ?", (save_id,)
-                ).fetchone()["count"]
-            )
-            if session_count == 0:
-                raise ValueError(f"Playthrough not found: {save_id}")
-            snapshot_count = int(
-                self._conn.execute(
-                    """
-                    SELECT COUNT(*) AS count FROM snapshots
-                    WHERE session_id IN (SELECT id FROM sessions WHERE save_id = ?)
-                    """,
-                    (save_id,),
-                ).fetchone()["count"]
-            )
-            event_count = int(
-                self._conn.execute(
-                    """
-                    SELECT COUNT(*) AS count FROM events
-                    WHERE session_id IN (SELECT id FROM sessions WHERE save_id = ?)
-                    """,
-                    (save_id,),
-                ).fetchone()["count"]
-            )
-            cache_count = int(
-                self._conn.execute(
-                    """
-                    SELECT COUNT(*) AS count FROM cached_chronicles
-                    WHERE save_id = ? OR session_id IN (SELECT id FROM sessions WHERE save_id = ?)
-                    """,
-                    (save_id, save_id),
-                ).fetchone()["count"]
-            )
             self._conn.execute("BEGIN IMMEDIATE;")
             try:
+                session_count = int(
+                    self._conn.execute(
+                        "SELECT COUNT(*) AS count FROM sessions WHERE save_id = ?", (save_id,)
+                    ).fetchone()["count"]
+                )
+                if session_count == 0:
+                    raise ValueError(f"Playthrough not found: {save_id}")
+                if require_trashed:
+                    meta_row = self._conn.execute(
+                        "SELECT trashed_at FROM playthrough_metadata WHERE save_id = ?",
+                        (save_id,),
+                    ).fetchone()
+                    if meta_row is None or not meta_row["trashed_at"]:
+                        raise PlaythroughNotTrashedError(
+                            "Move the campaign to Trash before deleting it permanently"
+                        )
+                snapshot_count = int(
+                    self._conn.execute(
+                        """
+                        SELECT COUNT(*) AS count FROM snapshots
+                        WHERE session_id IN (SELECT id FROM sessions WHERE save_id = ?)
+                        """,
+                        (save_id,),
+                    ).fetchone()["count"]
+                )
+                event_count = int(
+                    self._conn.execute(
+                        """
+                        SELECT COUNT(*) AS count FROM events
+                        WHERE session_id IN (SELECT id FROM sessions WHERE save_id = ?)
+                        """,
+                        (save_id,),
+                    ).fetchone()["count"]
+                )
+                cache_count = int(
+                    self._conn.execute(
+                        """
+                        SELECT COUNT(*) AS count FROM cached_chronicles
+                        WHERE save_id = ? OR session_id IN (SELECT id FROM sessions WHERE save_id = ?)
+                        """,
+                        (save_id, save_id),
+                    ).fetchone()["count"]
+                )
                 self._conn.execute(
                     """
                     DELETE FROM cached_chronicles
@@ -1823,6 +2048,7 @@ class GameDatabase:
                     "DELETE FROM advisor_conversations WHERE save_id = ?", (save_id,)
                 )
                 self._conn.execute("DELETE FROM chronicle_revisions WHERE save_id = ?", (save_id,))
+                self._conn.execute("DELETE FROM chronicle_sync_state WHERE save_id = ?", (save_id,))
                 self._conn.execute("DELETE FROM sessions WHERE save_id = ?", (save_id,))
                 self._conn.execute("DELETE FROM playthrough_metadata WHERE save_id = ?", (save_id,))
                 from backend.core.story_continuity import remove_story_source
@@ -1839,19 +2065,95 @@ class GameDatabase:
                 "chronicle_caches": cache_count,
             }
 
+    def get_chronicle_sync_state(
+        self, save_id: str, *, language: str = "en"
+    ) -> dict[str, Any] | None:
+        """Read auto-chapter sync cooldown metadata stored separately from Chronicle revisions."""
+        if not save_id:
+            return None
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT pending_chapters, interval_seconds, next_allowed_at, updated_at
+                FROM chronicle_sync_state
+                WHERE save_id = ? AND language = ?
+                LIMIT 1;
+                """,
+                (save_id, language),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def set_chronicle_sync_state(
+        self,
+        *,
+        save_id: str,
+        language: str = "en",
+        pending_chapters: int,
+        interval_seconds: int,
+        next_allowed_at: str,
+        updated_at: str,
+    ) -> None:
+        """Persist auto-chapter sync cooldown metadata without mutating Chronicle revisions."""
+        if not save_id:
+            return
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO chronicle_sync_state
+                    (save_id, language, pending_chapters, interval_seconds, next_allowed_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(save_id, language) DO UPDATE SET
+                    pending_chapters = excluded.pending_chapters,
+                    interval_seconds = excluded.interval_seconds,
+                    next_allowed_at = excluded.next_allowed_at,
+                    updated_at = excluded.updated_at;
+                """,
+                (
+                    save_id,
+                    language,
+                    int(pending_chapters),
+                    int(interval_seconds),
+                    next_allowed_at,
+                    updated_at,
+                ),
+            )
+
     def create_backup(self, destination: str | Path) -> dict[str, Any]:
-        """Create a consistent SQLite backup while the app remains online."""
-        target = Path(destination).expanduser().resolve()
-        if target == self.path.resolve():
+        """Create a verified, atomic SQLite backup without blocking live writes."""
+        raw_target = Path(destination).expanduser()
+        if raw_target.suffix == "":
+            raw_target = raw_target.with_suffix(".db")
+        target = raw_target.resolve()
+        if target.suffix.lower() not in {".db", ".sqlite"}:
+            raise ValueError("Backup destination must end with .db or .sqlite")
+        if self.path != Path(":memory:") and target == self.path.resolve():
             raise ValueError("Backup destination must differ from the active database")
         target.parent.mkdir(parents=True, exist_ok=True)
-        backup_conn = sqlite3.connect(str(target))
+        pending_path = target.with_name(f".{target.name}.{uuid.uuid4().hex}.tmp")
         try:
-            with self._lock:
-                self._conn.backup(backup_conn)
-        finally:
-            backup_conn.close()
-        return {"path": str(target), "bytes": target.stat().st_size}
+            backup_conn = sqlite3.connect(str(pending_path))
+            try:
+                if self.path == Path(":memory:"):
+                    with self._lock:
+                        self._conn.backup(backup_conn)
+                else:
+                    src_conn = sqlite3.connect(str(self.path), timeout=30.0)
+                    try:
+                        src_conn.backup(backup_conn)
+                    finally:
+                        src_conn.close()
+                integrity = backup_conn.execute("PRAGMA integrity_check;").fetchone()
+                if integrity is None or str(integrity[0]).lower() != "ok":
+                    detail = str(integrity[0]) if integrity else "no integrity result"
+                    raise sqlite3.DatabaseError(f"backup integrity check failed: {detail}")
+            finally:
+                backup_conn.close()
+            os.replace(pending_path, target)
+            return {"path": str(target), "bytes": target.stat().st_size}
+        except Exception:
+            with contextlib.suppress(OSError):
+                pending_path.unlink(missing_ok=True)
+            raise
 
     def get_session_by_id(self, session_id: str) -> dict[str, Any] | None:
         """Get a single session by ID with snapshot stats."""
@@ -2333,44 +2635,76 @@ class GameDatabase:
             conditions = ["s.save_id = ?"]
             params: list[Any] = [save_id]
 
+            safe_event_to_snapshot = (
+                "CASE WHEN e.data_json IS NOT NULL AND json_valid(e.data_json) "
+                "THEN json_extract(e.data_json, '$.to_snapshot_id') END"
+            )
             if from_snapshot_id is not None:
                 if from_captured_at is not None:
                     conditions.append(
-                        """
+                        f"""
                         (
-                            CAST(json_extract(e.data_json, '$.to_snapshot_id') AS INTEGER) > ?
+                            e.to_snapshot_id > ?
                             OR (
-                                json_extract(e.data_json, '$.to_snapshot_id') IS NULL
-                                AND e.captured_at > ?
+                                e.to_snapshot_id IS NULL
+                                AND (
+                                    CAST({safe_event_to_snapshot} AS INTEGER) > ?
+                                    OR (
+                                        {safe_event_to_snapshot} IS NULL
+                                        AND e.captured_at > ?
+                                    )
+                                )
                             )
                         )
                         """
                     )
-                    params.extend([int(from_snapshot_id), from_captured_at])
+                    params.extend([int(from_snapshot_id), int(from_snapshot_id), from_captured_at])
                 else:
                     conditions.append(
-                        "CAST(json_extract(e.data_json, '$.to_snapshot_id') AS INTEGER) > ?"
+                        f"""
+                        (
+                            e.to_snapshot_id > ?
+                            OR (
+                                e.to_snapshot_id IS NULL
+                                AND CAST({safe_event_to_snapshot} AS INTEGER) > ?
+                            )
+                        )
+                        """
                     )
-                    params.append(int(from_snapshot_id))
+                    params.extend([int(from_snapshot_id), int(from_snapshot_id)])
             if to_snapshot_id is not None:
                 if to_captured_at is not None:
                     conditions.append(
-                        """
+                        f"""
                         (
-                            CAST(json_extract(e.data_json, '$.to_snapshot_id') AS INTEGER) <= ?
+                            e.to_snapshot_id <= ?
                             OR (
-                                json_extract(e.data_json, '$.to_snapshot_id') IS NULL
-                                AND e.captured_at <= ?
+                                e.to_snapshot_id IS NULL
+                                AND (
+                                    CAST({safe_event_to_snapshot} AS INTEGER) <= ?
+                                    OR (
+                                        {safe_event_to_snapshot} IS NULL
+                                        AND e.captured_at <= ?
+                                    )
+                                )
                             )
                         )
                         """
                     )
-                    params.extend([int(to_snapshot_id), to_captured_at])
+                    params.extend([int(to_snapshot_id), int(to_snapshot_id), to_captured_at])
                 else:
                     conditions.append(
-                        "CAST(json_extract(e.data_json, '$.to_snapshot_id') AS INTEGER) <= ?"
+                        f"""
+                        (
+                            e.to_snapshot_id <= ?
+                            OR (
+                                e.to_snapshot_id IS NULL
+                                AND CAST({safe_event_to_snapshot} AS INTEGER) <= ?
+                            )
+                        )
+                        """
                     )
-                    params.append(int(to_snapshot_id))
+                    params.extend([int(to_snapshot_id), int(to_snapshot_id)])
 
             query = f"""
                 SELECT e.id, e.captured_at, e.game_date, e.event_type, e.summary, e.data_json

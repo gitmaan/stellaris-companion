@@ -68,13 +68,21 @@ def _extract_report_metrics(briefing: dict[str, Any]) -> dict[str, Any]:
     )
 
     federation = dip.get("federation")
+    fed_details = briefing.get("federation_details") if isinstance(briefing, dict) else None
     federation_label = None
-    if isinstance(federation, str) and federation.strip():
-        federation_label = federation.strip()
-    elif isinstance(federation, dict) and federation:
-        federation_label = (
-            federation.get("name") or federation.get("federation_name") or "Federation"
-        )
+    if isinstance(fed_details, dict):
+        detail_name = fed_details.get("name") or fed_details.get("federation_name")
+        if isinstance(detail_name, str) and detail_name.strip():
+            federation_label = detail_name.strip()
+    if federation_label is None:
+        if isinstance(federation, str) and federation.strip():
+            federation_label = federation.strip()
+        elif isinstance(federation, dict) and federation:
+            federation_label = (
+                federation.get("name") or federation.get("federation_name") or "Federation"
+            )
+        elif federation is not None and not isinstance(federation, bool):
+            federation_label = f"Federation #{federation}"
 
     history = briefing.get("history", {}) if isinstance(briefing, dict) else {}
     wars = history.get("wars") if isinstance(history, dict) else None
@@ -84,15 +92,26 @@ def _extract_report_metrics(briefing: dict[str, Any]) -> dict[str, Any]:
         if isinstance(names, list):
             war_names = [str(n) for n in names if str(n).strip()]
 
+    fleet_raw = (
+        military.get("military_fleets")
+        if military.get("military_fleets") is not None
+        else military.get("fleet_count")
+    )
+    tech_raw = (
+        tech.get("completed_count")
+        if tech.get("completed_count") is not None
+        else tech.get("tech_count")
+    )
+
     return {
         "date": meta.get("date"),
         "empire_name": meta.get("empire_name"),
         "military_power": safe_int(military.get("military_power")),
-        "fleet_count": safe_int(military.get("fleet_count")),
+        "fleet_count": safe_int(fleet_raw),
         "colony_count": safe_int(colonies.get("total_count")),
         "energy_net": safe_float(net.get("energy")),
         "alloys_net": safe_float(net.get("alloys")),
-        "tech_count": safe_int(tech.get("tech_count")),
+        "tech_count": safe_int(tech_raw),
         "federation": federation_label,
         "war_names": war_names,
     }

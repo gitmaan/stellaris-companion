@@ -800,38 +800,34 @@ class TestGenerateChronicleChapterOnly:
         assert stored["auto_chapter_sync"]["next_allowed_at"] == next_allowed_at
 
     def test_chapter_only_sets_pending_cadence_when_backlog_exists(self, generator):
-        """Backlog should schedule the next chapter-only run on short cadence."""
+        """Backlog should schedule the next chapter-only run on short cadence without rotating revision."""
         generator._should_finalize_chapter = MagicMock(return_value=(False, None))  # type: ignore[method-assign]
         generator._count_pending_chapters = MagicMock(return_value=3)  # type: ignore[method-assign]
 
         generator.generate_chronicle("session-1", chapter_only=True)
 
-        upsert_kwargs = generator.db.commit_chronicle.call_args.kwargs
-        stored = upsert_kwargs["chapters_data"]
-        auto_sync = stored.get("auto_chapter_sync")
-        assert isinstance(auto_sync, dict)
-        assert auto_sync["pending_chapters"] == 3
-        assert auto_sync["interval_seconds"] == 30
+        generator.db.commit_chronicle.assert_not_called()
+        sync_kwargs = generator.db.set_chronicle_sync_state.call_args.kwargs
+        assert sync_kwargs["pending_chapters"] == 3
+        assert sync_kwargs["interval_seconds"] == 30
 
-        next_allowed = datetime.fromisoformat(auto_sync["next_allowed_at"])
+        next_allowed = datetime.fromisoformat(sync_kwargs["next_allowed_at"])
         delta = (next_allowed - datetime.now(timezone.utc)).total_seconds()
         assert 20 <= delta <= 40
 
     def test_chapter_only_sets_idle_cadence_when_no_backlog(self, generator):
-        """No backlog should schedule the next chapter-only run on idle cadence."""
+        """No backlog should schedule the next chapter-only run on idle cadence without rotating revision."""
         generator._should_finalize_chapter = MagicMock(return_value=(False, None))  # type: ignore[method-assign]
         generator._count_pending_chapters = MagicMock(return_value=0)  # type: ignore[method-assign]
 
         generator.generate_chronicle("session-1", chapter_only=True)
 
-        upsert_kwargs = generator.db.commit_chronicle.call_args.kwargs
-        stored = upsert_kwargs["chapters_data"]
-        auto_sync = stored.get("auto_chapter_sync")
-        assert isinstance(auto_sync, dict)
-        assert auto_sync["pending_chapters"] == 0
-        assert auto_sync["interval_seconds"] == 300
+        generator.db.commit_chronicle.assert_not_called()
+        sync_kwargs = generator.db.set_chronicle_sync_state.call_args.kwargs
+        assert sync_kwargs["pending_chapters"] == 0
+        assert sync_kwargs["interval_seconds"] == 300
 
-        next_allowed = datetime.fromisoformat(auto_sync["next_allowed_at"])
+        next_allowed = datetime.fromisoformat(sync_kwargs["next_allowed_at"])
         delta = (next_allowed - datetime.now(timezone.utc)).total_seconds()
         assert 280 <= delta <= 320
 

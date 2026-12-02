@@ -5,6 +5,7 @@ import logging
 import multiprocessing as mp
 import os
 import time
+from collections.abc import Callable
 from typing import Any, Literal, TypedDict
 
 from backend.core.json_utils import json_dumps
@@ -120,11 +121,6 @@ def _process_main(job: WorkerJob, out_q: mp.Queue[dict[str, Any]]) -> None:
             if isinstance(briefing_meta, dict):
                 worker_meta.update(briefing_meta)
 
-            with contextlib.suppress(Exception):
-                missing_dlcs = extractor.get_missing_dlcs()
-                if isinstance(missing_dlcs, list):
-                    worker_meta["missing_dlcs"] = missing_dlcs
-
             payload = {
                 "briefing_json": briefing_json,
                 "meta": worker_meta,
@@ -148,19 +144,24 @@ def _process_main(job: WorkerJob, out_q: mp.Queue[dict[str, Any]]) -> None:
                 f"  {k}: {v * 1000:.1f}ms" for k, v in sorted(timings.items(), key=lambda x: -x[1])
             ]
             logger.info("[TIMING SUMMARY]\n%s", "\n".join(summary_lines))
-
-            out_q.put({"ok": True, "payload": payload, "worker_pid": os.getpid()})
-            return
         finally:
             t0 = time.time()
             ctx.__exit__(None, None, None)
             log_timing("Rust session close", time.time() - t0)
+
+        out_q.put({"ok": True, "payload": payload, "worker_pid": os.getpid()})
+        return
     except Exception as e:
         logger.error("Worker error: %s", e, exc_info=True)
         out_q.put({"ok": False, "error": str(e), "worker_pid": os.getpid()})
 
 
-def run_worker_job(*, job: WorkerJob, cancel_event: Any) -> WorkerResult:
+def run_worker_job(
+    *,
+    job: WorkerJob,
+    cancel_event: Any,
+    on_pid: Callable[[int], None] | None = None,
+) -> WorkerResult:
     """Run a worker job in a separate process, allowing hard cancellation.
 
     Cancellation is process-based (terminate/kill), so stale work stops consuming CPU/RAM.
@@ -171,21 +172,23 @@ def run_worker_job(*, job: WorkerJob, cancel_event: Any) -> WorkerResult:
     proc.start()
 
     worker_pid = proc.pid or None
+    if worker_pid is not None and callable(on_pid):
+        with contextlib.suppress(Exception):
+            on_pid(int(worker_pid))
 
+    got_result = False
+    cancelled = False
     try:
         while True:
             if cancel_event is not None and getattr(cancel_event, "is_set", lambda: False)():
-                try:
+                cancelled = True
+                with contextlib.suppress(Exception):
                     if proc.is_alive():
                         proc.terminate()
-                except Exception:
-                    pass
                 proc.join(timeout=0.5)
-                try:
+                with contextlib.suppress(Exception):
                     if proc.is_alive():
                         proc.kill()
-                except Exception:
-                    pass
                 proc.join(timeout=0.5)
                 return {
                     "ok": False,
@@ -196,6 +199,7 @@ def run_worker_job(*, job: WorkerJob, cancel_event: Any) -> WorkerResult:
             try:
                 msg = q.get(timeout=0.1)
                 if isinstance(msg, dict):
+                    got_result = True
                     msg.setdefault("worker_pid", worker_pid or 0)
                     return msg  # type: ignore[return-value]
             except Exception:
@@ -207,6 +211,7 @@ def run_worker_job(*, job: WorkerJob, cancel_event: Any) -> WorkerResult:
                 try:
                     msg = q.get_nowait()
                     if isinstance(msg, dict):
+                        got_result = True
                         msg.setdefault("worker_pid", worker_pid or 0)
                         return msg  # type: ignore[return-value]
                 except Exception:
@@ -217,9 +222,24 @@ def run_worker_job(*, job: WorkerJob, cancel_event: Any) -> WorkerResult:
                     "worker_pid": worker_pid or 0,
                 }
     finally:
-        try:
-            if proc.is_alive():
+        if got_result:
+            # Worker already posted its result and closed the Rust session; let it exit cleanly.
+            proc.join(timeout=2.0)
+        if proc.is_alive():
+            with contextlib.suppress(Exception):
                 proc.terminate()
-        except Exception:
-            pass
-        proc.join(timeout=0.1)
+            proc.join(timeout=0.5)
+            if proc.is_alive():
+                with contextlib.suppress(Exception):
+                    proc.kill()
+                proc.join(timeout=0.5)
+        with contextlib.suppress(Exception):
+            q.close()
+        with contextlib.suppress(Exception):
+            if cancelled or proc.is_alive():
+                q.cancel_join_thread()
+            else:
+                q.join_thread()
+        with contextlib.suppress(Exception):
+            if not proc.is_alive():
+                proc.close()

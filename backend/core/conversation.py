@@ -138,6 +138,29 @@ class ConversationManager:
         # Fallback for missing/unparseable game dates.
         return (self._now() - float(session.last_active or 0.0)) > self.timeout_seconds
 
+    def _evict_expired_sessions_locked(self, now: float, *, keep_key: str | None = None) -> None:
+        """Remove sessions that exceeded wall-clock timeout and cap memory growth."""
+        expired_keys = [
+            key
+            for key, sess in self._sessions.items()
+            if key != keep_key and (now - float(sess.last_active or 0.0)) > self.timeout_seconds
+        ]
+        for key in expired_keys:
+            self._sessions.pop(key, None)
+        max_sessions = 256
+        if len(self._sessions) > max_sessions:
+            ranked = sorted(
+                (
+                    (key, float(sess.last_active or 0.0))
+                    for key, sess in self._sessions.items()
+                    if key != keep_key
+                ),
+                key=lambda item: item[1],
+            )
+            excess = len(self._sessions) - max_sessions
+            for key, _ in ranked[:excess]:
+                self._sessions.pop(key, None)
+
     def _get_or_create(self, session_key: str, *, current_game_date: str | None = None) -> Session:
         """Get existing session or create a new one, expiring stale sessions.
 
@@ -148,6 +171,8 @@ class ConversationManager:
             The active Session object with updated last_active timestamp.
         """
         with self._lock:
+            now = self._now()
+            self._evict_expired_sessions_locked(now, keep_key=session_key)
             session = self._sessions.get(session_key)
             if session and self._is_expired(session, current_game_date=current_game_date):
                 session = None
@@ -155,7 +180,7 @@ class ConversationManager:
             if session is None:
                 session = Session()
                 self._sessions[session_key] = session
-            session.last_active = self._now()
+            session.last_active = now
             return session
 
     def clear(self, session_key: str) -> None:
@@ -218,6 +243,7 @@ class ConversationManager:
             last_active=history[-1].created_at if history else self._now(),
         )
         with self._lock:
+            self._evict_expired_sessions_locked(self._now(), keep_key=session_key)
             # A newer exchange in another language still marks the branch's date.
             # Keep language-scoped age checks too, so newer foreign-language turns
             # cannot make old selected-language tactical advice fresh again.
@@ -241,43 +267,26 @@ class ConversationManager:
     ) -> str:
         """Build the full prompt for the LLM including context and history.
 
-        Assembles a prompt containing:
-        - Optional data note (warnings about data quality)
-        - Game date change notification if date progressed
-        - Current empire state as JSON briefing
-        - Optional history context for trend questions
-        - Recent conversation turns (sliding window)
-        - The current user question
-
-        Args:
-            session_key: Unique identifier for the session.
-            briefing_json: JSON string of current empire state.
-            game_date: Current in-game date (e.g., "2250.03.15").
-            question: The user's current question.
-            data_note: Optional warning about data quality/freshness.
-            history_context: Optional historical data for trend analysis.
-
-        Returns:
-            The assembled prompt string ready for LLM input.
+        Places EMPIRE STATE JSON at the start of the user prompt, followed by
+        bounded campaign memory, recent turns, per-turn notes, and CURRENT QUESTION.
         """
-        session = self._get_or_create(session_key, current_game_date=game_date)
+        with self._lock:
+            session = self._get_or_create(session_key, current_game_date=game_date)
+            last_game_date = session.last_game_date
+            recent_turns = list(session.history[-self.max_turns :])
+
+        # Escape triple backticks with a valid JSON Unicode escape so untrusted save
+        # strings cannot break out of the fenced JSON block while remaining valid JSON.
+        safe_briefing_json = str(briefing_json).replace("```", "\\u0060\\u0060\\u0060")
 
         lines: list[str] = []
-
-        if data_note:
-            lines.append(f"[Data note: {data_note}]")
-            lines.append("")
-
-        if session.last_game_date and game_date and session.last_game_date != game_date:
-            lines.append(f"[Game updated: {session.last_game_date} → {game_date}]")
-            lines.append("")
 
         if game_date:
             lines.append(f"EMPIRE STATE ({game_date}):")
         else:
             lines.append("EMPIRE STATE (date unknown):")
         lines.append("```json")
-        lines.append(briefing_json)
+        lines.append(safe_briefing_json)
         lines.append("```")
         lines.append("")
 
@@ -295,7 +304,7 @@ class ConversationManager:
             lines.append(history_context[: self.max_history_context_chars])
             lines.append("")
 
-        if session.history:
+        if recent_turns:
             lines.append("RECENT CONVERSATION:")
             lines.append(
                 "These are dated prior questions and recommendations, not current observations. "
@@ -303,7 +312,7 @@ class ConversationManager:
             )
             selected_blocks: list[str] = []
             used_chars = 0
-            for turn in reversed(session.history[-self.max_turns :]):
+            for turn in reversed(recent_turns):
                 answer = (turn.answer or "").strip()
                 if len(answer) > self.max_answer_chars:
                     answer = answer[: self.max_answer_chars].rstrip() + "..."
@@ -324,6 +333,14 @@ class ConversationManager:
             for block in reversed(selected_blocks):
                 lines.extend(block.rstrip("\n").splitlines())
                 lines.append("")
+
+        if data_note:
+            lines.append(f"[Data note: {data_note}]")
+            lines.append("")
+
+        if last_game_date and game_date and last_game_date != game_date:
+            lines.append(f"[Game updated: {last_game_date} → {game_date}]")
+            lines.append("")
 
         lines.append("CURRENT QUESTION:")
         lines.append(question)
@@ -349,9 +366,10 @@ class ConversationManager:
             answer: The advisor's response text.
             game_date: The in-game date when this turn occurred.
         """
-        session = self._get_or_create(session_key, current_game_date=game_date)
-        session.history.append(Turn(question=question, answer=answer, game_date=game_date))
-        session.last_game_date = game_date or session.last_game_date
-        session.last_active = self._now()
-        if len(session.history) > self.max_turns:
-            session.history = session.history[-self.max_turns :]
+        with self._lock:
+            session = self._get_or_create(session_key, current_game_date=game_date)
+            session.history.append(Turn(question=question, answer=answer, game_date=game_date))
+            session.last_game_date = game_date or session.last_game_date
+            session.last_active = self._now()
+            if len(session.history) > self.max_turns:
+                session.history = session.history[-self.max_turns :]

@@ -27,13 +27,19 @@ The server listens on 127.0.0.1:8742 by default (localhost only for security).
 from __future__ import annotations
 
 import argparse
+import contextlib
+import json
 import logging
 import os
+import socket
 import sys
 import threading
 import time
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
+from typing import Any
+
+import uvicorn
 
 # Add project root to path for imports when running as a script.
 # When invoked as a module (`python -m backend.electron_main`), this is unnecessary.
@@ -428,6 +434,40 @@ def validate_environment() -> None:
         )
 
 
+def _bind_server_socket(host: str, port: int) -> tuple[socket.socket, int]:
+    """Bind a listening TCP socket so ephemeral --port 0 port numbers can be reported."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        if os.name != "nt":
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind((host, port))
+        sock.listen(128)
+        bound_port = int(sock.getsockname()[1])
+        return sock, bound_port
+    except Exception:
+        with contextlib.suppress(OSError):
+            sock.close()
+        raise
+
+
+class _ReadyAnnouncingServer(uvicorn.Server):
+    """Uvicorn server that emits STELLARIS_BACKEND_READY only after startup succeeds."""
+
+    def __init__(self, config: uvicorn.Config, *, ready_payload: dict[str, Any]) -> None:
+        super().__init__(config)
+        self._ready_payload = dict(ready_payload)
+        self._ready_announced = False
+
+    async def startup(self, sockets: list[socket.socket] | None = None) -> None:
+        await super().startup(sockets=sockets)
+        if not self.should_exit and not self._ready_announced:
+            self._ready_announced = True
+            sys.stdout.write(
+                f"STELLARIS_BACKEND_READY {json.dumps(self._ready_payload, separators=(',', ':'))}\n"
+            )
+            sys.stdout.flush()
+
+
 def main() -> None:
     """Main entry point for the Electron backend."""
     args = parse_args()
@@ -508,7 +548,26 @@ def main() -> None:
         except Exception as e:
             logger.error(f"Failed to schedule ingestion: {e}")
 
-    save_watcher = SaveWatcher(watch_paths=watch_paths, on_save_detected=on_save_detected)
+    effective_watch_paths = watch_paths
+    if save_path is not None:
+        from stellaris_companion.save_loader import get_platform_save_paths
+
+        base_paths = list(watch_paths) if watch_paths else list(get_platform_save_paths())
+        save_parent = save_path.parent.resolve(strict=False)
+        covered = False
+        for existing in base_paths:
+            try:
+                existing_resolved = existing.resolve(strict=False)
+                if save_parent == existing_resolved or existing_resolved in save_parent.parents:
+                    covered = True
+                    break
+            except OSError:
+                continue
+        if not covered and save_parent.exists():
+            base_paths.append(save_parent)
+        effective_watch_paths = base_paths
+
+    save_watcher = SaveWatcher(watch_paths=effective_watch_paths, on_save_detected=on_save_detected)
     valid_paths = save_watcher.get_valid_watch_paths()
     if valid_paths:
         logger.info(f"Watching {len(valid_paths)} path(s) for new saves")
@@ -523,24 +582,39 @@ def main() -> None:
     app.state.ingestion = ingestion
 
     # Start uvicorn server
-    import uvicorn
-
-    logger.info(f"Starting server on {args.host}:{args.port}")
+    sock, bound_port = _bind_server_socket(args.host, args.port)
+    instance_nonce = (os.environ.get("STELLARIS_BACKEND_INSTANCE_NONCE") or "").strip() or None
+    ready_payload = {
+        "host": args.host,
+        "port": bound_port,
+        "pid": os.getpid(),
+        "instance_nonce": instance_nonce,
+    }
+    logger.info(f"Starting server on {args.host}:{bound_port}")
 
     try:
-        uvicorn.run(
+        config = uvicorn.Config(
             app,
             host=args.host,
-            port=args.port,
+            port=bound_port,
             log_level="info",
         )
+        server = _ReadyAnnouncingServer(config, ready_payload=ready_payload)
+        server.run(sockets=[sock])
     except KeyboardInterrupt:
         logger.info("Shutting down...")
     finally:
-        # Clean up save watcher
+        with contextlib.suppress(OSError):
+            sock.close()
+        # Clean up save watcher, ingestion worker, providers, and database.
         if save_watcher.is_running:
             save_watcher.stop()
+        ingestion.stop()
+        provider_pool = getattr(app.state, "chronicle_provider_pool", None)
+        if provider_pool is not None:
+            provider_pool.close()
         companion.close()
+        db.close()
         logger.info("Server stopped")
 
 

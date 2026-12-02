@@ -257,7 +257,7 @@ def test_migration_backfills_strong_identity_without_rewriting_histories(db):
     db.execute("UPDATE schema_version SET version=11")
     db.execute("PRAGMA user_version=11")
     db.apply_migrations()
-    assert db.get_schema_version() == 12
+    assert db.get_schema_version() == 13
     assert db.get_chronicle_by_save_id(old[0]) == before
     child = capture(db, 7, "2301.01.01")
     assert StoryContinuity(db).offer(child[0])["candidates"][0]["save_id"] == old[0]
