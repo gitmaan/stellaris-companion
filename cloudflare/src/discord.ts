@@ -77,34 +77,192 @@ export interface DiscordInteraction {
 }
 
 /**
+ * Maximum allowed drift (in seconds) for X-Signature-Timestamp replay protection
+ */
+export const SIGNATURE_TIMESTAMP_MAX_DRIFT_SECONDS = 300
+
+/**
+ * Discord message length limit and max webhook chunks per WebSocket response
+ */
+export const MAX_DISCORD_MESSAGE_LENGTH = 2000
+export const MAX_DISCORD_CHUNKS = 5
+export const MAX_INTERACTION_BODY_BYTES = 128 * 1024
+const TRUNCATION_SUFFIX = '\n\n… (response truncated)'
+
+/**
+ * Strict character allowlist for Discord interaction tokens used in webhook URLs
+ */
+export const INTERACTION_TOKEN_REGEX = /^[A-Za-z0-9._-]+$/
+const MAX_INTERACTION_TOKEN_LENGTH = 1024
+const DISCORD_APP_ID_REGEX = /^[A-Za-z0-9_-]+$/
+
+/**
+ * Validate Discord interaction token format before using it in webhook URLs or storage keys
+ */
+export function isValidInteractionToken(token: unknown): token is string {
+  return (
+    typeof token === 'string' &&
+    token.length > 0 &&
+    token.length <= MAX_INTERACTION_TOKEN_LENGTH &&
+    INTERACTION_TOKEN_REGEX.test(token) &&
+    token !== '.' &&
+    token !== '..'
+  )
+}
+
+/**
+ * Validate Discord application ID before interpolating into webhook URLs
+ */
+export function isValidAppId(appId: unknown): appId is string {
+  return (
+    typeof appId === 'string' &&
+    appId.length > 0 &&
+    appId.length <= 64 &&
+    DISCORD_APP_ID_REGEX.test(appId)
+  )
+}
+
+/**
+ * Check whether a Discord X-Signature-Timestamp header is within the allowed freshness window
+ */
+export function isSignatureTimestampFresh(
+  timestamp: string,
+  nowMs: number = Date.now(),
+  maxDriftSeconds: number = SIGNATURE_TIMESTAMP_MAX_DRIFT_SECONDS
+): boolean {
+  if (!/^\d+$/.test(timestamp)) {
+    return false
+  }
+  const timestampSeconds = Number(timestamp)
+  if (!Number.isSafeInteger(timestampSeconds)) {
+    return false
+  }
+  const nowSeconds = Math.floor(nowMs / 1000)
+  return Math.abs(nowSeconds - timestampSeconds) <= maxDriftSeconds
+}
+
+/**
+ * Read a request body as UTF-8 text while enforcing a strict byte limit.
+ * Returns null when the declared or streamed body size exceeds maxBytes.
+ */
+export async function readRequestTextWithinLimit(
+  request: Request,
+  maxBytes: number = MAX_INTERACTION_BODY_BYTES
+): Promise<string | null> {
+  const contentLengthHeader = request.headers.get('Content-Length')
+  if (contentLengthHeader !== null) {
+    const declaredLength = Number(contentLengthHeader)
+    if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+      return null
+    }
+  }
+
+  if (!request.body) {
+    const bodyText = await request.text()
+    const bodyBytes = new TextEncoder().encode(bodyText).byteLength
+    return bodyBytes > maxBytes ? null : bodyText
+  }
+
+  const reader = request.body.getReader()
+  const chunks: Uint8Array[] = []
+  let totalBytes = 0
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) {
+        break
+      }
+      if (!value) {
+        continue
+      }
+      totalBytes += value.byteLength
+      if (totalBytes > maxBytes) {
+        await reader.cancel().catch(() => {})
+        return null
+      }
+      chunks.push(value)
+    }
+  } finally {
+    reader.releaseLock()
+  }
+
+  const combined = new Uint8Array(totalBytes)
+  let offset = 0
+  for (const chunk of chunks) {
+    combined.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return new TextDecoder().decode(combined)
+}
+
+/**
+ * Verify Discord signature headers against an already-read raw body string.
+ */
+export async function verifyDiscordSignatureWithBody(
+  headers: Headers,
+  body: string,
+  publicKey: string,
+  nowMs: number = Date.now()
+): Promise<boolean> {
+  const signature = headers.get('X-Signature-Ed25519')
+  const timestamp = headers.get('X-Signature-Timestamp')
+
+  if (!signature || !timestamp || !publicKey) {
+    return false
+  }
+
+  if (!isSignatureTimestampFresh(timestamp, nowMs)) {
+    return false
+  }
+
+  // Use discord-interactions library for Ed25519 verification
+  try {
+    return await verifyKey(body, signature, timestamp, publicKey)
+  } catch {
+    return false
+  }
+}
+
+/**
  * Verify Discord request signature
  *
  * Discord sends two headers for verification:
  * - X-Signature-Ed25519: The signature
  * - X-Signature-Timestamp: The timestamp
  *
- * These must be verified against the request body using the application's public key.
+ * These must be verified against the request body using the application's public key,
+ * and the timestamp must be within +/- 300 seconds to prevent replay attacks.
  *
  * @param request - The incoming request
  * @param publicKey - Discord application public key (from Developer Portal)
- * @returns Promise<boolean> - True if signature is valid
+ * @param nowMs - Optional current timestamp in milliseconds (for testing)
+ * @param maxBodyBytes - Maximum allowed body byte length before rejecting
+ * @returns Promise<boolean> - True if signature and timestamp are valid
  */
 export async function verifyDiscordSignature(
   request: Request,
-  publicKey: string
+  publicKey: string,
+  nowMs: number = Date.now(),
+  maxBodyBytes: number = MAX_INTERACTION_BODY_BYTES
 ): Promise<boolean> {
   const signature = request.headers.get('X-Signature-Ed25519')
   const timestamp = request.headers.get('X-Signature-Timestamp')
 
-  if (!signature || !timestamp) {
+  if (!signature || !timestamp || !publicKey) {
     return false
   }
 
-  // Clone request to read body without consuming it
-  const body = await request.clone().text()
+  if (!isSignatureTimestampFresh(timestamp, nowMs)) {
+    return false
+  }
 
-  // Use discord-interactions library for Ed25519 verification
-  return verifyKey(body, signature, timestamp, publicKey)
+  const body = await readRequestTextWithinLimit(request.clone(), maxBodyBytes)
+  if (body === null) {
+    return false
+  }
+
+  return verifyDiscordSignatureWithBody(request.headers, body, publicKey, nowMs)
 }
 
 /**
@@ -121,6 +279,24 @@ export function createDeferredResponse(ephemeral: boolean = true): Response {
     JSON.stringify({
       type: InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
       data: ephemeral ? { flags: MessageFlags.EPHEMERAL } : undefined,
+    }),
+    {
+      headers: { 'Content-Type': 'application/json' },
+    }
+  )
+}
+
+/**
+ * Create an immediate ephemeral message response for Discord interactions
+ */
+export function createEphemeralMessageResponse(content: string): Response {
+  return new Response(
+    JSON.stringify({
+      type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE,
+      data: {
+        content,
+        flags: MessageFlags.EPHEMERAL,
+      },
     }),
     {
       headers: { 'Content-Type': 'application/json' },
@@ -155,40 +331,9 @@ export function createUnauthorizedResponse(): Response {
 }
 
 /**
- * Send a follow-up message to a Discord interaction (edits original)
- *
- * After deferring a response, use this to send the actual content.
- * Uses the webhook API with the interaction token.
- *
- * @param appId - Discord application ID
- * @param interactionToken - Token from the original interaction
- * @param content - Message content to send
- * @param ephemeral - If true, message is only visible to the user
- */
-export async function sendFollowUp(
-  appId: string,
-  interactionToken: string,
-  content: string,
-  ephemeral: boolean = true
-): Promise<Response> {
-  const url = `https://discord.com/api/v10/webhooks/${appId}/${interactionToken}/messages/@original`
-
-  return fetch(url, {
-    method: 'PATCH',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      content,
-      flags: ephemeral ? MessageFlags.EPHEMERAL : undefined,
-    }),
-  })
-}
-
-/**
  * Create a new follow-up message (for additional chunks)
  *
- * Unlike sendFollowUp/editInteractionResponse which edit the original deferred message,
+ * Unlike editInteractionResponse which edits the original deferred message,
  * this creates a NEW message in the channel. Use for sending additional chunks
  * when a response exceeds Discord's 2000 character limit.
  *
@@ -203,6 +348,10 @@ export async function createFollowUpMessage(
   content: string,
   ephemeral: boolean = true
 ): Promise<Response> {
+  if (!isValidAppId(appId) || !isValidInteractionToken(interactionToken)) {
+    throw new Error('Invalid Discord webhook parameters')
+  }
+
   const url = `https://discord.com/api/v10/webhooks/${appId}/${interactionToken}`
 
   return fetch(url, {
@@ -235,6 +384,10 @@ export async function editInteractionResponse(
   content: string,
   ephemeral: boolean = true
 ): Promise<Response> {
+  if (!isValidAppId(appId) || !isValidInteractionToken(interactionToken)) {
+    throw new Error('Invalid Discord webhook parameters')
+  }
+
   const url = `https://discord.com/api/v10/webhooks/${appId}/${interactionToken}/messages/@original`
 
   return fetch(url, {
@@ -250,32 +403,50 @@ export async function editInteractionResponse(
 }
 
 /**
- * Split a long response into multiple chunks for Discord's 2000 character limit
+ * Split a long response into multiple chunks for Discord's 2000 character limit,
+ * capping the total number of outgoing webhook chunks.
  *
  * @param text - The full response text
  * @param maxLength - Maximum length per chunk (default 2000 for Discord)
- * @returns Array of text chunks
+ * @param maxChunks - Maximum number of chunks to emit (default 5)
+ * @returns Array of text chunks, each <= maxLength
  */
-export function splitResponse(text: string, maxLength: number = 2000): string[] {
+export function splitResponse(
+  text: string,
+  maxLength: number = MAX_DISCORD_MESSAGE_LENGTH,
+  maxChunks: number = MAX_DISCORD_CHUNKS
+): string[] {
+  if (maxLength <= 0 || maxChunks <= 0) {
+    return []
+  }
+
   if (text.length <= maxLength) {
     return [text]
   }
 
   const chunks: string[] = []
-  let remaining = text
+  let remaining = text.trim()
+  let truncated = false
 
   while (remaining.length > 0) {
+    if (chunks.length >= maxChunks) {
+      truncated = true
+      break
+    }
+
     if (remaining.length <= maxLength) {
       chunks.push(remaining)
+      remaining = ''
       break
     }
 
     // Try to split on paragraph boundary
     let splitIndex = remaining.lastIndexOf('\n\n', maxLength)
 
-    // Try sentence boundary if no paragraph
-    if (splitIndex <= 0) {
-      splitIndex = remaining.lastIndexOf('. ', maxLength)
+    // Try sentence boundary if no paragraph.
+    // Search up to maxLength - 1 so adding +1 to include '.' never exceeds maxLength.
+    if (splitIndex <= 0 && maxLength > 1) {
+      splitIndex = remaining.lastIndexOf('. ', maxLength - 1)
       if (splitIndex > 0) splitIndex += 1 // Include the period
     }
 
@@ -289,8 +460,25 @@ export function splitResponse(text: string, maxLength: number = 2000): string[] 
       splitIndex = maxLength
     }
 
-    chunks.push(remaining.slice(0, splitIndex).trim())
+    const chunk = remaining.slice(0, splitIndex).trim()
+    if (chunk.length > 0) {
+      chunks.push(chunk)
+    }
     remaining = remaining.slice(splitIndex).trim()
+  }
+
+  if (truncated && chunks.length > 0) {
+    const lastIdx = chunks.length - 1
+    if (maxLength > TRUNCATION_SUFFIX.length) {
+      const maxBaseLength = maxLength - TRUNCATION_SUFFIX.length
+      const base =
+        chunks[lastIdx].length <= maxBaseLength
+          ? chunks[lastIdx]
+          : chunks[lastIdx].slice(0, maxBaseLength).trimEnd()
+      chunks[lastIdx] = `${base}${TRUNCATION_SUFFIX}`
+    } else {
+      chunks[lastIdx] = chunks[lastIdx].slice(0, maxLength)
+    }
   }
 
   return chunks
@@ -324,5 +512,5 @@ export function getQuestionFromAskCommand(
   if (!options) return undefined
 
   const questionOption = options.find((opt) => opt.name === 'question')
-  return questionOption?.value as string | undefined
+  return typeof questionOption?.value === 'string' ? questionOption.value : undefined
 }

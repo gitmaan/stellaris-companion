@@ -6,7 +6,7 @@
  * - Relay token minting (short-lived JWT for WebSocket auth)
  * - Relay token verification
  *
- * DISC-005: Relay token minted by Worker after validating Discord access_token via /users/@me
+ * DISC-005: Relay token minted by Worker after validating Discord access_token via /oauth2/@me
  */
 
 /**
@@ -47,17 +47,19 @@ const RELAY_TOKEN_EXPIRY_SECONDS = 60 * 60 // 1 hour
 /**
  * Validate a Discord access token by calling the Discord API
  *
- * Makes a request to /users/@me to verify the token is valid
- * and extract the authenticated user's information.
+ * Makes a request to /oauth2/@me to verify the token is valid, belongs to
+ * this application when expectedAppId is provided, and extracts the user info.
  *
  * @param accessToken - Discord OAuth access token
+ * @param expectedAppId - Expected Discord application ID (DISCORD_APP_ID)
  * @returns ValidationResult with user info on success, or error on failure
  */
 export async function validateDiscordAccessToken(
-  accessToken: string
+  accessToken: string,
+  expectedAppId?: string
 ): Promise<ValidationResult> {
   try {
-    const response = await fetch('https://discord.com/api/v10/users/@me', {
+    const response = await fetch('https://discord.com/api/v10/oauth2/@me', {
       headers: {
         Authorization: `Bearer ${accessToken}`,
       },
@@ -71,9 +73,19 @@ export async function validateDiscordAccessToken(
       }
     }
 
-    const user = (await response.json()) as DiscordUser
+    const data = (await response.json()) as {
+      application?: { id?: string }
+      user?: DiscordUser
+    }
 
-    if (!user.id) {
+    if (expectedAppId && data.application?.id !== expectedAppId) {
+      return {
+        success: false,
+        error: 'Discord token does not belong to this application',
+      }
+    }
+
+    if (!data.user?.id) {
       return {
         success: false,
         error: 'Invalid Discord response: missing user ID',
@@ -82,7 +94,7 @@ export async function validateDiscordAccessToken(
 
     return {
       success: true,
-      user,
+      user: data.user,
     }
   } catch (error) {
     return {
@@ -92,23 +104,48 @@ export async function validateDiscordAccessToken(
   }
 }
 
+const BASE64URL_SEGMENT_REGEX = /^[A-Za-z0-9_-]+$/
+const HMAC_SHA256_SIGNATURE_BYTES = 32
+
 /**
- * Encode data to base64url (URL-safe base64)
+ * Encode raw bytes to base64url (URL-safe base64 without padding)
  */
-function base64urlEncode(data: string): string {
-  const base64 = btoa(data)
+function base64urlEncodeBytes(bytes: Uint8Array): string {
+  let binary = ''
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i])
+  }
+  const base64 = btoa(binary)
   return base64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 }
 
 /**
- * Decode base64url to string
+ * Encode UTF-8 string to base64url (URL-safe base64 without padding)
  */
-function base64urlDecode(data: string): string {
-  // Add back padding if needed
+function base64urlEncode(data: string): string {
+  return base64urlEncodeBytes(new TextEncoder().encode(data))
+}
+
+/**
+ * Decode base64url segment to raw bytes
+ */
+function base64urlDecodeToBytes(data: string): Uint8Array {
   let padded = data.replace(/-/g, '+').replace(/_/g, '/')
   const paddingNeeded = (4 - (padded.length % 4)) % 4
   padded += '='.repeat(paddingNeeded)
-  return atob(padded)
+  const binary = atob(padded)
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i)
+  }
+  return bytes
+}
+
+/**
+ * Decode base64url segment to UTF-8 string
+ */
+function base64urlDecode(data: string): string {
+  return new TextDecoder().decode(base64urlDecodeToBytes(data))
 }
 
 /**
@@ -132,9 +169,45 @@ async function hmacSha256(data: string, secret: string): Promise<string> {
   )
 
   const signature = await crypto.subtle.sign('HMAC', key, messageData)
-  const signatureArray = new Uint8Array(signature)
-  const signatureString = String.fromCharCode(...signatureArray)
-  return base64urlEncode(signatureString)
+  return base64urlEncodeBytes(new Uint8Array(signature))
+}
+
+/**
+ * Verify an HMAC-SHA256 signature in constant time using Web Crypto API
+ */
+async function verifyHmacSha256(
+  data: string,
+  signatureBase64Url: string,
+  secret: string
+): Promise<boolean> {
+  if (!secret || !BASE64URL_SEGMENT_REGEX.test(signatureBase64Url)) {
+    return false
+  }
+
+  let signatureBytes: Uint8Array
+  try {
+    signatureBytes = base64urlDecodeToBytes(signatureBase64Url)
+  } catch {
+    return false
+  }
+
+  if (signatureBytes.byteLength !== HMAC_SHA256_SIGNATURE_BYTES) {
+    return false
+  }
+
+  const encoder = new TextEncoder()
+  const keyData = encoder.encode(secret)
+  const messageData = encoder.encode(data)
+
+  const key = await crypto.subtle.importKey(
+    'raw',
+    keyData,
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['verify']
+  )
+
+  return crypto.subtle.verify('HMAC', key, signatureBytes, messageData)
 }
 
 /**
@@ -195,19 +268,27 @@ export interface VerifyResult {
  * Verify a relay token and extract its payload
  *
  * Checks:
- * 1. Token has valid format (3 parts)
- * 2. Signature matches
- * 3. Token is not expired
+ * 1. Token has valid format (3 base64url parts)
+ * 2. HMAC-SHA256 signature matches (constant-time crypto.subtle.verify)
+ * 3. Header algorithm is explicitly HS256
+ * 4. Payload has finite numeric exp and is not expired
+ * 5. Payload has non-empty userId
  *
  * @param token - Relay token to verify
  * @param signingSecret - Secret used for signing (RELAY_SIGNING_SECRET)
+ * @param nowSeconds - Optional current timestamp in seconds (for testing)
  * @returns VerifyResult with payload on success, or error on failure
  */
 export async function verifyRelayToken(
   token: string,
-  signingSecret: string
+  signingSecret: string,
+  nowSeconds: number = Math.floor(Date.now() / 1000)
 ): Promise<VerifyResult> {
   try {
+    if (!signingSecret) {
+      return { valid: false, error: 'Missing signing secret' }
+    }
+
     // Split token into parts
     const parts = token.split('.')
     if (parts.length !== 3) {
@@ -215,32 +296,80 @@ export async function verifyRelayToken(
     }
 
     const [encodedHeader, encodedPayload, signature] = parts
+    if (
+      !BASE64URL_SEGMENT_REGEX.test(encodedHeader) ||
+      !BASE64URL_SEGMENT_REGEX.test(encodedPayload) ||
+      !BASE64URL_SEGMENT_REGEX.test(signature)
+    ) {
+      return { valid: false, error: 'Invalid token format' }
+    }
 
-    // Verify signature
+    // Verify signature in constant time before parsing untrusted JSON
     const dataToSign = `${encodedHeader}.${encodedPayload}`
-    const expectedSignature = await hmacSha256(dataToSign, signingSecret)
-
-    if (signature !== expectedSignature) {
+    const signatureValid = await verifyHmacSha256(dataToSign, signature, signingSecret)
+    if (!signatureValid) {
       return { valid: false, error: 'Invalid signature' }
     }
 
-    // Parse payload
-    let payload: RelayTokenPayload
+    // Parse and validate header algorithm explicitly
+    let header: unknown
     try {
-      payload = JSON.parse(base64urlDecode(encodedPayload))
+      header = JSON.parse(base64urlDecode(encodedHeader))
+    } catch {
+      return { valid: false, error: 'Invalid header format' }
+    }
+
+    if (
+      typeof header !== 'object' ||
+      header === null ||
+      Array.isArray(header) ||
+      (header as Record<string, unknown>).alg !== 'HS256'
+    ) {
+      return { valid: false, error: 'Unsupported token algorithm' }
+    }
+
+    const typ = (header as Record<string, unknown>).typ
+    if (typ !== undefined && typ !== 'JWT') {
+      return { valid: false, error: 'Unsupported token type' }
+    }
+
+    // Parse payload
+    let parsedPayload: unknown
+    try {
+      parsedPayload = JSON.parse(base64urlDecode(encodedPayload))
     } catch {
       return { valid: false, error: 'Invalid payload format' }
     }
 
-    // Check expiration
-    const now = Math.floor(Date.now() / 1000)
-    if (payload.exp && payload.exp < now) {
+    if (
+      typeof parsedPayload !== 'object' ||
+      parsedPayload === null ||
+      Array.isArray(parsedPayload)
+    ) {
+      return { valid: false, error: 'Invalid payload format' }
+    }
+
+    const rawPayload = parsedPayload as Record<string, unknown>
+
+    // Require numeric expiration and check freshness
+    if (typeof rawPayload.exp !== 'number' || !Number.isFinite(rawPayload.exp)) {
+      return { valid: false, error: 'Missing or invalid token expiration' }
+    }
+
+    if (rawPayload.exp <= nowSeconds) {
       return { valid: false, error: 'Token expired' }
     }
 
-    // Check required fields
-    if (!payload.userId) {
+    // Check required userId field
+    if (typeof rawPayload.userId !== 'string' || rawPayload.userId.trim().length === 0) {
       return { valid: false, error: 'Missing userId in token' }
+    }
+
+    const payload: RelayTokenPayload = {
+      userId: rawPayload.userId,
+      username: typeof rawPayload.username === 'string' ? rawPayload.username : '',
+      exp: rawPayload.exp,
+      iat: typeof rawPayload.iat === 'number' && Number.isFinite(rawPayload.iat) ? rawPayload.iat : 0,
     }
 
     return { valid: true, payload }

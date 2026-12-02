@@ -5,14 +5,24 @@
  * Uses hibernatable WebSocket API for cost efficiency.
  *
  * Responsibilities:
- * - Accept WebSocket connections from authenticated Electron clients
+ * - Accept WebSocket connections from authenticated Electron clients (verified by Worker)
+ * - Persist/rehydrate user identity across hibernation via WebSocket attachments and DO storage
+ * - Persist pending requests in DO storage with a single coordinated alarm for deadlines & session TTL
  * - Forward Discord commands to Electron
- * - Receive responses from Electron and forward to Discord
- * - Handle connection lifecycle (auth, replace, disconnect)
+ * - Receive responses from Electron, validate against stored pending requests, and forward to Discord
+ * - Handle connection lifecycle (upgrade replacement, auth confirmation, disconnect)
  */
 
 // Import Discord utilities for webhook follow-up
-import { editInteractionResponse, createFollowUpMessage, splitResponse } from './discord'
+import {
+  editInteractionResponse,
+  createFollowUpMessage,
+  splitResponse,
+  isValidInteractionToken,
+  isValidAppId,
+  MAX_DISCORD_MESSAGE_LENGTH,
+  MAX_DISCORD_CHUNKS,
+} from './discord.ts'
 
 export interface Env {
   DISCORD_APP_ID: string
@@ -22,34 +32,125 @@ export interface Env {
 }
 
 /**
+ * Trusted internal header set by the Worker after verifying the relay JWT on WebSocket upgrade.
+ */
+export const INTERNAL_USER_ID_HEADER = 'X-Relay-Verified-User-Id'
+
+/**
+ * WebSocket attachment persisted across Durable Object hibernation
+ */
+export interface SocketAttachment {
+  userId: string
+  authenticated: boolean
+  connectedAt: number
+}
+
+/**
  * Session metadata stored in DO storage
  */
-interface SessionData {
+export interface SessionData {
   userId: string
   lastSeen: number
 }
 
 /**
- * Pending request awaiting response from Electron
- * Stores interaction token and app ID for Discord webhook callback
+ * Pending request awaiting response from Electron, persisted in DO storage
  */
-interface PendingRequest {
+export interface PendingRequest {
   interactionToken: string
+  interactionId?: string
   appId: string
-  timestamp: number
+  createdAt: number
+  expiresAt: number
+  deliveryExpiresAt?: number
+  responseChunks?: string[]
+  nextChunkIndex?: number
+  responseText?: string
+  delivering?: boolean
+  deliveryStartedAt?: number
+  retryCount?: number
+  nextRetryAt?: number
+}
+
+interface InteractionReceipt {
+  expiresAt: number
 }
 
 /**
  * Session TTL - 7 days in milliseconds
  * Sessions without activity for this duration will be cleaned up
  */
-const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000
+export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000
 
 /**
- * Response timeout for Electron (30 seconds)
- * If Electron doesn't respond within this time, send timeout error to Discord
+ * Response timeout for Electron (195 seconds).
+ * Reconciles the local backend's 180s LLM provider timeout with 15s relay headroom,
+ * while staying well within Discord's 15-minute interaction webhook token window.
  */
-const RESPONSE_TIMEOUT_MS = 30000
+export const RESPONSE_TIMEOUT_MS = 195_000
+
+/**
+ * Discord interaction webhook tokens remain usable for ~15 minutes.
+ */
+export const DISCORD_TOKEN_TTL_MS = 14 * 60 * 1000
+export const DELIVERY_LEASE_MS = 30_000
+const DELIVERY_RETRY_DELAYS_MS = [1_000, 3_000, 10_000]
+const MAX_DELIVERY_RETRIES = DELIVERY_RETRY_DELAYS_MS.length
+
+function hasPendingResponse(pending: PendingRequest): boolean {
+  return pending.responseChunks !== undefined || pending.responseText !== undefined
+}
+
+function resolvePendingChunks(pending: PendingRequest): string[] {
+  if (Array.isArray(pending.responseChunks)) {
+    return pending.responseChunks
+  }
+  return splitResponse(pending.responseText ?? '', MAX_DISCORD_MESSAGE_LENGTH, MAX_DISCORD_CHUNKS)
+}
+
+/**
+ * Maximum concurrent in-flight requests per user session
+ */
+export const MAX_PENDING_REQUESTS = 10
+
+const SESSION_STORAGE_KEY = 'session'
+const PENDING_REQUEST_PREFIX = 'pending:'
+const RECEIPT_PREFIX = 'receipt:'
+const WS_READY_STATE_OPEN = 1
+const TIMEOUT_MESSAGE =
+  "⏱️ Request timed out. The Stellaris Companion app didn't respond in time. Please try again."
+
+function pendingStorageKey(interactionToken: string): string {
+  return `${PENDING_REQUEST_PREFIX}${interactionToken}`
+}
+
+function receiptStorageKey(interactionId: string): string {
+  return `${RECEIPT_PREFIX}${interactionId}`
+}
+
+function readSocketAttachment(ws: WebSocket): SocketAttachment | null {
+  try {
+    const raw = ws.deserializeAttachment() as Partial<SocketAttachment> | null
+    if (
+      raw &&
+      typeof raw === 'object' &&
+      typeof raw.userId === 'string' &&
+      raw.userId.length > 0 &&
+      raw.authenticated === true &&
+      typeof raw.connectedAt === 'number' &&
+      Number.isFinite(raw.connectedAt)
+    ) {
+      return {
+        userId: raw.userId,
+        authenticated: true,
+        connectedAt: raw.connectedAt,
+      }
+    }
+  } catch {
+    // Ignore malformed attachment data
+  }
+  return null
+}
 
 /**
  * UserSession Durable Object
@@ -62,23 +163,110 @@ export class UserSession {
   private env: Env
   private userId: string | null = null
 
-  // DISC-006: Track pending requests awaiting responses from Electron
-  // Key: interactionToken, Value: request metadata
-  private pendingRequests: Map<string, PendingRequest> = new Map()
-
   constructor(ctx: DurableObjectState, env: Env) {
     this.ctx = ctx
     this.env = env
   }
 
   /**
-   * Get the active Electron WebSocket connection.
-   * Uses ctx.getWebSockets() to survive hibernation - the instance variable
-   * is lost when the DO hibernates, but the WebSocket stays connected.
+   * Get the newest active, authenticated Electron WebSocket connection.
+   * Uses ctx.getWebSockets() and serialized attachments to survive hibernation
+   * while avoiding stale, closing, or unauthenticated sockets.
    */
-  private getElectronSocket(): WebSocket | null {
+  private getElectronSocket(expectedUserId?: string): WebSocket | null {
     const sockets = this.ctx.getWebSockets()
-    return sockets.length > 0 ? sockets[0] : null
+    let bestSocket: WebSocket | null = null
+    let bestConnectedAt = -Infinity
+
+    for (const socket of sockets) {
+      if (socket.readyState !== WS_READY_STATE_OPEN) {
+        continue
+      }
+
+      const attachment = readSocketAttachment(socket)
+      if (!attachment) {
+        continue
+      }
+
+      if (expectedUserId && attachment.userId !== expectedUserId) {
+        continue
+      }
+
+      if (attachment.connectedAt >= bestConnectedAt) {
+        bestConnectedAt = attachment.connectedAt
+        bestSocket = socket
+      }
+    }
+
+    return bestSocket
+  }
+
+  /**
+   * Rehydrate userId across hibernation from socket attachment, in-memory cache,
+   * active socket, or persisted session storage.
+   */
+  private async resolveUserId(ws?: WebSocket): Promise<string | null> {
+    if (ws) {
+      const attachment = readSocketAttachment(ws)
+      if (attachment) {
+        this.userId = attachment.userId
+        return attachment.userId
+      }
+    }
+
+    if (this.userId) {
+      return this.userId
+    }
+
+    const activeSocket = this.getElectronSocket()
+    if (activeSocket) {
+      const attachment = readSocketAttachment(activeSocket)
+      if (attachment) {
+        this.userId = attachment.userId
+        return attachment.userId
+      }
+    }
+
+    const session = await this.ctx.storage.get<SessionData>(SESSION_STORAGE_KEY)
+    if (session?.userId) {
+      this.userId = session.userId
+      return session.userId
+    }
+
+    return null
+  }
+
+  /**
+   * Close all existing WebSockets except an optional retained socket.
+   */
+  private closePriorSockets(except?: WebSocket): void {
+    const existingSockets = this.ctx.getWebSockets()
+    for (const socket of existingSockets) {
+      if (socket === except) {
+        continue
+      }
+      try {
+        socket.serializeAttachment({
+          userId: '',
+          authenticated: false,
+          connectedAt: 0,
+        } satisfies SocketAttachment)
+      } catch {
+        // Ignore attachment errors on stale/closing sockets
+      }
+      try {
+        if (socket.readyState === WS_READY_STATE_OPEN) {
+          socket.send(JSON.stringify({ type: 'replaced' }))
+        }
+      } catch {
+        // Ignore send errors on stale/closing sockets
+      }
+      try {
+        socket.close(4002, 'Replaced by new connection')
+      } catch {
+        // Ignore close errors on already-closed sockets
+      }
+    }
   }
 
   /**
@@ -89,7 +277,7 @@ export class UserSession {
     const url = new URL(request.url)
 
     // Handle WebSocket upgrade
-    if (request.headers.get('Upgrade') === 'websocket') {
+    if (request.headers.get('Upgrade')?.toLowerCase() === 'websocket') {
       return this.handleWebSocketUpgrade(request)
     }
 
@@ -102,21 +290,36 @@ export class UserSession {
   }
 
   /**
-   * Handle WebSocket upgrade request from Electron
+   * Handle WebSocket upgrade request from Electron (verified by Worker)
    */
   private async handleWebSocketUpgrade(request: Request): Promise<Response> {
-    console.log('[DO] handleWebSocketUpgrade called')
+    const verifiedUserId = request.headers.get(INTERNAL_USER_ID_HEADER)?.trim()
+    if (!verifiedUserId) {
+      return new Response('Unauthorized', { status: 401 })
+    }
+
+    // Close any prior stale sockets immediately so getWebSockets() doesn't serve old connections
+    this.closePriorSockets()
 
     // Create WebSocket pair
     const pair = new WebSocketPair()
     const [client, server] = [pair[0], pair[1]]
 
     // Use hibernation API for cost efficiency
-    // This allows the DO to sleep when no messages are being processed
     this.ctx.acceptWebSocket(server)
 
-    const socketsAfter = this.ctx.getWebSockets()
-    console.log(`[DO] After acceptWebSocket: ${socketsAfter.length} socket(s)`)
+    // Persist verified user identity on the socket so it survives hibernation
+    const attachment: SocketAttachment = {
+      userId: verifiedUserId,
+      authenticated: true,
+      connectedAt: Date.now(),
+    }
+    server.serializeAttachment(attachment)
+
+    this.userId = verifiedUserId
+    await this.updateLastSeen(verifiedUserId)
+
+    console.log(`[DO] WebSocket accepted for userId=${verifiedUserId}`)
 
     return new Response(null, {
       status: 101,
@@ -133,32 +336,45 @@ export class UserSession {
       return
     }
 
+    let msg: unknown
     try {
-      const msg = JSON.parse(message)
-      await this.handleMessage(ws, msg)
+      msg = JSON.parse(message)
     } catch (e) {
-      console.error('Failed to parse WebSocket message:', e)
+      console.error(
+        'Failed to parse WebSocket message:',
+        e instanceof Error ? e.message : 'Invalid JSON'
+      )
+      return
     }
+
+    if (typeof msg !== 'object' || msg === null || Array.isArray(msg)) {
+      console.error('Ignoring malformed WebSocket message payload')
+      return
+    }
+
+    await this.handleMessage(ws, msg as Record<string, unknown>)
   }
 
   /**
    * Handle WebSocket close (hibernation API)
    */
   async webSocketClose(
-    ws: WebSocket,
+    _ws: WebSocket,
     code: number,
     reason: string,
-    wasClean: boolean
+    _wasClean: boolean
   ): Promise<void> {
-    // WebSocket closed - Cloudflare manages the socket lifecycle
     console.log(`WebSocket closed: code=${code}, reason=${reason}`)
   }
 
   /**
    * Handle WebSocket error (hibernation API)
    */
-  async webSocketError(ws: WebSocket, error: unknown): Promise<void> {
-    console.error('WebSocket error:', error)
+  async webSocketError(_ws: WebSocket, error: unknown): Promise<void> {
+    console.error(
+      'WebSocket error:',
+      error instanceof Error ? error.message : 'Unknown WebSocket error'
+    )
   }
 
   /**
@@ -168,7 +384,7 @@ export class UserSession {
     ws: WebSocket,
     msg: Record<string, unknown>
   ): Promise<void> {
-    const type = msg.type as string
+    const type = typeof msg.type === 'string' ? msg.type : ''
 
     switch (type) {
       case 'auth':
@@ -176,7 +392,7 @@ export class UserSession {
         break
 
       case 'response':
-        await this.handleResponse(msg)
+        await this.handleResponse(ws, msg)
         break
 
       case 'disconnect':
@@ -184,303 +400,677 @@ export class UserSession {
         break
 
       default:
-        console.log('Unknown message type:', type)
+        console.log('Unknown message type:', type || '<missing>')
+    }
+  }
+
+  private sendAuthErrorAndClose(ws: WebSocket, reason: string): void {
+    try {
+      if (ws.readyState === WS_READY_STATE_OPEN) {
+        ws.send(JSON.stringify({ type: 'auth_error', reason }))
+      }
+    } catch {
+      // Ignore send errors on closing sockets
+    }
+    try {
+      ws.close(4001, 'Auth failed')
+    } catch {
+      // Ignore close errors on already-closed sockets
     }
   }
 
   /**
-   * Handle authentication message from Electron
+   * Handle authentication confirmation message from Electron.
+   * Must match the Worker-verified userId attached during WebSocket upgrade.
    */
   private async handleAuth(
     ws: WebSocket,
     msg: Record<string, unknown>
   ): Promise<void> {
-    const userId = msg.userId as string
-
-    if (!userId) {
-      ws.send(JSON.stringify({ type: 'auth_error', reason: 'Missing userId' }))
-      ws.close(4001, 'Auth failed')
+    const attachment = readSocketAttachment(ws)
+    if (!attachment) {
+      this.sendAuthErrorAndClose(ws, 'Unauthenticated connection')
       return
     }
 
-    // If another connection exists, close it (last connection wins)
-    const existingSockets = this.ctx.getWebSockets()
-    for (const socket of existingSockets) {
-      if (socket !== ws) {
-        socket.send(JSON.stringify({ type: 'replaced' }))
-        socket.close(4002, 'Replaced by new connection')
-      }
+    const claimedUserId = typeof msg.userId === 'string' ? msg.userId.trim() : ''
+    if (!claimedUserId) {
+      this.sendAuthErrorAndClose(ws, 'Missing userId')
+      return
     }
 
-    this.userId = userId
+    if (claimedUserId !== attachment.userId) {
+      this.sendAuthErrorAndClose(ws, 'User ID mismatch')
+      return
+    }
 
-    // Persist session data and set TTL alarm
-    await this.updateLastSeen()
+    // Ensure no other stale sockets remain open
+    this.closePriorSockets(ws)
 
-    ws.send(JSON.stringify({ type: 'auth_ok', userId }))
+    // Refresh serialized attachment and persisted session timestamp
+    ws.serializeAttachment({
+      userId: attachment.userId,
+      authenticated: true,
+      connectedAt: attachment.connectedAt,
+    } satisfies SocketAttachment)
+
+    this.userId = attachment.userId
+    await this.updateLastSeen(attachment.userId)
+
+    ws.send(JSON.stringify({ type: 'auth_ok', userId: attachment.userId }))
   }
 
   /**
-   * Handle response from Electron (answer to Discord command)
-   *
-   * DISC-006: Full response handling - sends follow-up to Discord via webhook
+   * Handle response from Electron (answer to Discord command).
+   * Requires a matching, unexpired pending request in DO storage and a valid interactionToken.
    */
-  private async handleResponse(msg: Record<string, unknown>): Promise<void> {
-    const interactionToken = msg.interactionToken as string
-    const text = msg.text as string
-
-    if (!interactionToken || !text) {
-      console.error('Invalid response message:', msg)
-      return
-    }
-
-    // Update last seen and reset TTL alarm
-    await this.updateLastSeen()
-
-    // Get the pending request to retrieve appId
-    const pending = this.pendingRequests.get(interactionToken)
-    if (!pending) {
-      console.error('No pending request found for interaction token:', interactionToken)
-      // Try using env.DISCORD_APP_ID as fallback
-      if (this.env.DISCORD_APP_ID) {
-        await this.sendDiscordResponse(this.env.DISCORD_APP_ID, interactionToken, text)
-      }
-      return
-    }
-
-    // Remove from pending requests
-    this.pendingRequests.delete(interactionToken)
-
-    // DISC-006: Send follow-up to Discord via webhook
-    await this.sendDiscordResponse(pending.appId, interactionToken, text)
-  }
-
-  /**
-   * Send response to Discord via webhook
-   *
-   * Handles long responses by splitting them into multiple messages
-   */
-  private async sendDiscordResponse(
-    appId: string,
-    interactionToken: string,
-    text: string
+  private async handleResponse(
+    ws: WebSocket,
+    msg: Record<string, unknown>
   ): Promise<void> {
-    try {
-      // Split response if it exceeds Discord's 2000 character limit
-      const chunks = splitResponse(text)
+    const attachment = readSocketAttachment(ws)
+    if (!attachment) {
+      console.error('Ignoring response from unauthenticated WebSocket')
+      ws.close(4001, 'Unauthenticated')
+      return
+    }
 
-      // Send first chunk as edit to original response
-      const firstChunk = chunks[0]
-      const response = await editInteractionResponse(appId, interactionToken, firstChunk, true)
+    const interactionToken = msg.interactionToken
+    const text = msg.text
 
-      if (!response.ok) {
-        console.error('Failed to send Discord response:', await response.text())
-        return
+    if (
+      !isValidInteractionToken(interactionToken) ||
+      typeof text !== 'string' ||
+      text.trim().length === 0
+    ) {
+      console.error('Invalid response message: missing or malformed fields')
+      return
+    }
+
+    // Rehydrate userId from attachment and refresh session lastSeen
+    this.userId = attachment.userId
+    await this.updateLastSeen(attachment.userId)
+
+    const key = pendingStorageKey(interactionToken)
+    const pending = await this.ctx.storage.get<PendingRequest>(key)
+
+    if (!pending) {
+      // Request was never registered, already answered, or already expired — discard
+      console.warn('Discarding response with no matching pending request')
+      return
+    }
+
+    const now = Date.now()
+    if (hasPendingResponse(pending) || pending.delivering) {
+      console.warn('Discarding duplicate response for pending request already in delivery')
+      return
+    }
+
+    if (now >= pending.expiresAt) {
+      // Request already expired — expire it (if alarm hasn't yet) and discard the late response
+      await this.expirePendingRequest(key, pending)
+      await this.scheduleNextAlarm()
+      console.warn('Discarding late response for expired pending request')
+      return
+    }
+
+    if (!isValidAppId(pending.appId) || !isValidInteractionToken(pending.interactionToken)) {
+      await this.ctx.storage.delete(key)
+      await this.scheduleNextAlarm()
+      console.error('Stored pending request has invalid Discord webhook parameters')
+      return
+    }
+
+    // Split/bound response BEFORE persisting so oversized texts cannot breach the 128 KiB DO value limit.
+    const responseChunks = splitResponse(text, MAX_DISCORD_MESSAGE_LENGTH, MAX_DISCORD_CHUNKS)
+    if (responseChunks.length === 0) {
+      await this.ctx.storage.delete(key)
+      await this.recordInteractionReceipt(pending, now)
+      await this.scheduleNextAlarm()
+      return
+    }
+
+    // Keep the bounded chunks in storage through webhook delivery so transient 429/5xx errors
+    // or mid-fetch DO evictions can resume cleanly from the next unsent chunk via alarm().
+    const deliveryPending: PendingRequest = {
+      interactionToken: pending.interactionToken,
+      ...(pending.interactionId ? { interactionId: pending.interactionId } : {}),
+      appId: pending.appId,
+      createdAt: pending.createdAt,
+      expiresAt: pending.expiresAt,
+      deliveryExpiresAt: pending.deliveryExpiresAt ?? pending.createdAt + DISCORD_TOKEN_TTL_MS,
+      responseChunks,
+      nextChunkIndex: 0,
+      delivering: true,
+      deliveryStartedAt: now,
+      retryCount: pending.retryCount ?? 0,
+    }
+    await this.ctx.storage.put<PendingRequest>(key, deliveryPending)
+    await this.scheduleNextAlarm()
+    await this.deliverPendingResponse(key, deliveryPending)
+  }
+
+  private async recordInteractionReceipt(pending: PendingRequest, now: number): Promise<void> {
+    if (!pending.interactionId) {
+      return
+    }
+    const expiresAt = Math.max(
+      now + 60_000,
+      pending.deliveryExpiresAt ?? pending.createdAt + DISCORD_TOKEN_TTL_MS
+    )
+    await this.ctx.storage.put<InteractionReceipt>(receiptStorageKey(pending.interactionId), {
+      expiresAt,
+    })
+  }
+
+  private computeRetryDelayMs(
+    response: Response | null,
+    retryCount: number,
+    remainingMs: number
+  ): number {
+    if (response) {
+      const retryAfter = response.headers.get('Retry-After')
+      if (retryAfter) {
+        const parsedSeconds = Number(retryAfter)
+        if (Number.isFinite(parsedSeconds) && parsedSeconds > 0) {
+          const maxWait = Math.max(1_000, remainingMs - 1_000)
+          return Math.min(maxWait, Math.ceil(parsedSeconds * 1000))
+        }
       }
+    }
+    return DELIVERY_RETRY_DELAYS_MS[Math.min(retryCount, DELIVERY_RETRY_DELAYS_MS.length - 1)]
+  }
 
-      // Send additional chunks as new follow-up messages
-      for (let i = 1; i < chunks.length; i++) {
-        const chunkResponse = await createFollowUpMessage(
-          appId,
-          interactionToken,
-          chunks[i],
-          true // ephemeral
-        )
+  /**
+   * Deliver a pending response to Discord via webhook, persisting chunk progress so
+   * transient 429/5xx failures or mid-fetch evictions resume without duplicating or skipping chunks.
+   */
+  private async deliverPendingResponse(
+    key: string,
+    pending: PendingRequest
+  ): Promise<void> {
+    const startNow = Date.now()
+    const chunks = resolvePendingChunks(pending)
+    let nextChunkIndex = pending.nextChunkIndex ?? 0
+    if (chunks.length === 0 || nextChunkIndex >= chunks.length) {
+      await this.ctx.storage.delete(key)
+      await this.recordInteractionReceipt(pending, startNow)
+      await this.scheduleNextAlarm()
+      return
+    }
 
-        if (!chunkResponse.ok) {
-          console.error(`Failed to send chunk ${i + 1}/${chunks.length}:`, await chunkResponse.text())
-          // Continue trying to send remaining chunks
-        } else {
-          console.log(`Sent chunk ${i + 1}/${chunks.length}`)
+    const leaseExpired =
+      Boolean(pending.delivering) && (pending.deliveryStartedAt ?? 0) + DELIVERY_LEASE_MS <= startNow
+    let workingPending: PendingRequest = {
+      interactionToken: pending.interactionToken,
+      ...(pending.interactionId ? { interactionId: pending.interactionId } : {}),
+      appId: pending.appId,
+      createdAt: pending.createdAt,
+      expiresAt: pending.expiresAt,
+      deliveryExpiresAt: pending.deliveryExpiresAt ?? pending.createdAt + DISCORD_TOKEN_TTL_MS,
+      responseChunks: chunks,
+      nextChunkIndex,
+      delivering: true,
+      deliveryStartedAt: startNow,
+      retryCount: pending.retryCount ?? 0,
+    }
+    if (!pending.delivering || leaseExpired) {
+      await this.ctx.storage.put<PendingRequest>(key, workingPending)
+      await this.scheduleNextAlarm()
+    }
+
+    let failedResponse: Response | null = null
+    let transientFailure = false
+
+    try {
+      for (let i = nextChunkIndex; i < chunks.length; i++) {
+        const res =
+          i === 0
+            ? await editInteractionResponse(
+                workingPending.appId,
+                workingPending.interactionToken,
+                chunks[i],
+                true
+              )
+            : await createFollowUpMessage(
+                workingPending.appId,
+                workingPending.interactionToken,
+                chunks[i],
+                true // ephemeral
+              )
+
+        if (!res.ok) {
+          console.error(
+            `Failed to send Discord chunk ${i + 1}/${chunks.length}: status=${res.status}`
+          )
+          transientFailure = res.status === 429 || res.status === 408 || res.status >= 500
+          if (transientFailure) {
+            failedResponse = res
+          }
+          break
+        }
+
+        nextChunkIndex = i + 1
+        if (nextChunkIndex < chunks.length) {
+          workingPending = {
+            ...workingPending,
+            nextChunkIndex,
+            delivering: true,
+            deliveryStartedAt: Date.now(),
+          }
+          await this.ctx.storage.put<PendingRequest>(key, workingPending)
+          await this.scheduleNextAlarm()
         }
       }
 
-      console.log(`Discord response sent successfully (${chunks.length} chunk${chunks.length > 1 ? 's' : ''})`)
+      if (nextChunkIndex === chunks.length) {
+        console.log(
+          `Discord response sent successfully (${chunks.length} chunk${chunks.length > 1 ? 's' : ''})`
+        )
+      }
     } catch (error) {
-      console.error('Error sending Discord response:', error)
+      transientFailure = true
+      console.error(
+        'Error sending Discord response:',
+        error instanceof Error ? error.message : 'Unknown error'
+      )
     }
+
+    const doneNow = Date.now()
+    if (transientFailure) {
+      const retryCount = workingPending.retryCount ?? 0
+      const maxDeadline =
+        workingPending.deliveryExpiresAt ?? workingPending.createdAt + DISCORD_TOKEN_TTL_MS
+      const backoffMs = this.computeRetryDelayMs(
+        failedResponse,
+        retryCount,
+        maxDeadline - doneNow
+      )
+      const nextRetryAt = doneNow + backoffMs
+
+      if (retryCount < MAX_DELIVERY_RETRIES && nextRetryAt < maxDeadline) {
+        await this.ctx.storage.put<PendingRequest>(key, {
+          interactionToken: workingPending.interactionToken,
+          ...(workingPending.interactionId ? { interactionId: workingPending.interactionId } : {}),
+          appId: workingPending.appId,
+          createdAt: workingPending.createdAt,
+          expiresAt: workingPending.expiresAt,
+          deliveryExpiresAt: workingPending.deliveryExpiresAt,
+          responseChunks: chunks,
+          nextChunkIndex,
+          delivering: false,
+          retryCount: retryCount + 1,
+          nextRetryAt,
+        })
+        await this.scheduleNextAlarm()
+        return
+      }
+    }
+
+    await this.ctx.storage.delete(key)
+    await this.recordInteractionReceipt(workingPending, doneNow)
+    await this.scheduleNextAlarm()
   }
 
   /**
    * Handle explicit disconnect from Electron
    */
   private async handleDisconnect(ws: WebSocket): Promise<void> {
-    await this.ctx.storage.delete('session')
-    this.userId = null
+    const activeSocket = this.getElectronSocket()
+    if (!activeSocket || activeSocket === ws) {
+      await this.ctx.storage.delete(SESSION_STORAGE_KEY)
+      this.userId = null
+      await this.scheduleNextAlarm()
+    }
     ws.close(1000, 'Disconnect requested')
   }
 
   /**
-   * Handle Discord command forwarding (called by Worker)
-   *
-   * DISC-006: Full command forwarding with pending request tracking
+   * Handle Discord command forwarding (called by Worker).
+   * Persists the pending request in DO storage and coordinates the DO alarm for timeout handling.
    */
   private async handleForwardCommand(request: Request): Promise<Response> {
-    // DISC-006: Handle APP_OFFLINE - Electron not connected
-    // Use getElectronSocket() to survive hibernation
-    const allSockets = this.ctx.getWebSockets()
-    console.log(`[DO] handleForwardCommand: found ${allSockets.length} WebSocket(s)`)
+    let command: Record<string, unknown>
+    try {
+      const parsed = await request.json()
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+        return new Response(
+          JSON.stringify({ error: 'Invalid command payload' }),
+          { status: 400, headers: { 'Content-Type': 'application/json' } }
+        )
+      }
+      command = parsed as Record<string, unknown>
+    } catch {
+      return new Response(
+        JSON.stringify({ error: 'Invalid JSON body' }),
+        { status: 400, headers: { 'Content-Type': 'application/json' } }
+      )
+    }
 
-    const electronSocket = this.getElectronSocket()
+    const interactionId =
+      typeof command.interactionId === 'string' ? command.interactionId.trim() : ''
+    const interactionToken = command.interactionToken
+    const appId =
+      typeof command.appId === 'string' && command.appId.length > 0
+        ? command.appId
+        : this.env.DISCORD_APP_ID
+    const commandUserId = typeof command.userId === 'string' ? command.userId.trim() : ''
+
+    if (!isValidInteractionToken(interactionToken)) {
+      return new Response(
+        JSON.stringify({ error: 'Invalid interactionToken' }),
+        { status: 400, headers: { 'Content-Type': 'application/json' } }
+      )
+    }
+
+    if (!isValidAppId(appId)) {
+      return new Response(
+        JSON.stringify({ error: 'Invalid appId' }),
+        { status: 400, headers: { 'Content-Type': 'application/json' } }
+      )
+    }
+
+    const now = Date.now()
+    const key = pendingStorageKey(interactionToken)
+    const existingPending = await this.ctx.storage.list<PendingRequest>({
+      prefix: PENDING_REQUEST_PREFIX,
+    })
+
+    // Prune expired receipts opportunistically and check for interaction-level deduplication
+    if (interactionId) {
+      const existingReceipt = await this.ctx.storage.get<InteractionReceipt>(
+        receiptStorageKey(interactionId)
+      )
+      if (existingReceipt) {
+        if (now < existingReceipt.expiresAt) {
+          return new Response(JSON.stringify({ success: true, deduplicated: true }), {
+            headers: { 'Content-Type': 'application/json' },
+          })
+        }
+        await this.ctx.storage.delete(receiptStorageKey(interactionId))
+      }
+    }
+
+    let activeCount = 0
+    const expiredToNotify: PendingRequest[] = []
+    for (const [pendingKey, item] of existingPending) {
+      if (hasPendingResponse(item)) {
+        const deliveryDeadline = item.deliveryExpiresAt ?? item.createdAt + DISCORD_TOKEN_TTL_MS
+        if (now >= deliveryDeadline) {
+          const deleted = await this.ctx.storage.delete(pendingKey)
+          if (deleted) {
+            await this.recordInteractionReceipt(item, now)
+          }
+          continue
+        }
+      } else if (now >= item.expiresAt) {
+        const deleted = await this.ctx.storage.delete(pendingKey)
+        if (deleted) {
+          await this.recordInteractionReceipt(item, now)
+          expiredToNotify.push(item)
+        }
+        continue
+      }
+
+      if (
+        pendingKey === key ||
+        (interactionId && item.interactionId && item.interactionId === interactionId)
+      ) {
+        for (const expiredItem of expiredToNotify) {
+          await this.sendTimeoutNotification(expiredItem)
+        }
+        await this.scheduleNextAlarm()
+        return new Response(JSON.stringify({ success: true, deduplicated: true }), {
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+
+      if (!hasPendingResponse(item)) {
+        activeCount += 1
+      }
+    }
+
+    const electronSocket = this.getElectronSocket(commandUserId || undefined)
     if (!electronSocket) {
-      console.log('[DO] No electron socket found - returning APP_OFFLINE')
+      for (const expiredItem of expiredToNotify) {
+        await this.sendTimeoutNotification(expiredItem)
+      }
+      await this.scheduleNextAlarm()
+      console.log('[DO] No authenticated electron socket found - returning APP_OFFLINE')
       return new Response(
         JSON.stringify({ error: 'APP_OFFLINE' }),
         { status: 503, headers: { 'Content-Type': 'application/json' } }
       )
     }
 
-    console.log('[DO] Electron socket found, forwarding command')
-
-    try {
-      const command = await request.json() as Record<string, unknown>
-      const interactionToken = command.interactionToken as string
-      const appId = command.appId as string
-
-      if (!interactionToken) {
-        return new Response(
-          JSON.stringify({ error: 'Missing interactionToken' }),
-          { status: 400, headers: { 'Content-Type': 'application/json' } }
-        )
+    if (activeCount >= MAX_PENDING_REQUESTS) {
+      for (const expiredItem of expiredToNotify) {
+        await this.sendTimeoutNotification(expiredItem)
       }
-
-      // DISC-006: Store pending request for response handling
-      this.pendingRequests.set(interactionToken, {
-        interactionToken,
-        appId: appId || this.env.DISCORD_APP_ID,
-        timestamp: Date.now(),
-      })
-
-      // Set up timeout for this request
-      // Note: We use setTimeout here but the DO may hibernate.
-      // If the DO hibernates, we lose this timer. For production,
-      // consider using DO storage + alarms for timeout handling.
-      setTimeout(() => {
-        this.handleRequestTimeout(interactionToken)
-      }, RESPONSE_TIMEOUT_MS)
-
-      // Forward command to Electron via WebSocket
-      electronSocket.send(JSON.stringify({
-        type: 'ask',
-        interactionToken,
-        question: command.question,
-        userId: command.userId,
-        guildId: command.guildId,
-        channelId: command.channelId,
-      }))
-
-      return new Response(JSON.stringify({ success: true }), {
-        headers: { 'Content-Type': 'application/json' },
-      })
-    } catch (e) {
+      await this.scheduleNextAlarm()
       return new Response(
-        JSON.stringify({ error: 'Failed to forward command' }),
-        { status: 500, headers: { 'Content-Type': 'application/json' } }
+        JSON.stringify({ error: 'TOO_MANY_PENDING' }),
+        { status: 429, headers: { 'Content-Type': 'application/json' } }
       )
     }
+
+    const pending: PendingRequest = {
+      interactionToken,
+      ...(interactionId ? { interactionId } : {}),
+      appId,
+      createdAt: now,
+      expiresAt: now + RESPONSE_TIMEOUT_MS,
+      deliveryExpiresAt: now + DISCORD_TOKEN_TTL_MS,
+    }
+
+    // Persist pending request and refresh session activity before sending over WebSocket
+    await this.ctx.storage.put<PendingRequest>(key, pending)
+    const resolvedUserId = (await this.resolveUserId(electronSocket)) || commandUserId || null
+    if (resolvedUserId) {
+      await this.updateLastSeen(resolvedUserId, now, false)
+    }
+    await this.scheduleNextAlarm()
+
+    try {
+      electronSocket.send(
+        JSON.stringify({
+          type: 'ask',
+          ...(interactionId ? { interactionId } : {}),
+          interactionToken,
+          question: command.question,
+          userId: commandUserId || resolvedUserId,
+          guildId: command.guildId,
+          channelId: command.channelId,
+        })
+      )
+    } catch {
+      await this.ctx.storage.delete(key)
+      await this.scheduleNextAlarm()
+      try {
+        electronSocket.close(1011, 'Failed to forward command')
+      } catch {
+        // Ignore close error
+      }
+      for (const expiredItem of expiredToNotify) {
+        await this.sendTimeoutNotification(expiredItem)
+      }
+      return new Response(
+        JSON.stringify({ error: 'APP_OFFLINE' }),
+        { status: 503, headers: { 'Content-Type': 'application/json' } }
+      )
+    }
+
+    for (const expiredItem of expiredToNotify) {
+      await this.sendTimeoutNotification(expiredItem)
+    }
+
+    return new Response(JSON.stringify({ success: true }), {
+      headers: { 'Content-Type': 'application/json' },
+    })
   }
 
-  /**
-   * Handle request timeout - send error to Discord if Electron didn't respond
-   */
-  private async handleRequestTimeout(interactionToken: string): Promise<void> {
-    const pending = this.pendingRequests.get(interactionToken)
-    if (!pending) {
-      // Already handled
+  private async sendTimeoutNotification(pending: PendingRequest): Promise<void> {
+    if (!isValidAppId(pending.appId) || !isValidInteractionToken(pending.interactionToken)) {
       return
     }
 
-    // Check if request actually timed out (in case of DO restart)
-    const elapsed = Date.now() - pending.timestamp
-    if (elapsed < RESPONSE_TIMEOUT_MS) {
-      return
-    }
-
-    // Remove from pending
-    this.pendingRequests.delete(interactionToken)
-
-    // Send timeout error to Discord
     try {
       await editInteractionResponse(
         pending.appId,
-        interactionToken,
-        "⏱️ Request timed out. The Stellaris Companion app didn't respond in time. Please try again.",
+        pending.interactionToken,
+        TIMEOUT_MESSAGE,
         true
       )
     } catch (error) {
-      console.error('Error sending timeout response:', error)
+      console.error(
+        'Error sending timeout response:',
+        error instanceof Error ? error.message : 'Unknown error'
+      )
     }
   }
 
   /**
-   * Handle Discord command from Worker
-   * Called when a Discord slash command needs to be forwarded to Electron
+   * Atomically expire a single pending request, record its receipt, and send the timeout notice to Discord.
    */
-  async handleDiscordCommand(command: {
-    interactionToken: string
-    question: string
-    userId: string
-    guildId?: string
-    channelId?: string
-  }): Promise<void> {
-    const electronSocket = this.getElectronSocket()
-    if (!electronSocket) {
-      throw new Error('APP_OFFLINE')
+  private async expirePendingRequest(
+    key: string,
+    pending: PendingRequest
+  ): Promise<void> {
+    const deleted = await this.ctx.storage.delete(key)
+    if (!deleted) {
+      return
     }
-
-    electronSocket.send(JSON.stringify({
-      type: 'ask',
-      interactionToken: command.interactionToken,
-      question: command.question,
-      userId: command.userId,
-      guildId: command.guildId,
-      channelId: command.channelId,
-    }))
+    await this.recordInteractionReceipt(pending, Date.now())
+    await this.sendTimeoutNotification(pending)
   }
 
   /**
-   * Alarm handler for session TTL cleanup
-   * Called when the alarm fires after SESSION_TTL_MS of inactivity
+   * Single coordinated Durable Object alarm handler.
+   * Processes pending request deadlines, stuck delivery leases, receipt expiry, and 7-day session TTL,
+   * then schedules the next earliest deadline.
    */
   async alarm(): Promise<void> {
-    const session = await this.ctx.storage.get<SessionData>('session')
-    if (!session) {
+    const now = Date.now()
+
+    // 1. Process pending request deadlines, stuck delivery leases, and transient retries
+    const [pendingEntries, receiptEntries] = await Promise.all([
+      this.ctx.storage.list<PendingRequest>({ prefix: PENDING_REQUEST_PREFIX }),
+      this.ctx.storage.list<InteractionReceipt>({ prefix: RECEIPT_PREFIX }),
+    ])
+
+    for (const [key, pending] of pendingEntries) {
+      if (hasPendingResponse(pending)) {
+        const deliveryDeadline = pending.deliveryExpiresAt ?? pending.createdAt + DISCORD_TOKEN_TTL_MS
+        const leaseExpired =
+          Boolean(pending.delivering) && (pending.deliveryStartedAt ?? 0) + DELIVERY_LEASE_MS <= now
+        if (now >= deliveryDeadline) {
+          const deleted = await this.ctx.storage.delete(key)
+          if (deleted) {
+            await this.recordInteractionReceipt(pending, now)
+          }
+        } else if ((!pending.delivering && (pending.nextRetryAt ?? 0) <= now) || leaseExpired) {
+          await this.deliverPendingResponse(key, pending)
+        }
+      } else if (now >= pending.expiresAt) {
+        await this.expirePendingRequest(key, pending)
+      }
+    }
+
+    for (const [receiptKey, receipt] of receiptEntries) {
+      if (now >= receipt.expiresAt) {
+        await this.ctx.storage.delete(receiptKey)
+      }
+    }
+
+    // 2. Check 7-day session inactivity TTL
+    const session = await this.ctx.storage.get<SessionData>(SESSION_STORAGE_KEY)
+    if (session && now - session.lastSeen >= SESSION_TTL_MS) {
+      console.log(`Session expired for user ${session.userId}, cleaning up`)
+      await this.ctx.storage.delete(SESSION_STORAGE_KEY)
+      this.userId = null
+
+      const sockets = this.ctx.getWebSockets()
+      for (const socket of sockets) {
+        try {
+          socket.close(4003, 'Session expired')
+        } catch {
+          // Ignore close errors on already-closed sockets
+        }
+      }
+    }
+
+    // 3. Recompute and schedule the next earliest alarm
+    await this.scheduleNextAlarm()
+  }
+
+  /**
+   * Schedule the single DO alarm for the earliest upcoming deadline across all
+   * pending requests, receipts, and the active session TTL.
+   */
+  private async scheduleNextAlarm(): Promise<void> {
+    const [session, pendingEntries, receiptEntries] = await Promise.all([
+      this.ctx.storage.get<SessionData>(SESSION_STORAGE_KEY),
+      this.ctx.storage.list<PendingRequest>({ prefix: PENDING_REQUEST_PREFIX }),
+      this.ctx.storage.list<InteractionReceipt>({ prefix: RECEIPT_PREFIX }),
+    ])
+
+    let nextAlarmAt: number | null = null
+
+    if (session) {
+      nextAlarmAt = session.lastSeen + SESSION_TTL_MS
+    }
+
+    for (const pending of pendingEntries.values()) {
+      let deadline: number
+      if (hasPendingResponse(pending)) {
+        const deliveryDeadline = pending.deliveryExpiresAt ?? pending.createdAt + DISCORD_TOKEN_TTL_MS
+        if (pending.delivering) {
+          deadline = Math.min(deliveryDeadline, (pending.deliveryStartedAt ?? Date.now()) + DELIVERY_LEASE_MS)
+        } else {
+          deadline = pending.nextRetryAt ?? deliveryDeadline
+        }
+      } else {
+        deadline = pending.expiresAt
+      }
+      if (nextAlarmAt === null || deadline < nextAlarmAt) {
+        nextAlarmAt = deadline
+      }
+    }
+
+    for (const receipt of receiptEntries.values()) {
+      if (nextAlarmAt === null || receipt.expiresAt < nextAlarmAt) {
+        nextAlarmAt = receipt.expiresAt
+      }
+    }
+
+    if (nextAlarmAt !== null) {
+      await this.ctx.storage.setAlarm(nextAlarmAt)
+    } else {
+      await this.ctx.storage.deleteAlarm()
+    }
+  }
+
+  /**
+   * Update last seen timestamp in storage and coordinate the DO alarm.
+   */
+  private async updateLastSeen(
+    explicitUserId?: string,
+    now: number = Date.now(),
+    reschedule: boolean = true
+  ): Promise<void> {
+    const resolvedUserId = explicitUserId || (await this.resolveUserId())
+    if (!resolvedUserId) {
       return
     }
 
-    const now = Date.now()
-    const timeSinceLastSeen = now - session.lastSeen
-
-    if (timeSinceLastSeen >= SESSION_TTL_MS) {
-      // Session expired - clean up
-      console.log(`Session expired for user ${session.userId}, cleaning up`)
-      await this.ctx.storage.delete('session')
-      this.userId = null
-      // Close any connected sockets
-      const sockets = this.ctx.getWebSockets()
-      for (const socket of sockets) {
-        socket.close(4003, 'Session expired')
-      }
-    } else {
-      // Session still valid - set alarm for remaining time
-      const remainingTime = SESSION_TTL_MS - timeSinceLastSeen
-      await this.ctx.storage.setAlarm(now + remainingTime)
-    }
-  }
-
-  /**
-   * Update last seen timestamp and reset TTL alarm
-   */
-  private async updateLastSeen(): Promise<void> {
-    if (!this.userId) return
-
-    const now = Date.now()
-    await this.ctx.storage.put<SessionData>('session', {
-      userId: this.userId,
+    this.userId = resolvedUserId
+    await this.ctx.storage.put<SessionData>(SESSION_STORAGE_KEY, {
+      userId: resolvedUserId,
       lastSeen: now,
     })
 
-    // Set alarm for TTL check
-    await this.ctx.storage.setAlarm(now + SESSION_TTL_MS)
+    if (reschedule) {
+      await this.scheduleNextAlarm()
+    }
   }
 }
