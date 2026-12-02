@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 
 interface UpdateState {
   available: boolean
+  downloaded: boolean
   version?: string
   releaseName?: string
   releaseNotes?: string
@@ -96,47 +97,67 @@ export default function UpdateDialog() {
   const reducedMotion = useReducedMotion()
   const [update, setUpdate] = useState<UpdateState>({
     available: false,
+    downloaded: false,
     checking: false,
     downloading: false,
     installing: false,
     progress: 0,
   })
 
-  // Check for updates on mount
+  // Hydrate cached updater state on mount without triggering a duplicate network check
   useEffect(() => {
-    const checkUpdates = async () => {
-      setUpdate(prev => ({ ...prev, checking: true }))
+    const api = window.electronAPI
+    if (!api?.getUpdateState) return
+    let cancelled = false
+
+    const syncUpdateState = async () => {
       try {
-        const result = await (window as any).electronAPI.checkForUpdate()
-        const releaseNotes = normalizeReleaseNotes(result?.releaseNotes)
-        if (result?.updateAvailable) {
-          setUpdate(prev => ({
-            ...prev,
-            available: true,
-            version: result.version,
-            releaseName: typeof result?.releaseName === 'string' ? result.releaseName : prev.releaseName,
-            releaseNotes: releaseNotes ?? prev.releaseNotes,
-            downloading: true,
-            progress: 0,
-          }))
+        const result = await api.getUpdateState()
+        if (cancelled || !result) return
+        const releaseNotes = normalizeReleaseNotes(result.releaseNotes)
+        const isDownloaded = Boolean(result.downloaded)
+        const isAvailable = Boolean(result.updateAvailable || isDownloaded)
+        if (isAvailable) {
+          setUpdate(prev => {
+            const resolvedDownloaded = isDownloaded || prev.downloaded
+            return {
+              ...prev,
+              available: true,
+              downloaded: resolvedDownloaded,
+              version: result.version ?? prev.version,
+              releaseName: typeof result.releaseName === 'string' ? result.releaseName : prev.releaseName,
+              releaseNotes: releaseNotes ?? prev.releaseNotes,
+              downloading: resolvedDownloaded ? false : Boolean(result.downloading ?? true),
+              installing: Boolean(result.installing || prev.installing),
+              progress: resolvedDownloaded
+                ? 100
+                : typeof result.progress === 'number' && Number.isFinite(result.progress)
+                  ? result.progress
+                  : prev.progress,
+              error: typeof result.error === 'string' ? result.error : prev.error,
+            }
+          })
         }
       } catch (err) {
-        console.error('Failed to check for updates:', err)
-      } finally {
-        setUpdate(prev => ({ ...prev, checking: false }))
+        console.error('Failed to read update state:', err)
       }
     }
 
-    checkUpdates()
+    void syncUpdateState()
+    return () => { cancelled = true }
   }, [])
 
   // Listen for update events
   useEffect(() => {
-    const unlistenUpdateAvailable = (window as any).electronAPI.onUpdateAvailable((info: UpdateInfoPayload) => {
+    const api = window.electronAPI
+    if (!api) return
+
+    const unlistenUpdateAvailable = api.onUpdateAvailable?.((info: UpdateInfoPayload) => {
       const releaseNotes = normalizeReleaseNotes(info?.releaseNotes)
       setUpdate(prev => ({
         ...prev,
         available: true,
+        downloaded: false,
         version: info?.version ?? prev.version,
         releaseName: info?.releaseName ?? prev.releaseName,
         releaseNotes: releaseNotes ?? prev.releaseNotes,
@@ -146,21 +167,22 @@ export default function UpdateDialog() {
       }))
     })
 
-    const unlistenDownloadProgress = (window as any).electronAPI.onUpdateDownloadProgress((progress: number) => {
+    const unlistenDownloadProgress = api.onUpdateDownloadProgress?.((progress: number) => {
       setUpdate(prev => ({
         ...prev,
         available: true,
-        downloading: true,
-        progress,
+        downloading: !prev.downloaded,
+        progress: prev.downloaded ? 100 : progress,
         error: undefined,
       }))
     })
 
-    const unlistenUpdateDownloaded = (window as any).electronAPI.onUpdateDownloaded((info: UpdateInfoPayload) => {
+    const unlistenUpdateDownloaded = api.onUpdateDownloaded?.((info: UpdateInfoPayload) => {
       const releaseNotes = normalizeReleaseNotes(info?.releaseNotes)
       setUpdate(prev => ({
         ...prev,
         available: true,
+        downloaded: true,
         version: info?.version ?? prev.version,
         releaseName: info?.releaseName ?? prev.releaseName,
         releaseNotes: releaseNotes ?? prev.releaseNotes,
@@ -170,7 +192,7 @@ export default function UpdateDialog() {
       }))
     })
 
-    const unlistenUpdateInstalling = (window as any).electronAPI.onUpdateInstalling(() => {
+    const unlistenUpdateInstalling = api.onUpdateInstalling?.(() => {
       setUpdate(prev => ({
         ...prev,
         available: true,
@@ -180,7 +202,7 @@ export default function UpdateDialog() {
       }))
     })
 
-    const unlistenUpdateError = (window as any).electronAPI.onUpdateError((error: string) => {
+    const unlistenUpdateError = api.onUpdateError?.((error: string) => {
       setUpdate(prev => ({
         ...prev,
         installing: false,
@@ -199,6 +221,9 @@ export default function UpdateDialog() {
   }, [])
 
   const handleInstall = async () => {
+    const api = window.electronAPI
+    if (!api?.installUpdate) return
+
     setUpdate(prev => ({
       ...prev,
       installing: true,
@@ -206,7 +231,7 @@ export default function UpdateDialog() {
     }))
 
     try {
-      const result = await (window as any).electronAPI.installUpdate()
+      const result = await api.installUpdate()
       if (!result?.success) {
         setUpdate(prev => ({
           ...prev,
@@ -320,7 +345,7 @@ export default function UpdateDialog() {
                   </div>
                 )}
 
-                {update.progress === 100 && !update.downloading && (
+                {(update.downloaded || (update.progress === 100 && !update.downloading)) && (
                   <div className="mb-4 p-3 bg-accent-green/10 border border-accent-green/40 rounded-md">
                     <p className="text-accent-green text-xs font-semibold">
                       ✓ {t('common.downloadedReady')}
@@ -355,7 +380,7 @@ export default function UpdateDialog() {
               {!update.error && (
                 <button
                   onClick={handleInstall}
-                  disabled={update.installing || (update.downloading && update.progress < 100)}
+                  disabled={update.installing || (!update.downloaded && update.downloading && update.progress < 100)}
                   className="flex-1 px-4 py-2.5 bg-gradient-to-r from-accent-cyan/20 to-accent-teal/20 hover:from-accent-cyan/30 hover:to-accent-teal/30 border border-accent-cyan/50 hover:border-accent-cyan rounded text-accent-cyan text-sm font-semibold uppercase tracking-wider transition-all disabled:opacity-50 disabled:cursor-not-allowed"
                   style={{
                     boxShadow: '0 0 10px rgb(var(--color-accent-cyan) / 0.2)',
@@ -363,7 +388,7 @@ export default function UpdateDialog() {
                 >
                   {update.installing
                     ? t('update.applyingButton')
-                    : update.downloading
+                    : (!update.downloaded && update.downloading)
                       ? t('update.downloadingButton', { progress: update.progress })
                       : t('update.installRestart')}
                 </button>

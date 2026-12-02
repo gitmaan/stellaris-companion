@@ -1,4 +1,5 @@
 import type { ChronicleChapter, CurrentEra, NarrativeSection } from '../hooks/useBackend'
+import { toRoman } from './roman'
 
 type ChronicleExportTheme = 'stellaris-cyan' | 'tactica-green' | 'command-amber'
 
@@ -598,21 +599,6 @@ function escapeHtml(str: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#039;')
-}
-
-function toRoman(num: number): string {
-  const numerals: [number, string][] = [
-    [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I'],
-  ]
-  let result = ''
-  let remaining = num
-  for (const [value, numeral] of numerals) {
-    while (remaining >= value) {
-      result += numeral
-      remaining -= value
-    }
-  }
-  return result
 }
 
 function cleanTitle(title: string): string {

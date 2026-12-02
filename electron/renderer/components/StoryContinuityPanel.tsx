@@ -22,18 +22,21 @@ export default function StoryContinuityPanel({ saveId, isActive = true, offerRel
   const [error, setError] = useState(false)
   const generation = useRef(0)
   const savingRef = useRef(false)
+  const hasStoryLoadedRef = useRef(false)
 
   const refresh = useCallback(async () => {
     if (!saveId || !isActive || savingRef.current) return
     const token = ++generation.current
     const result = await backend.story(saveId)
     if (generation.current !== token) return
+    hasStoryLoadedRef.current = Boolean(result.data)
     setStory(result.data ?? null)
     setPredecessor(previous => result.data?.candidates.some(candidate => candidate.save_id === previous)
       ? previous : result.data?.candidates[0]?.save_id ?? '')
   }, [backend, saveId, isActive])
 
   useEffect(() => {
+    hasStoryLoadedRef.current = false
     setStory(null)
     setOpen(false)
     setChoosing(false)
@@ -46,14 +49,26 @@ export default function StoryContinuityPanel({ saveId, isActive = true, offerRel
 
   useEffect(() => {
     if (!isActive) return
-    let lastObservation = ''
+    let subscribing = true
+    let lastObservation: string | null = null
     const unsubscribe = window.electronAPI?.onBackendStatus(status => {
-      const observation = `${status?.save_id}:${status?.game_date}`
+      const observation = `${status?.save_id ?? ''}:${status?.game_date ?? ''}`
+      // Seed from synchronous preload replay so mount does not trigger a duplicate fetch.
+      if (subscribing) {
+        lastObservation = observation
+        return
+      }
+      if (lastObservation === null) {
+        lastObservation = observation
+        if (!hasStoryLoadedRef.current) void refresh()
+        return
+      }
       if (observation !== lastObservation) {
         lastObservation = observation
         void refresh()
       }
     })
+    subscribing = false
     const changed = () => { void refresh() }
     window.addEventListener('story-continuation-changed', changed)
     return () => {

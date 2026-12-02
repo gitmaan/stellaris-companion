@@ -75,10 +75,10 @@ const UI_SCALE_OPTIONS = [
   { value: '1.4', label: '140%' },
 ]
 
-const UI_THEME_OPTIONS: { value: UiTheme; label: string }[] = [
-  { value: 'stellaris-cyan', label: 'Ion Cyan' },
-  { value: 'tactica-green', label: 'Tactica Green' },
-  { value: 'command-amber', label: 'Command Amber' },
+const UI_THEME_VALUES_LIST: { value: UiTheme; labelKey: string }[] = [
+  { value: 'stellaris-cyan', labelKey: 'settings.themes.stellarisCyan' },
+  { value: 'tactica-green', labelKey: 'settings.themes.tacticaGreen' },
+  { value: 'command-amber', labelKey: 'settings.themes.commandAmber' },
 ]
 
 function formatBytes(bytes: number | null | undefined): string {
@@ -427,6 +427,26 @@ function SettingsPage({
     }
   }
 
+  const uiThemeOptions = UI_THEME_VALUES_LIST.map((option) => ({
+    value: option.value,
+    label: t(option.labelKey),
+  }))
+
+  const discordSignal = (() => {
+    switch (discordRelayStatus?.state) {
+      case 'connected':
+        return { label: t('settings.discord.signalStrong'), className: 'text-accent-green' }
+      case 'connecting':
+        return { label: t('settings.discord.signalConnecting'), className: 'text-accent-yellow' }
+      case 'reconnecting':
+        return { label: t('settings.discord.signalReconnecting'), className: 'text-accent-yellow' }
+      case 'error':
+        return { label: t('settings.discord.signalError'), className: 'text-accent-red' }
+      default:
+        return { label: t('settings.discord.signalDisconnected'), className: 'text-accent-yellow' }
+    }
+  })()
+
   const languageOptions = LANGUAGE_OPTIONS.map((option) => ({
     value: option.value,
     label: option.value === 'system' ? t('languages.system') : option.nativeLabel,
@@ -483,7 +503,7 @@ function SettingsPage({
                   onChange={(e) => void handleUiScaleChange(e.target.value)}
                   options={UI_SCALE_OPTIONS}
                 />
-                <div className="mt-1"><PreferenceFeedback saving={uiScaleSaving} saved={savedPreferences.uiScale} hint="CMD/CTRL +/-/0" /></div>
+                <div className="mt-1"><PreferenceFeedback saving={uiScaleSaving} saved={savedPreferences.uiScale} hint={t('settings.textSizeHint')} /></div>
               </div>
               <div>
                 <HUDSelect
@@ -491,7 +511,7 @@ function SettingsPage({
                   value={uiTheme}
                   disabled={uiThemeSaving}
                   onChange={(e) => void handleUiThemeChange(e.target.value)}
-                  options={UI_THEME_OPTIONS}
+                  options={uiThemeOptions}
                 />
                 <div className="mt-1"><PreferenceFeedback saving={uiThemeSaving} saved={savedPreferences.uiTheme} hint={t('settings.themePreset')} /></div>
               </div>
@@ -716,7 +736,7 @@ function SettingsPage({
             <div className="space-y-8">
                 {/* Discord Section */}
                 <section id="communications" tabIndex={-1}>
-                    <HUDSectionTitle number="04">{t('settings.sections.communications')}</HUDSectionTitle>
+                    <HUDSectionTitle number="03">{t('settings.sections.communications')}</HUDSectionTitle>
                     <HUDPanel decoration="scanline" variant={discordStatus?.connected ? 'primary' : 'secondary'} title={t('settings.panels.discordLink')} quiet>
                         <div className="space-y-4 pt-2">
                             {discordLoading ? (
@@ -732,7 +752,7 @@ function SettingsPage({
                                         </div>
                                         <div>
                                             <div className="font-display text-sm tracking-wide text-white">{discordStatus?.username}</div>
-                                            <HUDMicro className="text-accent-green">{t('settings.discord.signalStrong')}</HUDMicro>
+                                            <HUDMicro className={discordSignal.className}>{discordSignal.label}</HUDMicro>
                                         </div>
                                     </div>
                                     
@@ -755,7 +775,7 @@ function SettingsPage({
                                             <span className="font-mono text-[10px] text-white/50">
                                               {t('settings.discord.relay', { state: discordRelayStatus.state.toUpperCase() })}
                                             </span>
-                                            {discordRelayStatus.state === 'error' && (
+                                            {(discordRelayStatus.state === 'error' || discordRelayStatus.state === 'disconnected') && (
                                                 <button onClick={handleRetryConnection} disabled={retrying} className="text-accent-yellow hover:underline text-[10px] font-mono">
                                                     {retrying ? t('common.retrying') : t('common.retry')}
                                                 </button>
@@ -795,7 +815,7 @@ function SettingsPage({
 
                 {/* Software Updates Section */}
                 <section id="updates" tabIndex={-1}>
-                    <HUDSectionTitle number="05">{t('settings.sections.updates')}</HUDSectionTitle>
+                    <HUDSectionTitle number="04">{t('settings.sections.updates')}</HUDSectionTitle>
                     <HUDPanel decoration="brackets" title={t('settings.panels.updateChannel')} quiet>
                         <div className="space-y-3 pt-2">
                             <div className="flex items-center justify-between gap-3">
@@ -848,7 +868,7 @@ function SettingsPage({
 
                 {/* Feedback Section */}
                 <section id="diagnostics" tabIndex={-1}>
-                    <HUDSectionTitle number="06">{t('settings.sections.diagnostics')}</HUDSectionTitle>
+                    <HUDSectionTitle number="05">{t('settings.sections.diagnostics')}</HUDSectionTitle>
                     <div className="flex gap-4 items-center p-4 border border-white/5 bg-black/15 rounded-sm">
                         <div className="flex-1">
                              <HUDLabel className="block mb-1">{t('settings.feedback.label')}</HUDLabel>

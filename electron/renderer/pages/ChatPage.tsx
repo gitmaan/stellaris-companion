@@ -15,6 +15,7 @@ import { HUDHeader } from '../components/hud/HUDText'
 import { HUDPanel } from '../components/hud/HUDPanel'
 import { HUDButton } from '../components/hud/HUDButton'
 import { FolderIconG } from '../components/icons/FolderIcon'
+import { useToast } from '../components/Toast'
 
 interface LoadingMessagePools {
   universal: string[]
@@ -117,7 +118,21 @@ function buildRecentTurnsForReport(messages: Message[], assistantIndex: number):
     .slice(-MAX_REPORT_CONTEXT_MESSAGES)
 }
 
-function getAdvisorProviderName(provider: string | null): string {
+function arraysEqual(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false
+  }
+  return true
+}
+
+function isStaleBriefingError(stage: string | null, lastError: string | null): boolean {
+  if (stage === 'error') return true
+  if (!lastError) return false
+  return /\b(t2 failed|tier 2|activation failed|extraction failed)\b/i.test(lastError)
+}
+
+function getAdvisorProviderName(provider: string | null, t: TFunction): string {
   switch (provider) {
     case 'chatgpt':
       return 'ChatGPT'
@@ -128,7 +143,7 @@ function getAdvisorProviderName(provider: string | null): string {
     case 'openrouter':
       return 'OpenRouter'
     case 'custom':
-      return 'Custom provider'
+      return String(t('chat.providers.custom'))
     default:
       return 'Gemini'
   }
@@ -151,7 +166,7 @@ function getProviderErrorMessage({
   }
   if (code === 'ADVISOR_INTERNAL_ERROR') return { content: String(t('chat.errors.advisorInternal')) }
   if (code === 'STORY_CHANGED') return { content: String(t('story.changed')) }
-  const providerName = getAdvisorProviderName(provider)
+  const providerName = getAdvisorProviderName(provider, t)
   const providerErrorKeys: Record<string, string> = {
     ADVISOR_PROVIDER_NOT_CONFIGURED: 'providerNotConfigured',
     PROVIDER_UNAVAILABLE: 'providerUnavailable',
@@ -182,6 +197,8 @@ interface ChatPageProps {
   modelRoutingMode?: ModelRoutingMode
   onOpenSaveSettings?: () => void
   onOpenSettings?: () => void
+  onReportIssue?: () => void
+  onReportIngestionIssue?: (error?: string | null) => void
   onReportLlmIssue?: (llm: {
     lastPrompt?: string
     lastResponse?: string
@@ -196,10 +213,13 @@ function ChatPage({
   modelRoutingMode,
   onOpenSettings,
   onOpenSaveSettings,
+  onReportIssue,
+  onReportIngestionIssue,
   onReportLlmIssue,
 }: ChatPageProps) {
   const { t } = useTranslation()
   const backend = useBackend()
+  const { showToast } = useToast()
   const [messages, setMessages] = useState<Message[]>([])
   const [isLoading, setIsLoading] = useState(false)
   const [consumedDraft, setConsumedDraft] = useState<{ text: string } | null>(null)
@@ -223,6 +243,9 @@ function ChatPage({
   const sendingRef = useRef(false)
   const [saveLoaded, setSaveLoaded] = useState(false)
   const [precomputeReady, setPrecomputeReady] = useState(false)
+  const [ingestionStage, setIngestionStage] = useState<string | null>(null)
+  const [ingestionError, setIngestionError] = useState<string | null>(null)
+  const [retryingIngestion, setRetryingIngestion] = useState(false)
   const [empireName, setEmpireName] = useState<string | null>(null)
   const [gameDate, setGameDate] = useState<string | null>(null)
   const [advisorConfigured, setAdvisorConfigured] = useState<boolean | null>(null)
@@ -293,6 +316,8 @@ function ChatPage({
         setSaveLoaded(status.save_loaded)
       }
       setPrecomputeReady(!!status?.precompute_ready)
+      setIngestionStage(status?.ingestion?.stage ?? null)
+      setIngestionError(status?.ingestion?.last_error ?? null)
       setEmpireName(status?.empire_name ?? null)
       setGameDate(status?.game_date ?? null)
       if (typeof status?.advisor_configured === 'boolean') {
@@ -301,8 +326,10 @@ function ChatPage({
       if (typeof status?.advisor_provider === 'string') {
         setAdvisorProvider(status.advisor_provider)
       }
-      setEmpireEthics(Array.isArray(status?.empire_ethics) ? status.empire_ethics : [])
-      setEmpireCivics(Array.isArray(status?.empire_civics) ? status.empire_civics : [])
+      const nextEthics = Array.isArray(status?.empire_ethics) ? status.empire_ethics : []
+      setEmpireEthics(prev => (arraysEqual(prev, nextEthics) ? prev : nextEthics))
+      const nextCivics = Array.isArray(status?.empire_civics) ? status.empire_civics : []
+      setEmpireCivics(prev => (arraysEqual(prev, nextCivics) ? prev : nextCivics))
       setEmpireAuthority(typeof status?.empire_authority === 'string' ? status.empire_authority : null)
       setEmpireOrigin(typeof status?.empire_origin === 'string' ? status.empire_origin : null)
     })
@@ -587,6 +614,29 @@ function ChatPage({
     return base
   }, [messages, isLoading, historyLoading, viewingEarlier, advisorConfigured, handleSend, loadingMessage, onOpenSettings, onReportLlmIssue, t])
 
+  const handleRetryIngestion = useCallback(async () => {
+    if (retryingIngestion) return
+    setRetryingIngestion(true)
+    try {
+      const result = await backend.retryIngestion()
+      if (result.error || !result.data?.ok) {
+        showToast({
+          type: 'error',
+          message: result.error || t('chat.welcome.analysisFailed'),
+        })
+      }
+    } finally {
+      if (isMountedRef.current) setRetryingIngestion(false)
+    }
+  }, [backend, retryingIngestion, showToast, t])
+
+  const ingestionFailed = Boolean(
+    backendConnected && !precomputeReady && (ingestionStage === 'error' || Boolean(ingestionError)),
+  )
+  const staleBriefingError = Boolean(
+    backendConnected && saveLoaded && precomputeReady && isStaleBriefingError(ingestionStage, ingestionError),
+  )
+
   return (
     <div className="chat-column flex flex-col h-full min-h-0 relative w-full max-w-[1000px] mx-auto">
       <StoryContinuityPanel saveId={activeCampaignId} isActive={isActive} />
@@ -635,7 +685,21 @@ function ChatPage({
                 {t('chat.welcome.title')}
               </HUDHeader>
               <p className="min-h-10 text-text-secondary font-mono text-sm" role="status">
-                {t(backendConnected === null ? 'status.connecting' : !backendConnected ? (backendConfigured ? 'visualQuality.offline' : 'status.notConfigured') : !saveLoaded ? 'visualQuality.noSave' : !precomputeReady ? 'chat.welcome.scanningShort' : advisorConfigured === false ? 'chat.providerSetup.title' : 'chat.welcome.ready')}
+                {t(
+                  backendConnected === null
+                    ? 'status.connecting'
+                    : !backendConnected
+                      ? (backendConfigured ? 'visualQuality.offline' : 'status.notConfigured')
+                      : ingestionFailed
+                        ? 'chat.welcome.analysisFailed'
+                        : !saveLoaded
+                          ? 'visualQuality.noSave'
+                          : !precomputeReady
+                            ? 'chat.welcome.scanningShort'
+                            : advisorConfigured === false
+                              ? 'chat.providerSetup.title'
+                              : 'chat.welcome.ready',
+                )}
               </p>
             </header>
             <div className="w-full min-h-48">
@@ -652,18 +716,61 @@ function ChatPage({
                   </div>
                 </HUDPanel>
               ) : (
-                <HUDPanel variant="secondary">
+                <HUDPanel variant={ingestionFailed ? 'alert' : 'secondary'}>
                   <div className="flex flex-col items-start gap-4 p-1">
                     <p className="text-sm leading-relaxed text-text-secondary">
                       {advisorConfigured === false
-                        ? t('chat.providerSetup.description', { provider: getAdvisorProviderName(advisorProvider) })
-                        : t(backendConnected === null ? 'visualQuality.connectingHelp' : !backendConnected ? 'visualQuality.offlineHelp' : !saveLoaded ? 'visualQuality.noSaveHelp' : 'visualQuality.analyzingHelp')}
+                        ? t('chat.providerSetup.description', { provider: getAdvisorProviderName(advisorProvider, t) })
+                        : t(
+                            backendConnected === null
+                              ? 'visualQuality.connectingHelp'
+                              : !backendConnected
+                                ? 'visualQuality.offlineHelp'
+                                : ingestionFailed
+                                  ? 'chat.welcome.analysisFailedHelp'
+                                  : !saveLoaded
+                                    ? 'visualQuality.noSaveHelp'
+                                    : 'visualQuality.analyzingHelp',
+                          )}
                     </p>
-                    {(advisorConfigured === false || backendConnected === false || (backendConnected && !saveLoaded)) && (
-                      <HUDButton type="button" variant="secondary" onClick={advisorConfigured === false || !backendConfigured ? onOpenSettings : onOpenSaveSettings}>
-                        {t(advisorConfigured === false || !backendConfigured ? 'chat.errors.openProviderSettings' : 'visualQuality.saveSettings')}
-                      </HUDButton>
+                    {ingestionFailed && ingestionError && (
+                      <p className="break-words font-mono text-xs text-accent-red/85">{ingestionError}</p>
                     )}
+                    {ingestionFailed ? (
+                      <div className="flex flex-wrap gap-2">
+                        <HUDButton
+                          type="button"
+                          variant="primary"
+                          onClick={() => void handleRetryIngestion()}
+                          disabled={retryingIngestion}
+                        >
+                          {retryingIngestion ? t('common.retrying') : t('common.retry')}
+                        </HUDButton>
+                        {onReportIngestionIssue && (
+                          <HUDButton
+                            type="button"
+                            variant="secondary"
+                            onClick={() => onReportIngestionIssue(ingestionError)}
+                          >
+                            {t('common.reportIssue')}
+                          </HUDButton>
+                        )}
+                      </div>
+                    ) : (advisorConfigured === false || !backendConfigured) ? (
+                      <HUDButton type="button" variant="secondary" onClick={onOpenSettings}>
+                        {t('chat.errors.openProviderSettings')}
+                      </HUDButton>
+                    ) : backendConnected === false ? (
+                      onReportIssue && (
+                        <HUDButton type="button" variant="secondary" onClick={onReportIssue}>
+                          {t('common.reportIssue')}
+                        </HUDButton>
+                      )
+                    ) : (backendConnected && !saveLoaded) ? (
+                      <HUDButton type="button" variant="secondary" onClick={onOpenSaveSettings}>
+                        {t('visualQuality.saveSettings')}
+                      </HUDButton>
+                    ) : null}
                   </div>
                 </HUDPanel>
               )}
@@ -689,11 +796,47 @@ function ChatPage({
         </>
       )}
 
+      {(ingestionFailed || staleBriefingError) && messages.length > 0 && (
+        <div
+          role="alert"
+          className={`mb-3 flex flex-wrap items-center justify-between gap-3 px-4 py-3 border ${
+            ingestionFailed
+              ? 'border-accent-red/40 bg-accent-red/5'
+              : 'border-accent-yellow/40 bg-accent-yellow/5'
+          }`}
+        >
+          <span className={`font-mono text-xs leading-relaxed ${ingestionFailed ? 'text-accent-red' : 'text-accent-yellow/85'}`}>
+            {t(ingestionFailed ? 'chat.welcome.analysisFailedHelp' : 'chat.welcome.staleBriefingWarning')}
+          </span>
+          <div className="flex items-center gap-2">
+            <HUDButton
+              type="button"
+              variant="secondary"
+              onClick={() => void handleRetryIngestion()}
+              disabled={retryingIngestion}
+              className="px-3 py-1.5 text-[10px]"
+            >
+              {retryingIngestion ? t('common.retrying') : t('common.retry')}
+            </HUDButton>
+            {onReportIngestionIssue && (
+              <HUDButton
+                type="button"
+                variant="ghost"
+                onClick={() => onReportIngestionIssue(ingestionError)}
+                className="px-3 py-1.5 text-[10px]"
+              >
+                {t('common.reportIssue')}
+              </HUDButton>
+            )}
+          </div>
+        </div>
+      )}
+
       {advisorConfigured === false && messages.length > 0 && (
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3 border border-accent-yellow/40 bg-accent-yellow/5 px-4 py-3">
           <span className="font-mono text-xs leading-relaxed text-accent-yellow/85">
             {t('chat.providerSetup.description', {
-              provider: getAdvisorProviderName(advisorProvider),
+              provider: getAdvisorProviderName(advisorProvider, t),
             })}
           </span>
           <HUDButton

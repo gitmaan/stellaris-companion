@@ -22,12 +22,6 @@ function registerDiscordIpcHandlers({ ipcMain, validateSender, discordOAuth, dis
     return discordOAuth.getDiscordConnectionStatus()
   })
 
-  ipcMain.handle('discord:get-tokens', async (event) => {
-    validateSender(event)
-    // Only return tokens to trusted renderer for WebSocket connection
-    return discordOAuth.getDiscordTokens()
-  })
-
   // IPC handlers for Discord relay (DISC-008)
   ipcMain.handle('discord:relay-connect', async (event) => {
     validateSender(event)

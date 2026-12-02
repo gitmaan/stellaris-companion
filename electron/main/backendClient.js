@@ -36,7 +36,7 @@ function extractBackendErrorFields(parsedBody, rawBody) {
  *
  * This keeps the "IPC envelope" logic centralized as the single source of truth.
  */
-function createBackendClient({ host, getPort, getAuthToken }) {
+function createBackendClient({ host, getPort, getAuthToken, fetchImpl = globalThis.fetch }) {
   if (!host) throw new Error('createBackendClient: host is required')
   if (typeof getPort !== 'function') throw new Error('createBackendClient: getPort() is required')
   if (typeof getAuthToken !== 'function') throw new Error('createBackendClient: getAuthToken() is required')
@@ -48,7 +48,11 @@ function createBackendClient({ host, getPort, getAuthToken }) {
    * errors (retry_after_ms, code, status) propagate to the UI.
    */
   async function callBackendApiOrThrow(endpoint, options = {}) {
-    const url = `http://${host}:${getPort()}${endpoint}`
+    const port = getPort()
+    if (!Number.isInteger(port) || port <= 0 || port > 65535) {
+      throw new BackendApiError('Backend is not running', { code: 'BACKEND_UNAVAILABLE' })
+    }
+    const url = `http://${host}:${port}${endpoint}`
 
     const { timeoutMs, ...restOptions } = options
     const controller = timeoutMs ? new AbortController() : null
@@ -73,13 +77,21 @@ function createBackendClient({ host, getPort, getAuthToken }) {
     }
 
     let response
+    let rawBody = ''
     try {
-      response = await fetch(url, fetchOptions)
+      response = await fetchImpl(url, fetchOptions)
+      try {
+        rawBody = await response.text()
+      } catch (bodyError) {
+        if (controller?.signal?.aborted || bodyError?.name === 'AbortError') {
+          throw bodyError
+        }
+        rawBody = ''
+      }
     } finally {
       if (timer) clearTimeout(timer)
     }
 
-    const rawBody = await response.text().catch(() => '')
     let parsedBody = null
     if (rawBody) {
       try {

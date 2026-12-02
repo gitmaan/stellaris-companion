@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ChronicleChapter, CurrentEra, NarrativeSection } from '../hooks/useBackend'
+import { toRoman } from '../lib/roman'
 import Tooltip from './Tooltip'
 
 interface ChronicleContentProps {
@@ -496,31 +497,6 @@ function renderInlineFormatting(text: string): React.ReactNode {
   }
 
   return parts.length === 1 && typeof parts[0] === 'string' ? parts[0] : <>{parts}</>
-}
-
-/**
- * Convert number to Roman numerals
- */
-function toRoman(num: number): string {
-  const romanNumerals: [number, string][] = [
-    [10, 'X'],
-    [9, 'IX'],
-    [5, 'V'],
-    [4, 'IV'],
-    [1, 'I'],
-  ]
-
-  let result = ''
-  let remaining = num
-
-  for (const [value, numeral] of romanNumerals) {
-    while (remaining >= value) {
-      result += numeral
-      remaining -= value
-    }
-  }
-
-  return result
 }
 
 /**

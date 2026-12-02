@@ -116,8 +116,9 @@ function ChatInput({ identityKey, consumedDraft, onSend, onOpenAdvisorPanel, dis
           value={message}
           onChange={(e) => setMessage(e.target.value)}
           onKeyDown={handleKeyDown}
+          maxLength={4000}
           placeholder={loading ? t('visualQuality.nextQuestion') : t('chat.input.placeholder')}
-          aria-label={t('chat.input.placeholder')}
+          aria-label={t('chat.input.label')}
           disabled={disabled}
           autoFocus
           rows={1}

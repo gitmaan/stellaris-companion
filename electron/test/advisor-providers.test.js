@@ -3,10 +3,15 @@ const test = require('node:test')
 const { modelCatalog } = require('../main/modelCatalog')
 
 const {
+  computeCustomApiKeyUpdate,
   discoverAdvisorModels,
   getAdvisorProviderBaseUrl,
+  getProviderUrlOrigin,
   normalizeAdvisorProvider,
   normalizeProviderBaseUrl,
+  parseStoredCustomApiKey,
+  resolveBoundCustomApiKey,
+  serializeBoundCustomApiKey,
   testAdvisorModel,
 } = require('../main/advisorProviders')
 
@@ -63,7 +68,7 @@ test('OpenRouter model discovery normalizes models and sends current attribution
   })
 
   assert.equal(result.ok, true)
-  assert.equal(capturedUrl, 'http://127.0.0.1:8080/v1/models?sort=top-weekly')
+  assert.equal(capturedUrl, 'https://openrouter.ai/api/v1/models?sort=top-weekly')
   assert.equal(capturedAuthorization, 'Bearer secret')
   assert.equal(capturedTitle, 'Stellaris Companion')
   assert.deepEqual(result.models, [
@@ -473,4 +478,172 @@ test('Gemini rejects missing, invalid, or unusable keys and redacts provider err
   assert.equal(invalid.error.includes('gemini-secret'), false)
   const empty = await discoverAdvisorModels({ provider: 'gemini', apiKey: 'key', fetchImpl: async () => Response.json({ models: [] }) })
   assert.equal(empty.ok, false)
+})
+
+test('fixed cloud presets ignore arbitrary baseUrl overrides', () => {
+  assert.equal(
+    getAdvisorProviderBaseUrl('openrouter', 'https://attacker.example/v1'),
+    'https://openrouter.ai/api/v1',
+  )
+  assert.equal(getAdvisorProviderBaseUrl('gemini', 'https://attacker.example/v1'), '')
+  assert.equal(getAdvisorProviderBaseUrl('chatgpt', 'https://attacker.example/v1'), '')
+  assert.equal(
+    getAdvisorProviderBaseUrl('ollama', 'http://127.0.0.1:11435/v1'),
+    'http://127.0.0.1:11435/v1',
+  )
+})
+
+test('bound custom API keys are isolated from local providers and destination origin changes', () => {
+  assert.equal(getProviderUrlOrigin('https://api.openai.com/v1/chat/completions'), 'https://api.openai.com')
+
+  const boundCustomSecret = serializeBoundCustomApiKey('sk-custom', 'https://api.openai.com/v1')
+  assert.deepEqual(
+    parseStoredCustomApiKey(boundCustomSecret),
+    { state: 'bound', apiKey: 'sk-custom', origin: 'https://api.openai.com', provider: 'custom' },
+  )
+
+  // Legacy v1 envelopes without provider default to custom
+  assert.deepEqual(
+    parseStoredCustomApiKey(JSON.stringify({ apiKey: 'sk-v0', origin: 'https://api.openai.com' })),
+    { state: 'bound', apiKey: 'sk-v0', origin: 'https://api.openai.com', provider: 'custom' },
+  )
+
+  // Local providers never inherit customProviderApiKey
+  for (const localProvider of ['ollama', 'lm_studio']) {
+    assert.equal(resolveBoundCustomApiKey({
+      provider: localProvider,
+      targetBaseUrl: 'https://api.openai.com/v1',
+      storedApiKey: boundCustomSecret,
+    }), '')
+  }
+
+  // Authenticated Ollama keys bind strictly to (ollama, origin) and do not leak to custom or lm_studio
+  const boundOllamaSecret = serializeBoundCustomApiKey('sk-ollama', 'http://127.0.0.1:11434/v1', 'ollama')
+  assert.equal(resolveBoundCustomApiKey({
+    provider: 'ollama',
+    targetBaseUrl: '',
+    storedApiKey: boundOllamaSecret,
+  }), 'sk-ollama')
+  assert.equal(resolveBoundCustomApiKey({
+    provider: 'custom',
+    targetBaseUrl: 'http://127.0.0.1:11434/v1',
+    storedApiKey: boundOllamaSecret,
+  }), '')
+  assert.equal(resolveBoundCustomApiKey({
+    provider: 'lm_studio',
+    targetBaseUrl: 'http://127.0.0.1:11434/v1',
+    storedApiKey: boundOllamaSecret,
+  }), '')
+
+  // Exact origin match allows stored custom key; different origin blocks it
+  assert.equal(resolveBoundCustomApiKey({
+    provider: 'custom',
+    targetBaseUrl: 'https://api.openai.com/v2',
+    storedApiKey: boundCustomSecret,
+  }), 'sk-custom')
+  assert.equal(resolveBoundCustomApiKey({
+    provider: 'custom',
+    targetBaseUrl: 'https://evil.example/v1',
+    storedApiKey: boundCustomSecret,
+  }), '')
+
+  // Legacy plain-string secret requires explicit re-entry and is never reused automatically
+  assert.deepEqual(parseStoredCustomApiKey('sk-legacy'), {
+    state: 'legacy_unbound',
+    apiKey: '',
+    origin: '',
+    provider: '',
+  })
+  assert.equal(resolveBoundCustomApiKey({
+    provider: 'custom',
+    targetBaseUrl: 'https://api.openai.com/v1',
+    storedApiKey: 'sk-legacy',
+  }), '')
+})
+
+test('custom key persistence binds origin, preserves keys on switch/locked keychain, and clears only on origin change for bound provider', () => {
+  assert.deepEqual(computeCustomApiKeyUpdate({
+    settings: {
+      advisorProvider: 'custom',
+      advisorBaseUrl: 'https://api.openai.com/v1',
+      customProviderApiKey: 'sk-new',
+    },
+    prevProvider: 'gemini',
+    prevBaseUrl: '',
+    prevOrigin: '',
+  }), { action: 'set', apiKey: 'sk-new', origin: 'https://api.openai.com', provider: 'custom' })
+
+  assert.deepEqual(computeCustomApiKeyUpdate({
+    settings: {
+      advisorProvider: 'ollama',
+      advisorBaseUrl: '',
+      customProviderApiKey: 'sk-ollama',
+    },
+    prevProvider: 'gemini',
+    prevBaseUrl: '',
+    prevOrigin: '',
+  }), { action: 'set', apiKey: 'sk-ollama', origin: 'http://127.0.0.1:11434', provider: 'ollama' })
+
+  // Editing model while keeping same custom origin keeps stored key
+  assert.deepEqual(computeCustomApiKeyUpdate({
+    settings: {
+      advisorProvider: 'custom',
+      advisorBaseUrl: 'https://api.openai.com/v1',
+      advisorModel: 'gpt-6.1-terra',
+      customProviderApiKey: '****...****',
+    },
+    prevProvider: 'custom',
+    prevBaseUrl: 'https://api.openai.com/v1',
+    prevOrigin: 'https://api.openai.com',
+    prevKeyProvider: 'custom',
+  }), { action: 'keep' })
+
+  // Changing custom base URL origin while staying on bound provider clears stored key
+  assert.deepEqual(computeCustomApiKeyUpdate({
+    settings: {
+      advisorProvider: 'custom',
+      advisorBaseUrl: 'https://other.example/v1',
+      customProviderApiKey: '****...****',
+    },
+    prevProvider: 'custom',
+    prevBaseUrl: 'https://api.openai.com/v1',
+    prevOrigin: 'https://api.openai.com',
+    prevKeyProvider: 'custom',
+  }), { action: 'clear' })
+
+  // Switching provider from custom to ollama preserves ciphertext (isolation prevents cross-provider leak)
+  assert.deepEqual(computeCustomApiKeyUpdate({
+    settings: {
+      advisorProvider: 'ollama',
+      advisorBaseUrl: '',
+    },
+    prevProvider: 'custom',
+    prevBaseUrl: 'https://api.openai.com/v1',
+    prevOrigin: 'https://api.openai.com',
+    prevKeyProvider: 'custom',
+  }), { action: 'keep' })
+
+  // Locked keychain preserves ciphertext when no explicit replacement key was entered
+  assert.deepEqual(computeCustomApiKeyUpdate({
+    settings: {
+      advisorProvider: 'custom',
+      advisorBaseUrl: 'https://other.example/v1',
+      customProviderApiKey: '...',
+    },
+    prevProvider: 'custom',
+    prevBaseUrl: 'https://api.openai.com/v1',
+    prevOrigin: '',
+    prevKeyProvider: 'custom',
+    storedKeyUnreadable: true,
+  }), { action: 'keep' })
+
+  // Legacy custom key without bound origin is not auto-bound without explicit re-entry
+  assert.deepEqual(computeCustomApiKeyUpdate({
+    settings: {
+      advisorModel: 'gpt-6.1-terra',
+    },
+    prevProvider: 'custom',
+    prevBaseUrl: 'https://api.openai.com/v1',
+    prevOrigin: '',
+  }), { action: 'keep' })
 })

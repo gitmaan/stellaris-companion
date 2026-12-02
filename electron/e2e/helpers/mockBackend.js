@@ -80,6 +80,8 @@ function createMockChronicleBackend(options = {}) {
   let chronicleError = options.chronicleError ?? null
   let healthOverrides = {}
   let advisorCustomInstructions = ''
+  const chronicleCustomInstructionsBySave = new Map(Object.entries(options.chronicleCustomInstructions ?? {}))
+  let retryIngestionRequests = 0
   const conversations = new Map((options.conversations ?? []).map(item => [item.id, structuredClone(item)]))
   let revision = 1
   let chapters = structuredClone(options.chapters ?? [])
@@ -111,6 +113,10 @@ function createMockChronicleBackend(options = {}) {
     status: 'ok',
     save_loaded: true,
     save_id: 'save-1',
+    snapshot_count: phase === 'initial' ? 3 : 4,
+    ...(process.env.STELLARIS_BACKEND_INSTANCE_NONCE
+      ? { instance_nonce: process.env.STELLARIS_BACKEND_INSTANCE_NONCE }
+      : {}),
     empire_name: 'United Nations of Earth',
     game_date: phase === 'initial' ? '2205.01.01' : '2208.01.01',
     precompute_ready: true,
@@ -125,6 +131,7 @@ function createMockChronicleBackend(options = {}) {
     empire_origin: 'prosperous_unification',
     ingestion: {
       updated_at: healthUpdatedAt,
+      t2_updated_at: healthUpdatedAt,
       current_save_path: 'C:\\\\mock\\\\save.sav',
     },
   })
@@ -175,20 +182,6 @@ function createMockChronicleBackend(options = {}) {
       is_trashed: campaign.trashed ?? false,
       trashed_at: campaign.trashed ? 1 : null,
     })),
-  })
-
-  const statusPayload = () => ({
-    empire_name: 'United Nations of Earth',
-    game_date: phase === 'initial' ? '2205.01.01' : '2208.01.01',
-    military_power: 1200,
-    economy: {
-      energy: { income: 50, expense: 30, net: 20 },
-      minerals: { income: 40, expense: 25, net: 15 },
-      alloys: { income: 15, expense: 10, net: 5 },
-    },
-    colonies: 4,
-    pops: 120,
-    active_wars: 0,
   })
 
   const chroniclePayload = (body) => {
@@ -287,8 +280,38 @@ function createMockChronicleBackend(options = {}) {
       return
     }
 
-    if (req.method === 'GET' && url.pathname === '/api/status') {
-      sendJson(res, 200, statusPayload())
+    if (req.method === 'POST' && url.pathname === '/api/ingestion/retry') {
+      retryIngestionRequests += 1
+      const response = options.onRetryIngestion ? await options.onRetryIngestion() : null
+      sendJson(res, 200, response ?? { ok: true, requeued: true })
+      return
+    }
+
+    if (url.pathname === '/api/chronicle-custom-instructions' && ['GET', 'POST'].includes(req.method)) {
+      if (req.method === 'GET') {
+        const rawSaveId = url.searchParams.get('save_id')
+        const targetSaveId = (rawSaveId && rawSaveId.trim()) || currentHealthPayload().save_id || null
+        if (!targetSaveId) {
+          sendJson(res, 200, { custom_instructions: null, persisted: false, error: 'No save loaded' })
+          return
+        }
+        sendJson(res, 200, {
+          custom_instructions: chronicleCustomInstructionsBySave.get(targetSaveId) || null,
+          persisted: true,
+        })
+        return
+      }
+      const body = await readJsonBody(req)
+      const rawSaveId = typeof body.save_id === 'string' ? body.save_id.trim() : ''
+      const targetSaveId = rawSaveId || currentHealthPayload().save_id || null
+      if (!targetSaveId) {
+        sendJson(res, 200, { custom_instructions: null, persisted: false, error: 'No save loaded' })
+        return
+      }
+      const custom = String(body.custom_instructions || '').trim().slice(0, 500)
+      if (custom) chronicleCustomInstructionsBySave.set(targetSaveId, custom)
+      else chronicleCustomInstructionsBySave.delete(targetSaveId)
+      sendJson(res, 200, { custom_instructions: custom || null, persisted: true })
       return
     }
 
@@ -626,6 +649,7 @@ function createMockChronicleBackend(options = {}) {
     getChatRequests: () => [...chatRequests],
     getChronicleRequests: () => [...chronicleRequests],
     getPublicationRequests: () => [...publicationRequests],
+    getRetryIngestionCount: () => retryIngestionRequests,
   }
 }
 

@@ -63,11 +63,56 @@ function areSessionsEquivalent(a: Session[], b: Session[]): boolean {
   return true
 }
 
+function areSavesEquivalent(a: SaveInfo[], b: SaveInfo[]): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i += 1) {
+    const left = a[i]
+    const right = b[i]
+    if (
+      left.save_id !== right.save_id ||
+      left.empire_name !== right.empire_name ||
+      left.display_name !== right.display_name ||
+      left.chapter_count !== right.chapter_count ||
+      left.last_date !== right.last_date ||
+      left.is_current !== right.is_current ||
+      left.has_chronicle !== right.has_chronicle
+    ) {
+      return false
+    }
+  }
+  return true
+}
+
+function arePlaythroughsEquivalent(a: Playthrough[], b: Playthrough[]): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i += 1) {
+    const left = a[i]
+    const right = b[i]
+    if (
+      left.save_id !== right.save_id ||
+      left.display_name !== right.display_name ||
+      left.display_label !== right.display_label ||
+      left.latest_session_id !== right.latest_session_id ||
+      left.last_game_date !== right.last_game_date ||
+      left.snapshot_count !== right.snapshot_count ||
+      left.event_count !== right.event_count ||
+      left.total_chapter_count !== right.total_chapter_count ||
+      left.has_chronicle !== right.has_chronicle ||
+      left.can_undo_reset !== right.can_undo_reset ||
+      left.is_current !== right.is_current ||
+      left.is_trashed !== right.is_trashed
+    ) {
+      return false
+    }
+  }
+  return true
+}
+
 function isDocumentVisible(): boolean {
   return typeof document === 'undefined' || document.visibilityState === 'visible'
 }
 
-function getProviderName(provider: string | null): string {
+function getProviderName(provider: string | null, t: TFunction): string {
   if (provider === 'chatgpt') return 'ChatGPT'
   switch (provider) {
     case 'ollama':
@@ -77,7 +122,7 @@ function getProviderName(provider: string | null): string {
     case 'openrouter':
       return 'OpenRouter'
     case 'custom':
-      return 'Custom provider'
+      return String(t('chat.providers.custom'))
     default:
       return 'Gemini'
   }
@@ -109,7 +154,7 @@ function getChronicleProviderErrorMessage({
   }
   const errorKey = code ? providerErrorKeys[code] : null
   if (!errorKey) return fallback
-  return String(t(`chat.errors.${errorKey}`, { provider: getProviderName(provider) }))
+  return String(t(`chat.errors.${errorKey}`, { provider: getProviderName(provider, t) }))
 }
 
 function isProviderError(code?: string | null): boolean {
@@ -170,11 +215,23 @@ function ChroniclePage({
     return map
   }, [cachedSessions])
 
+  const liveSnapshotCountRef = useRef<{ saveId: string; count: number } | null>(null)
+  const [liveSnapshotCount, setLiveSnapshotCount] = useState<{ saveId: string; count: number } | null>(null)
+
+  const getEffectiveSnapshotCount = useCallback((saveId: string | null) => {
+    if (!saveId) return 0
+    const recorded = totalSnapshotsBySaveId.get(saveId) ?? 0
+    const liveFromState = liveSnapshotCount?.saveId === saveId ? liveSnapshotCount.count : 0
+    const liveFromRef = liveSnapshotCountRef.current?.saveId === saveId ? liveSnapshotCountRef.current.count : 0
+    return Math.max(recorded, liveFromState, liveFromRef)
+  }, [liveSnapshotCount, totalSnapshotsBySaveId])
+
   // Available saves/games
   const [saves, setSaves] = useState<SaveInfo[]>([])
   const [selectedSaveId, setSelectedSaveId] = useState<string | null>(null)
   const selectedSaveIdRef = useRef(selectedSaveId)
   selectedSaveIdRef.current = selectedSaveId
+  const latestCommittedSaveIdRef = useRef<string | null>(null)
   const selectedPlaythrough = useMemo(
     () => playthroughs.find(item => item.save_id === selectedSaveId) || null,
     [playthroughs, selectedSaveId],
@@ -230,7 +287,7 @@ function ChroniclePage({
   const autoSavesRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const lastFocusChronicleRefreshAtRef = useRef(0)
   const lastChronicleLoadStartedAtRef = useRef(0)
-  const lastSeenIngestionUpdatedAtRef = useRef<number | null>(null)
+  const lastCommittedSnapshotKeyRef = useRef<string | null>(null)
   const didInitChapterSelectionRef = useRef(false)
   const pendingVisibleChronicleRefreshRef = useRef(false)
   const hiddenChapterFinalizeInFlightRef = useRef(false)
@@ -280,7 +337,9 @@ function ChroniclePage({
     if (result.data) {
       const allPlaythroughs = result.data.playthroughs
       const activePlaythroughs = allPlaythroughs.filter(item => !item.is_trashed)
-      setPlaythroughs(allPlaythroughs)
+      setPlaythroughs(prev => (
+        arePlaythroughsEquivalent(prev, allPlaythroughs) ? prev : allPlaythroughs
+      ))
 
       // Existing generation APIs remain session-scoped. The campaign summary
       // supplies the latest session without collapsing or rewriting old sessions.
@@ -303,7 +362,7 @@ function ChroniclePage({
         is_current: item.is_current,
         has_chronicle: item.has_chronicle,
       }))
-      setSaves(saveList)
+      setSaves(prev => (areSavesEquivalent(prev, saveList) ? prev : saveList))
 
       setSelectedSaveId(previous => {
         if (previous && saveList.some(item => item.save_id === previous)) return previous
@@ -379,7 +438,7 @@ function ChroniclePage({
           }
         }
 
-        const totalSnapshots = totalSnapshotsBySaveId.get(selectedSaveId) ?? 0
+        const totalSnapshots = getEffectiveSnapshotCount(selectedSaveId)
         if (!selectedPlaythrough?.is_current || chronicleConfigured === false || totalSnapshots <= 1) {
           return
         }
@@ -462,6 +521,7 @@ function ChroniclePage({
     }
   }, [
     backend,
+    getEffectiveSnapshotCount,
     latestSessionBySaveId,
     modelRoutingMode,
     refreshMode,
@@ -470,19 +530,21 @@ function ChroniclePage({
     selectedSaveId,
     selectedPlaythrough,
     t,
-    totalSnapshotsBySaveId,
   ])
 
   const finalizePendingChaptersHidden = useCallback(async () => {
     if (isDocumentVisible()) return
     if (chronicleConfigured === false) return
+    if (refreshMode === 'manual') return
     if (!selectedSaveId) return
     if (!selectedPlaythrough?.is_current) return
+    if (latestCommittedSaveIdRef.current && latestCommittedSaveIdRef.current !== selectedSaveId) return
+    if (failedAutoRefreshSavesRef.current.has(selectedSaveId)) return
 
     const session = latestSessionBySaveId.get(selectedSaveId)
     if (!session) return
 
-    const totalSnapshots = totalSnapshotsBySaveId.get(selectedSaveId) ?? 0
+    const totalSnapshots = getEffectiveSnapshotCount(selectedSaveId)
     if (totalSnapshots <= 1) return
 
     const now = Date.now()
@@ -499,11 +561,12 @@ function ChroniclePage({
     }
   }, [
     chronicleConfigured,
+    getEffectiveSnapshotCount,
     latestSessionBySaveId,
     loadChronicle,
+    refreshMode,
     selectedSaveId,
     selectedPlaythrough,
-    totalSnapshotsBySaveId,
   ])
 
   const refreshVisibleChronicleAfterResume = useCallback(async () => {
@@ -566,6 +629,8 @@ function ChroniclePage({
 
     void loadSaves({ silent: true })
   }, [finalizePendingChaptersHidden, isActive, loadSaves])
+  const refreshSessionsAfterIngestionRef = useRef(refreshSessionsAfterIngestion)
+  refreshSessionsAfterIngestionRef.current = refreshSessionsAfterIngestion
 
   // Refresh sessions when backend connects or ingestion advances so chronicle
   // updates while gameplay continues in the background.
@@ -589,25 +654,51 @@ function ChroniclePage({
       }
 
       const selectedSession = selectedSaveId ? latestSessionBySaveId.get(selectedSaveId) : null
-      const backendGameDate = status.game_date || null
-      const gameDateAdvanced = Boolean(
-        backendGameDate &&
-          (!selectedSession?.last_game_date || backendGameDate > selectedSession.last_game_date)
-      )
-
-      let ingestionAdvanced = false
-      const ingestionUpdatedAt = status.ingestion?.updated_at
-      if (typeof ingestionUpdatedAt === 'number' && Number.isFinite(ingestionUpdatedAt)) {
-        if (
-          lastSeenIngestionUpdatedAtRef.current !== null &&
-          ingestionUpdatedAt > lastSeenIngestionUpdatedAtRef.current
-        ) {
-          ingestionAdvanced = true
-        }
-        lastSeenIngestionUpdatedAtRef.current = ingestionUpdatedAt
+      const committedSaveId = status.save_id ?? null
+      latestCommittedSaveIdRef.current = status.save_loaded ? committedSaveId : null
+      const committedGameDate = status.ingestion?.t2_game_date ?? status.game_date ?? null
+      const committedT2At =
+        typeof status.ingestion?.t2_updated_at === 'number' && Number.isFinite(status.ingestion.t2_updated_at)
+          ? status.ingestion.t2_updated_at
+          : null
+      const committedSnapshotCount =
+        typeof status.snapshot_count === 'number'
+          ? status.snapshot_count
+          : typeof status.ingestion?.snapshot_count === 'number'
+            ? status.ingestion.snapshot_count
+            : null
+      if (status.save_loaded && committedSaveId && committedSnapshotCount !== null) {
+        const nextCount = { saveId: committedSaveId, count: committedSnapshotCount }
+        liveSnapshotCountRef.current = nextCount
+        setLiveSnapshotCount(prev => (prev?.saveId === nextCount.saveId && prev.count === nextCount.count ? prev : nextCount))
+      } else if (status.save_loaded === false) {
+        liveSnapshotCountRef.current = null
+        setLiveSnapshotCount(null)
       }
 
-      const shouldRefresh = cachedSessions.length === 0 || gameDateAdvanced || ingestionAdvanced
+      const committedReady = Boolean(status.save_loaded && status.precompute_ready)
+      const gameDateAdvanced = Boolean(
+        committedReady &&
+          committedGameDate &&
+          (!selectedSession?.last_game_date || committedGameDate > selectedSession.last_game_date),
+      )
+
+      let snapshotAdvanced = false
+      if (
+        committedReady &&
+        (committedSaveId || committedGameDate || committedT2At !== null || committedSnapshotCount !== null)
+      ) {
+        const committedKey = `${committedSaveId ?? ''}|${committedGameDate ?? ''}|${committedT2At ?? ''}|${committedSnapshotCount ?? ''}`
+        if (
+          lastCommittedSnapshotKeyRef.current !== null &&
+          committedKey !== lastCommittedSnapshotKeyRef.current
+        ) {
+          snapshotAdvanced = true
+        }
+        lastCommittedSnapshotKeyRef.current = committedKey
+      }
+
+      const shouldRefresh = cachedSessions.length === 0 || gameDateAdvanced || snapshotAdvanced
       if (!shouldRefresh) return
 
       const now = Date.now()
@@ -615,7 +706,7 @@ function ChroniclePage({
       if (throttleRemainingMs > 0) {
         if (!autoSavesRefreshTimerRef.current) {
           autoSavesRefreshTimerRef.current = setTimeout(
-            refreshSessionsAfterIngestion,
+            () => refreshSessionsAfterIngestionRef.current(),
             throttleRemainingMs,
           )
         }
@@ -637,24 +728,39 @@ function ChroniclePage({
     selectedSaveId,
   ])
 
-  // Periodic backstop refresh in case backend status metadata misses an edge case.
+  // Slow backstop timer (5 min) in case a committed snapshot push was missed.
   useEffect(() => {
+    const BACKSTOP_INTERVAL_MS = 5 * 60 * 1000
     const timer = setInterval(() => {
       if (!isMountedRef.current) return
       if (!isDocumentVisible()) {
-        pendingVisibleChronicleRefreshRef.current = true
-        void finalizePendingChaptersHidden()
+        if (
+          chronicleConfigured !== false &&
+          refreshMode !== 'manual' &&
+          selectedSaveId &&
+          selectedPlaythrough?.is_current &&
+          getEffectiveSnapshotCount(selectedSaveId) > 1 &&
+          !failedAutoRefreshSavesRef.current.has(selectedSaveId)
+        ) {
+          void finalizePendingChaptersHidden()
+        }
         return
       }
-      if (!isActive) {
-        pendingVisibleChronicleRefreshRef.current = true
-        return
-      }
+      if (!isActive) return
       void loadSaves({ silent: true })
-    }, 30000)
+    }, BACKSTOP_INTERVAL_MS)
 
     return () => clearInterval(timer)
-  }, [finalizePendingChaptersHidden, isActive, loadSaves])
+  }, [
+    chronicleConfigured,
+    finalizePendingChaptersHidden,
+    getEffectiveSnapshotCount,
+    isActive,
+    loadSaves,
+    refreshMode,
+    selectedPlaythrough,
+    selectedSaveId,
+  ])
 
   // Load chronicle when save changes (only after sessions are cached)
   useEffect(() => {
@@ -972,7 +1078,7 @@ function ChroniclePage({
     const session = selectedSaveId ? latestSessionBySaveId.get(selectedSaveId) : undefined
 
     if (!session) {
-      setError('Session not found')
+      setError(t('chronicle.page.noSession'))
       setRegeneratingChapter(null)
       return
     }
@@ -1046,12 +1152,16 @@ function ChroniclePage({
   )
 
   // Get empire name for header
-  const empireName = saves.find(s => s.save_id === selectedSaveId)?.display_name || 'Unknown Empire'
+  const empireName = saves.find(s => s.save_id === selectedSaveId)?.display_name || t('chronicle.page.unknownEmpire')
+
+  const chronicleLanguage = chronicle?.language
+    ? normalizeResolvedLanguage(chronicle.language)
+    : normalizeResolvedLanguage(i18n.resolvedLanguage || i18n.language)
 
   // Export chronicle as standalone HTML
   const handleExport = useCallback(async () => {
     if (!chronicle) return
-    const exportLocale = chronicle.language ? normalizeResolvedLanguage(chronicle.language) : normalizeResolvedLanguage(i18n.language)
+    const exportLocale = chronicleLanguage
     const translate = i18n.getFixedT(exportLocale)
     const activeTheme = document.documentElement.getAttribute('data-theme')
     const html = generateChronicleHtml(
@@ -1082,7 +1192,7 @@ function ChroniclePage({
     } catch (error) {
       showToast({ type: 'error', message: t('chronicle.exportHtml.failure', { detail: error instanceof Error ? error.message : String(error) }) })
     }
-  }, [chronicle, empireName, i18n, showToast, t])
+  }, [chronicle, chronicleLanguage, empireName, i18n, showToast, t])
 
   const chapterNavigation = (
     <ChronicleChapterList
@@ -1255,6 +1365,7 @@ function ChroniclePage({
         saveId={selectedSaveId}
         empireName={empireName}
         chronicle={chronicle}
+        language={chronicleLanguage}
       />
       {historyDialogOpen && (
         <Suspense fallback={null}>

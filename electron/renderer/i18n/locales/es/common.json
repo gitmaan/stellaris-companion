@@ -38,7 +38,9 @@
       "parsing_t0": "LEYENDO GUARDADO",
       "precomputing_t2": "ANALIZANDO",
       "persisting": "GUARDANDO"
-    }
+    },
+    "analysisFailed": "ERROR DE ANÁLISIS",
+    "updateFailed": "ERROR AL ACTUALIZAR"
   },
   "languages": {
     "system": "Predeterminado del sistema",
@@ -57,7 +59,8 @@
       "transmitting": "TRANSMITIENDO...",
       "advisorInfo": "Info del asesor",
       "sending": "ENVIANDO",
-      "send": "ENVIAR"
+      "send": "ENVIAR",
+      "label": "Preguntar al asesor"
     },
     "message": {
       "latency": "LATENCIA: {{seconds}}s",
@@ -70,7 +73,9 @@
       "routingVia": "ENRUTAMIENTO MEDIANTE {{model}}",
       "modelReadout": "MODELO: {{model}}",
       "incomplete": "El proveedor ha alcanzado el límite de respuesta. Esta respuesta está incompleta. Reinténtalo o haz una pregunta más específica.",
-      "retryIncomplete": "Reintentar respuesta"
+      "retryIncomplete": "Reintentar respuesta",
+      "userHeader": "ENTRADA",
+      "assistantHeader": "RESPUESTA"
     },
     "errors": {
       "briefingNotReady": "El asesor aun esta analizando tu archivo de guardado. Intentalo de nuevo en {{seconds}} segundos.",
@@ -96,7 +101,10 @@
       "ready": "TU ARCHIVO ESTA ABIERTO // ENVIA TU SOLICITUD",
       "scanning": "INICIALIZANDO // ANALIZANDO DATOS DEL IMPERIO",
       "scanningShort": "Analizando datos del imperio...",
-      "suggested": "Consultas sugeridas"
+      "suggested": "Consultas sugeridas",
+      "analysisFailed": "Error al analizar la partida",
+      "analysisFailedHelp": "No pudimos analizar tu último archivo de guardado. Inténtalo de nuevo o informa del problema si persiste.",
+      "staleBriefingWarning": "Falló la actualización del último guardado. Los consejos se basan en la partida anterior."
     },
     "loading": {
       "universal": [
@@ -161,6 +169,9 @@
     "providerSetup": {
       "title": "SE REQUIERE CONEXIÓN DE ASESOR",
       "description": "{{provider}} está seleccionado pero no está listo. Abra Configuración del proveedor para finalizar la conexión y elegir un modelo."
+    },
+    "providers": {
+      "custom": "Proveedor personalizado"
     }
   },
   "chronicle": {
@@ -172,7 +183,8 @@
       "emptyTitle": "Aun no hay cronica",
       "emptyBody": "Juega y acumula historia. Las cronicas se generan automaticamente a medida que tu imperio avanza por las eras.",
       "noSession": "No se encontro una sesion para este guardado",
-      "autoRefreshPaused": "Las actualizaciones automáticas están en pausa para ahorrar tu cuota. Tu Crónica guardada no ha cambiado. Vuelve a intentarlo cuando quieras."
+      "autoRefreshPaused": "Las actualizaciones automáticas están en pausa para ahorrar tu cuota. Tu Crónica guardada no ha cambiado. Vuelve a intentarlo cuando quieras.",
+      "unknownEmpire": "Imperio desconocido"
     },
     "sidebar": {
       "empireArchives": "Archivos del imperio",
@@ -475,7 +487,11 @@
       "description": "Activa comunicaciones subespaciales para consultar al asesor mediante la superposicion de Discord.",
       "connect": "CONECTAR DISCORD",
       "connecting": "INICIANDO...",
-      "errorPrefix": "ERR:"
+      "errorPrefix": "ERR:",
+      "signalConnecting": "SEÑAL: CONECTANDO",
+      "signalReconnecting": "SEÑAL: RECONECTANDO",
+      "signalDisconnected": "SEÑAL: DESCONECTADO",
+      "signalError": "SEÑAL: ERROR"
     },
     "feedback": {
       "label": "INFORMES DEL SISTEMA",
@@ -756,7 +772,16 @@
       "catalogFailed": "No se pudo actualizar el catálogo. Tu selección se mantiene; no se ha comprobado la disponibilidad.",
       "latestStableModel": "{{name}} (última versión estable)",
       "latestStableDetails": "Actualmente {{model}}. Se actualiza automáticamente a versiones estables de esta familia; los precios pueden cambiar.",
-      "geminiStableUpdates": "Gemini usa automáticamente los últimos modelos estables Flash y Flash-Lite disponibles para tu clave. Se recomienda Flash para consejos; elige Flash-Lite en Ajustes para respuestas más rápidas."
+      "geminiStableUpdates": "Gemini usa automáticamente los últimos modelos estables Flash y Flash-Lite disponibles para tu clave. Se recomienda Flash para consejos; elige Flash-Lite en Ajustes para respuestas más rápidas.",
+      "customUrlKeyHint": "Las claves API guardadas están vinculadas a esta dirección del servidor. Cambiar de servidor borra la clave guardada.",
+      "customUrlKeyCleared": "Se cambió la dirección del servidor. Se borró la clave API guardada; introduce una clave para este servidor si es necesaria.",
+      "customKeyNeedsReentry": "Debes volver a introducir tu clave API personalizada guardada para vincularla a esta dirección del servidor."
+    },
+    "textSizeHint": "CMD/CTRL +/-/0",
+    "themes": {
+      "stellarisCyan": "Cian iónico",
+      "tacticaGreen": "Verde táctico",
+      "commandAmber": "Ámbar de mando"
     }
   },
   "update": {
@@ -983,7 +1008,8 @@
     "details": "Detalles técnicos",
     "somethingWentWrong": "Algo salió mal",
     "report": "Informar",
-    "responseOff": "¿La respuesta parece incorrecta?"
+    "responseOff": "¿La respuesta parece incorrecta?",
+    "tryAgain": "Intentar de nuevo"
   },
   "advisorInfo": {
     "title": "Asesor",

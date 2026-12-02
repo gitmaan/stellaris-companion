@@ -38,7 +38,9 @@
       "parsing_t0": "正在读取存档",
       "precomputing_t2": "正在分析",
       "persisting": "正在保存"
-    }
+    },
+    "analysisFailed": "分析失败",
+    "updateFailed": "更新失败"
   },
   "languages": {
     "system": "系统默认",
@@ -57,7 +59,8 @@
       "transmitting": "正在传输...",
       "advisorInfo": "顾问信息",
       "sending": "发送中",
-      "send": "发送"
+      "send": "发送",
+      "label": "向顾问提问"
     },
     "message": {
       "latency": "延迟：{{seconds}}s",
@@ -70,7 +73,9 @@
       "routingVia": "当前模型：{{model}}",
       "modelReadout": "模型：{{model}}",
       "incomplete": "模型已达到回复长度限制，此回答尚未完成。请重试，或缩小提问范围。",
-      "retryIncomplete": "重新生成回答"
+      "retryIncomplete": "重新生成回答",
+      "userHeader": "输入",
+      "assistantHeader": "回复"
     },
     "errors": {
       "briefingNotReady": "顾问仍在分析你的存档。请在 {{seconds}} 秒后重试。",
@@ -96,7 +101,10 @@
       "ready": "你的文件已打开 // 提交请求",
       "scanning": "正在初始化 // 正在扫描帝国数据",
       "scanningShort": "正在扫描帝国数据...",
-      "suggested": "建议提问"
+      "suggested": "建议提问",
+      "analysisFailed": "存档分析失败",
+      "analysisFailedHelp": "无法分析你的最新存档文件。请重试，如果问题持续发生，请提交报告。",
+      "staleBriefingWarning": "最新存档刷新失败。当前建议基于上一次存档。"
     },
     "loading": {
       "universal": [
@@ -161,6 +169,9 @@
     "providerSetup": {
       "title": "需要顾问连接",
       "description": "{{provider}} 已选择但尚未准备好。打开提供商设置以完成连接并选择型号。"
+    },
+    "providers": {
+      "custom": "自定义提供商"
     }
   },
   "chronicle": {
@@ -172,7 +183,8 @@
       "emptyTitle": "尚无编年史",
       "emptyBody": "继续游戏并积累历史。随着你的帝国跨越时代，编年史会自动生成。",
       "noSession": "未找到此存档的会话",
-      "autoRefreshPaused": "为节省配额，自动更新已暂停。已保存的编年史保持不变。准备好后可重试。"
+      "autoRefreshPaused": "为节省配额，自动更新已暂停。已保存的编年史保持不变。准备好后可重试。",
+      "unknownEmpire": "未知帝国"
     },
     "sidebar": {
       "empireArchives": "帝国档案",
@@ -468,7 +480,11 @@
       "description": "启用子空间通信，通过 Discord 覆盖层查询顾问。",
       "connect": "连接 Discord",
       "connecting": "正在启动...",
-      "errorPrefix": "ERR:"
+      "errorPrefix": "ERR:",
+      "signalConnecting": "信号：连接中",
+      "signalReconnecting": "信号：重连中",
+      "signalDisconnected": "信号：已断开",
+      "signalError": "信号：错误"
     },
     "feedback": {
       "label": "系统报告",
@@ -749,7 +765,16 @@
       "catalogFailed": "无法刷新目录。你的模型选择未更改，尚未检查可用性。",
       "latestStableModel": "{{name}}（最新稳定版）",
       "latestStableDetails": "当前为 {{model}}。自动更新至此系列的稳定版本；价格可能变化。",
-      "geminiStableUpdates": "Gemini 会自动使用你的密钥可用的最新稳定版 Flash 和 Flash-Lite。建议咨询首选 Flash；如需更快的响应，可在设置中选择 Flash-Lite。"
+      "geminiStableUpdates": "Gemini 会自动使用你的密钥可用的最新稳定版 Flash 和 Flash-Lite。建议咨询首选 Flash；如需更快的响应，可在设置中选择 Flash-Lite。",
+      "customUrlKeyHint": "已保存的 API 密钥与此服务器地址绑定。更改服务器地址会清除已保存的密钥。",
+      "customUrlKeyCleared": "服务器地址已更改，已保存的 API 密钥已清除。如有需要，请为此服务器输入密钥。",
+      "customKeyNeedsReentry": "需要重新输入已保存的自定义 API 密钥，以便将其绑定到此服务器地址。"
+    },
+    "textSizeHint": "CMD/CTRL +/-/0",
+    "themes": {
+      "stellarisCyan": "离子青",
+      "tacticaGreen": "战术绿",
+      "commandAmber": "指挥琥珀"
     }
   },
   "update": {
@@ -973,7 +998,8 @@
     "details": "技术详情",
     "somethingWentWrong": "出了点问题",
     "report": "报告",
-    "responseOff": "回答似乎有问题？"
+    "responseOff": "回答似乎有问题？",
+    "tryAgain": "重试"
   },
   "advisorInfo": {
     "title": "顾问",

@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import type { McpRelayHealthResult, McpRelayStatus } from '../../global'
 import { HUDButton } from '../hud/HUDButton'
 import { HUDLabel } from '../hud/HUDText'
+import Modal from '../Modal'
 
 const clients = ['claude', 'codex', 'cursor'] as const
 type Client = typeof clients[number]
@@ -22,6 +23,7 @@ export function MCPRelayPanel({ onChooseCampaign, active = true }: {
   const [setupError, setSetupError] = useState<string | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [copyState, setCopyState] = useState<'copied' | 'copyError' | null>(null)
+  const [confirmDisconnect, setConfirmDisconnect] = useState(false)
   const selectedOnce = useRef(false)
   const mounted = useRef(false)
   const refreshId = useRef(0)
@@ -61,7 +63,6 @@ export function MCPRelayPanel({ onChooseCampaign, active = true }: {
 
   const connect = async (disconnect = false) => {
     if (!api || busy) return
-    if (disconnect && !window.confirm(t('settings.mcpRelay.disconnectConfirm', { target: t(`settings.mcpRelay.clients.${client}.name`) }))) return
     setBusy(true)
     setSetupError(null)
     // Discard an earlier status read so it cannot overwrite the connection result.
@@ -116,7 +117,7 @@ export function MCPRelayPanel({ onChooseCampaign, active = true }: {
         <div className="flex flex-wrap gap-2">
           {clients.map(id => (
             <button key={id} type="button" disabled={busy} aria-pressed={client === id}
-              onClick={() => { selectedOnce.current = true; setClient(id); setSetupError(null); setCopyState(null) }}
+              onClick={() => { selectedOnce.current = true; setClient(id); setConfirmDisconnect(false); setSetupError(null); setCopyState(null) }}
               className={`rounded border px-3 py-2 text-sm ${client === id ? 'border-accent-cyan bg-accent-cyan/10 text-accent-cyan' : 'border-white/20 text-text-secondary hover:border-white/40'}`}>
               {t(`settings.mcpRelay.clients.${id}.name`)}
             </button>
@@ -152,7 +153,7 @@ export function MCPRelayPanel({ onChooseCampaign, active = true }: {
             {(!current?.current || connectionError) && <HUDButton type="button" disabled={busy || checking || !status || unavailable} onClick={() => void connect()}>
               {busy ? t('settings.mcpRelay.working') : current?.configured ? t('settings.mcpRelay.updateSetup') : t('settings.mcpRelay.addTo', { target })}
             </HUDButton>}
-            {current?.configured && <HUDButton type="button" variant="ghost" disabled={busy} onClick={() => void connect(true)}>
+            {current?.configured && <HUDButton type="button" variant="ghost" disabled={busy} onClick={() => setConfirmDisconnect(true)}>
               {t('settings.mcpRelay.disconnect')}
             </HUDButton>}
           </div>
@@ -198,6 +199,41 @@ export function MCPRelayPanel({ onChooseCampaign, active = true }: {
           </div>
         </div>
       </details>
+
+      <Modal
+        open={confirmDisconnect}
+        onClose={busy ? undefined : () => setConfirmDisconnect(false)}
+        labelledBy="mcp-disconnect-title"
+        className="w-full max-w-md p-5 space-y-4"
+      >
+        <h3 id="mcp-disconnect-title" className="font-display text-base uppercase tracking-wider text-text-primary">
+          {t('settings.mcpRelay.disconnect')}
+        </h3>
+        <p className="text-sm leading-relaxed text-text-secondary">
+          {t('settings.mcpRelay.disconnectConfirm', { target })}
+        </p>
+        <div className="flex justify-end gap-2 pt-2">
+          <HUDButton
+            type="button"
+            variant="secondary"
+            disabled={busy}
+            onClick={() => setConfirmDisconnect(false)}
+          >
+            {t('common.cancel')}
+          </HUDButton>
+          <HUDButton
+            type="button"
+            variant="danger"
+            disabled={busy}
+            onClick={() => {
+              setConfirmDisconnect(false)
+              void connect(true)
+            }}
+          >
+            {t('settings.mcpRelay.disconnect')}
+          </HUDButton>
+        </div>
+      </Modal>
     </section>
   )
 }

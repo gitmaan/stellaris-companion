@@ -10,8 +10,15 @@ const updaterState = {
   downloadedVersion: null,
   releaseName: null,
   releaseNotes: null,
+  checking: false,
+  downloading: false,
+  progress: 0,
   installing: false,
+  error: null,
   installTimeout: null,
+  preparedForQuit: false,
+  recoveringFromFailedQuit: false,
+  recoverFromFailedUpdateQuit: null,
 }
 
 function inferUpdateChannelFromVersion(version) {
@@ -34,10 +41,41 @@ function resetCachedUpdate() {
   updaterState.downloadedVersion = null
   updaterState.releaseName = null
   updaterState.releaseNotes = null
+  updaterState.checking = false
+  updaterState.downloading = false
+  updaterState.progress = 0
   updaterState.installing = false
+  updaterState.error = null
+  updaterState.preparedForQuit = false
+  updaterState.recoveringFromFailedQuit = false
   if (updaterState.installTimeout) {
     clearTimeout(updaterState.installTimeout)
     updaterState.installTimeout = null
+  }
+}
+
+function resetUpdaterStateForTests() {
+  resetCachedUpdate()
+  updaterState.updateChannel = DEFAULT_UPDATE_CHANNEL
+  updaterState.recoverFromFailedUpdateQuit = null
+}
+
+async function runFailedUpdateRecovery() {
+  if (!updaterState.preparedForQuit || updaterState.recoveringFromFailedQuit) {
+    return
+  }
+  updaterState.preparedForQuit = false
+  const recover = updaterState.recoverFromFailedUpdateQuit
+  if (typeof recover !== 'function') {
+    return
+  }
+  updaterState.recoveringFromFailedQuit = true
+  try {
+    await recover()
+  } catch (recoveryError) {
+    console.error('Failed to recover after update install failure:', recoveryError)
+  } finally {
+    updaterState.recoveringFromFailedQuit = false
   }
 }
 
@@ -194,6 +232,7 @@ function cacheUpdateMetadata(info, { downloaded = false } = {}) {
       updaterState.releaseName = null
       updaterState.releaseNotes = null
       updaterState.downloadedVersion = null
+      updaterState.progress = 0
     }
     updaterState.availableVersion = info.version
     if (downloaded) {
@@ -222,6 +261,23 @@ function buildUpdatePayload(info = {}) {
   }
 }
 
+function getUpdateState(app) {
+  const currentVersion = app?.getVersion?.() || ''
+  const updateAvailable = isEligibleUpdate(updaterState.availableVersion, currentVersion)
+  const downloaded = updateAvailable && isEligibleUpdate(updaterState.downloadedVersion, currentVersion)
+
+  return {
+    updateAvailable,
+    downloaded,
+    checking: updaterState.checking,
+    downloading: updateAvailable && !downloaded && updaterState.downloading,
+    installing: updateAvailable && updaterState.installing,
+    progress: downloaded ? 100 : (updateAvailable ? updaterState.progress : 0),
+    ...(updateAvailable ? buildUpdatePayload() : {}),
+    ...(updaterState.error ? { error: updaterState.error } : {}),
+  }
+}
+
 function sendUpdateEvent(getMainWindow, channel, payload) {
   const mainWindow = getMainWindow()
   if (!mainWindow || mainWindow.isDestroyed()) return
@@ -230,13 +286,32 @@ function sendUpdateEvent(getMainWindow, channel, payload) {
 
 function registerUpdateIpcHandlers({
   ipcMain,
+  validateSender,
   autoUpdater,
   app,
   isDev,
   getMainWindow,
   prepareForUpdateQuit,
+  recoverFromFailedUpdateQuit,
+  installTimeoutMs = 45000,
 }) {
-  ipcMain.handle('check-for-update', async () => {
+  if (typeof validateSender !== 'function') {
+    throw new Error('registerUpdateIpcHandlers: validateSender() is required')
+  }
+  updaterState.recoverFromFailedUpdateQuit = typeof recoverFromFailedUpdateQuit === 'function'
+    ? recoverFromFailedUpdateQuit
+    : null
+  const resolvedInstallTimeoutMs = Number.isFinite(installTimeoutMs) && installTimeoutMs > 0
+    ? installTimeoutMs
+    : 45000
+
+  ipcMain.handle('get-update-state', async (event) => {
+    validateSender(event)
+    return getUpdateState(app)
+  })
+
+  ipcMain.handle('check-for-update', async (event) => {
+    validateSender(event)
     if (!canUseAutoUpdater({ app, isDev })) {
       return { updateAvailable: false }
     }
@@ -248,9 +323,11 @@ function registerUpdateIpcHandlers({
       if (updateAvailable) {
         cacheUpdateMetadata(updateInfo)
       }
+      const downloaded = updateAvailable
+        && isEligibleUpdate(updaterState.downloadedVersion, app.getVersion())
       return {
         updateAvailable,
-        ...(updateAvailable ? buildUpdatePayload(updateInfo) : {}),
+        ...(updateAvailable ? { downloaded, ...buildUpdatePayload(updateInfo) } : {}),
       }
     } catch (error) {
       console.error('Failed to check for updates:', error)
@@ -261,7 +338,8 @@ function registerUpdateIpcHandlers({
     }
   })
 
-  ipcMain.handle('install-update', async () => {
+  ipcMain.handle('install-update', async (event) => {
+    validateSender(event)
     if (IS_E2E) {
       return { success: false, error: 'Updates disabled in E2E mode' }
     }
@@ -279,7 +357,10 @@ function registerUpdateIpcHandlers({
     }
 
     try {
+      updaterState.preparedForQuit = false
+      updaterState.recoveringFromFailedQuit = false
       updaterState.installing = true
+      updaterState.error = null
       sendUpdateEvent(getMainWindow, 'update-installing', buildUpdatePayload())
 
       if (updaterState.installTimeout) {
@@ -287,14 +368,16 @@ function registerUpdateIpcHandlers({
         updaterState.installTimeout = null
       }
       updaterState.installTimeout = setTimeout(() => {
+        updaterState.installTimeout = null
         if (!updaterState.installing) return
         updaterState.installing = false
+        void runFailedUpdateRecovery()
         sendUpdateEvent(
           getMainWindow,
           'update-error',
           'Update restart is taking longer than expected. Please quit and reopen the app.'
         )
-      }, 45000)
+      }, resolvedInstallTimeoutMs)
 
       if (!isEligibleUpdate(updaterState.downloadedVersion, app.getVersion())) {
         await autoUpdater.downloadUpdate()
@@ -304,7 +387,13 @@ function registerUpdateIpcHandlers({
       }
 
       if (typeof prepareForUpdateQuit === 'function') {
-        prepareForUpdateQuit()
+        updaterState.preparedForQuit = true
+        if (typeof app?.once === 'function') {
+          app.once('will-quit', () => {
+            updaterState.preparedForQuit = false
+          })
+        }
+        await prepareForUpdateQuit()
       }
       autoUpdater.quitAndInstall()
       return { success: true }
@@ -314,6 +403,7 @@ function registerUpdateIpcHandlers({
         clearTimeout(updaterState.installTimeout)
         updaterState.installTimeout = null
       }
+      await runFailedUpdateRecovery()
       console.error('Failed to download/install update:', error)
       return { success: false, error: error instanceof Error ? error.message : String(error) }
     }
@@ -322,21 +412,29 @@ function registerUpdateIpcHandlers({
 
 function wireAutoUpdaterEvents({ autoUpdater, app, getMainWindow }) {
   autoUpdater.on('checking-for-update', () => {
+    updaterState.checking = true
+    updaterState.error = null
     sendUpdateEvent(getMainWindow, 'update-checking')
   })
 
   autoUpdater.on('update-available', (info) => {
+    updaterState.checking = false
     if (!isEligibleUpdate(info?.version, app.getVersion())) {
       console.log('Ignoring ineligible update:', info?.version)
       return
     }
     cacheUpdateMetadata(info)
+    updaterState.downloading = autoUpdater.autoDownload !== false
+    updaterState.progress = 0
+    updaterState.error = null
     console.log('Update available:', info.version)
     sendUpdateEvent(getMainWindow, 'update-available', buildUpdatePayload(info))
   })
 
   autoUpdater.on('update-not-available', () => {
     console.log('No update available')
+    updaterState.checking = false
+    updaterState.downloading = false
     updaterState.installing = false
     if (updaterState.installTimeout) {
       clearTimeout(updaterState.installTimeout)
@@ -345,32 +443,44 @@ function wireAutoUpdaterEvents({ autoUpdater, app, getMainWindow }) {
   })
 
   autoUpdater.on('download-progress', (progress) => {
-    sendUpdateEvent(getMainWindow, 'update-download-progress', Math.round(progress.percent))
+    const percent = Number.isFinite(progress?.percent)
+      ? Math.max(0, Math.min(100, Math.round(progress.percent)))
+      : updaterState.progress
+    updaterState.downloading = true
+    updaterState.progress = percent
+    updaterState.error = null
+    sendUpdateEvent(getMainWindow, 'update-download-progress', percent)
   })
 
   autoUpdater.on('update-downloaded', (info) => {
+    updaterState.checking = false
     if (!isEligibleUpdate(info?.version, app.getVersion())) {
       console.log('Ignoring ineligible downloaded update:', info?.version)
       return
     }
     cacheUpdateMetadata(info, { downloaded: true })
+    updaterState.downloading = false
+    updaterState.installing = false
+    updaterState.progress = 100
+    updaterState.error = null
     console.log('Update downloaded:', info.version)
     sendUpdateEvent(getMainWindow, 'update-downloaded', buildUpdatePayload(info))
     console.log('Update ready to install; awaiting explicit user action')
   })
 
   autoUpdater.on('error', (error) => {
+    updaterState.checking = false
+    updaterState.downloading = false
     updaterState.installing = false
+    const message = error instanceof Error ? error.message : String(error)
+    updaterState.error = message
     if (updaterState.installTimeout) {
       clearTimeout(updaterState.installTimeout)
       updaterState.installTimeout = null
     }
+    void runFailedUpdateRecovery()
     console.error('Auto-updater error:', error)
-    sendUpdateEvent(
-      getMainWindow,
-      'update-error',
-      error instanceof Error ? error.message : String(error),
-    )
+    sendUpdateEvent(getMainWindow, 'update-error', message)
   })
 }
 
@@ -381,12 +491,15 @@ module.exports = {
   canUseAutoUpdater,
   configureUpdateChannel,
   getFeedChannel,
+  getUpdateState,
   inferUpdateChannelFromVersion,
   isEligibleUpdate,
   isNewerVersion,
   isVersionAllowedForChannel,
   normalizeUpdateChannel,
   registerUpdateIpcHandlers,
+  resetCachedUpdate,
+  resetUpdaterStateForTests,
   setupAutoUpdater,
   wireAutoUpdaterEvents,
 }

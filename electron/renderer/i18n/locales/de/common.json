@@ -38,7 +38,9 @@
       "parsing_t0": "SPEICHERSTAND LESEN",
       "precomputing_t2": "ANALYSE",
       "persisting": "SPEICHERN"
-    }
+    },
+    "analysisFailed": "ANALYSE FEHLGESCHLAGEN",
+    "updateFailed": "AKTUALISIERUNG FEHLGESCHLAGEN"
   },
   "languages": {
     "system": "Systemstandard",
@@ -57,7 +59,8 @@
       "transmitting": "UEBERTRAGE...",
       "advisorInfo": "Beraterinfo",
       "sending": "SENDET",
-      "send": "SENDEN"
+      "send": "SENDEN",
+      "label": "Berater fragen"
     },
     "message": {
       "latency": "LATENZ: {{seconds}}s",
@@ -70,7 +73,9 @@
       "routingVia": "WEITERLEITUNG ÜBER {{model}}",
       "modelReadout": "MODELL: {{model}}",
       "incomplete": "Der Anbieter hat sein Antwortlimit erreicht. Diese Antwort ist unvollständig. Versuche es erneut oder stelle eine enger gefasste Frage.",
-      "retryIncomplete": "Antwort erneut anfordern"
+      "retryIncomplete": "Antwort erneut anfordern",
+      "userHeader": "EINGABE",
+      "assistantHeader": "ANTWORT"
     },
     "errors": {
       "briefingNotReady": "Der Berater analysiert deine Speicherdatei noch. Bitte versuche es in {{seconds}} Sekunden erneut.",
@@ -96,7 +101,10 @@
       "ready": "DEINE DATEI IST GEOEFFNET // ANFRAGE SENDEN",
       "scanning": "INITIALISIERUNG // IMPERIUMSDATEN WERDEN GESCANNT",
       "scanningShort": "Imperiumsdaten werden gescannt...",
-      "suggested": "Vorgeschlagene Anfragen"
+      "suggested": "Vorgeschlagene Anfragen",
+      "analysisFailed": "Spielstand-Analyse fehlgeschlagen",
+      "analysisFailedHelp": "Dein letzter Spielstand konnte nicht analysiert werden. Versuche es erneut oder melde das Problem, falls es weiterhin auftritt.",
+      "staleBriefingWarning": "Aktualisierung des neuesten Spielstands fehlgeschlagen. Ratschläge basieren auf dem vorherigen Spielstand."
     },
     "loading": {
       "universal": [
@@ -161,6 +169,9 @@
     "providerSetup": {
       "title": "Beraterverbindung erforderlich",
       "description": "{{provider}} ist ausgewählt, aber nicht bereit. Öffnen Sie die Anbietereinstellungen, um die Verbindung abzuschließen und ein Modell auszuwählen."
+    },
+    "providers": {
+      "custom": "Benutzerdefinierter Anbieter"
     }
   },
   "chronicle": {
@@ -172,7 +183,8 @@
       "emptyTitle": "Noch keine Chronik",
       "emptyBody": "Spiele weiter und sammle Geschichte. Chroniken werden automatisch erzeugt, waehrend dein Reich durch die Zeitalter voranschreitet.",
       "noSession": "Keine Sitzung fuer diesen Speicherstand gefunden",
-      "autoRefreshPaused": "Automatische Aktualisierungen sind pausiert, um dein Kontingent zu schonen. Deine gespeicherte Chronik bleibt unverändert. Versuche es erneut, wenn du bereit bist."
+      "autoRefreshPaused": "Automatische Aktualisierungen sind pausiert, um dein Kontingent zu schonen. Deine gespeicherte Chronik bleibt unverändert. Versuche es erneut, wenn du bereit bist.",
+      "unknownEmpire": "Unbekanntes Imperium"
     },
     "sidebar": {
       "empireArchives": "Reichsarchive",
@@ -468,7 +480,11 @@
       "description": "Aktiviere Subraumkommunikation, um den Berater ueber Discord-Overlay zu befragen.",
       "connect": "DISCORD VERBINDEN",
       "connecting": "INITIIERE...",
-      "errorPrefix": "ERR:"
+      "errorPrefix": "ERR:",
+      "signalConnecting": "SIGNAL: VERBINDE",
+      "signalReconnecting": "SIGNAL: VERBINDE NEU",
+      "signalDisconnected": "SIGNAL: GETRENNT",
+      "signalError": "SIGNAL: FEHLER"
     },
     "feedback": {
       "label": "SYSTEMBERICHTE",
@@ -749,7 +765,16 @@
       "catalogFailed": "Der Katalog konnte nicht aktualisiert werden. Deine Modellauswahl bleibt erhalten; die Verfügbarkeit wurde nicht geprüft.",
       "latestStableModel": "{{name}} (neueste stabile Version)",
       "latestStableDetails": "Derzeit {{model}}. Folgt automatisch stabilen Versionen dieser Modellfamilie; Preise können sich ändern.",
-      "geminiStableUpdates": "Gemini nutzt automatisch die neuesten stabilen Flash- und Flash-Lite-Modelle, die deinem Schlüssel zur Verfügung stehen. Flash wird für Beratung empfohlen; wähle Flash-Lite in den Einstellungen für schnellere Antworten."
+      "geminiStableUpdates": "Gemini nutzt automatisch die neuesten stabilen Flash- und Flash-Lite-Modelle, die deinem Schlüssel zur Verfügung stehen. Flash wird für Beratung empfohlen; wähle Flash-Lite in den Einstellungen für schnellere Antworten.",
+      "customUrlKeyHint": "Gespeicherte API-Schlüssel sind an diese Serveradresse gebunden. Ein Serverwechsel löscht den gespeicherten Schlüssel.",
+      "customUrlKeyCleared": "Serveradresse geändert. Der gespeicherte API-Schlüssel wurde entfernt — gib bei Bedarf einen Schlüssel für diesen Server ein.",
+      "customKeyNeedsReentry": "Dein gespeicherter benutzerdefinierter API-Schlüssel muss erneut eingegeben werden, um ihn an diese Serveradresse zu binden."
+    },
+    "textSizeHint": "STRG/CMD +/-/0",
+    "themes": {
+      "stellarisCyan": "Ionen-Cyan",
+      "tacticaGreen": "Taktik-Grün",
+      "commandAmber": "Kommando-Bernstein"
     }
   },
   "update": {
@@ -973,7 +998,8 @@
     "details": "Technische Details",
     "somethingWentWrong": "Ein Fehler ist aufgetreten",
     "report": "Melden",
-    "responseOff": "Wirkt die Antwort falsch?"
+    "responseOff": "Wirkt die Antwort falsch?",
+    "tryAgain": "Erneut versuchen"
   },
   "advisorInfo": {
     "title": "Berater",

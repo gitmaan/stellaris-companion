@@ -1,3 +1,10 @@
+const {
+  getAdvisorProviderBaseUrl,
+  isFixedPresetProvider,
+  normalizeAdvisorProvider,
+  resolveBoundCustomApiKey,
+} = require('../advisorProviders')
+
 function registerSettingsIpcHandlers({
   ipcMain,
   validateSender,
@@ -57,7 +64,20 @@ function registerSettingsIpcHandlers({
     if (typeof submitted === 'string' && !submitted.includes('...')) return submitted.trim()
     if (provider === 'gemini') return settings.googleApiKey
     if (provider === 'openrouter') return settings.openRouterApiKey
-    if (['custom', 'ollama', 'lm_studio'].includes(provider)) return settings.customProviderApiKey
+    if (['custom', 'ollama', 'lm_studio'].includes(provider)) {
+      const rawBaseUrl = payload.baseUrl !== undefined ? payload.baseUrl : settings.advisorBaseUrl
+      let targetBaseUrl = ''
+      try {
+        targetBaseUrl = getAdvisorProviderBaseUrl(provider, rawBaseUrl)
+      } catch {
+        targetBaseUrl = ''
+      }
+      return resolveBoundCustomApiKey({
+        provider,
+        targetBaseUrl,
+        storedApiKey: settings.customProviderApiKey,
+      })
+    }
     return ''
   }
 
@@ -68,9 +88,15 @@ function registerSettingsIpcHandlers({
     ipcMain.handle(channel, async (event, payload = {}) => {
       validateSender(event)
       const settings = await getSettingsWithSecrets()
-      const provider = payload.provider || settings.advisorProvider
+      const provider = normalizeAdvisorProvider(payload.provider || settings.advisorProvider)
+      const baseUrl = isFixedPresetProvider(provider) ? undefined : payload.baseUrl
       try {
-        return await operation({ provider, baseUrl: payload.baseUrl, apiKey: resolveKey(payload, settings, provider), model: payload.model })
+        return await operation({
+          provider,
+          baseUrl,
+          apiKey: resolveKey(payload, settings, provider),
+          model: payload.model,
+        })
       } catch {
         return { ok: false, errorCode: 'PROVIDER_AUTH_FAILED', error: 'Connect your provider again.' }
       }

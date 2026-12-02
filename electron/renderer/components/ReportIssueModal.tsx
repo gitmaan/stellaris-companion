@@ -538,10 +538,14 @@ export default function ReportIssueModal({ isOpen, onClose, prefill }: ReportIss
             />
 
             <div className="flex flex-col gap-1.5">
-              <span className="font-display text-[10px] tracking-widest text-text-secondary uppercase pl-1">
+              <label
+                htmlFor="report-issue-description"
+                className="font-display text-[10px] tracking-widest text-text-secondary uppercase pl-1"
+              >
                 {t('report.description')}
-              </span>
+              </label>
               <HUDTextArea
+                id="report-issue-description"
                 disabled={busy || submitted}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}

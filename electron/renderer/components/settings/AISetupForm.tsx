@@ -42,6 +42,16 @@ interface Props {
   onChatGPTActivated?: () => Promise<void>
 }
 
+function getUrlOrigin(url: string): string | null {
+  const trimmed = url.trim()
+  if (!trimmed) return null
+  try {
+    return new URL(trimmed).origin
+  } catch {
+    return null
+  }
+}
+
 function initialValues(settings?: Partial<Settings> | null): AISetupValues {
   return {
     advisorProvider: settings?.advisorProvider || 'gemini',
@@ -89,6 +99,18 @@ export function AISetupForm({
   const [busy, setBusy] = useState<'models' | 'check' | 'browser' | null>(null)
   const [result, setResult] = useState<CheckResult | null>(null)
   const [notice, setNotice] = useState('')
+  const [savedCustomOrigin, setSavedCustomOrigin] = useState<string | null>(() =>
+    initialSettings?.advisorProvider === 'custom'
+      ? getUrlOrigin(initialSettings.advisorBaseUrl || '')
+      : null,
+  )
+  const [savedCustomKeyPresent, setSavedCustomKeyPresent] = useState<boolean>(() =>
+    Boolean(initialSettings?.customProviderApiKeySet || initialSettings?.customProviderApiKey?.includes('...')),
+  )
+  const [customKeyClearedNotice, setCustomKeyClearedNotice] = useState(false)
+  const [customKeyNeedsReentry, setCustomKeyNeedsReentry] = useState<boolean>(() =>
+    Boolean(initialSettings?.customApiKeyNeedsReentry),
+  )
   const request = useRef(0)
   const mounted = useRef(true)
   const browserPending = useRef(false)
@@ -133,7 +155,25 @@ export function AISetupForm({
       next.advisorBaseUrl = ''
       setAllModels(true)
       setSearch('')
+      setCustomKeyClearedNotice(false)
+      setCustomKeyNeedsReentry(false)
       onProviderChange?.(next.advisorProvider)
+    }
+    if (provider === 'custom' && next.advisorBaseUrl !== undefined) {
+      const nextOrigin = getUrlOrigin(next.advisorBaseUrl)
+      const originChanged = Boolean(savedCustomKeyPresent && nextOrigin !== savedCustomOrigin)
+      if (originChanged && (values.customProviderApiKey.includes('...') || !values.customProviderApiKey.trim())) {
+        if (values.customProviderApiKey.includes('...')) {
+          next.customProviderApiKey = ''
+        }
+        setCustomKeyClearedNotice(true)
+      } else if (!originChanged) {
+        setCustomKeyClearedNotice(false)
+      }
+    }
+    if (next.customProviderApiKey !== undefined && next.customProviderApiKey.trim() && !next.customProviderApiKey.includes('...')) {
+      setCustomKeyClearedNotice(false)
+      setCustomKeyNeedsReentry(false)
     }
     if (
       next.openRouterApiKey !== undefined ||
@@ -265,6 +305,14 @@ export function AISetupForm({
       const settings = (await window.electronAPI?.getSettings()) as Settings
       if (!mounted.current || id !== request.current) return
       setValues(initialValues(settings))
+      setSavedCustomOrigin(
+        settings?.advisorProvider === 'custom' ? getUrlOrigin(settings.advisorBaseUrl || '') : null,
+      )
+      setSavedCustomKeyPresent(
+        Boolean(settings?.customProviderApiKeySet || settings?.customProviderApiKey?.includes('...')),
+      )
+      setCustomKeyClearedNotice(false)
+      setCustomKeyNeedsReentry(Boolean(settings?.customApiKeyNeedsReentry))
       setResult(checked)
       onSaved?.()
     } catch {
@@ -292,6 +340,11 @@ export function AISetupForm({
         browserPending.current = false
       }
       setValues((current) => ({ ...current, [keyField]: '', openRouterCredentialId: undefined }))
+      if (provider === 'custom') {
+        setSavedCustomKeyPresent(false)
+        setCustomKeyClearedNotice(false)
+        setCustomKeyNeedsReentry(false)
+      }
       setNotice('keyRemoved')
     } catch {
       if (mounted.current && id === request.current)
@@ -408,6 +461,19 @@ export function AISetupForm({
               onChange={(event) => change({ advisorBaseUrl: event.target.value })}
               placeholder="https://provider.example/v1"
             />
+            {customKeyClearedNotice ? (
+              <p role="status" className="text-xs leading-relaxed text-accent-yellow">
+                {t('settings.aiSetup.customUrlKeyCleared')}
+              </p>
+            ) : customKeyNeedsReentry ? (
+              <p role="status" className="text-xs leading-relaxed text-accent-yellow">
+                {t('settings.aiSetup.customKeyNeedsReentry')}
+              </p>
+            ) : savedCustomKeyPresent ? (
+              <p className="text-xs leading-relaxed text-text-secondary">
+                {t('settings.aiSetup.customUrlKeyHint')}
+              </p>
+            ) : null}
             <HUDInput
               label={t('settings.advisor.optionalApiKeyLabel')}
               type="password"
@@ -566,33 +632,35 @@ export function AISetupForm({
         )}
         </>}
       </fieldset>
-      {busy === 'browser' ? (
-        <div className="space-y-2" role="status">
-          <p className="text-sm text-text-secondary">{t('settings.aiSetup.browserWaiting')}</p>
-          <HUDButton type="button" variant="secondary" onClick={cancelBrowser}>
-            {t('common.cancel')}
-          </HUDButton>
-        </div>
-      ) : (
-        <>
-          <HUDButton
-            type="button"
-            variant="primary"
-            disabled={Boolean(busy) || missingRequired}
-            onClick={() => void checkAndSave()}
-          >
-            {t(
-              busy
-                ? 'settings.aiSetup.checking'
-                : provider !== 'gemini' && !values.advisorModel
-                  ? 'settings.aiSetup.findModels'
-                  : 'settings.aiSetup.checkSave'
-            )}
-          </HUDButton>
-          <HUDMicro className="block normal-case leading-relaxed">
-            {t('settings.aiSetup.testNotice')}
-          </HUDMicro>
-        </>
+      {provider !== 'chatgpt' && (
+        busy === 'browser' ? (
+          <div className="space-y-2" role="status">
+            <p className="text-sm text-text-secondary">{t('settings.aiSetup.browserWaiting')}</p>
+            <HUDButton type="button" variant="secondary" onClick={cancelBrowser}>
+              {t('common.cancel')}
+            </HUDButton>
+          </div>
+        ) : (
+          <>
+            <HUDButton
+              type="button"
+              variant="primary"
+              disabled={Boolean(busy) || missingRequired}
+              onClick={() => void checkAndSave()}
+            >
+              {t(
+                busy
+                  ? 'settings.aiSetup.checking'
+                  : provider !== 'gemini' && !values.advisorModel
+                    ? 'settings.aiSetup.findModels'
+                    : 'settings.aiSetup.checkSave'
+              )}
+            </HUDButton>
+            <HUDMicro className="block normal-case leading-relaxed">
+              {t('settings.aiSetup.testNotice')}
+            </HUDMicro>
+          </>
+        )
       )}
       {notice && (
         <p role="status" className="text-sm text-text-secondary">

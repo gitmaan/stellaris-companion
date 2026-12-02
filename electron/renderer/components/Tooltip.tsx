@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, ReactNode } from 'react'
+import { useState, useRef, useEffect, useLayoutEffect, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import { motionTiming } from '../lib/motion'
@@ -10,6 +10,9 @@ interface TooltipProps {
   delay?: number
 }
 
+const VIEWPORT_MARGIN = 8
+const TOOLTIP_OFFSET = 8
+
 /**
  * Stellaris-styled tooltip component
  * Appears on hover with a subtle animation and cyan glow
@@ -18,7 +21,8 @@ function Tooltip({ content, children, position = 'top', delay = 100 }: TooltipPr
   const [isVisible, setIsVisible] = useState(false)
   const [style, setStyle] = useState<React.CSSProperties>({})
   const triggerRef = useRef<HTMLSpanElement>(null)
-  const timeoutRef = useRef<NodeJS.Timeout>()
+  const tooltipRef = useRef<HTMLDivElement>(null)
+  const timeoutRef = useRef<ReturnType<typeof setTimeout>>()
 
   const showTooltip = () => {
     if (timeoutRef.current) clearTimeout(timeoutRef.current)
@@ -37,6 +41,13 @@ function Tooltip({ content, children, position = 'top', delay = 100 }: TooltipPr
     }
     setIsVisible(false)
   }
+
+  useLayoutEffect(() => {
+    if (!isVisible || !triggerRef.current || !tooltipRef.current) return
+    const triggerRect = triggerRef.current.getBoundingClientRect()
+    const tooltipRect = tooltipRef.current.getBoundingClientRect()
+    setStyle(calculateClampedStyle(triggerRect, tooltipRect, position))
+  }, [isVisible, position, content])
 
   useEffect(() => {
     return () => {
@@ -62,6 +73,7 @@ function Tooltip({ content, children, position = 'top', delay = 100 }: TooltipPr
         <AnimatePresence>
           {isVisible && (
             <motion.div
+              ref={tooltipRef}
               role="tooltip"
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
@@ -93,37 +105,93 @@ function Tooltip({ content, children, position = 'top', delay = 100 }: TooltipPr
   )
 }
 
+function clamp(value: number, min: number, max: number): number {
+  if (max < min) return min
+  return Math.min(Math.max(value, min), max)
+}
+
+function calculateClampedStyle(
+  triggerRect: DOMRect,
+  tooltipRect: DOMRect,
+  position: 'top' | 'bottom' | 'left' | 'right',
+): React.CSSProperties {
+  const viewportWidth = window.innerWidth
+  const viewportHeight = window.innerHeight
+  const width = tooltipRect.width
+  const height = tooltipRect.height
+
+  let left = triggerRect.left + triggerRect.width / 2 - width / 2
+  let top = triggerRect.top - TOOLTIP_OFFSET - height
+
+  switch (position) {
+    case 'top':
+      top = triggerRect.top - TOOLTIP_OFFSET - height
+      if (top < VIEWPORT_MARGIN) {
+        top = triggerRect.bottom + TOOLTIP_OFFSET
+      }
+      left = triggerRect.left + triggerRect.width / 2 - width / 2
+      break
+    case 'bottom':
+      top = triggerRect.bottom + TOOLTIP_OFFSET
+      if (top + height > viewportHeight - VIEWPORT_MARGIN) {
+        top = triggerRect.top - TOOLTIP_OFFSET - height
+      }
+      left = triggerRect.left + triggerRect.width / 2 - width / 2
+      break
+    case 'left':
+      left = triggerRect.left - TOOLTIP_OFFSET - width
+      if (left < VIEWPORT_MARGIN) {
+        left = triggerRect.right + TOOLTIP_OFFSET
+      }
+      top = triggerRect.top + triggerRect.height / 2 - height / 2
+      break
+    case 'right':
+      left = triggerRect.right + TOOLTIP_OFFSET
+      if (left + width > viewportWidth - VIEWPORT_MARGIN) {
+        left = triggerRect.left - TOOLTIP_OFFSET - width
+      }
+      top = triggerRect.top + triggerRect.height / 2 - height / 2
+      break
+  }
+
+  return {
+    left: clamp(left, VIEWPORT_MARGIN, viewportWidth - width - VIEWPORT_MARGIN),
+    top: clamp(top, VIEWPORT_MARGIN, viewportHeight - height - VIEWPORT_MARGIN),
+  }
+}
+
 function calculateStyle(
   rect: DOMRect,
   position: 'top' | 'bottom' | 'left' | 'right'
 ): React.CSSProperties {
-  const offset = 8
   const viewportWidth = window.innerWidth
+  const viewportHeight = window.innerHeight
+  const estimatedWidth = Math.min(200, viewportWidth - VIEWPORT_MARGIN * 2)
+  const estimatedHeight = 40
 
   switch (position) {
     case 'top':
       return {
-        left: rect.left + rect.width / 2,
-        top: rect.top - offset,
+        left: clamp(rect.left + rect.width / 2, VIEWPORT_MARGIN + estimatedWidth / 2, viewportWidth - VIEWPORT_MARGIN - estimatedWidth / 2),
+        top: clamp(rect.top - TOOLTIP_OFFSET, VIEWPORT_MARGIN + estimatedHeight, viewportHeight - VIEWPORT_MARGIN),
         transform: 'translate(-50%, -100%)',
       }
     case 'bottom':
       return {
-        left: rect.left + rect.width / 2,
-        top: rect.bottom + offset,
+        left: clamp(rect.left + rect.width / 2, VIEWPORT_MARGIN + estimatedWidth / 2, viewportWidth - VIEWPORT_MARGIN - estimatedWidth / 2),
+        top: clamp(rect.bottom + TOOLTIP_OFFSET, VIEWPORT_MARGIN, viewportHeight - VIEWPORT_MARGIN - estimatedHeight),
         transform: 'translate(-50%, 0)',
       }
     case 'left':
-      // Position tooltip to the LEFT of trigger, with its right edge at trigger's left edge
       return {
-        right: viewportWidth - rect.left + offset,
-        top: rect.top + rect.height / 2,
+        right: clamp(viewportWidth - rect.left + TOOLTIP_OFFSET, VIEWPORT_MARGIN, viewportWidth - VIEWPORT_MARGIN - estimatedWidth),
+        top: clamp(rect.top + rect.height / 2, VIEWPORT_MARGIN + estimatedHeight / 2, viewportHeight - VIEWPORT_MARGIN - estimatedHeight / 2),
         transform: 'translateY(-50%)',
       }
     case 'right':
       return {
-        left: rect.right + offset,
-        top: rect.top + rect.height / 2,
+        left: clamp(rect.right + TOOLTIP_OFFSET, VIEWPORT_MARGIN, viewportWidth - VIEWPORT_MARGIN - estimatedWidth),
+        top: clamp(rect.top + rect.height / 2, VIEWPORT_MARGIN + estimatedHeight / 2, viewportHeight - VIEWPORT_MARGIN - estimatedHeight / 2),
         transform: 'translateY(-50%)',
       }
   }

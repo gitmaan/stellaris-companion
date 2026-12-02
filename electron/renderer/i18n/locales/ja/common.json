@@ -38,7 +38,9 @@
       "parsing_t0": "セーブ読み込み中",
       "precomputing_t2": "分析中",
       "persisting": "保存中"
-    }
+    },
+    "analysisFailed": "解析に失敗",
+    "updateFailed": "更新に失敗"
   },
   "languages": {
     "system": "システム設定",
@@ -57,7 +59,8 @@
       "transmitting": "送信中...",
       "advisorInfo": "アドバイザー情報",
       "sending": "送信中",
-      "send": "送信"
+      "send": "送信",
+      "label": "アドバイザーに質問する"
     },
     "message": {
       "latency": "遅延: {{seconds}}s",
@@ -70,7 +73,9 @@
       "routingVia": "使用モデル：{{model}}",
       "modelReadout": "モデル：{{model}}",
       "incomplete": "プロバイダーの応答上限に達したため、回答が途中で終わっています。再試行するか、質問の範囲を絞ってください。",
-      "retryIncomplete": "回答を再試行"
+      "retryIncomplete": "回答を再試行",
+      "userHeader": "入力",
+      "assistantHeader": "応答"
     },
     "errors": {
       "briefingNotReady": "アドバイザーはまだセーブデータを分析しています。{{seconds}}秒後にもう一度お試しください。",
@@ -96,7 +101,10 @@
       "ready": "ファイルを開きました // リクエストを送信してください",
       "scanning": "初期化中 // 帝国データをスキャン中",
       "scanningShort": "帝国データをスキャン中...",
-      "suggested": "おすすめの質問"
+      "suggested": "おすすめの質問",
+      "analysisFailed": "セーブデータの解析に失敗しました",
+      "analysisFailedHelp": "最新のセーブファイルを解析できませんでした。再試行するか、問題が続く場合は報告してください。",
+      "staleBriefingWarning": "最新セーブの更新に失敗しました。前回のセーブデータに基づいて回答しています。"
     },
     "loading": {
       "universal": [
@@ -161,6 +169,9 @@
     "providerSetup": {
       "title": "アドバイザ接続が必要です",
       "description": "{{provider}} が選択されていますが、準備ができていません。プロバイダー設定を開いて接続を完了し、モデルを選択します。"
+    },
+    "providers": {
+      "custom": "カスタムプロバイダー"
     }
   },
   "chronicle": {
@@ -172,7 +183,8 @@
       "emptyTitle": "年代記はまだありません",
       "emptyBody": "ゲームを進めて歴史を積み重ねましょう。帝国が時代を進むにつれて、年代記は自動的に生成されます。",
       "noSession": "このセーブのセッションが見つかりません",
-      "autoRefreshPaused": "利用枠を節約するため、自動更新を一時停止しています。保存済みの年代記は変更されていません。準備ができたら再試行してください。"
+      "autoRefreshPaused": "利用枠を節約するため、自動更新を一時停止しています。保存済みの年代記は変更されていません。準備ができたら再試行してください。",
+      "unknownEmpire": "不明な帝国"
     },
     "sidebar": {
       "empireArchives": "帝国アーカイブ",
@@ -455,8 +467,8 @@
       "revealError": "キャンペーン履歴フォルダーを開けませんでした。",
       "historyHelp": "キャンペーン履歴をコピーするか、古いキャンペーンや重複を管理します。",
       "savePlayerName": "マルチプレイヤー名を保存",
-      "playerNameSaved": "Multiplayer name saved.",
-      "folderSaved": "Save game location updated.",
+      "playerNameSaved": "マルチプレイヤー名を保存しました。",
+      "folderSaved": "セーブゲームの場所を更新しました。",
       "automaticSaved": "自動保存検出が有効になりました。"
     },
     "discord": {
@@ -468,7 +480,11 @@
       "description": "サブスペース通信を有効にして、Discord オーバーレイからアドバイザーに質問します。",
       "connect": "Discord に接続",
       "connecting": "開始中...",
-      "errorPrefix": "ERR:"
+      "errorPrefix": "ERR:",
+      "signalConnecting": "信号: 接続中",
+      "signalReconnecting": "信号: 再接続中",
+      "signalDisconnected": "信号: 未接続",
+      "signalError": "信号: エラー"
     },
     "feedback": {
       "label": "システム報告",
@@ -528,27 +544,27 @@
       },
       "selected": "が選択されました",
       "apiKeyLabel": "OPENROUTER API キー",
-      "optionalApiKeyLabel": "API KEY",
-      "baseUrlLabel": "SERVER URL",
+      "optionalApiKeyLabel": "API キー",
+      "baseUrlLabel": "サーバー URL",
       "modelLabel": "モデル",
-      "modelPlaceholder": "FIND AVAILABLE MODELS FIRST",
-      "selectModel": "Select a model",
+      "modelPlaceholder": "まず利用可能なモデルを探してください",
+      "selectModel": "モデルを選択",
       "searchModels": "モデルを検索",
-      "searchPlaceholder": "Filter by model name or ID",
-      "showAllModels": "SHOW ALL MODELS",
-      "showRecommendedModels": "SHOW RECOMMENDED",
+      "searchPlaceholder": "モデル名または ID で絞り込む",
+      "showAllModels": "すべてのモデルを表示",
+      "showRecommendedModels": "推奨モデルを表示",
       "recommended": "推奨",
-      "recommendedSummary": "Verified starting points",
+      "recommendedSummary": "動作確認済みの推奨モデル",
       "checkConnection": "利用可能なモデルを探す",
       "checking": "探しています...",
       "connected": "準備完了",
-      "failed": "NEEDS ATTENTION",
-      "modelsFound": "Ready // {{count}} models found",
+      "failed": "確認が必要",
+      "modelsFound": "準備完了 // {{count}} 件のモデルが見つかりました",
       "connectedNoModels": "接続が見つかりましたが、まだ使用可能なモデルがありません。",
-      "connectionError": "Could not check this provider.",
-      "testModel": "CHECK SELECTED MODEL",
-      "testingModel": "CHECKING MODEL...",
-      "modelReady": "READY // 構造化された応答がサポートされています",
+      "connectionError": "このプロバイダーを確認できませんでした。",
+      "testModel": "選択したモデルを確認",
+      "testingModel": "モデルを確認中...",
+      "modelReady": "準備完了 // 構造化応答に対応",
       "modelReadyPromptJson": "準備完了 // 互換モード",
       "modelAdvisorOnly": "アドバイザの準備が完了しました // 年代記には別のモデルが必要です",
       "modelTestError": "このモデルは Chronicle 互換性チェックに合格しませんでした。",
@@ -749,7 +765,16 @@
       "catalogFailed": "カタログを更新できませんでした。モデルの選択は変更されていません。利用可能かどうかは未確認です。",
       "latestStableModel": "{{name}}（最新の安定版）",
       "latestStableDetails": "現在は {{model}} です。このモデル系統の安定版に自動更新されます。料金が変わる場合があります。",
-      "geminiStableUpdates": "Geminiは、キーで利用できる最新の安定版FlashとFlash-Liteを自動的に使用します。助言にはFlashがおすすめです。速い応答を希望する場合は設定でFlash-Liteを選択してください。"
+      "geminiStableUpdates": "Geminiは、キーで利用できる最新の安定版FlashとFlash-Liteを自動的に使用します。助言にはFlashがおすすめです。速い応答を希望する場合は設定でFlash-Liteを選択してください。",
+      "customUrlKeyHint": "保存済みの API キーはこのサーバーアドレスに紐づけられます。サーバーを変更すると保存済みのキーは消去されます。",
+      "customUrlKeyCleared": "サーバーアドレスが変更されました。保存済みの API キーは消去されました。必要に応じてこのサーバー用のキーを入力してください。",
+      "customKeyNeedsReentry": "保存済みのカスタム API キーをこのサーバーアドレスに紐づけるため、再入力が必要です。"
+    },
+    "textSizeHint": "CMD/CTRL +/-/0",
+    "themes": {
+      "stellarisCyan": "イオンシアン",
+      "tacticaGreen": "タクティカグリーン",
+      "commandAmber": "コマンドアンバー"
     }
   },
   "update": {
@@ -973,7 +998,8 @@
     "details": "技術的な詳細",
     "somethingWentWrong": "エラーが発生しました",
     "report": "報告",
-    "responseOff": "回答に問題がありますか？"
+    "responseOff": "回答に問題がありますか？",
+    "tryAgain": "再試行"
   },
   "advisorInfo": {
     "title": "アドバイザー",
