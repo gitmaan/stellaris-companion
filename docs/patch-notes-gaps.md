@@ -22,11 +22,14 @@ patches/
   4.5.md   Stellaris 4.5 "Cygnus" release-note coverage
   4.5.1.md Cygnus hotfix coverage
   4.5.2.md Cygnus policy, economy, and ascension corrections
+  4.5.3.md Cygnus specialization, ethics stacking, and colonization updates
+  4.6.md   Stellaris 4.6 "Corona Borealis" & Willpower release-note coverage
+  4.6.1.md Corona Borealis balance and Cryo-Pod updates
   snapshots/
     4.4.6.md compiled current-state Pegasus snapshot
 ```
 
-When Advisor or Chronicle builds a prompt, the shared resolver reads the game version from the save. For a version with a compiled snapshot, it loads an eligible snapshot and applicable hotfix overlays. For 4.5, the Pop Group redesign makes the 4.4.6 snapshot unsafe to carry forward, so the resolver loads only Cygnus release-note coverage through the save's version. It labels this coverage partial until a full current-state snapshot has been checked against shipped 4.5 data. Future snapshots do not relax the boundary for earlier saves. Unknown newer release lines receive no older mechanics pack.
+When Advisor or Chronicle builds a prompt, the shared resolver reads the game version from the save. For a version with a compiled snapshot, it loads an eligible snapshot and applicable hotfix overlays. For 4.5, the Pop Group redesign makes the 4.4.6 snapshot unsafe to carry forward, so the resolver loads only release-note coverage (`4.5.x`, and extending into `4.6` / `4.6.1`) through the save's version. It labels this coverage partial until a full current-state snapshot has been checked against shipped game data. Future snapshots do not relax the boundary for earlier saves. Unknown newer release lines receive no older mechanics pack.
 
 Advisor selects relevant sections using headings, bold rule labels, and body text; Chronicle receives the full pack. MCP Advisor Briefing returns the same Advisor knowledge with coverage metadata, outside briefing truncation. Explicit `supersedes-rule` comments replace individual older rules before selection; see `patches/README.md` for the authoring contract.
 

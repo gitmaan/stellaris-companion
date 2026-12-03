@@ -103,6 +103,12 @@ def test_evaluation_only_enables_applicability_when_explicitly_requested(monkeyp
     [
         ("cygnus", "cygnus_conserve", "-50% Specialist Job Efficiency", "A normal Anchorage adds"),
         (
+            "corona_borealis",
+            "cb_fifth_council_seat",
+            "Galactic Administration",
+            "A normal Anchorage adds",
+        ),
+        (
             "pegasus",
             "anchorage_costs",
             "A normal Anchorage adds 5 Naval Capacity",

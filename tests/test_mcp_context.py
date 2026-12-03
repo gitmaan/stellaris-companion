@@ -250,7 +250,8 @@ def test_cached_chronicle_reads_cache_without_generation(tmp_path: Path, monkeyp
     [
         ("Cygnus v4.5.1", "partial", "4.5.1"),
         ("Cygnus v4.5.2", "partial", "4.5.2"),
-        ("v4.6.0", "unsupported_newer", "4.5.2"),
+        ("Corona Borealis v4.6.1", "partial", "4.6.1"),
+        ("v4.7.0", "unsupported_newer", "4.6.1"),
         ("unknown", "unavailable", None),
     ],
 )

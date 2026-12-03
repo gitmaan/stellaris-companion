@@ -242,10 +242,29 @@ def test_all_shipped_annotations_reference_valid_scopes_and_never_leak_comments(
         assert set(annotations) <= registry.keys(), path
         referenced.update(annotations)
     assert referenced == registry.keys()
-    for version in ("4.4.4", "4.4.5", "4.4.6", "4.5.2"):
+    for version in ("4.4.4", "4.4.5", "4.4.6", "4.5.2", "4.5.3", "4.6", "4.6.1"):
         prompt = build_scoped_prompt(version, purpose="chronicle")
         assert "applies-to" not in prompt
         assert "<!--" not in prompt
+
+
+def test_willpower_applicability_prunes_on_generic_economy_and_keeps_direct_questions():
+    generic = build_scoped_prompt(
+        "Corona Borealis v4.6.1",
+        purpose="advisor",
+        topics="When will my energy stockpile run out?",
+        campaign_identity={"authority": "democratic", "is_nomadic": False},
+    )
+    direct = build_scoped_prompt(
+        "Corona Borealis v4.6.1",
+        purpose="advisor",
+        topics="How do Ideologies and the Force of Will Ambition work?",
+        campaign_identity={"authority": "democratic", "is_nomadic": False},
+    )
+    assert "Ideological Strength" not in generic
+    assert "Force of Will Victory Path" not in generic
+    assert "Ideologies and Directives" in direct
+    assert "Force of Will Victory Path" in direct
 
 
 @pytest.mark.parametrize(

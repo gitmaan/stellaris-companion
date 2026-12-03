@@ -50,6 +50,43 @@
       "label": "Colossus unlock and construction requirements",
       "identity": {},
       "topics": ["colossus", "colossi", "world cracker", "planet killer"]
+    },
+    "willpower-ideology": {
+      "label": "Ideologies, Directives, and Willpower expansion systems",
+      "identity": {},
+      "topics": [
+        "ideology",
+        "ideologies",
+        "willpower",
+        "tenet",
+        "tenets",
+        "momentum",
+        "ideological reach",
+        "galactic hall",
+        "galactic halls",
+        "fanatic faction",
+        "directive",
+        "directives",
+        "instinct",
+        "instincts",
+        "religion",
+        "religions",
+        "ideological array",
+        "ideological policy",
+        "ideological policies",
+        "unification"
+      ]
+    },
+    "force-of-will": {
+      "label": "Force of Will Ambition victory path, with Willpower content active",
+      "identity": {},
+      "topics": [
+        "force of will",
+        "cultural envoy",
+        "cultural envoys",
+        "ideological victory",
+        "ambition victory"
+      ]
     }
   }
 }

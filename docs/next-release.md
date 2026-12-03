@@ -470,6 +470,7 @@ This list records remaining validation follow-ups. The beta passed release CI an
 
 - [x] Complete campaign chat restoration and Chronicle coverage, reading, editing, Undo, and manual updates.
 - [ ] Validate a real Cygnus 4.5/4.5.1 save through ingestion, briefing, Advisor, and Chronicle; check population/faction and federation data. The current local fixture is Corvus 4.2.4. See [coverage audit](../patches/audits/4.5.1.md).
+- [ ] Validate real Stellaris 4.6.1 saves (`scripts/check_local_saves.py`), confirm the exact `Willpower` `required_dlcs` string, and regenerate `identity_catalog.json` and `technology_catalog.json` from a 4.6.1 install (`scripts/generate_identity_catalog.py`). See [Corona Borealis audit](../patches/audits/4.6.1.md).
 - [ ] Confirm MCP Relay setup and a campaign query in each advertised client on its supported platform.
 - [ ] Run the final CI suite and packaged-app smoke checks, including provider setup, Chronicle refresh/sharing, and update/restart behavior.
 - [x] Recheck Gemini model availability and retirement dates: on October 2, 2026, Google's [model catalog](https://ai.google.dev/gemini-api/docs/models) lists 3.8 Flash and 3.5 Flash-Lite as stable, and the [deprecation schedule](https://ai.google.dev/gemini-api/docs/deprecations) lists May 7, 2027 as the earliest shutdown for the 3.1 Flash-Lite reserve.

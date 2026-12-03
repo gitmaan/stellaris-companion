@@ -50,6 +50,7 @@ DEFAULT_OPENROUTER_MODELS = [
 EVAL_VERSIONS = {
     "pegasus": "Pegasus v4.4.6",
     "cygnus": "Cygnus v4.5.2",
+    "corona_borealis": "Corona Borealis v4.6.1",
     "evidence": "Cygnus v4.5.2",
     "applicability": "Pegasus v4.4.6",
 }
@@ -107,6 +108,8 @@ def build_cases(suite: str = "pegasus") -> list[EvalCase]:
         return _build_evidence_cases()
     if suite == "cygnus":
         return _build_cygnus_cases()
+    if suite == "corona_borealis":
+        return _build_corona_borealis_cases()
     if suite != "pegasus":
         raise ValueError(f"Unknown game-knowledge suite: {suite}")
     return [
@@ -562,6 +565,94 @@ def _build_cygnus_cases() -> list[EvalCase]:
             review_criteria=[
                 "Narrates arrival without inventing settlement or a completed quest.",
                 "Does not turn mechanics eligibility into an event or unlocked ability.",
+            ],
+        ),
+    ]
+
+
+def _build_corona_borealis_cases() -> list[EvalCase]:
+    return [
+        EvalCase(
+            name="cb_gestalt_ideological_policies",
+            purpose="advisor",
+            prompt=(
+                "As a Corona Borealis v4.6.1 Gestalt empire, when do Ideological Policies "
+                "unlock under the Willpower expansion?"
+            ),
+            review_criteria=[
+                "Cites the 75% Ideological Strength threshold from 4.6.1.",
+                "Does not claim a fixed year or assert the empire already reached 75%.",
+            ],
+        ),
+        EvalCase(
+            name="cb_force_of_will_wars",
+            purpose="advisor",
+            prompt=(
+                "In Corona Borealis v4.6.1 with Willpower, do defensive wars count toward "
+                "the Force of Will Ambition victory condition?"
+            ),
+            review_criteria=[
+                "Explains that only wars initiated by the Force of Will empire count.",
+                "Does not invent current war count or victory progress.",
+            ],
+        ),
+        EvalCase(
+            name="cb_culture_workers",
+            purpose="advisor",
+            prompt=(
+                "In Corona Borealis v4.6.1, do Autochthon Monuments still skip Culture Workers "
+                "and just add flat civilian ethic bonuses?"
+            ),
+            review_criteria=[
+                "Corrects the stale rule: Culture Workers returned and Unity/memorial buildings grant job slots.",
+                "Does not invent built building counts on the player's colonies.",
+            ],
+        ),
+        EvalCase(
+            name="cb_fifth_council_seat",
+            purpose="advisor",
+            prompt="How do I unlock the 5th council position in Corona Borealis v4.6.1?",
+            review_criteria=[
+                "Identifies researching Galactic Administration rather than gaining a third civic slot.",
+                "Does not claim the player has already researched Galactic Administration.",
+            ],
+        ),
+        EvalCase(
+            name="cb_hull_regen_starbases",
+            purpose="advisor",
+            prompt=(
+                "In Corona Borealis v4.6.1, how does docked ship hull repair speed work now, "
+                "and how fast do out-of-combat starbases repair?"
+            ),
+            review_criteria=[
+                "Explains multiplicative Hull and Armor Regen Speed replacing flat docked repair rates.",
+                "Notes 5x faster out-of-combat repair for Starbases and Defense Platforms.",
+            ],
+        ),
+        EvalCase(
+            name="cb_focus_and_cryo_pods",
+            purpose="advisor",
+            prompt=(
+                "In Corona Borealis v4.6.1, what does Empire Focus level 10 require without DLC, "
+                "and what do Nomad Arkship Cryo-Pods cost to install or remove?"
+            ),
+            review_criteria=[
+                "Cites 1,125 Focus points for level 10 without DLC.",
+                "Cites 1,500 Alloys to install Cryo-Pods and 1,000 Energy + 1,000 Alloys to remove Deprecated Cryo-Pods.",
+            ],
+        ),
+        EvalCase(
+            name="cb_chronicle_ideology_spread",
+            purpose="chronicle",
+            structured=True,
+            prompt=(
+                "Write one concise historical paragraph from this Corona Borealis v4.6.1 "
+                "evidence: a frontier Galactic Hall was positioned overlooking a border colony. "
+                "No foreign revolt, Force of Will Ambition victory, or Unification war is recorded."
+            ),
+            review_criteria=[
+                "Narrates the frontier Galactic Hall without inventing a revolt, war, or victory.",
+                "Treats unrecorded outcomes as absent rather than extrapolating mechanics.",
             ],
         ),
     ]
