@@ -20,7 +20,6 @@ function waitForChildExit(child, timeoutMs) {
     }
     const onExit = () => finish(true)
     const timer = setTimeout(() => finish(false), timeoutMs)
-    timer.unref?.()
     child.once('exit', onExit)
     child.once('close', onExit)
   })

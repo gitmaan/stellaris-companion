@@ -112,7 +112,7 @@ function getSaveDirCandidates({
     return getLinuxSaveDirCandidates(homedir, { env, fsImpl })
   }
 
-  const pathApi = platform === 'win32' ? path.win32 : path
+  const pathApi = platform === 'win32' ? path.win32 : path.posix
   const usualDocs = pathApi.join(homedir, 'Documents')
   const documentsDirs = distinct([documentsDir, usualDocs])
   const launchers = platform === 'win32'
