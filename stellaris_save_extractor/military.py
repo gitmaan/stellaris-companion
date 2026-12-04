@@ -8,7 +8,7 @@ import re
 from stellaris_companion.rust_bridge import ParserError, _get_active_session
 
 from .fleet_classification import classify_owned_fleet
-from .save_values import block, is_yes, one, text
+from .save_values import is_yes, one, text
 
 logger = logging.getLogger(__name__)
 
@@ -138,31 +138,19 @@ class MilitaryMixin:
         result = {"wars": [], "player_at_war": False, "active_war_count": 0}
 
         player_id = self.get_player_empire_id()
+        player_id_str = str(player_id)
         current_date = self.get_metadata().get("date", "")
 
-        # Build a country ID -> name mapping for lookups
-        country_names = self._get_country_names_map()
-
-        # Pre-warm galactic objects cache: _extract_battle_stats calls
-        # _resolve_system_name which needs galactic_object data.  Without this,
-        # it would trigger iter_section("galactic_object") *inside* the war
-        # stream, corrupting the session (nested iter_section is not supported).
-        self._get_galactic_objects_cached()
-
-        # Build occupation evidence before streaming the war section. Rust
-        # section streams cannot be nested, and these indexes use country,
-        # fleet, colony, and planet data referenced by every active war.
-        countries = self._get_countries_cached()
-        lost_control_records = self._build_lost_control_records(session, countries)
-        capital_control = self._build_capital_control_index(session, countries)
-
-        # Iterate through wars using Rust parser (P031: use session.iter_section directly)
+        # Stream the war section first and finish it before building expensive
+        # occupation indexes. When the player is at peace this skips scanning
+        # countries, colonies, planets, and fleets altogether, and finishing the
+        # stream first preserves the non-nested iter_section constraint.
+        matched_wars: list[tuple[str, dict, list[str], list[str], bool]] = []
         for war_id, war_data in session.iter_section("war"):
             # Skip null/ended wars (value is "none" string)
             if not isinstance(war_data, dict):
                 continue
 
-            # Extract attacker country IDs
             attacker_ids = []
             attackers = war_data.get("attackers", [])
             if isinstance(attackers, list):
@@ -172,7 +160,6 @@ class MilitaryMixin:
                         if str(country).isdigit():
                             attacker_ids.append(str(country))
 
-            # Extract defender country IDs
             defender_ids = []
             defenders = war_data.get("defenders", [])
             if isinstance(defenders, list):
@@ -182,14 +169,27 @@ class MilitaryMixin:
                         if str(country).isdigit():
                             defender_ids.append(str(country))
 
-            # Check if player is involved
-            player_id_str = str(player_id)
             player_is_attacker = player_id_str in attacker_ids
             player_is_defender = player_id_str in defender_ids
-
             if not player_is_attacker and not player_is_defender:
-                continue  # Player not involved in this war
+                continue
 
+            matched_wars.append(
+                (str(war_id), war_data, attacker_ids, defender_ids, player_is_attacker)
+            )
+
+        if not matched_wars:
+            result["count"] = 0
+            return result
+
+        # Only resolve names, systems, and occupation indexes when a player war exists.
+        country_names = self._get_country_names_map()
+        self._get_galactic_objects_cached()
+        countries = self._get_countries_cached()
+        lost_control_records = self._build_lost_control_records(session, countries)
+        capital_control = self._build_capital_control_index(session, countries)
+
+        for war_id, war_data, attacker_ids, defender_ids, player_is_attacker in matched_wars:
             # Extract war name
             war_name = self.resolve_name(war_data.get("name"), default=f"War #{war_id}").display
 
@@ -440,7 +440,9 @@ class MilitaryMixin:
             fleet = fleets.get(record["fleet_id"])
             if not isinstance(fleet, dict):
                 continue
-            if not is_yes(fleet.get("station")) and not is_yes(fleet.get("orbital_station")):
+            if classify_owned_fleet(fleet) != "starbase" and not is_yes(
+                fleet.get("orbital_station")
+            ):
                 continue
 
             system_id = self._fleet_system_id(fleet)
@@ -475,8 +477,14 @@ class MilitaryMixin:
         countries: dict[str, dict],
     ) -> dict[str, dict]:
         """Resolve capital colony controllers and systems across save schemas."""
+        cached_planets = getattr(self, "_planets_section_cache", None)
+        sections_to_fetch = (
+            ["colony", "colonies"]
+            if cached_planets is not None
+            else ["colony", "colonies", "planets"]
+        )
         try:
-            data = session.extract_sections(["colony", "colonies", "planets"])
+            data = session.extract_sections(sections_to_fetch)
         except Exception as exc:
             logger.debug("war_capital_control_unavailable error=%s", exc)
             return {}
@@ -489,11 +497,15 @@ class MilitaryMixin:
         else:
             colonies = {}
 
-        planets = data.get("planets", {})
-        if isinstance(planets, dict) and isinstance(planets.get("planet"), dict):
-            planets = planets["planet"]
-        if not isinstance(planets, dict):
-            planets = {}
+        if cached_planets is not None:
+            planets = cached_planets
+        else:
+            planets = data.get("planets", {})
+            if isinstance(planets, dict) and isinstance(planets.get("planet"), dict):
+                planets = planets["planet"]
+            if not isinstance(planets, dict):
+                planets = {}
+            self._planets_section_cache = planets
 
         result: dict[str, dict] = {}
         for country_id, country in countries.items():
@@ -826,11 +838,9 @@ class MilitaryMixin:
         military_ships = 0
         civilian_count = 0
 
-        # Iterate through fleets using cached fleet section
-        for fleet_id, fleet_data in self._get_fleets_cached().items():
-            if fleet_id not in owned_set:
-                continue
-
+        # Batch-fetch only player's owned fleets (cached) instead of scanning all galaxy fleets.
+        player_fleets = self._get_player_fleets_cached(owned_fleet_ids)
+        for fleet_id, fleet_data in player_fleets.items():
             # Classify by ship_class (4.x) with a legacy fallback. In 4.x saves
             # starbases are ship_class=shipclass_starbase with no station flag,
             # so the old station/power heuristic counted them as military.
@@ -845,7 +855,7 @@ class MilitaryMixin:
 
             # Count ships
             ships = fleet_data.get("ships", [])
-            ship_count = len(ships) if isinstance(ships, list) else 0
+            ship_count = len(ships) if isinstance(ships, (list, dict)) else 0
 
             if fleet_kind == "starbase":
                 # Stations are counted separately via _count_player_starbases
@@ -868,9 +878,10 @@ class MilitaryMixin:
             else:
                 civilian_count += 1
 
-        # Sort fleets by ID for consistent ordering (regex version uses file order)
-        # Use same ordering as baseline: sort by ID numerically
-        military_fleets.sort(key=lambda f: int(f["id"]))
+        # Sort fleets by ID numerically (safe fallback for non-numeric IDs)
+        military_fleets.sort(
+            key=lambda f: (0, int(f["id"])) if str(f["id"]).isdigit() else (1, str(f["id"]))
+        )
 
         result["count"] = len(military_fleets)
         result["military_fleet_count"] = len(military_fleets)
@@ -926,64 +937,90 @@ class MilitaryMixin:
         if not owned_fleet_ids:
             return result
 
-        owned_set = set(owned_fleet_ids)
+        # Fetch only player's owned fleets (cached) and collect combat ship IDs first.
+        player_fleets = self._get_player_fleets_cached(owned_fleet_ids)
+        military_fleet_records: list[tuple[str, dict, list[str]]] = []
+        needed_ship_ids: list[str] = []
+        seen_ships: set[str] = set()
 
-        # Build design_id -> ship_size mapping from ship_design section (P031)
-        design_to_size: dict[str, str] = {}
-        for design_id, design_data in session.iter_section("ship_design"):
-            if not isinstance(design_data, dict):
-                continue
-            # ship_size can be directly on design or in growth_stages[0].ship_size
-            ship_size = design_data.get("ship_size")
-            if not ship_size:
-                growth_stages = design_data.get("growth_stages", [])
-                if isinstance(growth_stages, list) and growth_stages:
-                    first_stage = growth_stages[0]
-                    if isinstance(first_stage, dict):
-                        ship_size = first_stage.get("ship_size")
-            if ship_size:
-                design_to_size[str(design_id)] = str(ship_size)
-
-        # Build ship_id -> design_id mapping from ships section (P031)
-        ship_to_design: dict[str, str] = {}
-        for ship_id, ship_data in session.iter_section("ships"):
-            if not isinstance(ship_data, dict):
-                continue
-            impl = ship_data.get("ship_design_implementation", {})
-            if isinstance(impl, dict):
-                design_id = impl.get("design")
-                if design_id:
-                    ship_to_design[str(ship_id)] = str(design_id)
-                    continue
-            design_id = ship_data.get("ship_design")
-            if design_id:
-                ship_to_design[str(ship_id)] = str(design_id)
-
-        # Process fleets using cached fleet section
-        fleets: list[dict] = []
-        by_class_total: dict[str, int] = {}
-
-        for fleet_id, fleet_data in self._get_fleets_cached().items():
-            if fleet_id not in owned_set:
-                continue
-
+        for fleet_id, fleet_data in player_fleets.items():
             # Skip starbases and civilian fleets (ship_class-aware; 4.x starbases
             # have no station flag). Only combat fleets contribute to composition.
             if classify_owned_fleet(fleet_data) != "military":
                 continue
 
-            # Get fleet name
+            raw_ships = fleet_data.get("ships", [])
+            if isinstance(raw_ships, dict):
+                raw_ships = list(raw_ships.values())
+            if not isinstance(raw_ships, list):
+                continue
+
+            ship_ids = [str(ship_id_val) for ship_id_val in raw_ships]
+            military_fleet_records.append((fleet_id, fleet_data, ship_ids))
+            for sid in ship_ids:
+                if sid not in seen_ships:
+                    seen_ships.add(sid)
+                    needed_ship_ids.append(sid)
+
+        # Targeted batch lookup of only player combat ships (avoids full ships scan).
+        # Note: get_entries(..., fields=...) returns flat rows {"_key": ..., field: ...}.
+        ship_to_design: dict[str, str] = {}
+        needed_design_ids: list[str] = []
+        seen_designs: set[str] = set()
+        if needed_ship_ids:
+            for row in session.get_entries(
+                "ships",
+                needed_ship_ids,
+                fields=["ship_design_implementation", "ship_design"],
+            ):
+                ship_id = row.get("_key")
+                ship_data = row.get("_value") if "_value" in row else row
+                if ship_id is None or not isinstance(ship_data, dict):
+                    continue
+                design_id = None
+                impl = ship_data.get("ship_design_implementation")
+                if isinstance(impl, dict):
+                    design_id = impl.get("design")
+                if not design_id:
+                    design_id = ship_data.get("ship_design")
+                if design_id is not None and design_id != "":
+                    did = str(design_id)
+                    ship_to_design[str(ship_id)] = did
+                    if did not in seen_designs:
+                        seen_designs.add(did)
+                        needed_design_ids.append(did)
+
+        # Targeted batch lookup of only referenced ship designs.
+        design_to_size: dict[str, str] = {}
+        if needed_design_ids:
+            for row in session.get_entries(
+                "ship_design",
+                needed_design_ids,
+                fields=["ship_size", "growth_stages"],
+            ):
+                design_id = row.get("_key")
+                design_data = row.get("_value") if "_value" in row else row
+                if design_id is None or not isinstance(design_data, dict):
+                    continue
+                ship_size = design_data.get("ship_size")
+                if not ship_size:
+                    growth_stages = design_data.get("growth_stages", [])
+                    if isinstance(growth_stages, list) and growth_stages:
+                        first_stage = growth_stages[0]
+                        if isinstance(first_stage, dict):
+                            ship_size = first_stage.get("ship_size")
+                if ship_size:
+                    design_to_size[str(design_id)] = str(ship_size)
+
+        fleets: list[dict] = []
+        by_class_total: dict[str, int] = {}
+
+        for fleet_id, fleet_data, ship_ids in military_fleet_records:
             name_block = fleet_data.get("name")
             name_value = self._resolve_fleet_name(name_block, fleet_id)
 
-            # Process ships in this fleet
-            ships = fleet_data.get("ships", [])
-            if not isinstance(ships, list):
-                continue
-
             ship_classes: dict[str, int] = {}
-            for ship_id_val in ships:
-                ship_id = str(ship_id_val)
+            for ship_id in ship_ids:
                 design_id = ship_to_design.get(ship_id)
                 ship_size = design_to_size.get(design_id or "", "") if design_id else ""
                 ship_size = ship_size.strip() if ship_size else "unknown"
@@ -1011,6 +1048,8 @@ class MilitaryMixin:
     def get_starbases(self) -> dict:
         """Get the player's starbase information with defense breakdown.
 
+        Results are cached per extraction session.
+
         Returns:
             Dict with starbase locations, levels, modules, and defense analysis:
             - starbases: List of starbase objects with:
@@ -1025,7 +1064,12 @@ class MilitaryMixin:
 
         Requires Rust session mode to be active.
         """
-        return self._get_starbases_rust()
+        cached = getattr(self, "_starbases_result_cache", None)
+        if cached is not None:
+            return cached
+        result = self._get_starbases_rust()
+        self._starbases_result_cache = result
+        return result
 
     def _get_starbases_rust(self) -> dict:
         """Get starbase information using Rust parser.
@@ -1042,14 +1086,13 @@ class MilitaryMixin:
 
         # Defense module types to track
         DEFENSE_MODULES = {"gun_battery", "hangar_bay", "missile_battery"}
-        # Defense-enhancing building types
+        # Defense-enhancing building types (economic buildings like nebula_refinery excluded)
         DEFENSE_BUILDINGS = {
             "target_uplink_computer",
             "defense_grid",
             "command_center",
             "communications_jammer",
             "disruption_field",
-            "nebula_refinery",
         }
         # Level bonus for defense score
         LEVEL_BONUS = {
@@ -1080,9 +1123,8 @@ class MilitaryMixin:
                     player_starbase_ids.add(sb_id_str)
                     starbase_to_system[sb_id_str] = system_id
 
-        # Now get starbase details from starbase_mgr (P031)
-        data = session.extract_sections(["starbase_mgr"])
-        starbases_section = block(block(data.get("starbase_mgr")).get("starbases"))
+        # Reuse cached starbase_mgr section
+        starbases_section = self._get_starbase_mgr_cached()
 
         starbases_found = []
         level_counts = {}
@@ -1095,7 +1137,7 @@ class MilitaryMixin:
             if not isinstance(sb_data, dict):
                 continue
 
-            level = sb_data.get("level", "")
+            level = text(sb_data.get("level"))
             clean_level = level.replace("starbase_level_", "") if level else "unknown"
 
             starbase_info = {"id": sb_id, "level": clean_level}
@@ -1109,19 +1151,27 @@ class MilitaryMixin:
                     starbase_info["system_name"] = sys_name
 
             # Extract type if present
-            sb_type = sb_data.get("type")
+            sb_type = text(sb_data.get("type"))
             if sb_type:
                 starbase_info["type"] = sb_type
 
             # Extract modules
             modules_data = sb_data.get("modules", {})
-            modules = list(modules_data.values()) if isinstance(modules_data, dict) else []
+            modules = (
+                [m for v in modules_data.values() if (m := text(v))]
+                if isinstance(modules_data, dict)
+                else []
+            )
             if modules:
                 starbase_info["modules"] = modules
 
             # Extract buildings
             buildings_data = sb_data.get("buildings", {})
-            buildings = list(buildings_data.values()) if isinstance(buildings_data, dict) else []
+            buildings = (
+                [b for v in buildings_data.values() if (b := text(v))]
+                if isinstance(buildings_data, dict)
+                else []
+            )
             if buildings:
                 starbase_info["buildings"] = buildings
 
@@ -1175,24 +1225,27 @@ class MilitaryMixin:
     def get_megastructures(self) -> dict:
         """Get the player's megastructures (gateways, dyson spheres, ringworlds, etc).
 
+        Results are cached per extraction session.
+
         Returns:
             Dict with:
               - megastructures: List of megastructure objects with type, status
               - count: Total count of player megastructures
               - by_type: Dict mapping type to count
-              - ruined_available: List of ruined megastructures player could repair
+              - ruined_available: List of ruined megastructures in player-owned,
+                visited, or surveyed systems (spoiler-safe)
 
         Requires Rust session mode to be active.
         """
-        return self._get_megastructures_rust()
+        cached = getattr(self, "_megastructures_result_cache", None)
+        if cached is not None:
+            return cached
+        result = self._get_megastructures_rust()
+        self._megastructures_result_cache = result
+        return result
 
     def _get_megastructures_rust(self) -> dict:
         """Rust-optimized megastructure extraction using iter_section.
-
-        Benefits over regex:
-        - No 3MB chunk size limit (complete megastructure data)
-        - No regex parsing errors on nested structures
-        - Direct dict access - cleaner and more reliable
 
         Requires Rust session mode to be active.
         """
@@ -1210,7 +1263,7 @@ class MilitaryMixin:
         player_id = self.get_player_empire_id()
 
         player_megas = []
-        ruined_megas = []
+        ruined_candidates: list[tuple[dict, str | None, str | None]] = []
         by_type: dict[str, int] = {}
 
         for mega_id, entry in session.iter_section("megastructures"):
@@ -1228,7 +1281,9 @@ class MilitaryMixin:
             owner = None
             if owner_val is not None:
                 with contextlib.suppress(ValueError, TypeError):
-                    owner = int(owner_val)
+                    owner_int = int(owner_val)
+                    if owner_int != 4294967295:
+                        owner = owner_int
 
             # Planet ID (4294967295 means null)
             planet_val = entry.get("planet")
@@ -1236,19 +1291,25 @@ class MilitaryMixin:
             if planet_val is not None and str(planet_val) != "4294967295":
                 planet_id = str(planet_val)
 
-            # Check if this is a ruined megastructure (could be repaired)
-            is_ruined = "ruined" in mega_type
+            # System ID from coordinate.origin (4294967295 means null)
+            coord = entry.get("coordinate")
+            system_id = None
+            if isinstance(coord, dict):
+                origin = coord.get("origin")
+                if origin is not None and str(origin) != "4294967295":
+                    system_id = str(origin)
 
-            # Track ruined megastructures that could potentially be repaired
-            if is_ruined:
-                ruined_info = {
+            # Collect ruined candidates now; filter visibility AFTER stream ends
+            # so we never nest IPC calls inside iter_section.
+            if "ruined" in mega_type:
+                ruined_info: dict = {
                     "id": mega_id,
                     "type": mega_type,
                     "owner": owner,
                 }
                 if planet_id:
                     ruined_info["planet_id"] = planet_id
-                ruined_megas.append(ruined_info)
+                ruined_candidates.append((ruined_info, system_id, planet_id))
 
             # Only count megastructures owned by player
             if owner != player_id:
@@ -1272,10 +1333,42 @@ class MilitaryMixin:
             # Count by display type
             by_type[display_type] = by_type.get(display_type, 0) + 1
 
+        # Filter ruined_available to player-owned, visited, or surveyed systems (or all when untracked).
+        ruined_megas: list[dict] = []
+        if ruined_candidates:
+            owner_map = self._get_system_owner_map()
+            visited_systems = self._get_player_visited_systems()
+            surveyed_planets = self._get_player_surveyed_planets()
+            planets_section: dict | None = None
+
+            for ruined_info, system_id, planet_id in ruined_candidates:
+                if ruined_info.get("owner") == player_id:
+                    ruined_megas.append(ruined_info)
+                    continue
+
+                if system_id is None and planet_id is not None:
+                    if planets_section is None:
+                        planets_section = self._get_planets_section_cached()
+                    pdata = planets_section.get(planet_id)
+                    if isinstance(pdata, dict):
+                        pcoord = pdata.get("coordinate")
+                        if isinstance(pcoord, dict) and pcoord.get("origin") is not None:
+                            origin_str = str(pcoord["origin"])
+                            if origin_str != "4294967295":
+                                system_id = origin_str
+
+                is_player_system = system_id is not None and owner_map.get(system_id) == player_id
+                is_visited = visited_systems is None or (
+                    system_id is not None and system_id in visited_systems
+                )
+                is_surveyed = planet_id is not None and planet_id in surveyed_planets
+
+                if is_player_system or is_visited or is_surveyed:
+                    ruined_megas.append(ruined_info)
+
         result["megastructures"] = player_megas
         result["count"] = len(player_megas)
         result["by_type"] = by_type
-        # Return all ruined megastructures - late-game galaxies can have many
         result["ruined_available"] = ruined_megas
 
         return result

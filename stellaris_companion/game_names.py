@@ -13,10 +13,16 @@ callers fall back to the catalogs shipped with the app, or keep the ID.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
+import os
 import re
+import sys
+import tempfile
 import threading
 import time
+from contextlib import suppress
 from pathlib import Path
 
 from .game_install import DEFAULT_LANGUAGE, GameInstall, find_game_install
@@ -27,9 +33,50 @@ logger = logging.getLogger(__name__)
 MAX_NAME_LENGTH = 80
 # The game can be patched, or its language or mods changed, while the app is open.
 RECHECK_SECONDS = 60.0
+_CACHE_SCHEMA_VERSION = 1
+_CACHE_DIR_ENV = "STELLARIS_GAME_NAMES_CACHE_DIR"
 
 _HEADER = re.compile(r"^l_(\w+):[ \t]*(?:#.*)?$", re.M)
-_ENTRY = re.compile(r'^[ \t]*([^\s:#"]+):\d*[ \t]*"(.*?)"[ \t]*(?:#.*)?$', re.M)
+_ENTRY_PREFIX = re.compile(r'^[ \t]*([^\s:#"]+):\d*[ \t]*"(.*)$')
+_TRAILING_COMMENT = re.compile(r"^[ \t]*(?:#.*)?$")
+_ENTRY = re.compile(
+    r'^[ \t]*([^\s:#"]+):\d*[ \t]*"([^\r\n]*)"[ \t]*(?:#[^"\r\n]*)?\r?$',
+    re.M,
+)
+
+
+def _iter_localisation_entries(body: str):
+    """Yield ``(key, raw_value)`` pairs from one language section.
+
+    Supports inner unescaped quotes, trailing comments containing quotes, and
+    Paradox values that end in an unescaped-style trailing backslash.
+    """
+    for raw_line in body.splitlines():
+        line = raw_line.rstrip("\r")
+        match = _ENTRY_PREFIX.match(line)
+        if not match:
+            continue
+        key, rest = match.groups()
+        backslashes = 0
+        chosen: int | None = None
+        for idx, ch in enumerate(rest):
+            if ch == "\\":
+                backslashes += 1
+                continue
+            if ch == '"' and backslashes % 2 == 0 and _TRAILING_COMMENT.match(rest[idx + 1 :]):
+                chosen = idx
+                break
+            backslashes = 0
+        if chosen is None:
+            # Fallback for Paradox strings ending with a literal backslash before the closing quote.
+            for idx in range(len(rest) - 1, -1, -1):
+                if rest[idx] == '"' and _TRAILING_COMMENT.match(rest[idx + 1 :]):
+                    chosen = idx
+                    break
+        if chosen is not None:
+            yield key, rest[:chosen]
+
+
 # "$key$", also written with a format or a grammatical case: "$key|g$", "$2&gen$".
 _REFERENCE = re.compile(r"\$([^$|&\s]+)(?:[|&][^$]*)?\$")
 _GRAMMAR_TAG = re.compile(r"&!\s*[\w,]+")
@@ -42,22 +89,30 @@ _LANGUAGE_NAMES = {
 }
 
 
-def read_localisation(content_dir: Path, language: str) -> dict[str, str]:
-    """Every ``key: "text"`` entry one game or mod folder defines for a language.
-
-    The game reads a file when its name ends in ``l_<language>`` and its first
-    line is ``l_<language>:``; folders are only for tidiness. Files in a
-    ``replace`` folder load last, which is how a mod renames something.
-    """
+def _iter_localisation_files(content_dir: Path, language: str) -> list[Path]:
+    """Return localisation ``.yml`` files for ``language`` in Stellaris load order."""
     root = content_dir / "localisation"
-    suffix = f"l_{language}"
+    if not root.is_dir():
+        return []
+    suffix = f"l_{language.lower()}"
 
     def load_order(path: Path) -> tuple[bool, str, str]:
         return ("replace" in path.relative_to(root).parts[:-1], path.name.lower(), str(path))
 
-    entries: dict[str, str] = {}
     files = (path for path in root.rglob("*.yml") if path.stem.lower().endswith(suffix))
-    for path in sorted(files, key=load_order):
+    return sorted(files, key=load_order)
+
+
+def _read_localisation_into(
+    content_dir: Path,
+    language: str,
+    entries: dict[str, str],
+    *,
+    max_length: int | None = None,
+) -> None:
+    """Populate ``entries`` in Stellaris load order from one content directory."""
+    lang_lower = language.lower()
+    for path in _iter_localisation_files(content_dir, language):
         try:
             text = path.read_text(encoding="utf-8-sig", errors="replace")
         except OSError:
@@ -65,9 +120,140 @@ def read_localisation(content_dir: Path, language: str) -> dict[str, str]:
             continue
         sections = _HEADER.split(text)
         for header, body in zip(sections[1::2], sections[2::2], strict=True):
-            if header.lower() == language:
-                entries.update(_ENTRY.findall(body))
+            if header.lower() == lang_lower:
+                if max_length is None:
+                    entries.update(_iter_localisation_entries(body))
+                else:
+                    for key, raw_value in _iter_localisation_entries(body):
+                        plain = default_form(raw_value)
+                        if len(plain) <= max_length:
+                            entries[key] = plain
+                        else:
+                            entries.pop(key, None)
+
+
+def read_localisation(
+    content_dir: Path,
+    language: str,
+    *,
+    max_length: int | None = None,
+) -> dict[str, str]:
+    """Every ``key: "text"`` entry one game or mod folder defines for a language.
+
+    The game reads a file when its name ends in ``l_<language>`` and its first
+    line is ``l_<language>:``; folders are only for tidiness. Files in a
+    ``replace`` folder load last, which is how a mod renames something.
+
+    When ``max_length`` is given, entries are reduced to their ``default_form``
+    and long description strings are discarded during the file scan to keep
+    memory usage low.
+    """
+    entries: dict[str, str] = {}
+    _read_localisation_into(content_dir, language, entries, max_length=max_length)
     return entries
+
+
+def _disk_cache_dir() -> Path | None:
+    """Platform cache folder for pre-parsed game localisation maps."""
+    override = os.environ.get(_CACHE_DIR_ENV)
+    if override is not None:
+        return Path(override).expanduser() if override.strip() else None
+    home = Path.home()
+    if sys.platform == "darwin":
+        return home / "Library" / "Caches" / "stellaris-companion" / "game_names"
+    if sys.platform == "win32":
+        local_app_data = os.environ.get("LOCALAPPDATA")
+        base = Path(local_app_data) if local_app_data else home / "AppData" / "Local"
+        return base / "stellaris-companion" / "cache" / "game_names"
+    xdg_cache = os.environ.get("XDG_CACHE_HOME", "").strip()
+    base = Path(xdg_cache).expanduser() if xdg_cache else home / ".cache"
+    return base / "stellaris-companion" / "game_names"
+
+
+def _install_cache_path(install: GameInstall) -> Path | None:
+    cache_dir = _disk_cache_dir()
+    if cache_dir is None:
+        return None
+    identity = json.dumps(
+        [
+            str(install.game_dir),
+            install.version,
+            install.language,
+            [str(path) for path in install.mod_dirs],
+        ],
+        separators=(",", ":"),
+    ).encode("utf-8")
+    digest = hashlib.sha256(identity).hexdigest()[:24]
+    return cache_dir / f"{digest}.json"
+
+
+def _localisation_fingerprint(install: GameInstall) -> list[list[object]]:
+    """Lightweight stat fingerprint of all localisation files for an install."""
+    fingerprint: list[list[object]] = []
+    for content_dir in install.content_dirs:
+        for path in _iter_localisation_files(content_dir, install.language):
+            try:
+                st = path.stat()
+            except OSError:
+                continue
+            fingerprint.append([str(path), st.st_size, st.st_mtime_ns])
+    return fingerprint
+
+
+def _load_disk_cache(
+    cache_path: Path | None,
+    fingerprint: list[list[object]],
+    max_length: int,
+) -> dict[str, str] | None:
+    if cache_path is None:
+        return None
+    try:
+        payload = json.loads(cache_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    raw_entries = payload.get("entries") if isinstance(payload, dict) else None
+    if (
+        isinstance(payload, dict)
+        and payload.get("schema_version") == _CACHE_SCHEMA_VERSION
+        and payload.get("max_length") == max_length
+        and payload.get("fingerprint") == fingerprint
+        and isinstance(raw_entries, dict)
+        and all(isinstance(k, str) and isinstance(v, str) for k, v in raw_entries.items())
+    ):
+        return raw_entries
+    return None
+
+
+def _save_disk_cache(
+    cache_path: Path | None,
+    fingerprint: list[list[object]],
+    max_length: int,
+    entries: dict[str, str],
+) -> None:
+    if cache_path is None:
+        return
+    tmp_path: Path | None = None
+    try:
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        payload = json.dumps(
+            {
+                "schema_version": _CACHE_SCHEMA_VERSION,
+                "max_length": max_length,
+                "fingerprint": fingerprint,
+                "entries": entries,
+            },
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+        fd, tmp_name = tempfile.mkstemp(dir=str(cache_path.parent), prefix=".names-", suffix=".tmp")
+        tmp_path = Path(tmp_name)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(payload)
+        os.replace(tmp_path, cache_path)
+    except (OSError, TypeError, ValueError):
+        if tmp_path is not None:
+            with suppress(OSError):
+                tmp_path.unlink()
 
 
 def default_form(text: str) -> str:
@@ -96,13 +282,20 @@ class GameNames:
 
     @classmethod
     def from_install(cls, install: GameInstall) -> GameNames:
+        max_len = 2 * MAX_NAME_LENGTH
+        cache_path = _install_cache_path(install)
+        fingerprint = _localisation_fingerprint(install) if cache_path is not None else []
+        cached = _load_disk_cache(cache_path, fingerprint, max_len)
+        if cached is not None:
+            return cls(cached, language=install.language, version=install.version)
+
         entries: dict[str, str] = {}
         for content_dir in install.content_dirs:
-            entries.update(read_localisation(content_dir, install.language))
-        # Names and what they refer to are short; dropping long text keeps memory small.
-        # A name with a form per grammatical case is long as written and short as shown.
-        entries = {key: default_form(text) for key, text in entries.items()}
-        entries = {key: text for key, text in entries.items() if len(text) <= 2 * MAX_NAME_LENGTH}
+            # Names and what they refer to are short; dropping long text during scan keeps memory small.
+            # Resolve into the shared map so overlength mod overrides evict short vanilla entries.
+            _read_localisation_into(content_dir, install.language, entries, max_length=max_len)
+        if cache_path is not None and fingerprint:
+            _save_disk_cache(cache_path, fingerprint, max_len, entries)
         return cls(entries, language=install.language, version=install.version)
 
     def __len__(self) -> int:

@@ -8,11 +8,28 @@ Supports both local project saves and standard Stellaris save locations.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
 
 from .game_folders import save_dirs
 from .paths import get_repo_root
+
+_SKIP_SCAN_DIRS = frozenset(
+    {
+        ".git",
+        ".venv",
+        "venv",
+        "node_modules",
+        "target",
+        "__pycache__",
+        ".pytest_cache",
+        ".mypy_cache",
+        ".ruff_cache",
+        "dist",
+        "build",
+    }
+)
 
 
 def get_platform_save_paths() -> list[Path]:
@@ -55,49 +72,82 @@ def find_most_recent_save_in_directory(save_dir: Path) -> Path | None:
             latest = path
 
     try:
-        for entry in save_dir.iterdir():
-            try:
-                if entry.is_dir():
-                    for child in entry.iterdir():
-                        if child.suffix.lower() == ".sav":
-                            consider(child)
-                elif entry.suffix.lower() == ".sav":
-                    consider(entry)
-            except (OSError, PermissionError):
-                continue
+        for candidate in _iter_saves_bounded(save_dir, max_depth=3):
+            consider(candidate)
     except (OSError, PermissionError):
         return None
 
     return latest
 
 
-def find_all_saves(search_paths: list[Path] = None) -> list[dict]:
+def _iter_saves_bounded(base_path: Path, *, max_depth: int = 3) -> Iterator[Path]:
+    """Yield ``*.sav`` files under ``base_path`` up to ``max_depth`` subfolders deep.
+
+    Avoids unbounded ``rglob`` traversal over large repositories, ``.venv``,
+    ``node_modules``, or Rust ``target`` trees.
+    """
+    stack: list[tuple[Path, int]] = [(base_path, 0)]
+    while stack:
+        current, depth = stack.pop()
+        try:
+            entries = list(current.iterdir())
+        except (OSError, PermissionError):
+            continue
+        for entry in entries:
+            try:
+                if entry.is_dir():
+                    if depth >= max_depth:
+                        continue
+                    if entry.name in _SKIP_SCAN_DIRS or entry.name.startswith("."):
+                        continue
+                    stack.append((entry, depth + 1))
+                elif entry.suffix.lower() == ".sav":
+                    yield entry
+            except (OSError, PermissionError):
+                continue
+
+
+def find_all_saves(search_paths: list[Path] | None = None) -> list[dict]:
     """Find all Stellaris save files in search paths.
 
     Args:
         search_paths: List of paths to search. If None, uses platform defaults
-                      plus the project directory.
+                      plus top-level project saves (never walking repo trees).
 
     Returns:
         List of dicts with save file info, sorted by modification time (newest first)
     """
+    scan_targets: list[tuple[Path, int]] = []
     if search_paths is None:
-        search_paths = get_platform_save_paths()
-        # Also check project directory (dev only). In packaged builds this points
-        # into the app bundle / PyInstaller _internal, which we do not want.
+        for path in get_platform_save_paths():
+            scan_targets.append((path, 3))
+        # Also check top-level project directory (dev only). Never walk the whole
+        # repository tree (.venv, .git, node_modules, target).
         if not _is_packaged():
             project_dir = get_repo_root(Path(__file__))
-            search_paths.append(project_dir)
+            scan_targets.append((project_dir, 0))
+            project_saves_dir = project_dir / "saves"
+            if project_saves_dir.is_dir():
+                scan_targets.append((project_saves_dir, 3))
+    else:
+        scan_targets = [(path, 3) for path in search_paths]
 
     saves = []
+    seen_paths: set[Path] = set()
 
-    for base_path in search_paths:
-        if not base_path.exists():
+    for base_path, max_depth in scan_targets:
+        try:
+            if not base_path.exists():
+                continue
+        except OSError:
             continue
 
-        # Find all .sav files recursively
-        for sav_file in base_path.rglob("*.sav"):
+        for sav_file in _iter_saves_bounded(base_path, max_depth=max_depth):
             try:
+                resolved = sav_file.resolve()
+                if resolved in seen_paths:
+                    continue
+                seen_paths.add(resolved)
                 stat = sav_file.stat()
                 saves.append(
                     {

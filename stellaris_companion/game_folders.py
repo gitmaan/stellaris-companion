@@ -39,16 +39,35 @@ _PROTON_DOCUMENTS = (
 )
 
 
+def _xdg_data_home() -> Path | None:
+    """Expanded ``$XDG_DATA_HOME`` when set to a non-empty path."""
+    raw = os.environ.get("XDG_DATA_HOME", "").strip()
+    return Path(raw).expanduser() if raw else None
+
+
 def user_dirs() -> list[Path]:
     """Folders that may hold the player's settings, mods and saves."""
     if sys.platform.startswith("linux"):
         home = Path.home()
         share = Path(".local", "share", _PARADOX)
+        flatpak = home.joinpath(*_FLATPAK_STEAM)
+        xdg_data = _xdg_data_home()
+        xdg_candidates = (
+            [
+                xdg_data / _PARADOX / "Stellaris",
+                xdg_data / _PARADOX / "Stellaris Plaza",
+            ]
+            if xdg_data is not None
+            else []
+        )
         return _distinct(
             [
+                *xdg_candidates,
                 home / share / "Stellaris",
                 home / share / "Stellaris Plaza",
-                home.joinpath(*_FLATPAK_STEAM) / share / "Stellaris",
+                flatpak / "data" / _PARADOX / "Stellaris",
+                flatpak / share / "Stellaris",
+                home / "snap" / "steam" / "common" / share / "Stellaris",
                 *(
                     library.joinpath(*_PROTON_DOCUMENTS, _PARADOX, "Stellaris")
                     for library in steam_libraries()
@@ -116,13 +135,17 @@ def _steam_roots() -> list[Path]:
             *(Path(base) / "Steam" for base in program_files if base),
         ]
     flatpak = home.joinpath(*_FLATPAK_STEAM)
-    return [
-        home / ".steam" / "steam",
-        home / ".local" / "share" / "Steam",
-        flatpak / "data" / "Steam",
-        flatpak / ".local" / "share" / "Steam",
-        home / "snap" / "steam" / "common" / ".local" / "share" / "Steam",
-    ]
+    xdg_data = _xdg_data_home()
+    return _distinct(
+        [
+            home / ".steam" / "steam",
+            *([xdg_data / "Steam"] if xdg_data is not None else []),
+            home / ".local" / "share" / "Steam",
+            flatpak / "data" / "Steam",
+            flatpak / ".local" / "share" / "Steam",
+            home / "snap" / "steam" / "common" / ".local" / "share" / "Steam",
+        ]
+    )
 
 
 def _windows_registry_text(key_path: str, name: str) -> str | None:

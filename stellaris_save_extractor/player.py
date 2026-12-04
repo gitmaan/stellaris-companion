@@ -3,13 +3,40 @@ from __future__ import annotations
 import contextlib
 import logging
 import os
+import threading
 from collections import defaultdict
 
 # Rust bridge for Clausewitz parsing (required for session mode)
 from stellaris_companion.rust_bridge import ParserError, _get_active_session
-from stellaris_save_extractor.save_values import ethics_of, repeated, text
+from stellaris_save_extractor.save_values import ethics_of, one, repeated, text
 
 logger = logging.getLogger(__name__)
+
+_player_override_tls = threading.local()
+
+
+@contextlib.contextmanager
+def player_override(*, country_id: int | str | None = None, player_name: str | None = None):
+    """Thread-local override for player selection without mutating ``os.environ``."""
+    prev = getattr(_player_override_tls, "override", None)
+    parsed_id: int | None = None
+    if country_id is not None and str(country_id).strip():
+        try:
+            parsed_id = int(str(country_id).strip())
+        except ValueError:
+            logger.warning("Ignoring invalid player_override country_id=%r", country_id)
+    cleaned_name = (
+        player_name.strip() if isinstance(player_name, str) and player_name.strip() else None
+    )
+    _player_override_tls.override = (parsed_id, cleaned_name)
+    try:
+        yield
+    finally:
+        if prev is None:
+            with contextlib.suppress(AttributeError):
+                delattr(_player_override_tls, "override")
+        else:
+            _player_override_tls.override = prev
 
 
 def _normalize_player_entries(player_list) -> list[dict]:
@@ -89,12 +116,18 @@ def _select_player_country_id(
 
 
 def _get_player_override() -> tuple[int | None, str | None]:
-    """Read the player-empire override from backend settings (environment vars).
+    """Read the player-empire override from thread-local scope or environment vars.
 
     ``STELLARIS_PLAYER_COUNTRY_ID`` selects by country ID; ``STELLARIS_PLAYER_NAME``
     selects by the local player's name. Both are optional and only matter for
     multiplayer saves.
     """
+    tls_override = getattr(_player_override_tls, "override", None)
+    if tls_override is not None:
+        tls_id, tls_name = tls_override
+        if tls_id is not None or tls_name is not None:
+            return tls_id, tls_name
+
     country_id: int | None = None
     raw_id = os.environ.get("STELLARIS_PLAYER_COUNTRY_ID")
     if raw_id and raw_id.strip():
@@ -457,7 +490,7 @@ class PlayerMixin:
             raw_pops = player_country.get("num_sapient_pops")
             if raw_pops is not None:
                 with contextlib.suppress(ValueError, TypeError):
-                    total_pops = int(raw_pops)
+                    total_pops = int(float(one(raw_pops)))
 
         # Separate physical habitats/planets from 4.4 ship-carried colonies.
         ship_colonies = [c for c in colonies if c.get("carrier_type") == "ship"]
@@ -719,26 +752,26 @@ class PlayerMixin:
         if not player_country or not isinstance(player_country, dict):
             return result
 
-        # Extract metrics directly from parsed dict
+        # Extract metrics directly from parsed dict (float-safe for Clausewitz numbers)
         used = player_country.get("used_naval_capacity")
         if used is not None:
             with contextlib.suppress(ValueError, TypeError):
-                result["used"] = int(float(used))
+                result["used"] = int(float(one(used)))
 
         fleet_size = player_country.get("fleet_size")
         if fleet_size is not None:
             with contextlib.suppress(ValueError, TypeError):
-                result["fleet_size"] = int(fleet_size)
+                result["fleet_size"] = int(float(one(fleet_size)))
 
         starbase_cap = player_country.get("starbase_capacity")
         if starbase_cap is not None:
             with contextlib.suppress(ValueError, TypeError):
-                result["starbase_capacity"] = int(starbase_cap)
+                result["starbase_capacity"] = int(float(one(starbase_cap)))
 
         used_starbase = player_country.get("used_starbase_capacity")
         if used_starbase is not None:
             with contextlib.suppress(ValueError, TypeError):
-                result["used_starbase_capacity"] = int(used_starbase)
+                result["used_starbase_capacity"] = int(float(one(used_starbase)))
 
         try:
             analysis = self._analyze_naval_capacity(
@@ -908,6 +941,13 @@ class PlayerMixin:
         if active_timed_modifiers:
             unresolved_families.add("timed_modifiers")
 
+        meta_fn = getattr(self, "get_metadata", None)
+        if callable(meta_fn):
+            with contextlib.suppress(Exception):
+                meta = meta_fn()
+                if isinstance(meta, dict) and meta.get("mods"):
+                    unresolved_families.add("mods")
+
         flat_total = round(sum(flat_additions.values()), 3)
         multiplier_total = round(sum(multiplier_additions.values()), 6)
         derived_limit_float = (_BASE_NAVAL_CAP + flat_total) * (1.0 + multiplier_total)
@@ -965,11 +1005,7 @@ class PlayerMixin:
 
     def _get_naval_cap_difficulty(self) -> str | None:
         """Return the save's galaxy difficulty name when available."""
-        session = _get_active_session()
-        if not session:
-            return None
-
-        galaxy = session.extract_sections(["galaxy"]).get("galaxy", {})
+        galaxy = self._get_galaxy_section_cached()
         difficulty = galaxy.get("difficulty") if isinstance(galaxy, dict) else None
         return str(difficulty) if isinstance(difficulty, str) else None
 
@@ -1179,9 +1215,9 @@ class PlayerMixin:
         for agreement in inner_agreements.values():
             if not isinstance(agreement, dict):
                 continue
+            # Subject naval-cap terms (e.g. satrapy, scholarium) apply to the subject (`target`).
             target = agreement.get("target")
-            sender = agreement.get("sender")
-            if str(target) != str(player_id) and str(sender) != str(player_id):
+            if str(target) != str(player_id):
                 continue
 
             term_data = agreement.get("term_data")
@@ -1225,66 +1261,87 @@ class PlayerMixin:
         if not session:
             return {"flat_additions": {}, "unresolved_source_families": set()}
 
-        pop_jobs_section = session.extract_sections(["pop_jobs"]).get("pop_jobs", {})
-        if not isinstance(pop_jobs_section, dict):
-            return {"flat_additions": {}, "unresolved_source_families": set()}
-
-        flat_additions: dict[str, float] = defaultdict(float)
-        unresolved: set[str] = set()
-        soldier_bonus = 1.0 if "tech_ground_defense_planning" in researched_techs else 0.0
-
+        colony_job_refs: list[str] = []
         for colony_ref in self._get_player_colony_resolution().refs:
             pop_job_refs = colony_ref.colony.get("pop_jobs", colony_ref.carrier.get("pop_jobs", []))
             if isinstance(pop_job_refs, dict):
                 pop_job_refs = list(pop_job_refs.values())
             if not isinstance(pop_job_refs, list):
                 continue
-
             for ref in pop_job_refs:
-                job = pop_jobs_section.get(str(ref))
-                if not isinstance(job, dict):
-                    continue
-                job_type = job.get("type")
-                if not isinstance(job_type, str):
-                    continue
-                with contextlib.suppress(ValueError, TypeError):
-                    workforce = float(job.get("workforce", 0))
-                    if abs(workforce) < 1e-6:
-                        continue
-                    job_units = workforce / 100.0
-                    if abs(job_units) < 0.05:
-                        continue
+                if ref is not None:
+                    colony_job_refs.append(str(ref))
 
-                    if job_type == "soldier":
-                        flat_additions["Soldier jobs"] += job_units * (2.0 + soldier_bonus)
-                    elif job_type == "warrior_drone":
-                        flat_additions["Warrior drone jobs"] += job_units * (4.0 + soldier_bonus)
-                    elif job_type in {"duelist", "knight", "knight_commander"}:
-                        flat_additions[f"{job_type.replace('_', ' ').title()} jobs"] += (
-                            job_units * _NAVAL_CAP_JOB_BASE_ADDS[job_type]
-                        )
-                    elif job_type == "telepath":
-                        if "eater_covenant_rank_1" in country_flags:
-                            flat_additions["Telepath jobs"] += job_units * 1.5
-                        elif "eater_covenant_confirmed" in country_flags:
-                            flat_additions["Telepath jobs"] += job_units * 1.0
-                    elif job_type == "telepath_drone":
-                        if "eater_covenant_rank_1" in country_flags:
-                            flat_additions["Telepath drone jobs"] += job_units * 1.5
-                        elif "eater_covenant_confirmed" in country_flags:
-                            flat_additions["Telepath drone jobs"] += job_units * 1.0
-                    elif job_type == "entertainer":
-                        if "warrior_culture" in civics:
-                            flat_additions["Entertainer/Duelist jobs"] += job_units * 2.0
-                        else:
-                            unresolved.add("specialist_entertainer_variants")
-                    elif job_type in {
-                        "experiment_engineer",
-                        "skywatcher",
-                        "skywatcher_drone",
-                        "squire",
-                    }:
-                        unresolved.add("specialist_job_variants")
+        if not colony_job_refs:
+            return {"flat_additions": {}, "unresolved_source_families": set()}
+
+        # Targeted get_entries lookup avoids extracting the entire galaxy pop_jobs section.
+        # Respect rust_bridge's flat row contract when passing fields=.
+        pop_jobs_by_id: dict[str, dict] = {}
+        get_entries = getattr(session, "get_entries", None)
+        if callable(get_entries):
+            unique_refs = list(dict.fromkeys(colony_job_refs))
+            for row in get_entries("pop_jobs", unique_refs, fields=["type", "workforce"]):
+                job_id = row.get("_key")
+                job_data = row.get("_value") if "_value" in row else row
+                if job_id is not None and isinstance(job_data, dict):
+                    pop_jobs_by_id[str(job_id)] = job_data
+        else:
+            pop_jobs_section = session.extract_sections(["pop_jobs"]).get("pop_jobs", {})
+            if isinstance(pop_jobs_section, dict):
+                pop_jobs_by_id = {
+                    str(k): v for k, v in pop_jobs_section.items() if isinstance(v, dict)
+                }
+
+        flat_additions: dict[str, float] = defaultdict(float)
+        unresolved: set[str] = set()
+        soldier_bonus = 1.0 if "tech_ground_defense_planning" in researched_techs else 0.0
+
+        for ref in colony_job_refs:
+            job = pop_jobs_by_id.get(ref)
+            if not isinstance(job, dict):
+                continue
+            job_type = job.get("type")
+            if not isinstance(job_type, str):
+                continue
+            with contextlib.suppress(ValueError, TypeError):
+                workforce = float(job.get("workforce", 0))
+                if abs(workforce) < 1e-6:
+                    continue
+                job_units = workforce / 100.0
+                if abs(job_units) < 0.05:
+                    continue
+
+                if job_type == "soldier":
+                    flat_additions["Soldier jobs"] += job_units * (2.0 + soldier_bonus)
+                elif job_type == "warrior_drone":
+                    flat_additions["Warrior drone jobs"] += job_units * (4.0 + soldier_bonus)
+                elif job_type in {"duelist", "knight", "knight_commander"}:
+                    flat_additions[f"{job_type.replace('_', ' ').title()} jobs"] += (
+                        job_units * _NAVAL_CAP_JOB_BASE_ADDS[job_type]
+                    )
+                elif job_type == "telepath":
+                    if "eater_covenant_rank_1" in country_flags:
+                        flat_additions["Telepath jobs"] += job_units * 1.5
+                    elif "eater_covenant_confirmed" in country_flags:
+                        flat_additions["Telepath jobs"] += job_units * 1.0
+                elif job_type == "telepath_drone":
+                    if "eater_covenant_rank_1" in country_flags:
+                        flat_additions["Telepath drone jobs"] += job_units * 1.5
+                    elif "eater_covenant_confirmed" in country_flags:
+                        flat_additions["Telepath drone jobs"] += job_units * 1.0
+                elif job_type == "entertainer":
+                    if "warrior_culture" in civics:
+                        flat_additions["Entertainer/Duelist jobs"] += job_units * 2.0
+                    else:
+                        unresolved.add("specialist_entertainer_variants")
+                elif job_type in {
+                    "experiment_engineer",
+                    "skywatcher",
+                    "skywatcher_drone",
+                    "squire",
+                }:
+                    unresolved.add("specialist_job_variants")
 
         return {
             "flat_additions": {k: round(v, 3) for k, v in flat_additions.items() if v},
@@ -1373,5 +1430,28 @@ class PlayerMixin:
         # These fields may not be present in all saves
         result["last_activated_relic"] = country.get("last_activated_relic")
         result["last_received_relic"] = country.get("last_received_relic")
+
+        # Relic activation cooldown (stored directly on country or via timed_modifier)
+        cooldown_days: int | None = None
+        for cooldown_key in ("relic_cooldown", "activation_cooldown", "relic_activation_cooldown"):
+            raw_cd = country.get(cooldown_key)
+            if raw_cd is not None:
+                with contextlib.suppress(ValueError, TypeError):
+                    cooldown_days = int(float(one(raw_cd)))
+                    break
+        if cooldown_days is None:
+            timed_modifiers = country.get("timed_modifier")
+            items = timed_modifiers.get("items", []) if isinstance(timed_modifiers, dict) else []
+            if isinstance(items, list):
+                for item in items:
+                    if not isinstance(item, dict):
+                        continue
+                    if item.get("modifier") == "relic_activation_cooldown":
+                        days = item.get("days")
+                        if days is not None:
+                            with contextlib.suppress(ValueError, TypeError):
+                                cooldown_days = int(float(one(days)))
+                                break
+        result["activation_cooldown_days"] = cooldown_days
 
         return result

@@ -158,6 +158,16 @@ def _linked_colony_id(carrier: dict) -> str | None:
     return None
 
 
+def _build_linked_colony_index(entities: dict[str, dict]) -> dict[str, list[str]]:
+    """Pre-index reverse carrier->colony links in O(N) once instead of O(N*M)."""
+    index: dict[str, list[str]] = {}
+    for entity_id, entity in entities.items():
+        linked = _linked_colony_id(entity)
+        if linked is not None:
+            index.setdefault(linked, []).append(entity_id)
+    return index
+
+
 def _resolve_carrier(
     colony_id: str,
     colony: dict,
@@ -165,6 +175,8 @@ def _resolve_carrier(
     planets: dict[str, dict],
     ships: dict[str, dict],
     ship_colonies: object,
+    planet_links: dict[str, list[str]] | None = None,
+    ship_links: dict[str, list[str]] | None = None,
 ) -> tuple[CarrierType, str | None, dict]:
     carrier_type: CarrierType = "unknown"
     carrier_id: str | None = None
@@ -188,12 +200,16 @@ def _resolve_carrier(
         carrier_type, carrier_id = _ship_colony_hint(ship_colonies, colony_id)
 
     if carrier_id is None:
-        planet_matches = [
-            key for key, value in planets.items() if _linked_colony_id(value) == colony_id
-        ]
-        ship_matches = [
-            key for key, value in ships.items() if _linked_colony_id(value) == colony_id
-        ]
+        planet_matches = (
+            planet_links.get(colony_id, [])
+            if planet_links is not None
+            else [key for key, value in planets.items() if _linked_colony_id(value) == colony_id]
+        )
+        ship_matches = (
+            ship_links.get(colony_id, [])
+            if ship_links is not None
+            else [key for key, value in ships.items() if _linked_colony_id(value) == colony_id]
+        )
         if len(planet_matches) == 1 and not ship_matches:
             carrier_type, carrier_id = "planet", planet_matches[0]
         elif len(ship_matches) == 1 and not planet_matches:
@@ -222,11 +238,78 @@ def _resolve_carrier(
     return carrier_type, carrier_id, {}
 
 
-def candidate_carrier_ids(colonies_section: object, ship_colonies: object = None) -> list[str]:
-    """Return carrier IDs worth fetching from the large ``ships`` section."""
+def _select_candidate_colony_ids(
+    country: dict,
+    player_id_str: str | None,
+    colonies: dict[str, dict],
+) -> tuple[list[str], list[str], bool]:
+    """Select candidate player colony IDs before resolving carriers.
+
+    Returns ``(selected_ids, warnings, needs_owned_planet_reverse_lookup)``.
+    """
+    warnings: list[str] = []
+    candidate_groups = (
+        _ids_from_collection(
+            country.get("controlled_colonies", []), keys=("colony", "colony_id", "id")
+        ),
+        _ids_from_collection(country.get("colonies", []), keys=("colony", "colony_id", "id")),
+        _ids_from_collection(country.get("ship_colonies", []), keys=("colony", "colony_id", "id")),
+    )
+    selected_ids: list[str] = []
+    for candidate_ids in candidate_groups:
+        if not candidate_ids:
+            continue
+        present = [colony_id for colony_id in candidate_ids if colony_id in colonies]
+        for colony_id in candidate_ids:
+            if colony_id not in colonies:
+                warnings.append(f"Player colony {colony_id} is absent from the colonies section")
+        if present:
+            return present, warnings, False
+
+    owned_planets = _ids_from_collection(
+        country.get("owned_planets", []), keys=("planet", "planet_id", "id")
+    )
+    if owned_planets:
+        direct = [entity_id for entity_id in owned_planets if entity_id in colonies]
+        if direct:
+            return direct, warnings, False
+        return owned_planets, warnings, True
+
+    if player_id_str is not None:
+        selected_ids = [
+            colony_id
+            for colony_id, colony in colonies.items()
+            if str(colony.get("owner")) == player_id_str
+        ]
+    return selected_ids, warnings, False
+
+
+def candidate_carrier_ids(
+    colonies_section: object,
+    ship_colonies: object = None,
+    *,
+    country: dict | None = None,
+    player_id: int | str | None = None,
+) -> list[str]:
+    """Return carrier IDs worth fetching from the large ``ships`` section.
+
+    When ``country`` is supplied, narrows extraction to the player's candidate
+    colonies first instead of pulling carrier IDs for every empire in the galaxy.
+    """
     colonies = _entity_map(colonies_section, "colony", "colonies")
+    target_colonies: dict[str, dict] = colonies
+    if isinstance(country, dict) and colonies:
+        player_id_str = str(player_id) if player_id is not None else None
+        selected, _warnings, needs_reverse = _select_candidate_colony_ids(
+            country, player_id_str, colonies
+        )
+        if not needs_reverse and selected:
+            target_colonies = {cid: colonies[cid] for cid in selected if cid in colonies}
+        elif not needs_reverse and not selected:
+            target_colonies = {}
+
     candidates: list[str] = []
-    for colony_id, colony in colonies.items():
+    for colony_id, colony in target_colonies.items():
         _carrier_type, carrier_id, _carrier = _resolve_carrier(
             colony_id,
             colony,
@@ -238,11 +321,21 @@ def candidate_carrier_ids(colonies_section: object, ship_colonies: object = None
             candidates.append(carrier_id)
 
     if isinstance(ship_colonies, dict):
-        for key, value in ship_colonies.items():
-            candidates.append(str(key))
-            _carrier_type, carrier_id = _carrier_hint(value, "ship")
-            if carrier_id is not None:
-                candidates.append(carrier_id)
+        if isinstance(country, dict) and target_colonies is not colonies:
+            allowed = set(target_colonies)
+            for key, value in ship_colonies.items():
+                linked = _id_from_item(value, keys=("colony", "colony_id", "id"))
+                if str(key) in allowed or (linked is not None and linked in allowed):
+                    candidates.append(str(key))
+                    _carrier_type, carrier_id = _carrier_hint(value, "ship")
+                    if carrier_id is not None:
+                        candidates.append(carrier_id)
+        else:
+            for key, value in ship_colonies.items():
+                candidates.append(str(key))
+                _carrier_type, carrier_id = _carrier_hint(value, "ship")
+                if carrier_id is not None:
+                    candidates.append(carrier_id)
 
     return list(dict.fromkeys(candidates))
 
@@ -287,9 +380,28 @@ def resolve_player_colonies(
         )
         return ColonyResolution(refs=refs, schema="legacy_planet")
 
-    warnings: list[str] = []
-    all_refs = {
-        colony_id: ColonyRef(
+    selected_or_planets, warnings, needs_reverse = _select_candidate_colony_ids(
+        country, player_id_str, colonies
+    )
+    planet_links: dict[str, list[str]] | None = None
+    ship_links: dict[str, list[str]] | None = None
+
+    def build_ref(colony_id: str) -> ColonyRef:
+        nonlocal planet_links, ship_links
+        if planet_links is None:
+            planet_links = _build_linked_colony_index(planets)
+            ship_links = _build_linked_colony_index(ships)
+        colony = colonies[colony_id]
+        carrier_type, carrier_id, carrier = _resolve_carrier(
+            colony_id,
+            colony,
+            planets=planets,
+            ships=ships,
+            ship_colonies=ship_colonies,
+            planet_links=planet_links,
+            ship_links=ship_links,
+        )
+        return ColonyRef(
             colony_id=colony_id,
             colony=colony,
             carrier_type=carrier_type,
@@ -297,65 +409,31 @@ def resolve_player_colonies(
             carrier=carrier,
             schema="colony_carrier",
         )
-        for colony_id, colony in colonies.items()
-        for carrier_type, carrier_id, carrier in [
-            _resolve_carrier(
-                colony_id,
-                colony,
-                planets=planets,
-                ships=ships,
-                ship_colonies=ship_colonies,
-            )
-        ]
-    }
 
-    candidate_groups = (
-        _ids_from_collection(
-            country.get("controlled_colonies", []), keys=("colony", "colony_id", "id")
-        ),
-        _ids_from_collection(country.get("colonies", []), keys=("colony", "colony_id", "id")),
-        _ids_from_collection(country.get("ship_colonies", []), keys=("colony", "colony_id", "id")),
-    )
-    selected_ids: list[str] = []
-    for candidate_ids in candidate_groups:
-        if not candidate_ids:
-            continue
-        present = [colony_id for colony_id in candidate_ids if colony_id in all_refs]
-        for colony_id in candidate_ids:
-            if colony_id not in all_refs:
-                warnings.append(f"Player colony {colony_id} is absent from the colonies section")
-        if present:
-            selected_ids = present
-            break
-
-    owned_planets = _ids_from_collection(
-        country.get("owned_planets", []), keys=("planet", "planet_id", "id")
-    )
-    if not selected_ids and owned_planets:
-        direct = [entity_id for entity_id in owned_planets if entity_id in all_refs]
-        selected_ids = direct or [
-            colony_id
-            for colony_id, ref in all_refs.items()
-            if ref.carrier_type == "planet" and ref.carrier_id in owned_planets
-        ]
-
-    if not selected_ids:
-        selected_ids = [
-            colony_id
-            for colony_id, colony in colonies.items()
-            if str(colony.get("owner")) == player_id_str
-        ]
+    resolved_refs: list[ColonyRef] = []
+    if needs_reverse:
+        owned_planet_set = set(selected_or_planets)
+        for colony_id in colonies:
+            ref = build_ref(colony_id)
+            if ref.carrier_type == "planet" and ref.carrier_id in owned_planet_set:
+                resolved_refs.append(ref)
+        if not resolved_refs:
+            owner_matches = [
+                colony_id
+                for colony_id, colony in colonies.items()
+                if str(colony.get("owner")) == player_id_str
+            ]
+            resolved_refs = [build_ref(cid) for cid in owner_matches]
+    else:
+        resolved_refs = [build_ref(cid) for cid in selected_or_planets if cid in colonies]
 
     refs: list[ColonyRef] = []
-    for colony_id in selected_ids:
-        ref = all_refs.get(colony_id)
-        if ref is None:
-            continue
+    for ref in resolved_refs:
         if ref.carrier_id is None:
-            warnings.append(f"Player colony {colony_id} has no resolvable carrier")
+            warnings.append(f"Player colony {ref.colony_id} has no resolvable carrier")
         elif not ref.carrier:
             warnings.append(
-                f"Player colony {colony_id} references missing {ref.carrier_type} carrier {ref.carrier_id}"
+                f"Player colony {ref.colony_id} references missing {ref.carrier_type} carrier {ref.carrier_id}"
             )
         refs.append(ref)
 
