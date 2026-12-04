@@ -369,7 +369,7 @@ def _project_model_history(briefing: dict[str, Any]) -> None:
 
 
 # Shown for a border empire the player has not contacted yet.
-UNCONTACTED_EMPIRE_NAME = "Uncontacted empire"
+UNCONTACTED_EMPIRE_NAME = "Unknown Empire"  # matches geography.UNKNOWN_EMPIRE_NAME
 
 _DIPLOMATIC_EMPIRE_TYPES = frozenset({"default", "fallen_empire", "awakened_fallen_empire"})
 _ACTIVE_RELATION_KEYS = (
