@@ -1151,13 +1151,14 @@ def test_hardening_proton_mod_paths(tmp_path, monkeypatch):
     local_mod.mkdir(parents=True)
 
     assert _resolve_mod_path(f"Z:{mod_dir.as_posix()}", user_dir) == mod_dir
-    assert (
-        _resolve_mod_path(
-            "C:\\Users\\steamuser\\Documents\\Paradox Interactive\\Stellaris\\mod\\local_mod",
-            user_dir,
-        )
-        == local_mod
+    # On a case-insensitive filesystem (macOS APFS) the Wine "C:\\Users" spelling
+    # exists as-is and may be returned instead of "users"; compare the directory
+    # actually reached rather than its spelling.
+    resolved_local = _resolve_mod_path(
+        "C:\\Users\\steamuser\\Documents\\Paradox Interactive\\Stellaris\\mod\\local_mod",
+        user_dir,
     )
+    assert resolved_local is not None and resolved_local.samefile(local_mod)
 
     (user_dir / "mod" / "z.mod").write_text(f'path="Z:{mod_dir.as_posix()}"\n')
     (user_dir / "dlc_load.json").write_text(json.dumps({"enabled_mods": ["mod/z.mod"]}))
