@@ -26,6 +26,7 @@ DEFAULT_LANGUAGE = "english"
 
 _LANGUAGE = re.compile(r'^\s*language\s*=\s*"?l_(\w+)"?', re.M)
 _MOD_PATH = re.compile(r'^\s*path\s*=\s*"([^"]+)"', re.M)
+_WINDOWS_DRIVE = re.compile(r"^([a-zA-Z]):[\\/](.*)$")
 
 
 @dataclass(frozen=True)
@@ -127,6 +128,40 @@ def _read_language(user_dir: Path | None) -> str:
     return match.group(1).lower() if match else DEFAULT_LANGUAGE
 
 
+def _proton_drive_c(user_dir: Path) -> Path | None:
+    """Return the enclosing Proton ``drive_c`` folder if ``user_dir`` is inside one."""
+    for candidate in (user_dir, *user_dir.parents):
+        if candidate.name.lower() == "drive_c":
+            return candidate
+    return None
+
+
+def _resolve_mod_path(raw_path: str, user_dir: Path) -> Path:
+    """Resolve a ``.mod`` path entry, mapping Linux Proton ``Z:/`` and ``C:/`` paths."""
+    if sys.platform.startswith("linux"):
+        drive_match = _WINDOWS_DRIVE.match(raw_path.strip())
+        if drive_match:
+            drive = drive_match.group(1).lower()
+            rest = drive_match.group(2).replace("\\", "/").lstrip("/")
+            if drive == "z":
+                return Path("/") / rest
+            if drive == "c":
+                drive_c = _proton_drive_c(user_dir)
+                if drive_c is not None:
+                    direct = drive_c / rest
+                    if direct.exists():
+                        return direct
+                    if rest.startswith("Users/"):
+                        lowered = drive_c / ("users/" + rest[6:])
+                        if lowered.exists():
+                            return lowered
+                    return direct
+    mod_dir = Path(raw_path).expanduser()
+    if not mod_dir.is_absolute():
+        mod_dir = user_dir / mod_dir
+    return mod_dir
+
+
 def _enabled_mod_dirs(user_dir: Path | None) -> tuple[Path, ...]:
     """Folders of the mods in the playset the launcher last started the game with."""
     if user_dir is None:
@@ -146,9 +181,7 @@ def _enabled_mod_dirs(user_dir: Path | None) -> tuple[Path, ...]:
             continue
         if not match:
             continue
-        mod_dir = Path(match.group(1)).expanduser()
-        if not mod_dir.is_absolute():
-            mod_dir = user_dir / mod_dir
+        mod_dir = _resolve_mod_path(match.group(1), user_dir)
         try:
             if mod_dir.is_dir() and mod_dir not in mod_dirs:
                 mod_dirs.append(mod_dir)

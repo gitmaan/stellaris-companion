@@ -478,13 +478,9 @@ class PlanetsMixin:
             if isinstance(location, dict):
                 planet_id = str(location.get("id", ""))
                 if planet_id:
-                    # Lazy-load planet data (cached from get_planets)
+                    # Reuse cached planets section
                     if planets_section is None:
-                        planets_section = (
-                            session.extract_sections(["planets"])
-                            .get("planets", {})
-                            .get("planet", {})
-                        )
+                        planets_section = self._get_planets_section_cached()
                     planet = planets_section.get(planet_id, {})
                     if isinstance(planet, dict):
                         coord = planet.get("coordinate", {})

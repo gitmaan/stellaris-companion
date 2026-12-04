@@ -15,9 +15,16 @@ from .game_vocabulary import (
     LGATE_OPENED_FLAG,
     MARAUDER_COUNTRY_TYPES,
 )
-from .save_values import text
+from .save_values import is_yes, one, repeated, text
 
 logger = logging.getLogger(__name__)
+
+_PLAYER_CRISIS_PERKS = {
+    "ap_become_the_crisis": "galactic_nemesis",
+    "ap_cosmogenesis": "cosmogenesis",
+    "ap_behemoth_fury": "behemoth_fury",
+    "ap_galactic_hyperthermia": "galactic_hyperthermia",
+}
 
 
 class EndgameMixin:
@@ -78,7 +85,7 @@ class EndgameMixin:
         player_data = self._get_player_country_entry(self.get_player_empire_id())
         if isinstance(player_data, dict) and player_data.get("crisis_kills") is not None:
             with contextlib.suppress(ValueError, TypeError):
-                result["player_crisis_kills"] = int(player_data["crisis_kills"])
+                result["player_crisis_kills"] = int(float(one(player_data["crisis_kills"])))
 
         return result
 
@@ -109,13 +116,12 @@ class EndgameMixin:
             "player_activation_progress": 0,
         }
 
-        # Check if L-Gates are enabled using contains_kv (1.8x faster than contains_tokens)
-        # contains_kv traverses the parsed tree instead of scanning raw bytes
-        lgate_kv = session.contains_kv([("lgate_enabled", "yes"), ("lgate_enabled", "no")])
-        matches = lgate_kv.get("matches", {})
-        if matches.get("lgate_enabled=yes"):
+        # Read lgate_enabled directly from cached galaxy section instead of walking the full DOM.
+        galaxy = self._get_galaxy_section_cached()
+        lgate_raw = galaxy.get("lgate_enabled") if isinstance(galaxy, dict) else None
+        if is_yes(lgate_raw):
             result["lgate_enabled"] = True
-        elif matches.get("lgate_enabled=no"):
+        elif text(lgate_raw).lower() == "no":
             result["lgate_enabled"] = False
             return result  # No point checking further
 
@@ -138,32 +144,33 @@ class EndgameMixin:
                     activation_progress = potential.get("tech_lgate_activation")
                     if activation_progress is not None:
                         with contextlib.suppress(ValueError, TypeError):
-                            result["player_activation_progress"] = int(activation_progress)
+                            result["player_activation_progress"] = int(
+                                float(one(activation_progress))
+                            )
 
         result["lgate_opened"] = LGATE_OPENED_FLAG in self._get_global_flags()
 
         return result
 
     def get_menace(self) -> dict:
-        """Get Become the Crisis status for the player.
-
-        Tracks menace level and crisis ascension progress if player has
-        the ap_become_the_crisis ascension perk.
+        """Get player Crisis path status (Galactic Nemesis, Cosmogenesis, etc.).
 
         Requires Rust session mode for extraction.
 
         Returns:
             Dict with:
-              - has_crisis_perk: Whether player has Become the Crisis perk
-              - menace_level: Current menace accumulated
+              - has_crisis_perk: Whether player has a player crisis ascension perk
+              - crisis_path: Identified crisis path name (if any)
+              - menace_level: Current menace / crisis currency accumulated
               - crisis_level: Crisis ascension tier (0-5)
         """
         session = _get_active_session()
         if not session:
             raise ParserError("Rust session required for get_menace")
 
-        result = {
+        result: dict = {
             "has_crisis_perk": False,
+            "crisis_path": None,
             "menace_level": 0,
             "crisis_level": 0,
         }
@@ -174,33 +181,31 @@ class EndgameMixin:
         if not isinstance(country_data, dict):
             return result
 
-        # Check for Become the Crisis ascension perk
-        ascension_perks = country_data.get("ascension_perks", [])
-        if isinstance(ascension_perks, list):
-            if "ap_become_the_crisis" in ascension_perks:
+        # Check for any player crisis ascension perk
+        ascension_perks = [
+            p for p in repeated(country_data.get("ascension_perks")) if isinstance(p, str)
+        ]
+        for perk, path_name in _PLAYER_CRISIS_PERKS.items():
+            if perk in ascension_perks:
                 result["has_crisis_perk"] = True
-        elif isinstance(ascension_perks, str):
-            # Single perk case
-            if ascension_perks == "ap_become_the_crisis":
-                result["has_crisis_perk"] = True
+                result["crisis_path"] = path_name
+                break
 
-        # If they have the perk, look for menace tracking
+        # If they have a crisis perk, look for menace / crisis level tracking
         if result["has_crisis_perk"]:
-            # Menace is stored in the country block
             menace = country_data.get("menace")
             if menace is not None:
                 with contextlib.suppress(ValueError, TypeError):
-                    result["menace_level"] = int(menace)
+                    result["menace_level"] = int(float(one(menace)))
 
-            # Crisis level/tier
             crisis_level = country_data.get("crisis_level")
             if crisis_level is not None:
                 with contextlib.suppress(ValueError, TypeError):
-                    result["crisis_level"] = int(crisis_level)
+                    result["crisis_level"] = int(float(one(crisis_level)))
 
         return result
 
-    def get_great_khan(self) -> dict:
+    def get_great_khan(self, *, include_uncontacted: bool = False) -> dict:
         """Get Great Khan / Marauder status.
 
         The Great Khan is a mid-game crisis where marauder clans unify under
@@ -208,30 +213,42 @@ class EndgameMixin:
 
         Requires Rust session mode for extraction.
 
+        Args:
+            include_uncontacted: If False (default), gate dormant marauder counts
+                on contact when contact tracking is present in the save.
+
         Returns:
             Dict with:
-              - marauders_present: Whether marauder empires exist
-              - marauder_count: Number of marauder factions
+              - marauders_present: Whether visible marauder empires exist
+              - marauder_count: Number of visible marauder factions
               - khan_risen: Whether the Great Khan has spawned
               - khan_status: Current state (active, defeated, etc.)
               - khan_country_id: Country ID of the Khan's empire if active
         """
-        return self._get_great_khan_rust()
+        return self._get_great_khan_rust(include_uncontacted=include_uncontacted)
 
-    def _get_great_khan_rust(self) -> dict:
+    def _get_great_khan_rust(self, *, include_uncontacted: bool = False) -> dict:
         """Read the Great Khan's state from marauder country types and the Khan's flags."""
         if not _get_active_session():
             raise ParserError("Rust session required for get_great_khan")
 
         flags = self._get_global_flags()
+        contacted_ids = None if include_uncontacted else self._get_contacted_country_ids()
         marauder_count = 0
         horde_id = None
         for country_id, country_data in self._get_countries_cached().items():
             ctype = text(country_data.get("country_type")) or text(country_data.get("type"))
             if ctype in MARAUDER_COUNTRY_TYPES:
+                if contacted_ids is not None:
+                    try:
+                        if int(country_id) not in contacted_ids:
+                            continue
+                    except (ValueError, TypeError):
+                        continue
                 marauder_count += 1
             elif ctype == KHAN_COUNTRY_TYPE:
-                horde_id = int(country_id)
+                with contextlib.suppress(ValueError, TypeError):
+                    horde_id = int(country_id)
 
         dead = KHAN_DEAD_FLAG in flags
         risen = dead or KHAN_RISEN_FLAG in flags

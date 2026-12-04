@@ -132,18 +132,18 @@ wrangler secret put DISCORD_BOT_TOKEN
 ### 4. Deploy
 
 ```bash
-# Deploy to Cloudflare
+# Deploy to Cloudflare (routes configured in wrangler.toml, workers_dev = false)
 wrangler deploy
 ```
 
-This outputs your Worker URL, e.g., `https://stellaris-companion-relay.your-subdomain.workers.dev`
+Ensure DNS and the Cloudflare Worker custom domain route in `wrangler.toml` (default: `relay.galacticfilingcabinet.com`) are configured for your Worker.
 
 ### 5. Configure Discord Interactions URL
 
 1. Go to Discord Developer Portal → Your App → General Information
-2. Set **Interactions Endpoint URL** to:
+2. Set **Interactions Endpoint URL** to your custom domain URL:
    ```
-   https://stellaris-companion-relay.your-subdomain.workers.dev/discord/interaction
+   https://relay.galacticfilingcabinet.com/discord/interaction
    ```
 3. Discord will send a PING to verify - the Worker responds with PONG automatically
 

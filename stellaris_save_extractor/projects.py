@@ -20,6 +20,9 @@ class ProjectsMixin:
         "irassian": "Irassian Concordat",
         "vultaum": "Vultaum Star Assembly",
         "zroni": "Zroni (Psionic Precursors)",
+        "baol": "Baol (Ancient Plantoids)",
+        "inetian": "Inetian Traders",
+        "adakkaria": "AdAkkaria Convention",
     }
 
     # Notable event chains worth tracking
@@ -65,8 +68,8 @@ class ProjectsMixin:
 
         player_id = self.get_player_empire_id()
 
-        # Use session.get_entry for O(1) lookup (P021)
-        player_data = session.get_entry("country", str(player_id))
+        # Reuse cached player country entry
+        player_data = self._get_player_country_entry(player_id)
 
         if not player_data or not isinstance(player_data, dict):
             return result
@@ -92,7 +95,7 @@ class ProjectsMixin:
         result["active_count"] = len(active_projects)
 
         if active_projects:
-            days_list = [p["days_left"] for p in active_projects if p.get("days_left")]
+            days_list = [p["days_left"] for p in active_projects if p.get("days_left") is not None]
             if days_list:
                 result["soonest_completion"] = min(days_list)
 
@@ -148,6 +151,9 @@ class ProjectsMixin:
             "artifacts": 0,
         }
 
+        if not isinstance(flags, dict):
+            return result
+
         # Check for intro flag (chain started)
         intro_key = f"{precursor}_intro"
         if intro_key in flags:
@@ -171,6 +177,8 @@ class ProjectsMixin:
         # Count artifact-related entries (numbered stages like yuht_2, yuht_6)
         artifact_count = 0
         for flag_key in flags:
+            if not isinstance(flag_key, str):
+                continue
             # Match pattern: precursor_N where N is a digit
             if flag_key.startswith(f"{precursor}_") and flag_key[len(precursor) + 1 :].isdigit():
                 artifact_count += 1
@@ -217,21 +225,26 @@ class ProjectsMixin:
             if not isinstance(sp, dict):
                 continue
 
-            project = {}
+            project: dict = {}
+
+            # Extract project key/type when recorded
+            proj_key = sp.get("key") or sp.get("project") or sp.get("type")
+            if isinstance(proj_key, str) and proj_key:
+                project["key"] = proj_key
 
             # Extract project ID
             proj_id = sp.get("id")
             if proj_id is not None:
                 try:
-                    project["id"] = int(proj_id)
+                    project["id"] = int(float(proj_id))
                 except (ValueError, TypeError):
                     pass
 
-            # Extract days left
+            # Extract days left (float-safe, preserving 0)
             days_left = sp.get("days_left")
             if days_left is not None:
                 try:
-                    project["days_left"] = int(days_left)
+                    project["days_left"] = int(float(days_left))
                 except (ValueError, TypeError):
                     pass
 
@@ -239,7 +252,7 @@ class ProjectsMixin:
             debris = sp.get("debris")
             if debris is not None:
                 try:
-                    project["debris_id"] = int(debris)
+                    project["debris_id"] = int(float(debris))
                 except (ValueError, TypeError):
                     pass
 

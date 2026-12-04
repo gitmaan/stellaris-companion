@@ -14,8 +14,6 @@ endpoint, and tests) is a thin wrapper over the functions in this module.
 
 from __future__ import annotations
 
-import os
-
 # A generous cap passed to limit-based extractor methods so the QA export captures
 # everything rather than the LLM-facing top-k slice.
 _FULL = 1_000_000
@@ -200,27 +198,6 @@ def _tool_version() -> str | None:
         return None
 
 
-def _apply_player_override(player_name, player_country_id) -> dict:
-    """Set player-selection env vars, returning previous values for restoration."""
-    prev: dict = {}
-    for key, value in (
-        ("STELLARIS_PLAYER_NAME", player_name),
-        ("STELLARIS_PLAYER_COUNTRY_ID", player_country_id),
-    ):
-        if value is not None:
-            prev[key] = os.environ.get(key)
-            os.environ[key] = str(value)
-    return prev
-
-
-def _restore_env(prev: dict) -> None:
-    for key, value in prev.items():
-        if value is None:
-            os.environ.pop(key, None)
-        else:
-            os.environ[key] = value
-
-
 def _build_metadata(extractor, save_path, exported_at, player_name, player_country_id) -> dict:
     md: dict = {
         "save_path": str(save_path),
@@ -295,7 +272,7 @@ def run_full_export(
             counts are always included regardless.
         include_audit: Run the validator + smell check.
         player_name / player_country_id: Optional MP empire override (applied via
-            env for the extractor's selection logic).
+            thread-local ``player_override`` without mutating ``os.environ``).
         exported_at: Timestamp string to stamp into metadata (caller supplies it;
             this module never reads the clock, to stay deterministic).
 
@@ -306,13 +283,13 @@ def run_full_export(
     from stellaris_companion.rust_bridge import session as rust_session
 
     from .extractor import SaveExtractor
+    from .player import player_override
 
     methods = methods if methods is not None else EXPORT_METHODS
     section_names = raw_sections if raw_sections is not None else RAW_SECTIONS
     rules = smell_rules if smell_rules is not None else SMELL_RULES
 
-    prev_env = _apply_player_override(player_name, player_country_id)
-    try:
+    with player_override(country_id=player_country_id, player_name=player_name):
         with rust_session(save_path):
             extractor = SaveExtractor(str(save_path))
             extraction = collect_extraction(extractor, methods)
@@ -332,8 +309,6 @@ def run_full_export(
                     "validation": _run_validation(save_path),
                     "smell": evaluate_smell(extraction, raw_counts, rules),
                 }
-    finally:
-        _restore_env(prev_env)
 
     return _json_safe(export)
 

@@ -115,10 +115,10 @@ class SpeciesMixin:
 
         Args:
             contacted_country_ids: Set of country IDs the player has diplomatic
-                contact with. If None, only player species + galaxy summary.
+                contact with. If None, only player species is included.
 
         Returns:
-            Dict with player_species, known_empire_species, galaxy_summary,
+            Dict with player_species, known_empire_species,
             and _note for LLM data-availability awareness.
         """
         session = _get_active_session()
@@ -154,24 +154,20 @@ class SpeciesMixin:
                     if sid not in needed_species:
                         needed_species[sid] = country_names.get(cid, f"Empire {cid}")
 
-        # 3. Single pass of species_db: build galaxy summary + collect needed species
+        # 3. Targeted lookup of only player + contacted founder species (no galaxy-wide
+        #    species counts or uncontacted species spoilers).
         species_data_list: list[dict] = []
-        galaxy_class_counts: dict[str, int] = {}
-        total_count = 0
+        if needed_species:
+            for row in session.get_entries("species_db", list(needed_species)):
+                sid = row.get("_key")
+                species_data = row.get("_value") if "_value" in row else row
+                if sid is None or not isinstance(species_data, dict):
+                    continue
+                sid_str = str(sid)
+                species_class = species_data.get("class")
+                if not species_class:
+                    continue
 
-        for species_id, species_data in session.iter_section("species_db"):
-            if not isinstance(species_data, dict):
-                continue
-            species_class = species_data.get("class")
-            if not species_class:
-                continue
-
-            total_count += 1
-            galaxy_class_counts[species_class] = galaxy_class_counts.get(species_class, 0) + 1
-
-            # Only store detail for needed species
-            sid = str(species_id)
-            if sid in needed_species:
                 name_block = species_data.get("name")
                 resolved = self.resolve_name(
                     name_block if name_block is not None else "",
@@ -182,16 +178,16 @@ class SpeciesMixin:
 
                 species_data_list.append(
                     {
-                        "id": sid,
+                        "id": sid_str,
                         "name": display_name,
                         "class": species_class,
-                        "empire": needed_species[sid],
-                        "is_player_species": sid == player_species_id,
+                        "empire": needed_species[sid_str],
+                        "is_player_species": sid_str == player_species_id,
                         "traits": _trait_ids(species_data),
                     }
                 )
 
-        # 4. Build result
+        # 4. Build result (spoiler-safe: omit galaxy-wide species totals)
         player_species = None
         known_empire_species = []
         for sp in species_data_list:
@@ -211,16 +207,10 @@ class SpeciesMixin:
         return {
             "player_species": player_species,
             "known_empire_species": known_empire_species,
-            "galaxy_summary": {
-                "total_species_in_galaxy": total_count,
-                "by_class": galaxy_class_counts,
-            },
             "_note": (
                 f"Species data covers your empire and {contacted_count} "
-                f"diplomatically contacted empires in detail. "
-                f"The galaxy has {total_count} total species across "
-                f"{len(galaxy_class_counts)} classes — individual traits for "
-                f"uncontacted or gene-modded subspecies are not included."
+                f"diplomatically contacted empires in detail; uncontacted species "
+                f"and gene-modded subspecies are not included."
             ),
         }
 
@@ -266,6 +256,12 @@ class SpeciesMixin:
             "migration_control",
         ]
 
+        species_names: dict[str, str] = {}
+        try:
+            species_names = self._get_species_names()
+        except Exception:
+            species_names = {}
+
         for entry in rights_entries:
             if not isinstance(entry, dict):
                 continue
@@ -274,9 +270,13 @@ class SpeciesMixin:
             if species_index is None:
                 continue
 
-            rights_info = {
-                "species_index": str(species_index),
+            species_index_str = str(species_index)
+            rights_info: dict[str, str] = {
+                "species_index": species_index_str,
             }
+            resolved_name = species_names.get(species_index_str)
+            if resolved_name:
+                rights_info["species_name"] = resolved_name
 
             # Extract all rights fields from parsed entry
             for field in rights_fields:

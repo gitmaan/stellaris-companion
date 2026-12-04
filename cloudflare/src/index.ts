@@ -8,48 +8,53 @@
  *
  * Architecture:
  * - Discord sends slash commands to /discord/interaction
- * - Worker verifies signature, responds with deferred message
+ * - Worker verifies signature + timestamp freshness, responds with deferred message
  * - Worker forwards question to user's Durable Object
  * - DO forwards via WebSocket to user's Electron app
  * - Electron calls local Python backend, returns response
- * - DO sends follow-up to Discord with response
+ * - DO validates stored pending request and sends follow-up to Discord
  */
 
 import { Hono } from 'hono'
 import type { Context } from 'hono'
 
 // Re-export Durable Object class for Cloudflare runtime
-export { UserSession } from './durable-object'
+export { UserSession } from './durable-object.ts'
+import { INTERNAL_USER_ID_HEADER } from './durable-object.ts'
 
 // Import Discord utilities
 import {
-  verifyDiscordSignature,
+  verifyDiscordSignatureWithBody,
+  readRequestTextWithinLimit,
+  MAX_INTERACTION_BODY_BYTES,
   createDeferredResponse,
+  createEphemeralMessageResponse,
   createPongResponse,
   createUnauthorizedResponse,
-  sendFollowUp,
   editInteractionResponse,
+  isValidInteractionToken,
   InteractionType,
-  InteractionResponseType,
   getUserId,
   getQuestionFromAskCommand,
   type DiscordInteraction,
-} from './discord'
+} from './discord.ts'
 
 // Import auth utilities
 import {
   validateDiscordAccessToken,
   mintRelayToken,
   verifyRelayToken,
-} from './auth'
+} from './auth.ts'
 
-// DISC-003: Deferred response type for /ask command
-// Discord requires response within 3 seconds - we use DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE (type 5)
-// to immediately ACK, then follow up with actual response via webhook
-const DEFERRED_RESPONSE_TYPE = InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE // type 5
+// Import rate limiting utilities
+import {
+  InMemoryRateLimiter,
+  getClientIp,
+  checkRateLimit,
+  createRateLimitResponse,
+} from './rate-limit.ts'
 
-// Response timeout for Electron (30 seconds - Discord allows up to 15 minutes but we use shorter)
-const RESPONSE_TIMEOUT_MS = 30000
+const MAX_DISCORD_ACCESS_TOKEN_LENGTH = 2048
 
 /**
  * Environment bindings for the Worker
@@ -65,6 +70,23 @@ export interface Env {
 
   // Relay token signing secret
   RELAY_SIGNING_SECRET: string
+
+  // Optional Cloudflare Rate Limiting API bindings (no wrangler.toml changes required)
+  RELAY_RATE_LIMITER?: RateLimit
+  WS_RATE_LIMITER?: RateLimit
+  INTERACTION_RATE_LIMITER?: RateLimit
+}
+
+// Worker-side bounded rate limiters (per isolate unless Cloudflare RateLimit bindings are configured in wrangler.toml)
+export const rateLimiters = {
+  // Strict IP limit to prevent unauthenticated Discord /oauth2/@me API amplification
+  relaySessionByIp: new InMemoryRateLimiter({ windowMs: 60_000, maxRequests: 15 }),
+  // Protect WebSocket upgrade endpoint from reconnect/auth floods
+  wsUpgradeByIp: new InMemoryRateLimiter({ windowMs: 60_000, maxRequests: 30 }),
+  // Post-verification IP limit applied ONLY to failed Discord signature 401 probes so shared-egress traffic isn't throttled
+  invalidSignatureByIp: new InMemoryRateLimiter({ windowMs: 60_000, maxRequests: 120 }),
+  // Per-user command guard after Discord signature verification
+  interactionByUser: new InMemoryRateLimiter({ windowMs: 60_000, maxRequests: 20 }),
 }
 
 // Create Hono app with environment typing
@@ -86,20 +108,45 @@ app.get('/', (c: Context<{ Bindings: Env }>) => {
  * Receives slash commands from Discord as HTTP POST
  *
  * Flow:
- * 1. Verify Discord signature
+ * 1. Verify Discord signature + timestamp freshness (throttle only invalid signatures by IP)
  * 2. Handle PING (Discord verification)
- * 3. For APPLICATION_COMMAND, defer response and forward to DO
+ * 3. For APPLICATION_COMMAND, validate userId/question/token, enforce per-user rate limit,
+ *    defer response, and forward to DO
  * 4. DO forwards to Electron, receives response, sends follow-up to Discord
  */
 app.post('/discord/interaction', async (c: Context<{ Bindings: Env }>) => {
-  // Step 1: Verify Discord signature (DISC-002)
-  const isValid = await verifyDiscordSignature(c.req.raw, c.env.DISCORD_PUBLIC_KEY)
+  // Reject oversized request bodies before buffering or running Ed25519 verification
+  const rawBody = await readRequestTextWithinLimit(c.req.raw, MAX_INTERACTION_BODY_BYTES)
+  if (rawBody === null) {
+    return c.json({ error: 'Payload too large' }, 413)
+  }
+
+  // Step 1: Verify Discord signature and timestamp freshness BEFORE IP throttling
+  // (Discord sends all users' interactions from a small shared set of egress IPs)
+  const isValid = await verifyDiscordSignatureWithBody(
+    c.req.raw.headers,
+    rawBody,
+    c.env.DISCORD_PUBLIC_KEY
+  )
   if (!isValid) {
+    const clientIp = getClientIp(c.req.raw)
+    const badSigLimit = await checkRateLimit(
+      rateLimiters.invalidSignatureByIp,
+      `interaction:bad-sig:ip:${clientIp}`
+    )
+    if (!badSigLimit.allowed) {
+      return createRateLimitResponse(badSigLimit.retryAfterSeconds)
+    }
     return createUnauthorizedResponse()
   }
 
-  // Parse the interaction body
-  const interaction = await c.req.json<DiscordInteraction>()
+  // Parse the interaction body safely
+  let interaction: DiscordInteraction
+  try {
+    interaction = JSON.parse(rawBody) as DiscordInteraction
+  } catch {
+    return c.json({ error: 'Invalid JSON payload' }, 400)
+  }
 
   // Step 2: Handle PING (Discord endpoint verification)
   if (interaction.type === InteractionType.PING) {
@@ -108,14 +155,35 @@ app.post('/discord/interaction', async (c: Context<{ Bindings: Env }>) => {
 
   // Step 3: Handle APPLICATION_COMMAND (slash commands)
   if (interaction.type === InteractionType.APPLICATION_COMMAND) {
-    const userId = getUserId(interaction)
-    const question = getQuestionFromAskCommand(interaction)
+    const userId = getUserId(interaction)?.trim()
+    const rawQuestion = getQuestionFromAskCommand(interaction)
+    const question = typeof rawQuestion === 'string' ? rawQuestion.trim() : ''
 
-    console.log(`[Worker] Slash command from userId: ${userId}, question: ${question?.substring(0, 50)}...`)
+    // Do not log private user question text
+    console.log(`[Worker] Slash command received for userId: ${userId || 'unknown'}`)
 
     if (!userId || !question) {
-      // Invalid command - still need to respond with an error
-      return createDeferredResponse(true)
+      // Return an immediate ephemeral error instead of a stuck deferred ACK
+      return createEphemeralMessageResponse(
+        '⚠️ Please provide a question when using `/ask`.'
+      )
+    }
+
+    if (!isValidInteractionToken(interaction.token)) {
+      return createEphemeralMessageResponse(
+        '❌ Invalid interaction token. Please try again.'
+      )
+    }
+
+    const userLimit = await checkRateLimit(
+      rateLimiters.interactionByUser,
+      `interaction:user:${userId}`,
+      c.env.INTERACTION_RATE_LIMITER
+    )
+    if (!userLimit.allowed) {
+      return createEphemeralMessageResponse(
+        '⏱️ You are sending questions too quickly. Please wait a moment and try again.'
+      )
     }
 
     // DISC-006: Wire up the full interaction flow
@@ -124,13 +192,13 @@ app.post('/discord/interaction', async (c: Context<{ Bindings: Env }>) => {
     const deferredResponse = createDeferredResponse(true)
 
     // Get the Durable Object for this user
-    // DISC-006: DO lookup via env.USER_SESSIONS.idFromName
     console.log(`[Worker] Looking up DO for userId: ${userId}`)
     const doId = c.env.USER_SESSIONS.idFromName(userId)
     const stub = c.env.USER_SESSIONS.get(doId)
 
     // Prepare command data for the DO
     const commandData = {
+      interactionId: interaction.id,
       interactionToken: interaction.token,
       question,
       userId,
@@ -140,9 +208,8 @@ app.post('/discord/interaction', async (c: Context<{ Bindings: Env }>) => {
     }
 
     // Use waitUntil to process the command asynchronously
-    // This allows us to return the deferred response immediately
     c.executionCtx.waitUntil(
-      forwardCommandToDO(stub, commandData, c.env)
+      forwardCommandToDO(stub, commandData)
     )
 
     return deferredResponse
@@ -161,14 +228,14 @@ app.post('/discord/interaction', async (c: Context<{ Bindings: Env }>) => {
 async function forwardCommandToDO(
   stub: DurableObjectStub,
   command: {
+    interactionId?: string
     interactionToken: string
     question: string
     userId: string
     guildId?: string
     channelId?: string
     appId: string
-  },
-  env: Env
+  }
 ): Promise<void> {
   try {
     // Forward command to DO via HTTP
@@ -176,6 +243,7 @@ async function forwardCommandToDO(
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        interactionId: command.interactionId,
         interactionToken: command.interactionToken,
         question: command.question,
         userId: command.userId,
@@ -186,7 +254,7 @@ async function forwardCommandToDO(
     })
 
     if (!response.ok) {
-      const errorData = await response.json().catch(() => ({})) as { error?: string }
+      const errorData = (await response.json().catch(() => ({}))) as { error?: string }
 
       // DISC-006: Handle APP_OFFLINE error with friendly message
       if (errorData.error === 'APP_OFFLINE' || response.status === 503) {
@@ -199,29 +267,47 @@ async function forwardCommandToDO(
         return
       }
 
+      if (errorData.error === 'TOO_MANY_PENDING' || response.status === 429) {
+        await editInteractionResponse(
+          command.appId,
+          command.interactionToken,
+          '⏱️ You already have too many questions in progress. Please wait for them to finish before asking another.',
+          true
+        )
+        return
+      }
+
       // Other errors
       await editInteractionResponse(
         command.appId,
         command.interactionToken,
-        "❌ Failed to process your request. Please try again.",
+        '❌ Failed to process your request. Please try again.',
         true
       )
       return
     }
 
-    // Success - the DO will handle sending the response to Discord
-    // via the 'response' message from Electron
     console.log('Command forwarded to DO successfully')
   } catch (error) {
-    console.error('Error forwarding command to DO:', error)
-
-    // Send error response to Discord
-    await editInteractionResponse(
-      command.appId,
-      command.interactionToken,
-      "❌ An error occurred while processing your request. Please try again.",
-      true
+    console.error(
+      'Error forwarding command to DO:',
+      error instanceof Error ? error.message : 'Unknown error'
     )
+
+    // Send error response to Discord without leaking an unhandled rejection to waitUntil
+    try {
+      await editInteractionResponse(
+        command.appId,
+        command.interactionToken,
+        '❌ An error occurred while processing your request. Please try again.',
+        true
+      )
+    } catch (notifyErr) {
+      console.error(
+        'Failed to notify Discord of DO forwarding error:',
+        notifyErr instanceof Error ? notifyErr.message : 'Unknown error'
+      )
+    }
   }
 }
 
@@ -229,32 +315,55 @@ async function forwardCommandToDO(
  * Relay session endpoint
  * Exchanges Discord access token for a short-lived relay token
  *
- * DISC-005: Relay token minted by Worker after validating Discord access_token via /users/@me
- *
- * Flow:
- * 1. Extract Discord access token from Authorization header
- * 2. Validate token by calling Discord API (/users/@me)
- * 3. Extract verified user ID and username
- * 4. Mint short-lived relay token (JWT signed with RELAY_SIGNING_SECRET)
- * 5. Return relay_token for WebSocket authentication
+ * DISC-005: Relay token minted by Worker after validating Discord access_token via /oauth2/@me
  */
 app.post('/relay/session', async (c: Context<{ Bindings: Env }>) => {
+  // Enforce rate limit BEFORE touching Discord /oauth2/@me to prevent API amplification
+  const clientIp = getClientIp(c.req.raw)
+  const ipLimit = await checkRateLimit(
+    rateLimiters.relaySessionByIp,
+    `relay:session:ip:${clientIp}`,
+    c.env.RELAY_RATE_LIMITER
+  )
+  if (!ipLimit.allowed) {
+    return createRateLimitResponse(ipLimit.retryAfterSeconds)
+  }
+
   // Step 1: Extract Discord access token from Authorization header
   const authHeader = c.req.header('Authorization')
   if (!authHeader?.startsWith('Bearer ')) {
     return c.json({ error: 'Missing or invalid Authorization header' }, 401)
   }
 
-  const discordAccessToken = authHeader.slice(7) // Remove "Bearer "
+  const discordAccessToken = authHeader.slice(7).trim() // Remove "Bearer "
 
-  if (!discordAccessToken) {
-    return c.json({ error: 'Empty access token' }, 401)
+  if (
+    !discordAccessToken ||
+    discordAccessToken.length > MAX_DISCORD_ACCESS_TOKEN_LENGTH ||
+    /\s/.test(discordAccessToken)
+  ) {
+    return c.json({ error: 'Invalid access token' }, 401)
   }
 
-  // Step 2: Validate Discord access token via Discord API (/users/@me)
-  const validation = await validateDiscordAccessToken(discordAccessToken)
+  // Step 2: Validate Discord access token via Discord API (/oauth2/@me)
+  const validation = await validateDiscordAccessToken(
+    discordAccessToken,
+    c.env.DISCORD_APP_ID
+  )
 
   if (!validation.success || !validation.user) {
+    if (validation.transient) {
+      const status = validation.statusCode && validation.statusCode >= 500 ? 502 : 503
+      const headers: Record<string, string> = {}
+      if (validation.retryAfterSeconds) {
+        headers['Retry-After'] = String(validation.retryAfterSeconds)
+      }
+      return c.json(
+        { error: 'Discord authentication service temporarily unavailable' },
+        status,
+        headers
+      )
+    }
     return c.json(
       { error: validation.error || 'Failed to validate Discord token' },
       401
@@ -286,18 +395,22 @@ app.post('/relay/session', async (c: Context<{ Bindings: Env }>) => {
  * Electron apps connect here to receive forwarded Discord commands
  *
  * DISC-005: Require relay_token for WS upgrade; bind connection to verified Discord user ID
- *
- * Authentication flow:
- * 1. Client connects with Authorization header containing relay_token
- * 2. Worker verifies relay_token signature and expiration
- * 3. Worker extracts verified userId from token payload
- * 4. Worker routes to user's Durable Object by userId
- * 5. DO handles WebSocket upgrade and manages connection
  */
 app.get('/ws', async (c: Context<{ Bindings: Env }>) => {
+  // Enforce rate limit before JWT verification or DO routing
+  const clientIp = getClientIp(c.req.raw)
+  const ipLimit = await checkRateLimit(
+    rateLimiters.wsUpgradeByIp,
+    `relay:ws:ip:${clientIp}`,
+    c.env.WS_RATE_LIMITER
+  )
+  if (!ipLimit.allowed) {
+    return createRateLimitResponse(ipLimit.retryAfterSeconds)
+  }
+
   // Check for WebSocket upgrade request
   const upgradeHeader = c.req.header('Upgrade')
-  if (upgradeHeader !== 'websocket') {
+  if (upgradeHeader?.toLowerCase() !== 'websocket') {
     return c.json({ error: 'Expected WebSocket upgrade' }, 426)
   }
 
@@ -307,7 +420,7 @@ app.get('/ws', async (c: Context<{ Bindings: Env }>) => {
     return c.json({ error: 'Missing Authorization header' }, 401)
   }
 
-  const token = authHeader.slice(7) // Remove "Bearer "
+  const token = authHeader.slice(7).trim() // Remove "Bearer "
 
   if (!token) {
     return c.json({ error: 'Empty relay token' }, 401)
@@ -341,11 +454,17 @@ app.get('/ws', async (c: Context<{ Bindings: Env }>) => {
   const doId = c.env.USER_SESSIONS.idFromName(userId)
   const stub = c.env.USER_SESSIONS.get(doId)
 
-  console.log(`[Worker] Routing to DO with id: ${doId}`)
+  // Pass verified userId via trusted internal header (overwriting any client-supplied value)
+  const upgradeHeaders = new Headers(c.req.raw.headers)
+  upgradeHeaders.delete('Authorization')
+  upgradeHeaders.set(INTERNAL_USER_ID_HEADER, userId)
 
-  // Forward the WebSocket upgrade request to the Durable Object
-  // The DO will handle the actual WebSocket connection
-  return stub.fetch(c.req.raw)
+  const upgradeRequest = new Request(c.req.url, {
+    method: c.req.method,
+    headers: upgradeHeaders,
+  })
+
+  return stub.fetch(upgradeRequest)
 })
 
 // Export the Hono app as the default fetch handler

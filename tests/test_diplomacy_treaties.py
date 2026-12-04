@@ -29,17 +29,39 @@ def diplomacy(tmp_path_factory):
 
     relations = "\n".join(
         [
-            _relation(1, "alliance=yes", "migration_access=yes", opinion=120, trust="24.99"),
-            _relation(2, "defensive_pact=yes", "commercial_pact=yes", "research_agreement=yes"),
-            _relation(3, "is_rival=yes", "closed_borders=yes", "truce=7", opinion=-300),
+            _relation(
+                1,
+                "alliance=yes",
+                "migration_access=yes",
+                "communications=yes",
+                opinion=120,
+                trust="24.99",
+            ),
+            _relation(
+                2,
+                "defensive_pact=yes",
+                "commercial_pact=yes",
+                "research_agreement=yes",
+                "communications=yes",
+            ),
+            _relation(
+                3,
+                "is_rival=yes",
+                "closed_borders=yes",
+                "truce=7",
+                "communications=yes",
+                opinion=-300,
+            ),
             _relation(4, "non_aggression_pact=yes", "embassy=yes", "communications=yes"),
-            _relation(5),
+            _relation(5, "communications=yes"),
+            # Uncontacted empire: omitted from spoiler-safe default diplomacy output.
+            _relation(6),
         ]
     )
     countries = "\n".join(
         f'\t{cid}=\n\t{{\n\t\ttype="default"\n\t\tname=\n\t\t{{\n\t\t\tkey="Empire {cid}"\n'
         "\t\t\tliteral=yes\n\t\t}\n\t}"
-        for cid in range(1, 6)
+        for cid in range(1, 7)
     )
     gamestate = (
         'version="Cygnus v4.5.3"\ndate="2300.01.01"\n'
@@ -99,5 +121,7 @@ def test_relation_details(diplomacy):
         "country_type": "default",
         "trust": 0,
         "opinion": 0,
+        "has_contact": True,
     }
+    assert 6 not in by_id
     assert diplomacy["relation_count"] == 5

@@ -1,9 +1,36 @@
 use crate::error::{exit_with_error, ErrorKind, SCHEMA_VERSION, TOOL_VERSION};
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use serde_json::{json, Map, Value};
 use std::fs::File;
 use std::io::{BufWriter, Read, Write};
+use zip::read::ZipFile;
 use zip::ZipArchive;
+
+/// Maximum uncompressed size allowed for the `meta` entry (4 MiB).
+pub const MAX_META_BYTES: u64 = 4 * 1024 * 1024;
+/// Maximum uncompressed size allowed for the `gamestate` entry (512 MiB).
+pub const MAX_GAMESTATE_BYTES: u64 = 512 * 1024 * 1024;
+
+/// Read a ZIP entry with both declared-size and streamed byte limits.
+fn read_zip_entry_limited(entry: &mut ZipFile<'_>, name: &str, max_bytes: u64) -> Result<Vec<u8>> {
+    if entry.size() > max_bytes {
+        bail!(
+            "Save {} exceeds maximum allowed size ({} bytes)",
+            name,
+            max_bytes
+        );
+    }
+    let mut content = Vec::new();
+    entry.take(max_bytes + 1).read_to_end(&mut content)?;
+    if content.len() as u64 > max_bytes {
+        bail!(
+            "Save {} exceeds maximum allowed size ({} bytes)",
+            name,
+            max_bytes
+        );
+    }
+    Ok(content)
+}
 
 /// Run extraction on a .sav file (ZIP archive containing gamestate and meta)
 pub fn run_save(path: &str, sections: &str, schema_version: &str, output: &str) -> Result<()> {
@@ -16,24 +43,24 @@ pub fn run_save(path: &str, sections: &str, schema_version: &str, output: &str) 
     let file = File::open(path).with_context(|| format!("Failed to open file: {}", path))?;
     let mut archive = ZipArchive::new(file).with_context(|| "Failed to read ZIP archive")?;
 
-    // Extract gamestate content
+    // Extract gamestate content with size guard
     let gamestate_content = {
         let mut gamestate_file = archive
             .by_name("gamestate")
             .with_context(|| "No gamestate file in archive")?;
-        let mut content = Vec::new();
-        gamestate_file.read_to_end(&mut content)?;
-        content
+        read_zip_entry_limited(&mut gamestate_file, "gamestate", MAX_GAMESTATE_BYTES)?
     };
 
-    // Extract meta content if requested
+    // Extract meta content if requested, with size guard
     let meta_content = if section_list.contains(&"meta") {
         let mut meta_file = archive
             .by_name("meta")
             .with_context(|| "No meta file in archive")?;
-        let mut content = Vec::new();
-        meta_file.read_to_end(&mut content)?;
-        Some(content)
+        Some(read_zip_entry_limited(
+            &mut meta_file,
+            "meta",
+            MAX_META_BYTES,
+        )?)
     } else {
         None
     };
@@ -54,10 +81,17 @@ pub fn run_gamestate(path: &str, sections: &str, schema_version: &str, output: &
 
     let section_list: Vec<&str> = sections.split(',').map(|s| s.trim()).collect();
 
-    // Read the raw gamestate file
-    let mut file = File::open(path).with_context(|| format!("Failed to open file: {}", path))?;
+    // Read the raw gamestate file with size guard
+    let file = File::open(path).with_context(|| format!("Failed to open file: {}", path))?;
     let mut content = Vec::new();
-    file.read_to_end(&mut content)?;
+    file.take(MAX_GAMESTATE_BYTES + 1)
+        .read_to_end(&mut content)?;
+    if content.len() as u64 > MAX_GAMESTATE_BYTES {
+        bail!(
+            "Save gamestate exceeds maximum allowed size ({} bytes)",
+            MAX_GAMESTATE_BYTES
+        );
+    }
 
     // Parse and extract sections
     let result = extract_sections(&content, None, &section_list)?;
@@ -135,23 +169,21 @@ pub fn read_sav_file(path: &str) -> Result<(Vec<u8>, Option<Vec<u8>>)> {
     let file = File::open(path).with_context(|| format!("Failed to open file: {}", path))?;
     let mut archive = ZipArchive::new(file).with_context(|| "Failed to read ZIP archive")?;
 
-    // Extract gamestate content
+    // Extract gamestate content with size guard
     let gamestate_content = {
         let mut gamestate_file = archive
             .by_name("gamestate")
             .with_context(|| "No gamestate file in archive")?;
-        let mut content = Vec::new();
-        gamestate_file.read_to_end(&mut content)?;
-        content
+        read_zip_entry_limited(&mut gamestate_file, "gamestate", MAX_GAMESTATE_BYTES)?
     };
 
     // Try to extract meta content (may not always need it)
     let meta_content = match archive.by_name("meta") {
-        Ok(mut meta_file) => {
-            let mut content = Vec::new();
-            meta_file.read_to_end(&mut content)?;
-            Some(content)
-        }
+        Ok(mut meta_file) => Some(read_zip_entry_limited(
+            &mut meta_file,
+            "meta",
+            MAX_META_BYTES,
+        )?),
         Err(_) => None,
     };
 
@@ -199,6 +231,38 @@ mod tests {
         assert!(
             err_msg.contains("Failed to open file"),
             "Error should mention file open failure"
+        );
+    }
+
+    #[test]
+    fn test_sav_reading_rejects_oversized_meta() {
+        use zip::write::SimpleFileOptions;
+        use zip::ZipWriter;
+
+        let tmp = std::env::temp_dir().join(format!(
+            "stellaris_oversized_meta_{}.sav",
+            std::process::id()
+        ));
+        {
+            let file = File::create(&tmp).unwrap();
+            let mut zip = ZipWriter::new(file);
+            let options =
+                SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+            zip.start_file("gamestate", options).unwrap();
+            zip.write_all(b"name=\"Test\"\n").unwrap();
+            zip.start_file("meta", options).unwrap();
+            let oversized = vec![b'a'; (MAX_META_BYTES as usize) + 1];
+            zip.write_all(&oversized).unwrap();
+            zip.finish().unwrap();
+        }
+        let result = read_sav_file(tmp.to_str().unwrap());
+        let _ = std::fs::remove_file(&tmp);
+        assert!(result.is_err(), "Oversized meta entry must be rejected");
+        let err_msg = format!("{:#}", result.unwrap_err());
+        assert!(
+            err_msg.contains("exceeds maximum allowed size"),
+            "Unexpected error: {}",
+            err_msg
         );
     }
 }
