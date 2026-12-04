@@ -438,3 +438,44 @@ test('install-update arms watchdog only after download and keeps it armed throug
   assert.equal(recoveredCount, 1)
   resetUpdaterStateForTests()
 })
+
+test('update-not-available during an install keeps the install watchdog and its recovery', async () => {
+  resetUpdaterStateForTests()
+  const handlers = new Map()
+  const autoUpdater = new EventEmitter()
+  let recoveredCount = 0
+  const sentEvents = []
+  autoUpdater.downloadUpdate = async () => {}
+  autoUpdater.quitAndInstall = () => {}
+
+  const app = { isPackaged: true, getVersion: () => '0.8.5', once: () => {} }
+  const mainWindow = {
+    isDestroyed: () => false,
+    webContents: { send: (channel, payload) => sentEvents.push({ channel, payload }) },
+  }
+  wireAutoUpdaterEvents({ autoUpdater, app, getMainWindow: () => mainWindow })
+  registerUpdateIpcHandlers({
+    ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) },
+    validateSender: () => {},
+    autoUpdater,
+    app,
+    isDev: false,
+    getMainWindow: () => mainWindow,
+    prepareForUpdateQuit: async () => {},
+    recoverFromFailedUpdateQuit: async () => {
+      recoveredCount += 1
+    },
+    installTimeoutMs: 25,
+  })
+
+  autoUpdater.emit('update-downloaded', { version: '0.9.6' })
+  assert.deepEqual(await handlers.get('install-update')(), { success: true })
+  // A background check answers while the app is (failing to) quit for the install.
+  autoUpdater.emit('update-not-available', { version: '0.8.5' })
+  assert.equal(getUpdateState(app).installing, true)
+  await new Promise((r) => setTimeout(r, 50))
+  assert.equal(recoveredCount, 1)
+  assert.equal(getUpdateState(app).installing, false)
+  assert.equal(sentEvents.some((event) => event.channel === 'update-error'), true)
+  resetUpdaterStateForTests()
+})

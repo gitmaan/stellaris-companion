@@ -449,8 +449,11 @@ function wireAutoUpdaterEvents({ autoUpdater, app, getMainWindow }) {
   autoUpdater.on('update-not-available', () => {
     console.log('No update available')
     updaterState.checking = false
+    // A background check can answer while an install is downloading or quitting.
+    // Leave that install, and its watchdog, alone: cancelling the watchdog here
+    // would strand a failed quit without recovery.
+    if (updaterState.installing) return
     updaterState.downloading = false
-    updaterState.installing = false
     if (updaterState.installTimeout) {
       clearTimeout(updaterState.installTimeout)
       updaterState.installTimeout = null
