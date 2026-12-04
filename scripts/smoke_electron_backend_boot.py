@@ -7,7 +7,6 @@ import argparse
 import json
 import os
 import signal
-import socket
 import subprocess
 import tempfile
 import threading
@@ -15,12 +14,6 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
-
-
-def _free_local_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.bind(("127.0.0.1", 0))
-        return int(sock.getsockname()[1])
 
 
 def _stop_process(proc: subprocess.Popen[str]) -> str:
@@ -109,7 +102,6 @@ def smoke_backend_boot(executable: Path, *, timeout: int = 25) -> None:
     if not executable.is_file():
         raise SystemExit(f"Backend executable not found: {executable}")
 
-    port = _free_local_port()
     token = "smoke-test-token"
     instance_nonce = "smoke-nonce-1"
     deadline = time.monotonic() + timeout
@@ -141,7 +133,7 @@ def smoke_backend_boot(executable: Path, *, timeout: int = 25) -> None:
         env.pop("STELLARIS_SAVE_PATH", None)
 
         proc = subprocess.Popen(
-            [str(executable), "--host", "127.0.0.1", "--port", str(port)],
+            [str(executable), "--host", "127.0.0.1", "--port", "0"],
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
@@ -150,10 +142,17 @@ def smoke_backend_boot(executable: Path, *, timeout: int = 25) -> None:
 
         try:
             ready = _wait_for_ready_payload(proc, deadline=deadline)
-            if ready.get("port") != port or ready.get("instance_nonce") != instance_nonce:
+            port = ready.get("port")
+            if (
+                not isinstance(port, int)
+                or isinstance(port, bool)
+                or port <= 0
+                or port > 65535
+                or ready.get("instance_nonce") != instance_nonce
+            ):
                 raise SystemExit(f"Unexpected ready payload: {ready}")
             _check_health(port, token=token, expected_nonce=instance_nonce, deadline=deadline)
-            print(f"Electron backend boot smoke passed on port {port}")
+            print(f"Electron backend boot smoke passed on dynamic port {port}")
             return
         except Exception as exc:
             output = _stop_process(proc)

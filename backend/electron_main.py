@@ -462,10 +462,12 @@ class _ReadyAnnouncingServer(uvicorn.Server):
         await super().startup(sockets=sockets)
         if not self.should_exit and not self._ready_announced:
             self._ready_announced = True
-            sys.stdout.write(
-                f"STELLARIS_BACKEND_READY {json.dumps(self._ready_payload, separators=(',', ':'))}\n"
-            )
-            sys.stdout.flush()
+            ready_line = f"STELLARIS_BACKEND_READY {json.dumps(self._ready_payload, separators=(',', ':'))}\n"
+            if sys.stdout is not None:
+                sys.stdout.write(ready_line)
+                sys.stdout.flush()
+            else:
+                logger.warning("sys.stdout is unavailable; could not emit STELLARIS_BACKEND_READY")
 
 
 def main() -> None:
