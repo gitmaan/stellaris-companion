@@ -622,7 +622,7 @@ test('Discord OAuth cancel does not abort in-flight refresh rotation and invalid
   assert.equal(secrets.get('ref'), 'rotated-refresh')
 })
 
-test('Discord relay drops in-flight /ask replies after socket replacement and emits discord-auth-required on 4001', async () => {
+test('Discord relay delivers /ask replies across same-user reconnect, drops for different user, retries transient session errors, and emits discord-auth-required on 4001', async () => {
   const createdSockets = []
   const rendererEvents = []
   class FakeSocket extends EventEmitter {
@@ -656,7 +656,7 @@ test('Discord relay drops in-flight /ask replies after socket replacement and em
     }),
     callBackendApiOrThrow: async () => {
       await chatGate
-      return { text: 'Stale reply' }
+      return { text: 'Resumed reply' }
     },
     getDiscordTokens: async () => ({ accessToken: 'tok-1', userId: 'u-1' }),
     ensureValidTokens: async () => ({ accessToken: 'tok-1', userId: 'u-1' }),
@@ -675,7 +675,7 @@ test('Discord relay drops in-flight /ask replies after socket replacement and em
   }))
   await new Promise((r) => setImmediate(r))
 
-  // Replace socket1 with socket2 before /api/chat completes.
+  // Replace socket1 with socket2 for the same authenticated user before /api/chat completes.
   await relay.connectFromStoredTokens()
   const socket2 = createdSockets[1]
   socket2.emit('open')
@@ -683,11 +683,43 @@ test('Discord relay drops in-flight /ask replies after socket replacement and em
   releaseChat()
   await new Promise((r) => setImmediate(r))
   assert.equal(socket1.sent.some((msg) => msg.type === 'response'), false)
-  assert.equal(socket2.sent.some((msg) => msg.type === 'response'), false)
+  assert.equal(socket2.sent.some((msg) => msg.type === 'response' && msg.text === 'Resumed reply'), true)
 
   socket2.emit('close', 4001, 'Token revoked')
   assert.deepEqual(
     rendererEvents.filter((event) => event.ch === 'discord-auth-required'),
     [{ ch: 'discord-auth-required', payload: { reason: 'Token revoked' } }],
   )
+
+  // Transient 503 on initial /relay/session schedules a retry instead of stranding disconnected.
+  let sessionCalls = 0
+  const retrySockets = []
+  class RetrySocket extends FakeSocket {
+    constructor(url, opts) {
+      super(url, opts)
+      retrySockets.push(this)
+    }
+  }
+  const retryingRelay = createDiscordRelay({
+    relayUrl: 'https://relay.example',
+    getMainWindow: () => ({ isDestroyed: () => false, webContents: { send: () => {} } }),
+    callBackendApiOrThrow: async () => ({ text: 'ok' }),
+    getDiscordTokens: async () => ({ accessToken: 'tok-2', userId: 'u-2' }),
+    ensureValidTokens: async () => ({ accessToken: 'tok-2', userId: 'u-2' }),
+    WebSocketImpl: RetrySocket,
+    reconnectConfig: { initialDelayMs: 10, maxDelayMs: 50, jitterPercent: 0 },
+    fetchImpl: async () => {
+      sessionCalls += 1
+      if (sessionCalls === 1) {
+        return { ok: false, status: 503, headers: new Headers({ 'Retry-After': '0.01' }) }
+      }
+      return { ok: true, json: async () => ({ relay_token: 'relay-tok-retry' }) }
+    },
+  })
+  await retryingRelay.startDiscordRelayIfConnected()
+  assert.equal(retryingRelay.getDiscordRelayConnectionState().state, 'reconnecting')
+  await new Promise((r) => setTimeout(r, 40))
+  assert.equal(sessionCalls, 2)
+  assert.equal(retrySockets.length, 1)
+  retryingRelay.disconnectFromDiscordRelay()
 })

@@ -56,7 +56,7 @@ function registerSettingsIpcHandlers({
     return result.filePaths[0]
   })
 
-  const resolveKey = (payload, settings, provider) => {
+  const resolveKey = (payload, settings, provider, effectiveBaseUrl) => {
     if (provider === 'openrouter' && payload.credentialId) {
       return openRouterOAuth.getKey(payload.credentialId)
     }
@@ -65,10 +65,9 @@ function registerSettingsIpcHandlers({
     if (provider === 'gemini') return settings.googleApiKey
     if (provider === 'openrouter') return settings.openRouterApiKey
     if (['custom', 'ollama', 'lm_studio'].includes(provider)) {
-      const rawBaseUrl = payload.baseUrl !== undefined ? payload.baseUrl : settings.advisorBaseUrl
       let targetBaseUrl = ''
       try {
-        targetBaseUrl = getAdvisorProviderBaseUrl(provider, rawBaseUrl)
+        targetBaseUrl = getAdvisorProviderBaseUrl(provider, effectiveBaseUrl)
       } catch {
         targetBaseUrl = ''
       }
@@ -88,13 +87,18 @@ function registerSettingsIpcHandlers({
     ipcMain.handle(channel, async (event, payload = {}) => {
       validateSender(event)
       const settings = await getSettingsWithSecrets()
-      const provider = normalizeAdvisorProvider(payload.provider || settings.advisorProvider)
-      const baseUrl = isFixedPresetProvider(provider) ? undefined : payload.baseUrl
+      const savedProvider = normalizeAdvisorProvider(settings.advisorProvider)
+      const provider = normalizeAdvisorProvider(payload.provider || savedProvider)
+      const effectiveBaseUrl = isFixedPresetProvider(provider)
+        ? undefined
+        : (payload.baseUrl !== undefined
+          ? payload.baseUrl
+          : (provider === savedProvider ? settings.advisorBaseUrl : undefined))
       try {
         return await operation({
           provider,
-          baseUrl,
-          apiKey: resolveKey(payload, settings, provider),
+          baseUrl: effectiveBaseUrl,
+          apiKey: resolveKey(payload, settings, provider, effectiveBaseUrl),
           model: payload.model,
         })
       } catch {

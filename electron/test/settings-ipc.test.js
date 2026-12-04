@@ -164,6 +164,21 @@ test('provider IPC binds stored custom keys to origin, isolates local providers,
     )
   }
 
+  // Omitting baseUrl for Ollama when a remote custom key is bound must NOT leak the remote key
+  app.state.advisorProvider = 'ollama'
+  app.state.advisorBaseUrl = 'https://remote-ollama.example/v1'
+  app.state.customProviderApiKey = serializeBoundCustomApiKey('sk-remote-ollama', 'https://remote-ollama.example', 'ollama')
+  for (const channel of ['advisor-provider:list-models', 'advisor-provider:test-model']) {
+    // Switching to lm_studio without baseUrl must not borrow saved ollama baseUrl or key
+    const lmCall = await app.invoke(channel, { provider: 'lm_studio', apiKey: '****...****' })
+    assert.equal(lmCall.baseUrl, undefined)
+    assert.equal(lmCall.apiKey, '')
+    // Same saved provider with omitted baseUrl passes the exact saved URL to both lookup and transport
+    const sameCall = await app.invoke(channel, { provider: 'ollama', apiKey: '****...****' })
+    assert.equal(sameCall.baseUrl, 'https://remote-ollama.example/v1')
+    assert.equal(sameCall.apiKey, 'sk-remote-ollama')
+  }
+
   // Legacy plain-string secret requires explicit re-entry and is never sent to any endpoint
   app.state.customProviderApiKey = 'legacy-plain-custom-key'
   for (const channel of ['advisor-provider:list-models', 'advisor-provider:test-model']) {

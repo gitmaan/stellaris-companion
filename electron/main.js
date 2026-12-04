@@ -956,7 +956,8 @@ function getSettings() {
   )
   const advisorModel = String(store.get('advisorModel', '') || '')
   const advisorBaseUrl = String(store.get('advisorBaseUrl', '') || '')
-  const parsedCustomKey = parseStoredCustomApiKey(customProviderApiKey)
+  let effectiveCustomSecret = customProviderApiKey
+  let parsedCustomKey = parseStoredCustomApiKey(effectiveCustomSecret)
   const isOriginBoundProvider = ['custom', 'ollama', 'lm_studio'].includes(advisorProvider)
   let currentCustomOrigin = ''
   if (isOriginBoundProvider) {
@@ -966,6 +967,23 @@ function getSettings() {
       )
     } catch {
       currentCustomOrigin = ''
+    }
+  }
+  // Auto-bind a v1.1.3 plain-string custom key to the active custom origin so upgrades
+  // stay connected, while keeping Ollama/LM Studio fail-closed against leftover remote keys.
+  if (
+    parsedCustomKey.state === 'legacy_unbound'
+    && advisorProvider === 'custom'
+    && currentCustomOrigin
+    && typeof effectiveCustomSecret === 'string'
+    && effectiveCustomSecret.trim()
+    && !effectiveCustomSecret.trim().startsWith('{')
+  ) {
+    const migrated = serializeBoundCustomApiKey(effectiveCustomSecret.trim(), currentCustomOrigin, 'custom')
+    if (migrated) {
+      setSecret(SECRET_STORE_KEYS.customProviderApiKey, migrated)
+      effectiveCustomSecret = migrated
+      parsedCustomKey = parseStoredCustomApiKey(migrated)
     }
   }
   const boundCustomKeyMatches = parsedCustomKey.state === 'bound'
@@ -1050,12 +1068,31 @@ function getSettingsWithSecrets() {
   )
   const advisorModel = String(store.get('advisorModel', '') || '')
   const advisorBaseUrl = String(store.get('advisorBaseUrl', '') || '')
+  let resolvedCustomSecret = customProviderApiKey
+  if (
+    advisorProvider === 'custom'
+    && resolvedCustomSecret
+    && parseStoredCustomApiKey(resolvedCustomSecret).state === 'legacy_unbound'
+    && !resolvedCustomSecret.trim().startsWith('{')
+  ) {
+    let origin = ''
+    try {
+      origin = getProviderUrlOrigin(getAdvisorProviderBaseUrl('custom', advisorBaseUrl))
+    } catch {
+      origin = ''
+    }
+    const migrated = origin ? serializeBoundCustomApiKey(resolvedCustomSecret.trim(), origin, 'custom') : ''
+    if (migrated) {
+      setSecret(SECRET_STORE_KEYS.customProviderApiKey, migrated)
+      resolvedCustomSecret = migrated
+    }
+  }
   const updateChannel = getUpdateChannelSetting()
 
   return {
     googleApiKey,
     openRouterApiKey,
-    customProviderApiKey,
+    customProviderApiKey: resolvedCustomSecret,
     advisorProvider,
     advisorModel,
     advisorBaseUrl,
@@ -1763,7 +1800,13 @@ async function applySavedSettings(fullSettings, changedSettings = {}) {
   const backendRelevantSettingsChanged = changesBackendConfiguration(changedSettings)
   if (backendRelevantSettingsChanged) backendConfigured = true
   if (changedSettings.language !== undefined) updateTrayMenu()
-  if (backendRelevantSettingsChanged && !E2E_SKIP_BACKEND_AUTOSTART) restartPythonBackend(fullSettings)
+  if (backendRelevantSettingsChanged && !E2E_SKIP_BACKEND_AUTOSTART) {
+    try {
+      await restartPythonBackend(fullSettings)
+    } catch (error) {
+      console.error('Failed to restart Python backend after saving settings:', error)
+    }
+  }
 }
 
 registerChatGPTIpcHandlers({

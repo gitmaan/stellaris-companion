@@ -90,7 +90,7 @@ function createDiscordRelay({
    * @param {string} discordAccessToken - Discord OAuth access token
    * @returns {Promise<string|null>} Relay token or null on failure
    */
-  async function getRelayToken(discordAccessToken) {
+  async function fetchRelayToken(discordAccessToken) {
     try {
       const response = await fetchImpl(`${relayUrl}/relay/session`, {
         method: 'POST',
@@ -102,15 +102,60 @@ function createDiscordRelay({
 
       if (!response.ok) {
         console.error('Failed to get relay token:', response.status)
-        return null
+        const transient = response.status === 429 || response.status === 408 || response.status >= 500
+        const retryAfterRaw = response.headers?.get?.('Retry-After')
+        const parsedSeconds = retryAfterRaw ? Number(retryAfterRaw) : NaN
+        const retryAfterMs =
+          Number.isFinite(parsedSeconds) && parsedSeconds > 0
+            ? Math.min(Math.ceil(parsedSeconds * 1000), RECONNECT_CONFIG.maxDelayMs)
+            : null
+        return { token: null, transient, retryAfterMs }
       }
 
       const data = await response.json()
-      return data.relay_token
+      return { token: data.relay_token || null, transient: false, retryAfterMs: null }
     } catch (e) {
       console.error('Error getting relay token:', e instanceof Error ? e.message : String(e))
-      return null
+      return { token: null, transient: true, retryAfterMs: null }
     }
+  }
+
+  async function getRelayToken(discordAccessToken) {
+    const result = await fetchRelayToken(discordAccessToken)
+    return result.token
+  }
+
+  function scheduleSessionRetry(userId, generation, retryAfterMs = null) {
+    if (intentionalDisconnect || generation !== connectGeneration) {
+      return
+    }
+    if (discordRelayReconnectTimer) {
+      clearTimeout(discordRelayReconnectTimer)
+      discordRelayReconnectTimer = null
+    }
+    if (discordRelayRetryCount >= RECONNECT_CONFIG.maxRetries) {
+      console.log('Discord relay: max session retries exceeded, giving up')
+      updateDiscordRelayConnectionState('error', `Unable to connect after ${RECONNECT_CONFIG.maxRetries} attempts`)
+      return
+    }
+    discordRelayUserId = userId
+    updateDiscordRelayConnectionState('reconnecting')
+    const baseDelay = retryAfterMs !== null ? Math.max(retryAfterMs, discordRelayRetryDelay) : discordRelayRetryDelay
+    const jitter = baseDelay * RECONNECT_CONFIG.jitterPercent / 100
+    const delay = Math.max(0, baseDelay + (Math.random() * 2 - 1) * jitter)
+    discordRelayReconnectTimer = setTimeout(() => {
+      discordRelayReconnectTimer = null
+      if (intentionalDisconnect || generation !== connectGeneration) {
+        return
+      }
+      discordRelayRetryCount++
+      discordRelayRetryDelay = Math.min(
+        discordRelayRetryDelay * RECONNECT_CONFIG.backoffMultiplier,
+        RECONNECT_CONFIG.maxDelayMs,
+      )
+      void reconnectToDiscordRelay('', userId, generation)
+    }, delay)
+    discordRelayReconnectTimer.unref?.()
   }
 
   function scheduleReconnect(relayToken, userId, generation) {
@@ -269,22 +314,36 @@ function createDiscordRelay({
         }),
       })
 
-      if (socket === discordRelaySocket && socket.readyState === WebSocketImpl.OPEN) {
-        socket.send(JSON.stringify({
+      const activeSocket =
+        discordRelaySocket
+        && discordRelaySocket.readyState === WebSocketImpl.OPEN
+        && (!userId || !discordRelayUserId || String(discordRelayUserId) === String(userId))
+          ? discordRelaySocket
+          : null
+
+      if (activeSocket) {
+        activeSocket.send(JSON.stringify({
           type: 'response',
           interactionToken,
           text: response.text || response.response || 'No response from advisor',
         }))
         console.log('Discord relay: sent response back to relay')
       } else {
-        console.error('Discord relay: originating WebSocket closed or replaced, dropping response')
+        console.error('Discord relay: no open WebSocket for user, dropping response')
       }
     } catch (e) {
       console.error('Discord relay: error calling backend:', e instanceof Error ? e.message : String(e))
 
+      const activeSocket =
+        discordRelaySocket
+        && discordRelaySocket.readyState === WebSocketImpl.OPEN
+        && (!userId || !discordRelayUserId || String(discordRelayUserId) === String(userId))
+          ? discordRelaySocket
+          : null
+
       // Never expose raw internal error messages to Discord channels
-      if (socket === discordRelaySocket && socket.readyState === WebSocketImpl.OPEN) {
-        socket.send(JSON.stringify({
+      if (activeSocket) {
+        activeSocket.send(JSON.stringify({
           type: 'response',
           interactionToken,
           text: SAFE_DISCORD_ERROR_REPLY,
@@ -375,14 +434,20 @@ function createDiscordRelay({
 
       if (intentionalDisconnect || generation !== connectGeneration) return
 
-      const freshRelayToken = await getRelayToken(tokens.accessToken)
+      const tokenResult = await fetchRelayToken(tokens.accessToken)
       if (intentionalDisconnect || generation !== connectGeneration) return
 
-      if (!freshRelayToken) {
+      if (!tokenResult.token) {
         console.log('Discord relay: failed to get fresh relay token')
-        await connectToDiscordRelay(relayToken, userId, generation)
+        if (relayToken) {
+          await connectToDiscordRelay(relayToken, userId, generation)
+        } else if (tokenResult.transient) {
+          scheduleSessionRetry(tokens.userId, generation, tokenResult.retryAfterMs)
+        } else {
+          updateDiscordRelayConnectionState('disconnected')
+        }
       } else {
-        await connectToDiscordRelay(freshRelayToken, tokens.userId, generation)
+        await connectToDiscordRelay(tokenResult.token, tokens.userId, generation)
       }
     } catch (e) {
       console.error('Discord relay: reconnect failed:', e instanceof Error ? e.message : String(e))
@@ -496,14 +561,17 @@ function createDiscordRelay({
 
     console.log('Discord relay: user is connected to Discord, establishing relay connection...')
 
-    const relayToken = await getRelayToken(tokens.accessToken)
+    const tokenResult = await fetchRelayToken(tokens.accessToken)
     if (intentionalDisconnect || generation !== connectGeneration) return
-    if (!relayToken) {
+    if (!tokenResult.token) {
       console.error('Discord relay: failed to get relay token')
+      if (tokenResult.transient) {
+        scheduleSessionRetry(tokens.userId, generation, tokenResult.retryAfterMs)
+      }
       return
     }
 
-    await connectToDiscordRelay(relayToken, tokens.userId, generation)
+    await connectToDiscordRelay(tokenResult.token, tokens.userId, generation)
   }
 
   /**

@@ -392,3 +392,49 @@ test('async updater error and install timeout each recover once after quitAndIns
   assert.equal(recoveredCount, 1)
   resetUpdaterStateForTests()
 })
+
+test('install-update arms watchdog only after download and keeps it armed through update-downloaded', async () => {
+  resetUpdaterStateForTests()
+  const handlers = new Map()
+  const autoUpdater = new EventEmitter()
+  let recoveredCount = 0
+  let prepareCount = 0
+  let quitCount = 0
+  autoUpdater.downloadUpdate = async () => {
+    // Download takes longer than installTimeoutMs and emits update-downloaded before resolving.
+    await new Promise((r) => setTimeout(r, 45))
+    autoUpdater.emit('update-downloaded', { version: '0.9.5' })
+  }
+  autoUpdater.quitAndInstall = () => {
+    quitCount += 1
+  }
+
+  const app = { isPackaged: true, getVersion: () => '0.8.5', once: () => {} }
+  wireAutoUpdaterEvents({ autoUpdater, app, getMainWindow: () => null })
+  registerUpdateIpcHandlers({
+    ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) },
+    validateSender: () => {},
+    autoUpdater,
+    app,
+    isDev: false,
+    getMainWindow: () => null,
+    prepareForUpdateQuit: async () => {
+      prepareCount += 1
+    },
+    recoverFromFailedUpdateQuit: async () => {
+      recoveredCount += 1
+    },
+    installTimeoutMs: 25,
+  })
+
+  autoUpdater.emit('update-available', { version: '0.9.5' })
+  const result = await handlers.get('install-update')()
+  assert.deepEqual(result, { success: true })
+  assert.equal(prepareCount, 1)
+  assert.equal(quitCount, 1)
+  // Watchdog must not have fired during download, and must fire now that quitAndInstall hung.
+  assert.equal(recoveredCount, 0)
+  await new Promise((r) => setTimeout(r, 45))
+  assert.equal(recoveredCount, 1)
+  resetUpdaterStateForTests()
+})

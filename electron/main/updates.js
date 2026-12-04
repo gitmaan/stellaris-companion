@@ -356,7 +356,9 @@ function registerUpdateIpcHandlers({
       return { success: true, alreadyInProgress: true }
     }
 
+    const attemptId = (updaterState.installAttemptId || 0) + 1
     try {
+      updaterState.installAttemptId = attemptId
       updaterState.preparedForQuit = false
       updaterState.recoveringFromFailedQuit = false
       updaterState.installing = true
@@ -367,9 +369,21 @@ function registerUpdateIpcHandlers({
         clearTimeout(updaterState.installTimeout)
         updaterState.installTimeout = null
       }
+
+      if (!isEligibleUpdate(updaterState.downloadedVersion, app.getVersion())) {
+        await autoUpdater.downloadUpdate()
+      }
+      if (updaterState.installAttemptId !== attemptId || !updaterState.installing) {
+        return { success: false, error: updaterState.error || 'Update installation was cancelled' }
+      }
+      if (!isEligibleUpdate(updaterState.downloadedVersion, app.getVersion())) {
+        throw new Error('The update has not finished downloading')
+      }
+
+      // Arm shutdown watchdog only once download is complete and quit preparation begins.
       updaterState.installTimeout = setTimeout(() => {
         updaterState.installTimeout = null
-        if (!updaterState.installing) return
+        if (!updaterState.installing || updaterState.installAttemptId !== attemptId) return
         updaterState.installing = false
         void runFailedUpdateRecovery()
         sendUpdateEvent(
@@ -379,21 +393,22 @@ function registerUpdateIpcHandlers({
         )
       }, resolvedInstallTimeoutMs)
 
-      if (!isEligibleUpdate(updaterState.downloadedVersion, app.getVersion())) {
-        await autoUpdater.downloadUpdate()
-      }
-      if (!isEligibleUpdate(updaterState.downloadedVersion, app.getVersion())) {
-        throw new Error('The update has not finished downloading')
-      }
-
       if (typeof prepareForUpdateQuit === 'function') {
         updaterState.preparedForQuit = true
         if (typeof app?.once === 'function') {
           app.once('will-quit', () => {
             updaterState.preparedForQuit = false
+            updaterState.installing = false
+            if (updaterState.installTimeout) {
+              clearTimeout(updaterState.installTimeout)
+              updaterState.installTimeout = null
+            }
           })
         }
         await prepareForUpdateQuit()
+      }
+      if (updaterState.installAttemptId !== attemptId || !updaterState.installing) {
+        return { success: false, error: updaterState.error || 'Update installation was cancelled' }
       }
       autoUpdater.quitAndInstall()
       return { success: true }
@@ -460,7 +475,6 @@ function wireAutoUpdaterEvents({ autoUpdater, app, getMainWindow }) {
     }
     cacheUpdateMetadata(info, { downloaded: true })
     updaterState.downloading = false
-    updaterState.installing = false
     updaterState.progress = 100
     updaterState.error = null
     console.log('Update downloaded:', info.version)
