@@ -229,10 +229,27 @@ function computeCustomApiKeyUpdate({
   const rawKey = settings.customProviderApiKey
   const explicitKeySubmitted = typeof rawKey === 'string' && !rawKey.includes('...')
 
-  if (explicitKeySubmitted) {
+  // The custom key field only exists for origin-bound providers. When the user saves
+  // while Gemini/OpenRouter/ChatGPT is selected, whatever the form carries for it is
+  // stale state, so it can never replace or delete the stored key.
+  if (explicitKeySubmitted && BINDABLE_KEY_PROVIDERS.has(nextProvider)) {
     const trimmed = rawKey.trim()
-    if (!trimmed) return { action: 'clear' }
-    if (BINDABLE_KEY_PROVIDERS.has(nextProvider) && nextOrigin) {
+    if (!trimmed) {
+      // getSettings() hides a stored key (returns '') unless it is bound to the stored
+      // provider and origin, so an empty field only means "remove it" when the key was
+      // actually shown to the user. Otherwise the form never had it and keeps it.
+      const prevOriginForProvider = BINDABLE_KEY_PROVIDERS.has(normalizedPrevProvider)
+        ? safeProviderOrigin(normalizedPrevProvider, prevBaseUrl)
+        : ''
+      // A locked (unreadable) key is always shown as the '...' placeholder.
+      const storedKeyWasShown = storedKeyUnreadable || (
+        Boolean(effectivePrevOrigin)
+        && normalizedPrevKeyProvider === normalizedPrevProvider
+        && prevOriginForProvider === effectivePrevOrigin
+      )
+      return storedKeyWasShown ? { action: 'clear' } : { action: 'keep' }
+    }
+    if (nextOrigin) {
       return { action: 'set', apiKey: trimmed, origin: nextOrigin, provider: nextProvider }
     }
     return { action: 'clear' }

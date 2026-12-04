@@ -647,3 +647,91 @@ test('custom key persistence binds origin, preserves keys on switch/locked keych
     prevOrigin: '',
   }), { action: 'keep' })
 })
+
+test('custom key survives saving settings after switching to a non-custom provider', () => {
+  const stored = {
+    prevBaseUrl: 'https://api.openai.com/v1',
+    prevOrigin: 'https://api.openai.com',
+    prevKeyProvider: 'custom',
+  }
+
+  // getSettings() hides the custom key while another provider is selected, so the
+  // AI setup form submits '' for it. That must not delete the stored key.
+  for (const provider of ['openrouter', 'gemini', 'chatgpt']) {
+    assert.deepEqual(computeCustomApiKeyUpdate({
+      settings: {
+        advisorProvider: provider,
+        advisorBaseUrl: '',
+        advisorModel: 'some-model',
+        customProviderApiKey: '',
+      },
+      prevProvider: provider,
+      ...stored,
+    }), { action: 'keep' }, `save while on ${provider}`)
+
+    // The first save that switches away (form still carries the mask) also keeps it.
+    assert.deepEqual(computeCustomApiKeyUpdate({
+      settings: {
+        advisorProvider: provider,
+        advisorBaseUrl: '',
+        customProviderApiKey: 'sk-c...cdef',
+      },
+      prevProvider: 'custom',
+      ...stored,
+    }), { action: 'keep' }, `switch custom -> ${provider}`)
+
+    // Stale typed text for the hidden custom field is ignored too.
+    assert.deepEqual(computeCustomApiKeyUpdate({
+      settings: {
+        advisorProvider: provider,
+        advisorBaseUrl: '',
+        customProviderApiKey: 'sk-stale-typed',
+      },
+      prevProvider: 'custom',
+      ...stored,
+    }), { action: 'keep' }, `stale custom text while on ${provider}`)
+  }
+
+  // Switching back to custom with an empty field (key was hidden on load) keeps it.
+  assert.deepEqual(computeCustomApiKeyUpdate({
+    settings: {
+      advisorProvider: 'custom',
+      advisorBaseUrl: 'https://api.openai.com/v1',
+      customProviderApiKey: '',
+    },
+    prevProvider: 'openrouter',
+    ...stored,
+  }), { action: 'keep' })
+
+  // Saving on ollama with a key bound to a custom origin keeps it.
+  assert.deepEqual(computeCustomApiKeyUpdate({
+    settings: {
+      advisorProvider: 'ollama',
+      advisorBaseUrl: '',
+      customProviderApiKey: '',
+    },
+    prevProvider: 'ollama',
+    ...stored,
+  }), { action: 'keep' })
+
+  // The explicit "Remove key" action (key shown, field emptied) still clears it.
+  assert.deepEqual(computeCustomApiKeyUpdate({
+    settings: { customProviderApiKey: '' },
+    prevProvider: 'custom',
+    ...stored,
+  }), { action: 'clear' })
+  assert.deepEqual(computeCustomApiKeyUpdate({
+    settings: { advisorProvider: 'custom', customProviderApiKey: '' },
+    prevProvider: 'custom',
+    ...stored,
+  }), { action: 'clear' })
+
+  // Removing a locked key (shown as '...') still clears it.
+  assert.deepEqual(computeCustomApiKeyUpdate({
+    settings: { customProviderApiKey: '' },
+    prevProvider: 'custom',
+    prevBaseUrl: 'https://api.openai.com/v1',
+    prevOrigin: '',
+    storedKeyUnreadable: true,
+  }), { action: 'clear' })
+})
