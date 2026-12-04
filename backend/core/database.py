@@ -915,6 +915,7 @@ class GameDatabase:
         session_id: str,
         game_date: str | None,
         save_hash: str | None,
+        legacy_save_hash: str | None = None,
         military_power: int | None,
         colony_count: int | None,
         wars_count: int | None,
@@ -927,7 +928,14 @@ class GameDatabase:
         if latest:
             latest_hash = latest.get("save_hash")
             latest_date = latest.get("game_date")
-            if save_hash and latest_hash == save_hash:
+            if save_hash and (
+                latest_hash == save_hash
+                or (
+                    legacy_save_hash
+                    and latest_hash == legacy_save_hash
+                    and (not game_date or latest_date == game_date)
+                )
+            ):
                 # Keep session recency metadata moving forward even when
                 # dedupe drops a duplicate snapshot row.
                 if game_date:

@@ -16,7 +16,7 @@ from typing import Any
 
 from backend.core.database import GameDatabase
 from backend.core.json_utils import json_dumps
-from backend.core.utils import safe_float, safe_int
+from backend.core.utils import compute_legacy_snapshot_fingerprint, safe_float, safe_int
 
 logger = logging.getLogger(__name__)
 
@@ -457,10 +457,12 @@ def record_snapshot_from_briefing(
                 last_game_date=metrics.get("game_date"),
             )
             register_campaign_source(db, db.get_save_id_for_session(session_id), briefing)
+            legacy_save_hash = compute_legacy_snapshot_fingerprint(briefing)
             inserted, snapshot_id = db.insert_snapshot_if_new(
                 session_id=session_id,
                 game_date=metrics.get("game_date"),
                 save_hash=save_hash,
+                legacy_save_hash=legacy_save_hash,
                 military_power=metrics.get("military_power"),
                 colony_count=metrics.get("colony_count"),
                 wars_count=(
@@ -555,10 +557,12 @@ def record_snapshot_from_companion(
             last_game_date=metrics.get("game_date"),
         )
         register_campaign_source(db, db.get_save_id_for_session(session_id), briefing_for_storage)
+        legacy_save_hash = compute_legacy_snapshot_fingerprint(briefing_for_storage)
         inserted, snapshot_id = db.insert_snapshot_if_new(
             session_id=session_id,
             game_date=metrics.get("game_date"),
             save_hash=save_hash,
+            legacy_save_hash=legacy_save_hash,
             military_power=metrics.get("military_power"),
             colony_count=metrics.get("colony_count"),
             wars_count=(wars.get("count") if isinstance(wars, dict) else metrics.get("wars_count")),

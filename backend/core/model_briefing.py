@@ -598,6 +598,46 @@ def _strip_model_spoilers(briefing: dict[str, Any]) -> None:
                 fe for fe in fallen if not (isinstance(fe, dict) and fe.get("has_contact") is False)
             ]
 
+    def _keep_fallen_empire(fe: Any) -> bool:
+        if not isinstance(fe, dict):
+            return True
+        if fe.get("has_contact") is False:
+            return False
+        if filtered_any_uncontacted:
+            cid = fe.get("country_id") if fe.get("country_id") is not None else fe.get("id")
+            if cid is not None and str(cid) not in visible_country_ids:
+                return False
+        return True
+
+    top_fallen = briefing.get("fallen_empires")
+    if isinstance(top_fallen, dict):
+        fe_list = top_fallen.get("fallen_empires")
+        if isinstance(fe_list, list):
+            kept_fe = [fe for fe in fe_list if _keep_fallen_empire(fe)]
+            top_fallen["fallen_empires"] = kept_fe
+            top_fallen["total_count"] = len(kept_fe)
+            top_fallen["dormant_count"] = sum(
+                1 for fe in kept_fe if isinstance(fe, dict) and fe.get("status") == "dormant"
+            )
+            top_fallen["awakened_count"] = sum(
+                1 for fe in kept_fe if isinstance(fe, dict) and fe.get("status") == "awakened"
+            )
+            situation = briefing.get("situation")
+            if isinstance(situation, dict) and isinstance(situation.get("fallen_empires"), dict):
+                if kept_fe:
+                    sit_fe = situation["fallen_empires"]
+                    sit_fe["total_count"] = top_fallen["total_count"]
+                    sit_fe["dormant_count"] = top_fallen["dormant_count"]
+                    sit_fe["awakened_count"] = top_fallen["awakened_count"]
+                    if isinstance(sit_fe.get("empires"), list):
+                        sit_fe["empires"] = [
+                            fe for fe in sit_fe["empires"] if _keep_fallen_empire(fe)
+                        ]
+                else:
+                    situation.pop("fallen_empires", None)
+    elif isinstance(top_fallen, list):
+        briefing["fallen_empires"] = [fe for fe in top_fallen if _keep_fallen_empire(fe)]
+
 
 def _add_model_facing_war_stats(briefing: dict[str, Any]) -> None:
     """Add unambiguous aliases without changing the stored extraction artifact."""

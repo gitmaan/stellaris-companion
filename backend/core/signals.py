@@ -440,6 +440,15 @@ def _extract_diplomacy_signals(extractor: SaveExtractor) -> dict[str, Any]:
             "treaties": {},
             "empire_names": {},
         }
+    if raw.get("error"):
+        return {
+            "player_id": None,
+            "allies": [],
+            "rivals": [],
+            "treaties": {},
+            "empire_names": {},
+            "error": str(raw["error"]),
+        }
 
     # Extract player ID from extractor
     try:
@@ -487,6 +496,8 @@ def _extract_diplomacy_signals(extractor: SaveExtractor) -> dict[str, Any]:
         "embassy",
         "has_truce",
     )
+    relation_embassy_ids: list[int] = []
+    relation_truce_ids: list[int] = []
     relations = raw.get("relations", [])
     if isinstance(relations, list):
         for rel in relations:
@@ -506,11 +517,19 @@ def _extract_diplomacy_signals(extractor: SaveExtractor) -> dict[str, Any]:
                 continue
             cid = rel.get("country_id")
             name = rel.get("empire_name")
-            if cid is not None and name and isinstance(name, str):
+            cid_int: int | None = None
+            if cid is not None:
                 try:
-                    empire_names[int(cid)] = name
+                    cid_int = int(cid)
                 except (ValueError, TypeError):
-                    continue
+                    cid_int = None
+            if cid_int is not None:
+                if name and isinstance(name, str):
+                    empire_names[cid_int] = name
+                if rel.get("embassy") is True:
+                    relation_embassy_ids.append(cid_int)
+                if rel.get("has_truce") is True:
+                    relation_truce_ids.append(cid_int)
 
     # Helper to extract country IDs from list of {id, name} dicts
     def extract_ids(items: Any) -> list[int]:
@@ -553,14 +572,13 @@ def _extract_diplomacy_signals(extractor: SaveExtractor) -> dict[str, Any]:
         if ids:
             treaties[treaty_name] = ids
 
-    # Also check treaties list for research_agreement and embassy
-    # which may not have their own top-level keys
+    # Also check treaties list for research_agreement, embassy, and truce
+    # alongside relation flags emitted by get_diplomacy().
     raw_treaties = raw.get("treaties", [])
+    research_ids: list[int] = []
+    embassy_ids: list[int] = list(relation_embassy_ids)
+    truce_ids: list[int] = list(relation_truce_ids)
     if isinstance(raw_treaties, list):
-        research_ids: list[int] = []
-        embassy_ids: list[int] = []
-        truce_ids: list[int] = []
-
         for t in raw_treaties:
             if not isinstance(t, dict):
                 continue
@@ -578,12 +596,12 @@ def _extract_diplomacy_signals(extractor: SaveExtractor) -> dict[str, Any]:
                 except (ValueError, TypeError):
                     continue
 
-        if research_ids:
-            treaties["research_agreement"] = sorted(set(research_ids))
-        if embassy_ids:
-            treaties["embassy"] = sorted(set(embassy_ids))
-        if truce_ids:
-            treaties["truce"] = sorted(set(truce_ids))
+    if research_ids:
+        treaties["research_agreement"] = sorted(set(research_ids))
+    if embassy_ids:
+        treaties["embassy"] = sorted(set(embassy_ids))
+    if truce_ids:
+        treaties["truce"] = sorted(set(truce_ids))
 
     # Extract list of all known empire IDs for first contact detection
     # This includes all empires we have any relation entry with

@@ -304,7 +304,20 @@ def carry_unread_history(
     the previous reading of each signal it could not read itself, and still
     names as unread the signals no earlier snapshot read either.
     """
+
+    def _diplomacy_has_error(snapshot: dict[str, Any]) -> bool:
+        hist = snapshot.get("history")
+        dip = hist.get("diplomacy") if isinstance(hist, dict) else None
+        if isinstance(dip, dict) and dip.get("error"):
+            return True
+        top_dip = snapshot.get("diplomacy")
+        return isinstance(top_dip, dict) and bool(top_dip.get("error"))
+
     prev_unread, curr_unread = get_unread_signals(prev), get_unread_signals(curr)
+    if _diplomacy_has_error(prev):
+        prev_unread = prev_unread | {"diplomacy"}
+    if _diplomacy_has_error(curr):
+        curr_unread = curr_unread | {"diplomacy"}
     if not prev_unread and not curr_unread:
         return prev, curr
     if not isinstance(prev.get("history"), dict) or not prev["history"]:

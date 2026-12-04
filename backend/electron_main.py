@@ -498,8 +498,8 @@ def main() -> None:
     # Determine save path + watch paths (may be None to use defaults)
     save_path, watch_paths = resolve_save_inputs(args)
 
-    # If no specific save, try to find the most recent one in defaults
-    if save_path is None:
+    # Only fall back to global platform defaults when no explicit save directory was configured.
+    if save_path is None and not watch_paths:
         save_path = find_initial_save()
 
     if save_path:

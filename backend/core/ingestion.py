@@ -315,7 +315,7 @@ class IngestionManager:
             with contextlib.suppress(Exception):
                 self._companion.mark_precompute_stale()
 
-    def request_t2_on_demand(self, *, force_if_stalled_seconds: float = 30.0) -> bool:
+    def request_t2_on_demand(self, *, force_if_stalled_seconds: float | None = 30.0) -> bool:
         """Re-queue Tier-2 ingestion when idle/errored, or force-cancel a stalled active job."""
         with self._lock:
             companion_save_path = getattr(self._companion, "save_path", None)
@@ -328,7 +328,11 @@ class IngestionManager:
             )
             if self._status.pending_save_path or self._status.stage in _IN_PROGRESS_STAGES:
                 in_flight_age = time.time() - self._status.updated_at
-                if in_flight_age < force_if_stalled_seconds or target is None:
+                if (
+                    force_if_stalled_seconds is None
+                    or in_flight_age < force_if_stalled_seconds
+                    or target is None
+                ):
                     self._wakeup.set()
                     return False
                 self._cancel_active_worker_locked()

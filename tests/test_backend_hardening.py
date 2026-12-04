@@ -2239,3 +2239,192 @@ def test_ready_announcing_server_emits_only_after_startup_succeeds(monkeypatch, 
     )
     asyncio.run(server_exit.startup(sockets=None))
     assert capsys.readouterr().out == ""
+
+
+def test_request_t2_on_demand_without_stall_limit_never_cancels_active_worker():
+    companion = MagicMock()
+    companion.save_path = "/tmp/active.sav"
+    manager = IngestionManager(companion=companion, db=MagicMock())
+    cancel_event = threading.Event()
+    with manager._lock:
+        manager._status.stage = "precomputing_t2"
+        manager._status.updated_at = time.time() - 120.0
+        manager._active_cancel_event = cancel_event
+        manager._request_id = 3
+
+    assert manager.request_t2_on_demand(force_if_stalled_seconds=None) is False
+    assert cancel_event.is_set() is False
+    assert manager._request_id == 3
+
+
+def test_diplomacy_extractor_error_marks_unread_and_relations_emit_embassy_and_truce():
+    from backend.core.events import carry_unread_history, compute_events
+    from backend.core.signals import _extract_diplomacy_signals, build_snapshot_signals
+
+    extractor = MagicMock()
+    extractor.get_diplomacy.return_value = {
+        "relations": [],
+        "treaties": [],
+        "allies": [],
+        "error": "missing relations_manager",
+    }
+    signals = build_snapshot_signals(extractor=extractor, briefing={})
+    assert signals["diplomacy"]["error"] == "missing relations_manager"
+
+    # Carrying history across an unreadable diplomacy reading must not emit false breakup events.
+    good_prev = {
+        "meta": {"date": "2250.01.01"},
+        "history": {
+            "diplomacy": {
+                "player_id": 0,
+                "allies": [4],
+                "rivals": [],
+                "treaties": {"defensive_pact": [4]},
+                "treaty_reading": 2,
+                "empire_names": {"4": "Star League"},
+                "known_empire_ids": [4],
+            }
+        },
+    }
+    broken_curr = {"meta": {"date": "2251.01.01"}, "history": {"diplomacy": signals["diplomacy"]}}
+    carried_prev, carried_curr = carry_unread_history(good_prev, broken_curr)
+    events = compute_events(
+        prev=carried_prev, curr=carried_curr, from_snapshot_id=1, to_snapshot_id=2
+    )
+    assert [e.event_type for e in events] == []
+    assert carried_curr["history"]["diplomacy"]["allies"] == [4]
+
+    ok_extractor = MagicMock()
+    ok_extractor.get_player_empire_id.return_value = 0
+    ok_extractor.get_diplomacy.return_value = {
+        "relations": [
+            {
+                "country_id": 4,
+                "empire_name": "Star League",
+                "has_contact": True,
+                "embassy": True,
+                "has_truce": True,
+            },
+            {
+                "country_id": 5,
+                "empire_name": "Hidden Empire",
+                "has_contact": False,
+                "embassy": True,
+                "has_truce": True,
+            },
+        ],
+        "treaties": [],
+        "allies": [],
+        "rivals": [],
+    }
+    dip_signals = _extract_diplomacy_signals(ok_extractor)
+    assert dip_signals["treaties"]["embassy"] == [4]
+    assert dip_signals["treaties"]["truce"] == [4]
+
+
+def test_model_briefing_filters_uncontacted_top_level_fallen_empires():
+    from backend.core.model_briefing import build_model_briefing
+
+    briefing = {
+        "diplomacy": {
+            "relations": [
+                {"country_id": 1, "empire_name": "Known Empire", "has_contact": True},
+                {"country_id": 9, "empire_name": "Hidden FE", "has_contact": False},
+            ],
+        },
+        "fallen_empires": {
+            "fallen_empires": [
+                {"country_id": 1, "name": "Known FE", "status": "dormant", "has_contact": True},
+                {"country_id": 9, "name": "Hidden FE", "status": "awakened", "has_contact": False},
+            ],
+            "total_count": 2,
+            "dormant_count": 1,
+            "awakened_count": 1,
+            "war_in_heaven": False,
+        },
+        "situation": {
+            "fallen_empires": {
+                "total_count": 2,
+                "dormant_count": 1,
+                "awakened_count": 1,
+                "war_in_heaven": False,
+            }
+        },
+    }
+    sanitized = build_model_briefing(briefing)
+    assert [fe["name"] for fe in sanitized["fallen_empires"]["fallen_empires"]] == ["Known FE"]
+    assert sanitized["fallen_empires"]["total_count"] == 1
+    assert sanitized["fallen_empires"]["dormant_count"] == 1
+    assert sanitized["fallen_empires"]["awakened_count"] == 0
+    assert sanitized["situation"]["fallen_empires"]["total_count"] == 1
+    assert sanitized["situation"]["fallen_empires"]["awakened_count"] == 0
+
+
+def test_legacy_v113_snapshot_fingerprint_deduplicates_unchanged_save_on_upgrade(tmp_path):
+    from backend.core.utils import (
+        compute_legacy_snapshot_fingerprint,
+        compute_save_hash_from_briefing,
+    )
+
+    db = GameDatabase(tmp_path / "upgrade.db")
+    session_id = db.get_or_create_active_session(
+        save_id="camp-upgrade",
+        save_path="/tmp/autosave.sav",
+        empire_name="UNE",
+        last_game_date="2250.01.01",
+    )
+    briefing = {
+        "meta": {
+            "date": "2250.01.01",
+            "campaign_id": "camp-upgrade",
+            "player_id": 0,
+            "empire_name": "UNE",
+        },
+        "military": {"military_power": 5000, "fleet_count": 3, "military_fleets": 2},
+        "territory": {"colonies": {"total_count": 4}},
+        "economy": {
+            "net_monthly": {
+                "energy": 10,
+                "alloys": 20,
+                "minerals": 30,
+                "food": 5,
+                "consumer_goods": 4,
+            }
+        },
+        "technology": {"tech_count": 15, "completed_count": 15},
+        "diplomacy": {"federation": 1},
+        "federation_details": {"name": "Galactic Union"},
+    }
+    legacy_hash = compute_legacy_snapshot_fingerprint(briefing)
+    new_hash = compute_save_hash_from_briefing(briefing)
+    assert legacy_hash is not None and new_hash is not None and legacy_hash != new_hash
+
+    inserted1, _ = db.insert_snapshot_if_new(
+        session_id=session_id,
+        game_date="2250.01.01",
+        save_hash=legacy_hash,
+        military_power=5000,
+        colony_count=4,
+        wars_count=0,
+        energy_net=10.0,
+        alloys_net=20.0,
+        full_briefing_json="{}",
+        event_state_json="{}",
+    )
+    assert inserted1 is True
+
+    # Reopening the identical save after upgrading to the richer fingerprint must not create a duplicate snapshot.
+    inserted2, _ = db.insert_snapshot_if_new(
+        session_id=session_id,
+        game_date="2250.01.01",
+        save_hash=new_hash,
+        legacy_save_hash=legacy_hash,
+        military_power=5000,
+        colony_count=4,
+        wars_count=0,
+        energy_net=10.0,
+        alloys_net=20.0,
+        full_briefing_json="{}",
+        event_state_json="{}",
+    )
+    assert inserted2 is False

@@ -1001,7 +1001,8 @@ def create_app() -> FastAPI:
                 )
             if not health.get("precompute_ready", False):
                 with contextlib.suppress(Exception):
-                    ingestion.request_t2_on_demand()
+                    # Wake an idle/errored worker without cancelling an active healthy build.
+                    ingestion.request_t2_on_demand(force_if_stalled_seconds=None)
                 raise HTTPException(
                     status_code=503,
                     detail={
