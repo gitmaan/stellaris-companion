@@ -5,6 +5,7 @@ import StoryContinuityPanel from '../components/StoryContinuityPanel'
 import type { TFunction } from 'i18next'
 import ChatMessage from '../components/ChatMessage'
 import ChatInput from '../components/ChatInput'
+import { CHAT_MESSAGE_MAX_LENGTH } from '../lib/chatLimits'
 import ChatGPTUsage from '../components/ChatGPTUsage'
 import { manageChatGPTUsage } from '../hooks/useChatGPT'
 import VirtualChatList from '../components/VirtualChatList'
@@ -166,6 +167,8 @@ function getProviderErrorMessage({
   }
   if (code === 'ADVISOR_INTERNAL_ERROR') return { content: String(t('chat.errors.advisorInternal')) }
   if (code === 'STORY_CHANGED') return { content: String(t('story.changed')) }
+  if (code === 'MESSAGE_TOO_LONG') return { content: String(t('chat.errors.messageTooLong', { max: CHAT_MESSAGE_MAX_LENGTH })) }
+  if (code === 'INVALID_REQUEST') return { content: String(t('chat.errors.invalidRequest')) }
   const providerName = getAdvisorProviderName(provider, t)
   const providerErrorKeys: Record<string, string> = {
     ADVISOR_PROVIDER_NOT_CONFIGURED: 'providerNotConfigured',
@@ -456,7 +459,10 @@ function ChatPage({
           timestamp: new Date(),
           isError: true,
           errorReference,
-          retryRequest: { text, requestId },
+          // Resending the same text would be rejected again; ChatInput keeps it for editing.
+          retryRequest: result.errorCode === 'MESSAGE_TOO_LONG' || result.errorCode === 'INVALID_REQUEST'
+            ? undefined
+            : { text, requestId },
           action: providerError.action,
         }
         setMessages(prev => capMessages([...prev, errorMessage]))

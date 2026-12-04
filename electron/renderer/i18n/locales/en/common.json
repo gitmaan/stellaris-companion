@@ -228,7 +228,9 @@
       "providerEmptyResponse": "{{provider}} returned an empty response. Try again or choose another model.",
       "providerRequestFailed": "{{provider}} could not reply. Open AI setup and check the connection, then try again.",
       "advisorInternal": "The Advisor hit an unexpected internal error. Please try again. If it keeps happening, report this message so we can trace it.",
-      "reference": "Reference: {{reference}}"
+      "reference": "Reference: {{reference}}",
+      "messageTooLong": "Your message is too long. Shorten it to {{max}} characters or fewer and try again.",
+      "invalidRequest": "The advisor could not accept this request. Please try again."
     },
     "providerSetup": {
       "title": "ADVISOR CONNECTION REQUIRED",

@@ -93,7 +93,9 @@
       "providerEmptyResponse": "{{provider}} 返回空响应。再试一次或选择其他型号。",
       "providerRequestFailed": "{{provider}} 无法回复。请在 AI 设置中检查连接后重试。",
       "advisorInternal": "顾问遇到意外的内部错误。请重试。如果问题持续出现，请报告此消息，以便我们追踪原因。",
-      "reference": "参考：{{reference}}"
+      "reference": "参考：{{reference}}",
+      "messageTooLong": "你的消息太长。请缩短到 {{max}} 个字符以内后重试。",
+      "invalidRequest": "顾问无法接受此请求。请重试。"
     },
     "newChat": "新聊天",
     "welcome": {

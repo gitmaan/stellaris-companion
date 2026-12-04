@@ -93,7 +93,9 @@
       "providerEmptyResponse": "{{provider}} a renvoyé une réponse vide. Réessayez ou choisissez un autre modèle.",
       "providerRequestFailed": "{{provider}} n’a pas pu répondre. Vérifiez la connexion dans la configuration IA, puis réessayez.",
       "advisorInternal": "Le Conseiller a rencontré une erreur interne inattendue. Réessayez. Si cela se reproduit, signalez ce message afin que nous puissions le retracer.",
-      "reference": "Référence : {{reference}}"
+      "reference": "Référence : {{reference}}",
+      "messageTooLong": "Votre message est trop long. Réduisez-le à {{max}} caractères maximum et réessayez.",
+      "invalidRequest": "Le conseiller n’a pas pu accepter cette demande. Veuillez réessayer."
     },
     "newChat": "Nouveau chat",
     "welcome": {

@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import Tooltip from './Tooltip'
 import PersonIcon from './PersonIcon'
 import { isCompositionKey } from '../lib/compositionKey'
+import { CHAT_MESSAGE_MAX_LENGTH } from '../lib/chatLimits'
 
 interface ChatInputProps {
   identityKey?: string
@@ -116,7 +117,7 @@ function ChatInput({ identityKey, consumedDraft, onSend, onOpenAdvisorPanel, dis
           value={message}
           onChange={(e) => setMessage(e.target.value)}
           onKeyDown={handleKeyDown}
-          maxLength={4000}
+          maxLength={CHAT_MESSAGE_MAX_LENGTH}
           placeholder={loading ? t('visualQuality.nextQuestion') : t('chat.input.placeholder')}
           aria-label={t('chat.input.label')}
           disabled={disabled}

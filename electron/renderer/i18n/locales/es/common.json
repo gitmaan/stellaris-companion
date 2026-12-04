@@ -93,7 +93,9 @@
       "providerEmptyResponse": "{{provider}} devolvió una respuesta vacía. Inténtalo de nuevo o elige otro modelo.",
       "providerRequestFailed": "{{provider}} no pudo responder. Comprueba la conexión en Configuración de IA e inténtalo de nuevo.",
       "advisorInternal": "El Asesor tuvo un error interno inesperado. Inténtalo de nuevo. Si vuelve a ocurrir, informa de este mensaje para que podamos rastrearlo.",
-      "reference": "Referencia: {{reference}}"
+      "reference": "Referencia: {{reference}}",
+      "messageTooLong": "Tu mensaje es demasiado largo. Acórtalo a {{max}} caracteres como máximo e inténtalo de nuevo.",
+      "invalidRequest": "El asesor no pudo aceptar esta solicitud. Inténtalo de nuevo."
     },
     "newChat": "Nuevo chat",
     "welcome": {

@@ -187,6 +187,59 @@ test('backendClient refuses calls cleanly when backend port is unavailable', asy
   assert.equal(called, false)
 })
 
+test('backendClient turns FastAPI 422 validation errors into a friendly message without echoing input', async () => {
+  const secretText = 'PRIVATE-PLAYER-TEXT '.repeat(1700)
+  const validationBody = (items) => async () => ({
+    ok: false,
+    status: 422,
+    text: async () => JSON.stringify({ detail: items }),
+  })
+  const makeClient = (fetchImpl) => createBackendClient({
+    host: '127.0.0.1',
+    getPort: () => 8742,
+    getAuthToken: () => 'tok',
+    fetchImpl,
+  })
+
+  const tooLong = makeClient(validationBody([{
+    type: 'string_too_long',
+    loc: ['body', 'message'],
+    msg: 'String should have at most 32000 characters',
+    input: secretText,
+    ctx: { max_length: 32000 },
+  }]))
+  const envelope = await tooLong.callBackendApiEnvelope('/api/chat', {
+    method: 'POST',
+    body: JSON.stringify({ message: secretText }),
+  })
+  assert.equal(envelope.ok, false)
+  assert.equal(envelope.http_status, 422)
+  assert.equal(envelope.code, 'MESSAGE_TOO_LONG')
+  assert.match(envelope.error, /too long/)
+  assert.match(envelope.error, /32000/)
+  assert.equal(envelope.details.max_length, 32000)
+  assert.doesNotMatch(JSON.stringify(envelope), /PRIVATE-PLAYER-TEXT/)
+  assert.doesNotMatch(envelope.error, /detail|\[\{/)
+
+  const otherInvalid = makeClient(validationBody([
+    { type: 'string_too_short', loc: ['body', 'message'], msg: 'String should have at least 1 character', input: '' },
+    { type: 'missing', loc: ['body', 'expected_revision'], msg: 'Field required', input: { message: secretText } },
+  ]))
+  await assert.rejects(
+    otherInvalid.callBackendApiOrThrow('/api/chat', { method: 'POST' }),
+    (err) => {
+      assert.equal(err.httpStatus, 422)
+      assert.equal(err.code, 'INVALID_REQUEST')
+      assert.equal(
+        err.message,
+        'The request was not valid (message: String should have at least 1 character; expected_revision: Field required).',
+      )
+      assert.doesNotMatch(JSON.stringify(err.details), /PRIVATE-PLAYER-TEXT/)
+      return true
+    },
+  )
+})
+
 test('backend ready watcher parses chunked stdout, verifies instance nonce, and rejects early exit', async () => {
   assert.equal(parseBackendReadyLine('STELLARIS_BACKEND_READY {bad'), null)
   assert.equal(parseBackendReadyLine('STELLARIS_BACKEND_READY {"port":0}'), null)

@@ -93,7 +93,9 @@
       "providerEmptyResponse": "{{provider}} retornou uma resposta vazia. Tente novamente ou escolha outro modelo.",
       "providerRequestFailed": "{{provider}} não conseguiu responder. Verifique a conexão em Configuração de IA e tente novamente.",
       "advisorInternal": "O Conselheiro encontrou um erro interno inesperado. Tente novamente. Se continuar acontecendo, relate esta mensagem para que possamos rastreá-la.",
-      "reference": "Referência: {{reference}}"
+      "reference": "Referência: {{reference}}",
+      "messageTooLong": "Sua mensagem é longa demais. Reduza-a para no máximo {{max}} caracteres e tente novamente.",
+      "invalidRequest": "O conselheiro não conseguiu aceitar esta solicitação. Tente novamente."
     },
     "newChat": "Novo chat",
     "welcome": {
