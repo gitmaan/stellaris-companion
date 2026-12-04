@@ -641,7 +641,7 @@ const discordRelay = createDiscordRelay({
   getMainWindow: () => mainWindow,
   callBackendApiOrThrow,
   getDiscordTokens: () => discordOAuth.getDiscordTokens(),
-  ensureValidTokens: () => discordOAuth.ensureValidTokens(),
+  ensureValidTokens: (options) => discordOAuth.ensureValidTokens(options),
   getResolvedLanguage: getResolvedLanguageSetting,
 })
 

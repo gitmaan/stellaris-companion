@@ -603,10 +603,13 @@ function createDiscordOAuth({
    *
    * DISC-011: Check token expiry before each reconnect attempt
    *
+   * @param {Object} [options]
+   * @param {boolean} [options.forceRefresh] - Refresh even if the access token has not
+   *   expired yet (e.g. a service rejected it with 401). An in-flight refresh is shared.
    * @returns {Promise<Object>} Valid token data
    * @throws {Error} If not authenticated or refresh fails
    */
-  async function ensureValidTokens() {
+  async function ensureValidTokens({ forceRefresh = false } = {}) {
     if (refreshInFlight) {
       return await refreshInFlight
     }
@@ -623,13 +626,16 @@ function createDiscordOAuth({
       }
 
       const expiryBuffer = 5 * 60 * 1000
-      const needsRefresh = tokens.expiresAt && tokens.expiresAt < (Date.now() + expiryBuffer)
+      const needsRefresh = forceRefresh
+        || (tokens.expiresAt && tokens.expiresAt < (Date.now() + expiryBuffer))
 
       if (!needsRefresh) {
         return tokens
       }
 
-      console.log('Discord OAuth: access token expiring soon, attempting refresh...')
+      console.log(forceRefresh
+        ? 'Discord OAuth: access token rejected, attempting refresh...'
+        : 'Discord OAuth: access token expiring soon, attempting refresh...')
 
       if (!tokens.refreshToken) {
         await clearDiscordTokens()

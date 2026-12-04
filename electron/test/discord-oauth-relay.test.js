@@ -685,10 +685,24 @@ test('Discord relay delivers /ask replies across same-user reconnect, drops for 
   assert.equal(socket1.sent.some((msg) => msg.type === 'response'), false)
   assert.equal(socket2.sent.some((msg) => msg.type === 'response' && msg.text === 'Resumed reply'), true)
 
-  socket2.emit('close', 4001, 'Token revoked')
+  // The real relay sends auth_error and then closes with 4001 (cloudflare/src/durable-object.ts).
+  socket2.emit('message', JSON.stringify({ type: 'auth_error', reason: 'Token revoked' }))
+  await new Promise((r) => setImmediate(r))
+  socket2.emit('close', 4001, 'Auth failed')
   assert.deepEqual(
     rendererEvents.filter((event) => event.ch === 'discord-auth-required'),
     [{ ch: 'discord-auth-required', payload: { reason: 'Token revoked' } }],
+  )
+  assert.equal(relay.getDiscordRelayConnectionState().state, 'disconnected')
+
+  // A bare 4001 close (no auth_error first) also asks for re-auth.
+  await relay.connectFromStoredTokens()
+  const socket3 = createdSockets[2]
+  socket3.emit('open')
+  socket3.emit('close', 4001, 'Token revoked')
+  assert.deepEqual(
+    rendererEvents.filter((event) => event.ch === 'discord-auth-required').map((event) => event.payload),
+    [{ reason: 'Token revoked' }, { reason: 'Token revoked' }],
   )
 
   // Transient 503 on initial /relay/session schedules a retry instead of stranding disconnected.
@@ -722,4 +736,135 @@ test('Discord relay delivers /ask replies across same-user reconnect, drops for 
   assert.equal(sessionCalls, 2)
   assert.equal(retrySockets.length, 1)
   retryingRelay.disconnectFromDiscordRelay()
+})
+
+test('Discord relay refreshes the Discord token once on a /relay/session 401 and asks for re-auth if it is still rejected', async () => {
+  class FakeSocket extends EventEmitter {
+    static OPEN = 1
+    constructor(url, opts) {
+      super()
+      this.url = url
+      this.opts = opts
+      this.readyState = FakeSocket.OPEN
+      this.sent = []
+    }
+    send(msg) {
+      this.sent.push(JSON.parse(msg))
+    }
+    close() {
+      this.readyState = 3
+    }
+  }
+
+  function makeRelay({ sessionStatuses, refreshError = null }) {
+    const rendererEvents = []
+    const ensureCalls = []
+    const sessionAuth = []
+    const sockets = []
+    class TrackedSocket extends FakeSocket {
+      constructor(url, opts) {
+        super(url, opts)
+        sockets.push(this)
+      }
+    }
+    const relay = createDiscordRelay({
+      relayUrl: 'https://relay.example',
+      getMainWindow: () => ({
+        isDestroyed: () => false,
+        webContents: { send: (ch, payload) => rendererEvents.push({ ch, payload }) },
+      }),
+      callBackendApiOrThrow: async () => ({ text: 'ok' }),
+      getDiscordTokens: async () => ({ accessToken: 'tok-old', userId: 'u-1' }),
+      ensureValidTokens: async (options = {}) => {
+        ensureCalls.push(options)
+        if (options.forceRefresh) {
+          if (refreshError) throw new Error(refreshError)
+          return { accessToken: 'tok-new', userId: 'u-1' }
+        }
+        return { accessToken: 'tok-old', userId: 'u-1' }
+      },
+      WebSocketImpl: TrackedSocket,
+      reconnectConfig: { initialDelayMs: 10, maxDelayMs: 50, jitterPercent: 0 },
+      fetchImpl: async (_url, init) => {
+        sessionAuth.push(init.headers.Authorization)
+        const status = sessionStatuses.shift() ?? 200
+        if (status !== 200) return { ok: false, status, headers: new Headers() }
+        return { ok: true, json: async () => ({ relay_token: 'relay-tok' }) }
+      },
+    })
+    return { relay, rendererEvents, ensureCalls, sessionAuth, sockets }
+  }
+
+  const authRequired = (events) => events.filter((event) => event.ch === 'discord-auth-required')
+
+  // 401 then OK after one forced refresh: connects with the refreshed token, no re-auth prompt.
+  const recovered = makeRelay({ sessionStatuses: [401, 200] })
+  assert.deepEqual(await recovered.relay.connectFromStoredTokens(), { success: true })
+  assert.deepEqual(recovered.sessionAuth, ['Bearer tok-old', 'Bearer tok-new'])
+  assert.equal(recovered.ensureCalls.filter((options) => options.forceRefresh).length, 1)
+  assert.equal(recovered.sockets.length, 1)
+  assert.deepEqual(authRequired(recovered.rendererEvents), [])
+  recovered.relay.disconnectFromDiscordRelay()
+
+  // Still 401 after the refresh: re-auth, no backoff retries.
+  const rejected = makeRelay({ sessionStatuses: [401, 401, 401, 401] })
+  await rejected.relay.startDiscordRelayIfConnected()
+  assert.equal(rejected.sessionAuth.length, 2)
+  assert.equal(rejected.relay.getDiscordRelayConnectionState().state, 'disconnected')
+  assert.equal(authRequired(rejected.rendererEvents).length, 1)
+  await new Promise((r) => setTimeout(r, 40))
+  assert.equal(rejected.sessionAuth.length, 2)
+  assert.equal(rejected.sockets.length, 0)
+
+  // The IPC connect path reports the re-auth instead of a generic error.
+  const rejectedIpc = makeRelay({ sessionStatuses: [401, 401] })
+  const ipcResult = await rejectedIpc.relay.connectFromStoredTokens()
+  assert.equal(ipcResult.success, false)
+  assert.notEqual(ipcResult.error, 'Failed to get relay token')
+  assert.equal(authRequired(rejectedIpc.rendererEvents).length, 1)
+
+  // A terminal refresh failure also goes straight to re-auth.
+  const expired = makeRelay({ sessionStatuses: [401], refreshError: 'TOKEN_EXPIRED' })
+  await expired.relay.startDiscordRelayIfConnected()
+  assert.equal(expired.sessionAuth.length, 1)
+  assert.deepEqual(authRequired(expired.rendererEvents).map((event) => event.payload), [{ reason: 'Token expired' }])
+})
+
+test('Discord OAuth forceRefresh refreshes a token that has not expired yet', async () => {
+  const secrets = new Map([['acc', 'still-valid-access'], ['ref', 'refresh-1']])
+  const tokenCalls = []
+  const oauth = createDiscordOAuth({
+    clientId: 'client-123',
+    shell: { openExternal: async () => {} },
+    store: createMemoryStore({
+      discordUserId: 'u-1',
+      discordUsername: 'admiral',
+      discordTokenExpiry: new Date(Date.now() + 60 * 60_000).toISOString(),
+    }),
+    getSecret: (k) => secrets.get(k) || '',
+    setSecret: (k, v) => {
+      if (v === null) secrets.delete(k)
+      else secrets.set(k, v)
+    },
+    secretKeys: { accessToken: 'acc', refreshToken: 'ref' },
+    fetchImpl: async (url) => {
+      if (String(url).includes('/oauth2/token')) {
+        tokenCalls.push(url)
+        return {
+          ok: true,
+          json: async () => ({ access_token: 'forced-access', refresh_token: 'refresh-2', expires_in: 3600 }),
+        }
+      }
+      return { ok: true, json: async () => ({ id: 'u-1', username: 'admiral' }) }
+    },
+  })
+
+  const unforced = await oauth.ensureValidTokens()
+  assert.equal(unforced.accessToken, 'still-valid-access')
+  assert.equal(tokenCalls.length, 0)
+
+  const forced = await oauth.ensureValidTokens({ forceRefresh: true })
+  assert.equal(forced.accessToken, 'forced-access')
+  assert.equal(tokenCalls.length, 1)
+  assert.equal(secrets.get('ref'), 'refresh-2')
 })
