@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import contextlib
-import io
 import logging
 import re
 import zipfile
@@ -202,8 +201,12 @@ class SaveExtractorBase:
                     f"Save gamestate exceeds maximum allowed size ({_MAX_GAMESTATE_BYTES} bytes)"
                 )
             with z.open(info) as raw:
-                with io.TextIOWrapper(raw, encoding="utf-8", errors="replace") as text:
-                    self._gamestate = text.read()
+                raw_bytes = raw.read(_MAX_GAMESTATE_BYTES + 1)
+                if len(raw_bytes) > _MAX_GAMESTATE_BYTES:
+                    raise ValueError(
+                        f"Save gamestate exceeds maximum allowed size ({_MAX_GAMESTATE_BYTES} bytes)"
+                    )
+                self._gamestate = raw_bytes.decode("utf-8", errors="replace")
 
     def _get_section_bounds(self, section_name: str) -> tuple[int, int] | None:
         """Get cached (start, end) bounds for a top-level section."""

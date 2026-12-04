@@ -1291,6 +1291,13 @@ def test_leviathans_defeated_and_system_visibility(tmp_path, monkeypatch):
                 "12": {
                     "name": "Stellarite Devourer",
                     "type": "guardian_stellarite",
+                    "starting_system": 1,
+                    "fleets_manager": {"owned_fleets": []},
+                },
+                "13": {
+                    "name": "Enigmatic Fortress",
+                    "type": "guardian_fortress",
+                    "starting_system": 2,
                     "fleets_manager": {"owned_fleets": []},
                 },
             },
@@ -1307,13 +1314,15 @@ def test_leviathans_defeated_and_system_visibility(tmp_path, monkeypatch):
         monkeypatch.setattr(extractor, "get_player_empire_id", lambda: 0)
 
         # System-level visited_by enables visibility gating without country keys:
-        # alive guardian in visited system (Ether Drake) and defeated guardian (Stellarite) appear;
-        # alive guardian in unvisited system (Dimensional Horror) stays hidden.
+        # alive guardian in visited system (Ether Drake) and defeated guardian in
+        # visited system (Stellarite) appear; alive guardian (Dimensional Horror)
+        # and defeated guardian (Enigmatic Fortress) in unvisited systems stay hidden.
         levs = extractor.get_leviathans()
         by_type = {entry["type"]: entry for entry in levs["leviathans"]}
         assert by_type["ether_drake"]["status"] == "alive"
         assert by_type["stellarite"]["status"] == "defeated"
         assert "dimensional_horror" not in by_type
+        assert "enigmatic_fortress" not in by_type
 
 
 def test_untracked_megastructures_keeps_ruined(tmp_path, monkeypatch):

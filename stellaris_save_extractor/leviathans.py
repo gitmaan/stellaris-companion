@@ -130,7 +130,7 @@ class LeviathansMixin:
 
         fleets: dict[str, int] = {}
         for cid, kind, country, owned_fids in candidates:
-            if gate_visibility and owned_fids:
+            if gate_visibility:
                 is_contacted = False
                 if contacted_ids is not None:
                     with contextlib.suppress(ValueError, TypeError):
