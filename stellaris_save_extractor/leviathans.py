@@ -79,8 +79,11 @@ class LeviathansMixin:
 
         Each kind has its own country type in the game. One that still has fleets
         is alive; one whose country remains with no fleets has been wiped out.
-        When visibility/contact data is available in the save, unvisited and
-        uncontacted guardians are gated to avoid spoiling undiscovered systems.
+        When visibility/contact data is available in the save, living creatures
+        the player has neither contacted nor seen in a visited system are hidden
+        to avoid spoiling undiscovered systems. A wiped-out kind leaves no
+        contact or fleet location behind, so it is reported unless its recorded
+        home system is one the player has never visited.
 
         Returns:
             Dict with:
@@ -136,16 +139,25 @@ class LeviathansMixin:
                     with contextlib.suppress(ValueError, TypeError):
                         is_contacted = int(cid) in contacted_ids
                 is_visited = False
+                start_sys = country.get("starting_system")
+                if str(start_sys) == "4294967295":
+                    start_sys = None
                 if visited_systems is not None:
                     if any(fleet_systems.get(fid) in visited_systems for fid in owned_fids):
                         is_visited = True
-                    else:
-                        # Check country capital/starting system if recorded
-                        start_sys = country.get("starting_system")
-                        if start_sys is not None and str(start_sys) in visited_systems:
-                            is_visited = True
+                    elif start_sys is not None and str(start_sys) in visited_systems:
+                        # Country capital/starting system, if recorded
+                        is_visited = True
                 if not is_contacted and not is_visited:
-                    continue
+                    if owned_fids:
+                        # A living creature the player has not met or seen.
+                        continue
+                    # A wiped-out kind has no fleets left to locate and its
+                    # relations with the player are gone, so the save keeps no
+                    # trace of the encounter. Report it unless the save records a
+                    # home system the player has never been to.
+                    if visited_systems is not None and start_sys is not None:
+                        continue
 
             fleets[kind] = fleets.get(kind, 0) + len(owned_fids)
 

@@ -9,6 +9,10 @@ from .save_values import is_yes, repeated
 
 logger = logging.getLogger(__name__)
 
+# Shown for a bordering empire the player has not contacted when the save holds
+# no pre-contact placeholder name for it.
+UNKNOWN_EMPIRE_NAME = "Unknown Empire"
+
 
 class GeographyMixin:
     """Strategic geography: border neighbors, chokepoints, empire centroid."""
@@ -107,10 +111,17 @@ class GeographyMixin:
 
         Returns:
             Dict with:
-            - border_neighbors: list of {empire_name, empire_id, direction, shared_border_systems}
-            - chokepoints: list of {system_name, system_id, friendly_connections, enemy_neighbors}
+            - border_neighbors: list of {empire_name, empire_id, direction,
+              shared_border_systems, is_friendly, has_contact}
+            - chokepoints: list of {system_name, system_id, friendly_connections,
+              neighbor_empires, enemy_neighbors?, allied_neighbors?}
             - empire_centroid: {x, y} or None
             - total_player_systems: int
+
+        An empire the player borders but has not established communications with
+        is still listed (its border is on the player's map), but under the
+        placeholder name the game shows before contact (e.g. "Upsilon Aliens"),
+        or "Unknown Empire", with ``has_contact: False``.
         """
         result: dict[str, Any] = {
             "border_neighbors": [],
@@ -182,8 +193,22 @@ class GeographyMixin:
         # (so allies and vassals are never labeled as enemy_neighbors).
         contacted_ids = self._get_contacted_country_ids()
         friendly_ids = self._get_friendly_empire_ids(player_id)
+        precontact_names: dict[int, str] | None = None
 
-        # Border neighbors: non-player contacted empires sharing a hyperlane border
+        def is_contacted(empire_id: int) -> bool:
+            return contacted_ids is None or empire_id in contacted_ids
+
+        def display_name(empire_id: int) -> str:
+            # Uncontacted empires keep the game's pre-contact placeholder name so
+            # their real name and identity are not spoiled.
+            nonlocal precontact_names
+            if is_contacted(empire_id):
+                return country_names.get(empire_id, f"Empire #{empire_id}")
+            if precontact_names is None:
+                precontact_names = self._get_precontact_names(player_id)
+            return precontact_names.get(empire_id, UNKNOWN_EMPIRE_NAME)
+
+        # Border neighbors: non-player empires sharing a hyperlane border
         border_counts: dict[int, int] = {}  # empire_id -> shared border systems
 
         for sys_id in player_systems:
@@ -191,13 +216,11 @@ class GeographyMixin:
                 neighbor_owner = owner_map.get(neighbor_id)
                 if neighbor_owner is None or neighbor_owner == player_id:
                     continue
-                if contacted_ids is not None and neighbor_owner not in contacted_ids:
-                    continue
                 border_counts[neighbor_owner] = border_counts.get(neighbor_owner, 0) + 1
 
         border_neighbors: list[dict[str, Any]] = []
         for empire_id, shared_count in sorted(border_counts.items(), key=lambda x: -x[1]):
-            empire_name = country_names.get(empire_id, f"Empire #{empire_id}")
+            empire_name = display_name(empire_id)
             direction = ""
             if centroid_x is not None:
                 direction = self._compute_empire_direction(
@@ -210,13 +233,14 @@ class GeographyMixin:
                     "direction": direction,
                     "shared_border_systems": shared_count,
                     "is_friendly": empire_id in friendly_ids,
+                    "has_contact": is_contacted(empire_id),
                 }
             )
 
         result["border_neighbors"] = border_neighbors[:15]
 
         # Chokepoints: border entry point analysis.
-        # For each contacted border empire, find which player systems they border.
+        # For each border empire, find which player systems they border.
         # Only non-allied/non-subject empires are labeled in `enemy_neighbors`
         # (allies, defensive pact partners, federation members, and subjects/overlords
         # are tracked in `border_neighbors` / `allied_neighbors` instead).
@@ -229,8 +253,6 @@ class GeographyMixin:
                 neighbor_owner = owner_map.get(neighbor_id)
                 if neighbor_owner is None or neighbor_owner == player_id:
                     continue
-                if contacted_ids is not None and neighbor_owner not in contacted_ids:
-                    continue
                 border_entry_points.setdefault(neighbor_owner, set()).add(sys_id)
 
         chokepoint_enemies: dict[str, list[str]] = {}
@@ -238,7 +260,7 @@ class GeographyMixin:
         for empire_id, entry_systems in border_entry_points.items():
             if len(entry_systems) > 2:
                 continue
-            empire_name = country_names.get(empire_id, f"Empire #{empire_id}")
+            empire_name = display_name(empire_id)
             target_map = chokepoint_allies if empire_id in friendly_ids else chokepoint_enemies
             for sys_id in entry_systems:
                 target_map.setdefault(sys_id, []).append(empire_name)
@@ -269,6 +291,32 @@ class GeographyMixin:
         result["chokepoints"] = chokepoints[:10]
 
         return result
+
+    def _get_precontact_names(self, player_id: int) -> dict[int, str]:
+        """Map uncontacted country IDs to the placeholder name the game shows.
+
+        Before communications are established the player's relation entry for an
+        empire carries ``pre_communications_name`` (e.g. "Upsilon Aliens").
+        """
+        names: dict[int, str] = {}
+        player_country = self._get_player_country_entry(player_id)
+        rm = player_country.get("relations_manager") if isinstance(player_country, dict) else None
+        if not isinstance(rm, dict):
+            return names
+        for rel in repeated(rm.get("relation")):
+            if not isinstance(rel, dict) or str(rel.get("owner")) != str(player_id):
+                continue
+            block = rel.get("pre_communications_name")
+            if block is None:
+                continue
+            try:
+                cid = int(rel["country"])
+            except (KeyError, ValueError, TypeError):
+                continue
+            name = self.resolve_name(block, default="", context="country").display
+            if name:
+                names[cid] = name
+        return names
 
     def _get_friendly_empire_ids(self, player_id: int) -> set[int]:
         """Return country IDs of allies, federation members, defensive pact partners,

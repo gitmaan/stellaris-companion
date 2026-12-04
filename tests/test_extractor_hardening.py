@@ -504,8 +504,20 @@ def test_spoiler_safe_gating_across_diplomacy_megastructures_leviathans_geograph
                         {
                             "owner": "0",
                             "country": "2",
-                            "communications": "no",
+                            "contact": "yes",
                             "relation_current": "-50",
+                            "pre_communications_name": {
+                                "key": "%ADJ%",
+                                "variables": [
+                                    {
+                                        "key": "1",
+                                        "value": {
+                                            "key": "Upsilon",
+                                            "variables": [{"key": "1", "value": {"key": "Aliens"}}],
+                                        },
+                                    }
+                                ],
+                            },
                         },
                         {
                             "owner": "0",
@@ -660,10 +672,15 @@ def test_spoiler_safe_gating_across_diplomacy_megastructures_leviathans_geograph
     assert [g["type"] for g in levs["leviathans"]] == ["ether_drake"]
     assert "reward" not in levs["leviathans"][0]
 
-    # Geography: uncontacted neighbor (2) hidden, ally (1) NOT in enemy_neighbors
-    assert [n["empire_name"] for n in geo["border_neighbors"]] == ["Allied Republic"]
-    assert geo["chokepoints"][0].get("enemy_neighbors", []) == []
+    # Geography: uncontacted neighbor (2) listed under the game's pre-contact
+    # name only, and the ally (1) is NOT in enemy_neighbors
+    assert [
+        (n["empire_name"], n["empire_id"], n["has_contact"], n["is_friendly"])
+        for n in geo["border_neighbors"]
+    ] == [("Allied Republic", 1, True, True), ("Upsilon Aliens", 2, False, False)]
+    assert geo["chokepoints"][0]["enemy_neighbors"] == ["Upsilon Aliens"]
     assert geo["chokepoints"][0]["allied_neighbors"] == ["Allied Republic"]
+    assert "Secret Empire" not in json.dumps(geo)
 
     # Species briefing omits galaxy_summary spoiler counts
     assert "galaxy_summary" not in species
@@ -674,6 +691,85 @@ def test_spoiler_safe_gating_across_diplomacy_megastructures_leviathans_geograph
     assert "trade" in sit_econ["deficit_resources"]
     assert "energy" in sit_econ["deficit_resources"]
     assert "net_monthly" not in sit_econ
+
+
+def _border_sections(*, contacted: bool) -> dict:
+    relation = {"owner": "0", "country": "2", "contact": "yes"}
+    if contacted:
+        relation["communications"] = "yes"
+    return {
+        "player": [{"name": "Tester", "country": "0"}],
+        "country": {
+            "0": country(
+                "United Earth",
+                fleets_manager={"owned_fleets": [{"fleet": "100"}]},
+                visited_objects=["10"],
+                relations_manager={"relation": [relation]},
+            ),
+            "2": country("Secret Empire", fleets_manager={"owned_fleets": [{"fleet": "102"}]}),
+        },
+        "ships": {"1000": {"fleet": "100"}, "1002": {"fleet": "102"}},
+        "starbase_mgr": {
+            "starbases": {
+                "10": {"owner": "0", "system": "10", "station": "1000"},
+                "12": {"owner": "2", "system": "12", "station": "1002"},
+            }
+        },
+        "galactic_object": {
+            "10": {
+                "name": {"key": "Sol", "literal": "yes"},
+                "starbases": ["10"],
+                "coordinate": {"x": 0, "y": 0},
+                "hyperlane": [{"to": "12"}],
+            },
+            "12": {
+                "name": {"key": "Their Border", "literal": "yes"},
+                "starbases": ["12"],
+                "coordinate": {"x": 0, "y": 50},
+                "hyperlane": [{"to": "10"}],
+            },
+        },
+        "agreements": {},
+    }
+
+
+def test_uncontacted_border_neighbor_is_listed_without_its_identity(tmp_path):
+    from backend.core.events import compute_events
+
+    # No pre_communications_name in the save: generic placeholder.
+    with _with_session(tmp_path, _border_sections(contacted=False)) as (ext, _, _):
+        before = ext.get_strategic_geography()
+    with _with_session(tmp_path, _border_sections(contacted=True)) as (ext, _, _):
+        after = ext.get_strategic_geography()
+
+    [unknown] = before["border_neighbors"]
+    assert unknown["empire_name"] == "Unknown Empire"
+    assert unknown["has_contact"] is False
+    assert before["chokepoints"][0]["enemy_neighbors"] == ["Unknown Empire"]
+    assert "Secret Empire" not in json.dumps(before)
+
+    [known] = after["border_neighbors"]
+    assert (known["empire_name"], known["has_contact"]) == ("Secret Empire", True)
+
+    def snapshot(geography: dict | None) -> dict:
+        history = {"geography": geography} if geography else {}
+        return {"meta": {"date": "2230.01.01"}, "history": history}
+
+    # A newly visible border is reported, under the placeholder name...
+    first = compute_events(
+        prev=snapshot({"border_neighbors": []}),
+        curr=snapshot(before),
+        from_snapshot_id=1,
+        to_snapshot_id=2,
+    )
+    new = [e.data["empire_name"] for e in first if e.event_type == "new_border_contact"]
+    assert new == ["Unknown Empire"]
+
+    # ...and making contact later reveals the name without a second "new neighbour".
+    second = compute_events(
+        prev=snapshot(before), curr=snapshot(after), from_snapshot_id=2, to_snapshot_id=3
+    )
+    assert not [e for e in second if e.event_type == "new_border_contact"]
 
 
 # ---------------------------------------------------------------------------
@@ -1300,10 +1396,23 @@ def test_leviathans_defeated_and_system_visibility(tmp_path, monkeypatch):
                     "starting_system": 2,
                     "fleets_manager": {"owned_fleets": []},
                 },
+                # Like real space-fauna countries: no starting_system, and once
+                # its last fleet dies no relation with the player remains.
+                "14": {
+                    "name": "Space Amoeba",
+                    "type": "amoeba",
+                    "fleets_manager": {"owned_fleets": []},
+                },
+                "15": {
+                    "name": "Crystalline Entities",
+                    "type": "crystal",
+                    "fleets_manager": {"owned_fleets": [{"fleet": 52}]},
+                },
             },
             "fleet": {
                 "50": {"movement_manager": {"coordinate": {"origin": 1}}},
                 "51": {"movement_manager": {"coordinate": {"origin": 2}}},
+                "52": {"movement_manager": {"coordinate": {"origin": 2}}},
             },
             "galactic_object": {
                 "1": {"name": "Visited System", "visited_by": [0]},
@@ -1317,12 +1426,18 @@ def test_leviathans_defeated_and_system_visibility(tmp_path, monkeypatch):
         # alive guardian in visited system (Ether Drake) and defeated guardian in
         # visited system (Stellarite) appear; alive guardian (Dimensional Horror)
         # and defeated guardian (Enigmatic Fortress) in unvisited systems stay hidden.
+        # A defeated kind with no recorded home (Space Amoeba) leaves nothing to
+        # locate, so it is still reported; a living one never seen stays hidden.
         levs = extractor.get_leviathans()
         by_type = {entry["type"]: entry for entry in levs["leviathans"]}
         assert by_type["ether_drake"]["status"] == "alive"
         assert by_type["stellarite"]["status"] == "defeated"
+        assert by_type["amoeba"]["status"] == "defeated"
         assert "dimensional_horror" not in by_type
         assert "enigmatic_fortress" not in by_type
+        assert "crystal" not in by_type
+        assert levs["defeated_count"] == 2
+        assert levs["alive_count"] == 1
 
 
 def test_untracked_megastructures_keeps_ruined(tmp_path, monkeypatch):
