@@ -264,7 +264,13 @@ def test_current_month_legacy_fallback_in_resources_and_budget(tmp_path):
 def test_espionage_filters_to_player_owned_spy_networks(tmp_path):
     sections = {
         "player": [{"name": "Tester", "country": "0"}],
-        "country": {"0": country("United Earth"), "1": country("Rival"), "2": country("Third")},
+        "country": {
+            # The player's own list of networks (as real saves write it) names one
+            # whose spy_networks entry is missing here.
+            "0": country("United Earth", espionage_manager={"spy_networks": ["10", "30"]}),
+            "1": country("Rival", espionage_manager={"spy_networks": ["20"]}),
+            "2": country("Third"),
+        },
         "spy_networks": {
             "10": {"owner": "0", "target": "1"},
             "20": {"owner": "1", "target": "2"},
@@ -276,6 +282,12 @@ def test_espionage_filters_to_player_owned_spy_networks(tmp_path):
                     "spy_network": "10",
                     "target": {"id": "1"},
                     "days_left": "30",
+                },
+                "300": {
+                    "type": "operation_sabotage_starbase",
+                    "spy_network": "30",
+                    "target": {"id": "2"},
+                    "days_left": "60",
                 },
                 "200": {
                     "type": "operation_steal_technology",
@@ -290,9 +302,10 @@ def test_espionage_filters_to_player_owned_spy_networks(tmp_path):
         player_only = ext.get_espionage()
         all_ops = ext.get_espionage(include_all=True)
 
-    assert [op["operation_id"] for op in player_only["operations"]] == ["100"]
-    assert player_only["operations"][0]["target_country_id"] == 1
-    assert sorted(op["operation_id"] for op in all_ops["operations"]) == ["100", "200"]
+    assert sorted(op["operation_id"] for op in player_only["operations"]) == ["100", "300"]
+    by_id = {op["operation_id"]: op for op in player_only["operations"]}
+    assert by_id["100"]["target_country_id"] == 1
+    assert sorted(op["operation_id"] for op in all_ops["operations"]) == ["100", "200", "300"]
 
 
 def test_species_template_variables_and_rights_name(tmp_path):

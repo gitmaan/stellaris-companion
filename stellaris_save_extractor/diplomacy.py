@@ -1066,14 +1066,18 @@ class DiplomacyMixin:
                     if owner is not None and str(owner) == str(player_id):
                         with contextlib.suppress(ValueError, TypeError):
                             player_network_ids.add(int(net_id))
+            # The country also lists the networks it owns, as bare IDs, under
+            # espionage_manager.spy_networks.
             player_country = self._get_player_country_entry(player_id)
-            if isinstance(player_country, dict):
-                for raw_net in repeated(player_country.get("spy_networks")):
-                    if isinstance(raw_net, dict):
-                        raw_net = raw_net.get("id") or raw_net.get("network")
-                    if raw_net is not None:
-                        with contextlib.suppress(ValueError, TypeError):
-                            player_network_ids.add(int(raw_net))
+            espionage_manager = (
+                player_country.get("espionage_manager")
+                if isinstance(player_country, dict)
+                else None
+            )
+            if isinstance(espionage_manager, dict):
+                for raw_net in repeated(espionage_manager.get("spy_networks")):
+                    with contextlib.suppress(ValueError, TypeError):
+                        player_network_ids.add(int(raw_net))
 
         operations_found: list[dict] = []
         country_names = self._get_country_names_map()
