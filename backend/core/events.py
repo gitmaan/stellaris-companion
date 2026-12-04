@@ -795,18 +795,28 @@ def compute_events(
     curr_ruler_id = curr_ruler.get("ruler_id")
 
     if prev_ruler_id is not None and curr_ruler_id is not None and prev_ruler_id != curr_ruler_id:
-        old_ruler_data = (
-            curr_leaders.get(prev_ruler_id, {}) if prev_ruler_id in curr_leaders else {}
-        )
+        old_ruler_data = curr_leaders.get(prev_ruler_id, {})
         old_ruler_died = bool(old_ruler_data.get("death_date"))
+        # The game deletes a leader who dies, so a previous ruler missing from
+        # the new roster died or otherwise left; an election leaves them in it.
+        old_ruler_gone = (
+            not old_ruler_died
+            and bool(curr_leaders)
+            and prev_ruler_id in prev_leaders
+            and prev_ruler_id not in curr_leaders
+        )
 
         prev_name = prev_ruler.get("ruler_name") or f"Ruler #{prev_ruler_id}"
         curr_name = curr_ruler.get("ruler_name") or f"Ruler #{curr_ruler_id}"
-        summary = (
-            f"New ruler: {curr_name} (succeeded {prev_name} after death)"
-            if old_ruler_died
-            else f"New ruler: {curr_name} (replacing {prev_name})"
-        )
+        if old_ruler_died:
+            summary = f"New ruler: {curr_name} (succeeded {prev_name} after death)"
+            cause = "succession_after_death"
+        elif old_ruler_gone:
+            summary = f"New ruler: {curr_name} (succeeded {prev_name}, who died or left office)"
+            cause = "previous_ruler_died_or_left"
+        else:
+            summary = f"New ruler: {curr_name} (replacing {prev_name})"
+            cause = "election_or_change"
         events.append(
             DetectedEvent(
                 event_type="ruler_changed",
@@ -817,7 +827,8 @@ def compute_events(
                     "new_ruler_id": curr_ruler_id,
                     "new_ruler_name": curr_name,
                     "old_ruler_died": old_ruler_died,
-                    "cause": "succession_after_death" if old_ruler_died else "election_or_change",
+                    "old_ruler_left_roster": old_ruler_gone,
+                    "cause": cause,
                     "from_snapshot_id": from_snapshot_id,
                     "to_snapshot_id": to_snapshot_id,
                 },

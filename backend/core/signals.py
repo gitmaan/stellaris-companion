@@ -27,7 +27,8 @@ SIGNALS_FORMAT_VERSION = 1
 # Bump when the way treaties are read from a save changes. Two snapshots read
 # differently are not compared, so a corrected reading is not recorded in the
 # campaign history as treaties signed or ended on the day the app was updated.
-TREATY_READING_VERSION = 2
+# 3: embassies and truces are also read from the player's relation flags.
+TREATY_READING_VERSION = 3
 
 _MEGASTRUCTURE_STAGE_SUFFIX_RE = re.compile(r"_(\d+)$")
 
@@ -1571,15 +1572,6 @@ def _extract_geography_signals(extractor: SaveExtractor) -> dict[str, Any]:
             "empire_centroid": None,
             "total_player_systems": 0,
         }
-    border_neighbors = raw.get("border_neighbors")
-    if isinstance(border_neighbors, list) and any(
-        isinstance(n, dict) and n.get("has_contact") is False for n in border_neighbors
-    ):
-        filtered = dict(raw)
-        filtered["border_neighbors"] = [
-            n
-            for n in border_neighbors
-            if not (isinstance(n, dict) and n.get("has_contact") is False)
-        ]
-        return filtered
+    # Uncontacted border empires are kept: the player sees their borders on the
+    # map, and the extractor names them with a placeholder until contact.
     return raw

@@ -15,6 +15,11 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
+# Longest chat message the advisor accepts. Generous so pasted ship designs,
+# logs or long questions go through whole, while still bounding abuse. The
+# desktop chat input uses the same limit.
+MAX_CHAT_MESSAGE_CHARS = 32_000
+
 
 @dataclass
 class Turn:

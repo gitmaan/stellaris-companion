@@ -387,6 +387,7 @@ class BriefingMixin:
                 "war_in_heaven": fallen["war_in_heaven"],
                 "empires": [
                     {
+                        "country_id": e.get("country_id"),
                         "name": e["name"],
                         "status": e["status"],
                         "archetype": e["archetype"],
@@ -505,6 +506,7 @@ class BriefingMixin:
                 "war_in_heaven": fallen["war_in_heaven"],
                 "empires": [
                     {
+                        "country_id": e.get("country_id"),
                         "name": e["name"],
                         "status": e["status"],
                         "archetype": e["archetype"],

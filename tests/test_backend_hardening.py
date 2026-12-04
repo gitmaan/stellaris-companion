@@ -40,7 +40,7 @@ from backend.core.chronicle_store import (
     load_chapters_data,
 )
 from backend.core.companion import Companion
-from backend.core.conversation import ConversationManager
+from backend.core.conversation import MAX_CHAT_MESSAGE_CHARS, ConversationManager
 from backend.core.database import GameDatabase, PlaythroughNotTrashedError
 from backend.core.events import compute_events
 from backend.core.history import (
@@ -49,11 +49,12 @@ from backend.core.history import (
     record_snapshot_from_companion,
 )
 from backend.core.ingestion import IngestionManager, _is_same_campaign_forward_update
-from backend.core.model_briefing import build_model_briefing
+from backend.core.model_briefing import UNCONTACTED_EMPIRE_NAME, build_model_briefing
 from backend.core.report_save import describe_report_save
 from backend.core.reporting import _extract_report_metrics
 from backend.core.save_watcher import SaveFileHandler
 from backend.core.signals import (
+    TREATY_READING_VERSION,
     _extract_diplomacy_signals,
     _extract_leader_signals,
     _extract_menace_signals,
@@ -480,11 +481,30 @@ def test_events_tech_completed_war_ended_evidence_and_ruler_succession_on_death(
     assert war_data["battle_stats"]["their_ship_losses"] == 15
     assert war_data["strategic_control"] == {"enemy_capitals_occupied": ["Xeno Prime"]}
 
-    # Removal from leader roster without death_date stays neutral (no fabricated death)
+    # The game deletes dead leaders, so a previous ruler missing from the new
+    # roster died or left office; it must not be reported as an election.
     assert "ruler_changed" in by_type
-    assert by_type["ruler_changed"].data["old_ruler_died"] is False
-    assert by_type["ruler_changed"].data["cause"] == "election_or_change"
-    assert "replacing Emperor Valen" in by_type["ruler_changed"].summary
+    ruler_gone_ev = by_type["ruler_changed"]
+    assert ruler_gone_ev.data["old_ruler_died"] is False
+    assert ruler_gone_ev.data["old_ruler_left_roster"] is True
+    assert ruler_gone_ev.data["cause"] == "previous_ruler_died_or_left"
+    assert "election" not in ruler_gone_ev.data["cause"]
+    assert "who died or left office" in ruler_gone_ev.summary
+
+    # A previous ruler still in the roster without a death date lost office
+    # some other way (election, coup), which stays a neutral change.
+    curr_with_old_ruler = json.loads(json.dumps(curr))
+    curr_with_old_ruler["history"]["leaders"]["leaders"].append(
+        {"id": 10, "class": "official", "name": "Emperor Valen"}
+    )
+    events_change = compute_events(
+        prev=prev, curr=curr_with_old_ruler, from_snapshot_id=1, to_snapshot_id=3
+    )
+    ruler_change_ev = next(e for e in events_change if e.event_type == "ruler_changed")
+    assert ruler_change_ev.data["old_ruler_died"] is False
+    assert ruler_change_ev.data["old_ruler_left_roster"] is False
+    assert ruler_change_ev.data["cause"] == "election_or_change"
+    assert "replacing Emperor Valen" in ruler_change_ev.summary
 
     # Recorded death_date on the previous ruler is reported as succession after death
     curr_with_death = json.loads(json.dumps(curr))
@@ -901,6 +921,30 @@ def test_companion_memoization_multilingual_naval_intent_and_backtick_escape(mon
     assert "Ollama reported 120 prompt tokens; increase num_ctx." in warn_text
     assert "Brief answer" in warn_text
 
+    # The notice is shown with the answer but is not part of it: it is neither kept
+    # for the server to store nor fed back to the model with the next question.
+    warn_reply = comp.ask_precomputed_with_context(question="Fourth?", session_key="memo")
+    assert "increase num_ctx" in warn_reply.text
+    assert warn_reply.answer == "Brief answer"
+
+    seen_prompts: list[str] = []
+
+    class _RecordingGen:
+        def generate(self, **kwargs):
+            seen_prompts.append(kwargs["user_prompt"])
+            return AdvisorGenerationResult(
+                text="Next answer",
+                model="llama3",
+                requested_model="llama3",
+                provider="ollama",
+                completion={"status": "complete"},
+            )
+
+    comp._advisor_generator = _RecordingGen()
+    comp.ask_precomputed(question="Fifth?", session_key="memo")
+    assert "Brief answer" in seen_prompts[-1]
+    assert "increase num_ctx" not in seen_prompts[-1]
+
 
 def test_providers_truncation_warning_retries_blank_key_finish_reasons_and_pooling(monkeypatch):
     monkeypatch.setattr("backend.core.advisor_providers._TRANSIENT_RETRY_DELAY_SECONDS", 0.0)
@@ -1177,6 +1221,16 @@ def test_chronicle_sync_preserves_revision_pending_count_and_null_date(tmp_path)
         db.close()
 
 
+def test_chat_request_accepts_long_pastes_up_to_the_shared_limit():
+    # The desktop chat input allows the same length, so a long paste is never
+    # rejected by the API after the input accepted it.
+    assert MAX_CHAT_MESSAGE_CHARS == 32_000
+    long_message = "Design notes: " + ("x" * (MAX_CHAT_MESSAGE_CHARS - 14))
+    assert api_server.ChatRequest(message=long_message).message == long_message
+    with pytest.raises(ValueError):
+        api_server.ChatRequest(message=long_message + "x")
+
+
 def test_server_diagnostics_backfill_chronicle_guard_and_max_length_caps(tmp_path, monkeypatch):
     monkeypatch.setenv("STELLARIS_API_TOKEN", "tok")
     db = GameDatabase(tmp_path / "srv.db")
@@ -1226,7 +1280,9 @@ def test_server_diagnostics_backfill_chronicle_guard_and_max_length_caps(tmp_pat
 
         # Max length / limit caps -> 422 validation errors
         assert (
-            client.post("/api/chat", headers=headers, json={"message": "x" * 4001}).status_code
+            client.post(
+                "/api/chat", headers=headers, json={"message": "x" * (MAX_CHAT_MESSAGE_CHARS + 1)}
+            ).status_code
             == 422
         )
         assert (
@@ -1680,8 +1736,10 @@ def test_chronicle_exact_snapshot_contact_gating_hash_details_and_mcp_prefix(tmp
     assert [r["empire_name"] for r in projected["diplomacy"]["relations"]] == ["Friend"]
     assert projected["diplomacy"]["empire_count"] == 1
     assert projected["diplomacy"]["relation_count"] == 1
+    # An uncontacted border empire stays on the map, but not by name.
     assert [b["empire_name"] for b in projected["strategic_geography"]["border_neighbors"]] == [
-        "Friend"
+        "Friend",
+        UNCONTACTED_EMPIRE_NAME,
     ]
 
     # 3. compute_save_hash_from_briefing tracks history.wars.details_by_id updates
@@ -1817,7 +1875,14 @@ def test_zero_contact_real_shape_scrubbing_and_compaction_roundtrip():
     assert projected["diplomacy"]["treaties"] == []
     assert projected["species"]["known_empire_species"] == []
     assert "0 diplomatically contacted empires" in projected["species"]["_note"]
-    assert projected["strategic_geography"]["border_neighbors"] == []
+    assert projected["strategic_geography"]["border_neighbors"] == [
+        {
+            "empire_id": 10,
+            "empire_name": UNCONTACTED_EMPIRE_NAME,
+            "direction": "east",
+            "has_contact": False,
+        }
+    ]
 
     compact_zero = compact_chronicle_context(zero_contact_briefing)
     assert compact_zero["diplomacy"]["relations"] == []
@@ -2280,7 +2345,7 @@ def test_diplomacy_extractor_error_marks_unread_and_relations_emit_embassy_and_t
                 "allies": [4],
                 "rivals": [],
                 "treaties": {"defensive_pact": [4]},
-                "treaty_reading": 2,
+                "treaty_reading": TREATY_READING_VERSION,
                 "empire_names": {"4": "Star League"},
                 "known_empire_ids": [4],
             }
@@ -2322,42 +2387,248 @@ def test_diplomacy_extractor_error_marks_unread_and_relations_emit_embassy_and_t
     assert dip_signals["treaties"]["truce"] == [4]
 
 
-def test_model_briefing_filters_uncontacted_top_level_fallen_empires():
-    from backend.core.model_briefing import build_model_briefing
+def test_reading_embassies_from_relation_flags_does_not_sign_treaties_on_upgrade():
+    """Embassies and truces read from relation flags are a new reading, not new treaties."""
+    extractor = MagicMock()
+    extractor.get_player_empire_id.return_value = 0
+    extractor.get_diplomacy.return_value = {
+        "relations": [
+            {
+                "country_id": 4,
+                "empire_name": "Star League",
+                "has_contact": True,
+                "embassy": True,
+                "has_truce": True,
+            },
+            {"country_id": 6, "empire_name": "Iron Pact", "has_contact": True, "embassy": True},
+        ],
+        "treaties": [],
+        "allies": [],
+        "rivals": [],
+    }
+    curr_dip = _extract_diplomacy_signals(extractor)
+    assert TREATY_READING_VERSION >= 3
+    assert curr_dip["treaty_reading"] == TREATY_READING_VERSION
+    assert curr_dip["treaties"] == {"embassy": [4, 6], "truce": [4]}
 
-    briefing = {
+    # The snapshot stored before the upgrade read no embassies or truces from flags.
+    prev_dip = {
+        "player_id": 0,
+        "allies": [],
+        "rivals": [],
+        "treaties": {},
+        "treaty_reading": 2,
+        "empire_names": {"4": "Star League", "6": "Iron Pact"},
+        "known_empire_ids": [4, 6],
+    }
+    prev = {"meta": {"date": "2509.01.01"}, "history": {"diplomacy": prev_dip}}
+    curr = {"meta": {"date": "2509.07.01"}, "history": {"diplomacy": curr_dip}}
+    events = compute_events(prev=prev, curr=curr, from_snapshot_id=1, to_snapshot_id=2)
+    assert not [e for e in events if e.event_type in {"treaty_signed", "treaty_ended"}]
+
+
+def test_uncontacted_border_empires_stay_in_geography_signals_and_events():
+    """Border empires are shown before contact, under the extractor's placeholder name."""
+    from backend.core.signals import _extract_geography_signals
+
+    extractor = MagicMock()
+    extractor.get_strategic_geography.return_value = {
+        "border_neighbors": [
+            {"empire_id": 1, "empire_name": "Known Empire", "direction": "north"},
+            {
+                "empire_id": 7,
+                "empire_name": "Unknown neighbour",
+                "direction": "east",
+                "has_contact": False,
+            },
+        ],
+        "chokepoints": [],
+        "empire_centroid": None,
+        "total_player_systems": 12,
+    }
+    curr_geo = _extract_geography_signals(extractor)
+    assert [n["empire_id"] for n in curr_geo["border_neighbors"]] == [1, 7]
+
+    prev = {
+        "history": {
+            "geography": {
+                "border_neighbors": [
+                    {"empire_id": 1, "empire_name": "Known Empire", "direction": "north"}
+                ]
+            }
+        }
+    }
+    curr = {"history": {"geography": curr_geo}}
+    events = compute_events(prev=prev, curr=curr, from_snapshot_id=1, to_snapshot_id=2)
+    border_events = [e for e in events if e.event_type == "new_border_contact"]
+    assert [e.summary for e in border_events] == [
+        "New border neighbor: Unknown neighbour to the east"
+    ]
+
+    # Contact reveals the real name; the same empire is not a new neighbour again.
+    named = json.loads(json.dumps(curr_geo))
+    named["border_neighbors"][1].update({"empire_name": "Star League", "has_contact": True})
+    events = compute_events(
+        prev=curr, curr={"history": {"geography": named}}, from_snapshot_id=2, to_snapshot_id=3
+    )
+    assert not [e for e in events if e.event_type == "new_border_contact"]
+
+
+def _fallen_empire_briefing(*, situation_ids: bool) -> dict:
+    """A briefing shaped like a real save: fallen empires carry no contact flag.
+
+    The player has met one fallen empire (it has a contacted relation entry);
+    the other two were never met and have no relation entry at all.
+    """
+    fallen = [
+        {"country_id": 14, "name": "Hiran", "status": "dormant", "archetype": "Holy Guardians"},
+        {
+            "country_id": 15,
+            "name": "Bakturian",
+            "status": "dormant",
+            "archetype": "Militant Isolationists",
+            "opinion_of_player": -40,
+        },
+        {"country_id": 16777229, "name": "Makaru", "status": "awakened", "archetype": "Unknown"},
+    ]
+    situation_empires = [
+        {
+            **({"country_id": fe["country_id"]} if situation_ids else {}),
+            "name": fe["name"],
+            "status": fe["status"],
+            "archetype": fe["archetype"],
+            "power_ratio": 2.0,
+        }
+        for fe in fallen
+    ]
+    return {
         "diplomacy": {
             "relations": [
-                {"country_id": 1, "empire_name": "Known Empire", "has_contact": True},
-                {"country_id": 9, "empire_name": "Hidden FE", "has_contact": False},
+                {
+                    "country_id": 1,
+                    "empire_name": "Known Empire",
+                    "country_type": "default",
+                    "has_contact": True,
+                },
+                {
+                    "country_id": 15,
+                    "empire_name": "Bakturian Remnant",
+                    "country_type": "fallen_empire",
+                    "has_contact": True,
+                },
             ],
+            "relation_count": 2,
+            "empire_count": 2,
         },
         "fallen_empires": {
-            "fallen_empires": [
-                {"country_id": 1, "name": "Known FE", "status": "dormant", "has_contact": True},
-                {"country_id": 9, "name": "Hidden FE", "status": "awakened", "has_contact": False},
-            ],
-            "total_count": 2,
-            "dormant_count": 1,
+            "fallen_empires": fallen,
+            "total_count": 3,
+            "dormant_count": 2,
             "awakened_count": 1,
             "war_in_heaven": False,
         },
         "situation": {
+            "contacts_made": True,
+            "contact_count": 2,
             "fallen_empires": {
-                "total_count": 2,
-                "dormant_count": 1,
+                "total_count": 3,
+                "dormant_count": 2,
                 "awakened_count": 1,
                 "war_in_heaven": False,
-            }
+                "empires": situation_empires,
+            },
         },
     }
+
+
+@pytest.mark.parametrize("situation_ids", [True, False])
+def test_model_briefing_filters_uncontacted_top_level_fallen_empires(situation_ids):
+    sanitized = build_model_briefing(_fallen_empire_briefing(situation_ids=situation_ids))
+
+    top = sanitized["fallen_empires"]
+    assert [fe["name"] for fe in top["fallen_empires"]] == ["Bakturian"]
+    assert (top["total_count"], top["dormant_count"], top["awakened_count"]) == (1, 1, 0)
+
+    situation_fe = sanitized["situation"]["fallen_empires"]
+    assert [fe["name"] for fe in situation_fe["empires"]] == ["Bakturian"]
+    assert (
+        situation_fe["total_count"],
+        situation_fe["dormant_count"],
+        situation_fe["awakened_count"],
+    ) == (1, 1, 0)
+    serialized = json.dumps(sanitized)
+    assert "Hiran" not in serialized
+    assert "Makaru" not in serialized
+    assert sanitized["situation"]["contact_count"] == 2
+
+
+def test_model_briefing_keeps_every_fallen_empire_the_player_has_met():
+    briefing = _fallen_empire_briefing(situation_ids=True)
+    for cid, name in ((14, "Hiran Shard"), (16777229, "Makaru Enforcers")):
+        briefing["diplomacy"]["relations"].append(
+            {
+                "country_id": cid,
+                "empire_name": name,
+                "country_type": "fallen_empire",
+                "has_contact": True,
+            }
+        )
     sanitized = build_model_briefing(briefing)
-    assert [fe["name"] for fe in sanitized["fallen_empires"]["fallen_empires"]] == ["Known FE"]
-    assert sanitized["fallen_empires"]["total_count"] == 1
-    assert sanitized["fallen_empires"]["dormant_count"] == 1
-    assert sanitized["fallen_empires"]["awakened_count"] == 0
-    assert sanitized["situation"]["fallen_empires"]["total_count"] == 1
-    assert sanitized["situation"]["fallen_empires"]["awakened_count"] == 0
+    assert [fe["name"] for fe in sanitized["fallen_empires"]["fallen_empires"]] == [
+        "Hiran",
+        "Bakturian",
+        "Makaru",
+    ]
+    assert len(sanitized["situation"]["fallen_empires"]["empires"]) == 3
+
+
+def test_model_briefing_drops_all_fallen_empires_before_any_contact():
+    briefing = _fallen_empire_briefing(situation_ids=False)
+    briefing["diplomacy"]["relations"] = []
+    briefing["diplomacy"]["relation_count"] = 0
+    sanitized = build_model_briefing(briefing)
+    assert sanitized["fallen_empires"]["fallen_empires"] == []
+    assert sanitized["fallen_empires"]["total_count"] == 0
+    assert "fallen_empires" not in sanitized["situation"]
+
+
+def test_model_briefing_recounts_situation_contacts_after_filtering_uncontacted():
+    briefing = _fallen_empire_briefing(situation_ids=True)
+    briefing["diplomacy"]["relations"].append(
+        {"country_id": 9, "empire_name": "Hidden", "country_type": "default", "has_contact": False}
+    )
+    briefing["diplomacy"]["relation_count"] = 3
+    briefing["situation"]["contact_count"] = 3
+    sanitized = build_model_briefing(briefing)
+    assert sanitized["diplomacy"]["relation_count"] == 2
+    assert sanitized["situation"]["contact_count"] == 2
+    assert sanitized["situation"]["contacts_made"] is True
+
+
+def test_model_briefing_shows_uncontacted_border_empires_without_their_names():
+    briefing = _fallen_empire_briefing(situation_ids=True)
+    briefing["strategic_geography"] = {
+        "border_neighbors": [
+            {"empire_name": "Known Empire", "empire_id": 1, "direction": "north"},
+            # Extractor already named it with a placeholder.
+            {
+                "empire_name": "Unknown neighbour",
+                "empire_id": 7,
+                "direction": "east",
+                "has_contact": False,
+            },
+            # Not flagged and not a contacted relation: its real name must not reach the model.
+            {"empire_name": "Secret Swarm", "empire_id": 8, "direction": "south"},
+        ]
+    }
+    sanitized = build_model_briefing(briefing)
+    borders = sanitized["strategic_geography"]["border_neighbors"]
+    assert [(b["empire_id"], b["empire_name"]) for b in borders] == [
+        (1, "Known Empire"),
+        (7, "Unknown neighbour"),
+        (8, UNCONTACTED_EMPIRE_NAME),
+    ]
+    assert "Secret Swarm" not in json.dumps(sanitized)
 
 
 def test_legacy_v113_snapshot_fingerprint_deduplicates_unchanged_save_on_upgrade(tmp_path):

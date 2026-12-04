@@ -48,7 +48,7 @@ from backend.core.advisor_providers import (
     AdvisorProviderError,
     create_advisor_generator,
 )
-from backend.core.conversation import ConversationManager
+from backend.core.conversation import MAX_CHAT_MESSAGE_CHARS, ConversationManager
 from backend.core.error_reference import error_reference, local_failure_cause
 from backend.core.json_utils import json_dumps
 from backend.core.language import build_language_policy, localized_text, normalize_language
@@ -93,6 +93,9 @@ class AdvisorReply:
     elapsed: float
     source: AdvisorSource
     stats: dict[str, Any]
+    # The model's answer without the notices shown above it (cached briefing,
+    # local prompt truncation). This is what history keeps and later prompts see.
+    answer: str | None = None
 
 
 # Fallback voice uses the same factual policy as every other advisor persona.
@@ -202,7 +205,7 @@ class Companion:
             max_summary_chars=1800,
             max_history_context_chars=3500,
         )
-        self._max_prompt_question_chars = 4000
+        self._max_prompt_question_chars = MAX_CHAT_MESSAGE_CHARS
         self._max_save_memory_chars = 2200
         self._max_save_memory_entries = 8
         self._call_local = threading.local()
@@ -1315,7 +1318,7 @@ class Companion:
                 self._conversations.record_turn(
                     session_key=language_scoped_session_key,
                     question=cleaned_question,
-                    answer=response_text,
+                    answer=response_text_raw,
                     game_date=game_date,
                 )
             if persist_memory and generation.completion.get("status") != "truncated":
@@ -1326,7 +1329,7 @@ class Companion:
                     language=output_language,
                 )
 
-            return AdvisorReply(response_text, elapsed, source, stats)
+            return AdvisorReply(response_text, elapsed, source, stats, answer=response_text_raw)
 
         except Exception as e:
             elapsed = time.time() - start_time

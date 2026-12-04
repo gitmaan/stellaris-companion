@@ -30,6 +30,7 @@ from backend.core.advisor_providers import (
     normalize_advisor_provider,
 )
 from backend.core.chronicle_store import ChronicleConflict, cached_chronicle_response
+from backend.core.conversation import MAX_CHAT_MESSAGE_CHARS
 from backend.core.database import PlaythroughNotTrashedError
 from backend.core.story_continuity import NO_STORY, StoryContinuity, story_prompt
 
@@ -107,7 +108,7 @@ def _extract_war_diagnostics(save_path: Path) -> dict[str, Any]:
 class ChatRequest(BaseModel):
     """Request body for /api/chat endpoint."""
 
-    message: str = Field(min_length=1, max_length=4000)
+    message: str = Field(min_length=1, max_length=MAX_CHAT_MESSAGE_CHARS)
     session_key: str = "default"
     model: str | None = None
     model_routing_mode: str | None = None
@@ -1067,7 +1068,7 @@ def create_app() -> FastAPI:
         from backend.core.language import normalize_language
 
         output_language = normalize_language(body.language)
-        bounded_message = body.message.strip()[:4000]
+        bounded_message = body.message.strip()[:MAX_CHAT_MESSAGE_CHARS]
         with (
             _advisor_conversation_lock(f"request:{save_id}:{request_id}"),
             _advisor_conversation_lock(scoped_session_key),
@@ -1168,6 +1169,7 @@ def create_app() -> FastAPI:
                         persist_memory=False,
                     )
                     response_text, elapsed, call_stats = reply.text, reply.elapsed, reply.stats
+                    stored_answer = getattr(reply, "answer", None) or response_text
                 else:
                     # Compatibility for older/custom companion implementations.
                     response_text, elapsed = companion.ask_precomputed(
@@ -1179,6 +1181,7 @@ def create_app() -> FastAPI:
                         language=body.language,
                     )
                     call_stats = companion.get_call_stats()
+                    stored_answer = response_text
                 if (
                     db is not None
                     and save_id
@@ -1239,7 +1242,7 @@ def create_app() -> FastAPI:
                         conversation_id=conversation_id,
                         request_id=request_id,
                         question=bounded_message,
-                        answer=response_text,
+                        answer=stored_answer,
                         language=output_language,
                         game_date=result["game_date"],
                         source_hash=result["source_hash"],
