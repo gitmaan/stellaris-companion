@@ -1801,11 +1801,13 @@ async function applySavedSettings(fullSettings, changedSettings = {}) {
   if (backendRelevantSettingsChanged) backendConfigured = true
   if (changedSettings.language !== undefined) updateTrayMenu()
   if (backendRelevantSettingsChanged && !E2E_SKIP_BACKEND_AUTOSTART) {
-    try {
-      await restartPythonBackend(fullSettings)
-    } catch (error) {
+    // Restart in the background: the settings are already persisted, and a cold
+    // backend start can take up to HEALTH_CHECK_TIMEOUT on slow or AV-scanned
+    // machines. Progress and failures reach the renderer through the usual
+    // backend-status / health-check updates; the serializer keeps the latest settings.
+    restartPythonBackend(fullSettings).catch((error) => {
       console.error('Failed to restart Python backend after saving settings:', error)
-    }
+    })
   }
 }
 
