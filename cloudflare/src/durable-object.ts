@@ -185,6 +185,13 @@ export class UserSession {
 
       const attachment = readSocketAttachment(socket)
       if (!attachment) {
+        // Legacy pre-hardening sockets have no serialized attachment; close them so
+        // clients reconnect immediately instead of sitting connected while /ask gets APP_OFFLINE.
+        try {
+          socket.close(1012, 'Session upgrade required')
+        } catch {
+          // Ignore close errors on stale sockets
+        }
         continue
       }
 
@@ -476,16 +483,17 @@ export class UserSession {
     }
 
     const interactionToken = msg.interactionToken
-    const text = msg.text
+    const rawText = msg.text
 
-    if (
-      !isValidInteractionToken(interactionToken) ||
-      typeof text !== 'string' ||
-      text.trim().length === 0
-    ) {
+    if (!isValidInteractionToken(interactionToken) || typeof rawText !== 'string') {
       console.error('Invalid response message: missing or malformed fields')
       return
     }
+
+    const text =
+      rawText.trim().length > 0
+        ? rawText
+        : '❌ Advisor returned an empty response. Please try again.'
 
     // Rehydrate userId from attachment and refresh session lastSeen
     this.userId = attachment.userId
@@ -646,6 +654,18 @@ export class UserSession {
           transientFailure = res.status === 429 || res.status === 408 || res.status >= 500
           if (transientFailure) {
             failedResponse = res
+          } else if (i === 0 && res.status === 400) {
+            // Avoid leaving Discord stuck on "thinking..." when chunk 0 is rejected as malformed.
+            try {
+              await editInteractionResponse(
+                workingPending.appId,
+                workingPending.interactionToken,
+                '❌ Unable to deliver the response to Discord. Please try again.',
+                true
+              )
+            } catch {
+              // Best-effort fallback only
+            }
           }
           break
         }

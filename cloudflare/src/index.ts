@@ -352,6 +352,18 @@ app.post('/relay/session', async (c: Context<{ Bindings: Env }>) => {
   )
 
   if (!validation.success || !validation.user) {
+    if (validation.transient) {
+      const status = validation.statusCode && validation.statusCode >= 500 ? 502 : 503
+      const headers: Record<string, string> = {}
+      if (validation.retryAfterSeconds) {
+        headers['Retry-After'] = String(validation.retryAfterSeconds)
+      }
+      return c.json(
+        { error: 'Discord authentication service temporarily unavailable' },
+        status,
+        headers
+      )
+    }
     return c.json(
       { error: validation.error || 'Failed to validate Discord token' },
       401

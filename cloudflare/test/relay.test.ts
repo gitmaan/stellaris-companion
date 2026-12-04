@@ -1448,4 +1448,164 @@ describe('Worker endpoints', () => {
     )
     assert.equal(ipLimited.status, 429)
   })
+
+  it('returns 503/502 instead of 401 on transient upstream Discord errors in /relay/session', async () => {
+    const env: WorkerEnv = {
+      USER_SESSIONS: {} as DurableObjectNamespace,
+      DISCORD_APP_ID: '1460412463282524231',
+      DISCORD_PUBLIC_KEY: '00'.repeat(32),
+      RELAY_SIGNING_SECRET: 'test-secret',
+    }
+    const origFetch = globalThis.fetch
+    try {
+      globalThis.fetch = (async () =>
+        new Response('rate limited', {
+          status: 429,
+          headers: { 'Retry-After': '12' },
+        })) as typeof fetch
+      const r429 = await app.fetch(
+        new Request('https://relay.example/relay/session', {
+          method: 'POST',
+          headers: {
+            Authorization: 'Bearer valid-format-token',
+            'CF-Connecting-IP': '203.0.113.71',
+          },
+        }),
+        env
+      )
+      assert.equal(r429.status, 503)
+      assert.equal(r429.headers.get('Retry-After'), '12')
+
+      globalThis.fetch = (async () =>
+        new Response('internal server error', { status: 500 })) as typeof fetch
+      const r500 = await app.fetch(
+        new Request('https://relay.example/relay/session', {
+          method: 'POST',
+          headers: {
+            Authorization: 'Bearer valid-format-token',
+            'CF-Connecting-IP': '203.0.113.72',
+          },
+        }),
+        env
+      )
+      assert.equal(r500.status, 502)
+    } finally {
+      globalThis.fetch = origFetch
+    }
+  })
+
+  it('closes legacy unauthenticated sockets, handles whitespace responses, and sends fallback on chunk-0 400 with fetch timeout signal', async () => {
+    const doEnv = {
+      DISCORD_APP_ID: '123456789012345678',
+      DISCORD_PUBLIC_KEY: 'a'.repeat(64),
+      RELAY_SIGNING_SECRET: 'test-secret-0123456789abcdef',
+      USER_SESSIONS: {} as DurableObjectNamespace,
+    }
+    const ctx = new MockDurableObjectState()
+    const legacySocket = new MockWebSocket()
+    ctx.acceptWebSocket(legacySocket)
+    const session = new UserSession(ctx as unknown as DurableObjectState, doEnv)
+
+    // Forwarding when only a legacy unattached socket exists closes it (1012) so it reconnects
+    const offlineRes = await session.fetch(
+      new Request('https://do/forward', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          interactionToken: 'tok_legacy_1',
+          question: 'Ping?',
+          userId: 'user-legacy',
+          appId: doEnv.DISCORD_APP_ID,
+        }),
+      })
+    )
+    assert.equal(offlineRes.status, 503)
+    assert.equal(legacySocket.closedWith?.code, 1012)
+
+    // Whitespace-only response still resolves the pending interaction with a notice + AbortSignal
+    const activeSocket = new MockWebSocket()
+    activeSocket.serializeAttachment({
+      userId: 'user-legacy',
+      authenticated: true,
+      connectedAt: Date.now(),
+    })
+    ctx.acceptWebSocket(activeSocket)
+    const fwdOk = await session.fetch(
+      new Request('https://do/forward', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          interactionToken: 'tok_ws_empty',
+          question: 'Status?',
+          userId: 'user-legacy',
+          appId: doEnv.DISCORD_APP_ID,
+        }),
+      })
+    )
+    assert.equal(fwdOk.status, 200)
+
+    const webhookCalls: Array<{ body: string; hasSignal: boolean }> = []
+    const origFetch = globalThis.fetch
+    try {
+      globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+        webhookCalls.push({
+          body: String(init?.body ?? ''),
+          hasSignal: init?.signal instanceof AbortSignal,
+        })
+        return new Response('{}', { status: 200 })
+      }) as typeof fetch
+
+      await session.webSocketMessage(
+        activeSocket as unknown as WebSocket,
+        JSON.stringify({
+          type: 'response',
+          interactionToken: 'tok_ws_empty',
+          text: '   \n\t  ',
+        })
+      )
+      assert.equal(webhookCalls.length, 1)
+      assert.equal(webhookCalls[0].hasSignal, true)
+      assert.match(webhookCalls[0].body, /empty response/i)
+
+      // Chunk-0 HTTP 400 triggers one fallback error edit so Discord does not hang on thinking...
+      const fwd400 = await session.fetch(
+        new Request('https://do/forward', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            interactionToken: 'tok_chunk0_400',
+            question: 'Status?',
+            userId: 'user-legacy',
+            appId: doEnv.DISCORD_APP_ID,
+          }),
+        })
+      )
+      assert.equal(fwd400.status, 200)
+
+      let calls = 0
+      globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+        calls++
+        webhookCalls.push({
+          body: String(init?.body ?? ''),
+          hasSignal: init?.signal instanceof AbortSignal,
+        })
+        return calls === 1
+          ? new Response('bad content', { status: 400 })
+          : new Response('{}', { status: 200 })
+      }) as typeof fetch
+
+      await session.webSocketMessage(
+        activeSocket as unknown as WebSocket,
+        JSON.stringify({
+          type: 'response',
+          interactionToken: 'tok_chunk0_400',
+          text: 'Malformed response',
+        })
+      )
+      assert.equal(calls, 2)
+      assert.match(webhookCalls[webhookCalls.length - 1].body, /Unable to deliver/i)
+    } finally {
+      globalThis.fetch = origFetch
+    }
+  })
 })

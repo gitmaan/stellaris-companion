@@ -342,11 +342,28 @@ export function createUnauthorizedResponse(): Response {
  * @param content - Message content to send
  * @param ephemeral - If true, message is only visible to the user
  */
+export const DISCORD_WEBHOOK_TIMEOUT_MS = 15_000
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number = DISCORD_WEBHOOK_TIMEOUT_MS
+): Promise<Response> {
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    return await fetch(url, { ...init, signal: controller.signal })
+  } finally {
+    clearTimeout(timeout)
+  }
+}
+
 export async function createFollowUpMessage(
   appId: string,
   interactionToken: string,
   content: string,
-  ephemeral: boolean = true
+  ephemeral: boolean = true,
+  timeoutMs: number = DISCORD_WEBHOOK_TIMEOUT_MS
 ): Promise<Response> {
   if (!isValidAppId(appId) || !isValidInteractionToken(interactionToken)) {
     throw new Error('Invalid Discord webhook parameters')
@@ -354,16 +371,20 @@ export async function createFollowUpMessage(
 
   const url = `https://discord.com/api/v10/webhooks/${appId}/${interactionToken}`
 
-  return fetch(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
+  return fetchWithTimeout(
+    url,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        content,
+        flags: ephemeral ? MessageFlags.EPHEMERAL : undefined,
+      }),
     },
-    body: JSON.stringify({
-      content,
-      flags: ephemeral ? MessageFlags.EPHEMERAL : undefined,
-    }),
-  })
+    timeoutMs
+  )
 }
 
 /**
@@ -382,7 +403,8 @@ export async function editInteractionResponse(
   appId: string,
   interactionToken: string,
   content: string,
-  ephemeral: boolean = true
+  ephemeral: boolean = true,
+  timeoutMs: number = DISCORD_WEBHOOK_TIMEOUT_MS
 ): Promise<Response> {
   if (!isValidAppId(appId) || !isValidInteractionToken(interactionToken)) {
     throw new Error('Invalid Discord webhook parameters')
@@ -390,16 +412,20 @@ export async function editInteractionResponse(
 
   const url = `https://discord.com/api/v10/webhooks/${appId}/${interactionToken}/messages/@original`
 
-  return fetch(url, {
-    method: 'PATCH',
-    headers: {
-      'Content-Type': 'application/json',
+  return fetchWithTimeout(
+    url,
+    {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        content,
+        flags: ephemeral ? MessageFlags.EPHEMERAL : undefined,
+      }),
     },
-    body: JSON.stringify({
-      content,
-      flags: ephemeral ? MessageFlags.EPHEMERAL : undefined,
-    }),
-  })
+    timeoutMs
+  )
 }
 
 /**

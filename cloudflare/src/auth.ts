@@ -36,7 +36,12 @@ export interface ValidationResult {
   success: boolean
   user?: DiscordUser
   error?: string
+  transient?: boolean
+  statusCode?: number
+  retryAfterSeconds?: number
 }
+
+const DISCORD_AUTH_TIMEOUT_MS = 10_000
 
 /**
  * Relay token expiration time (1 hour in seconds)
@@ -58,18 +63,32 @@ export async function validateDiscordAccessToken(
   accessToken: string,
   expectedAppId?: string
 ): Promise<ValidationResult> {
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), DISCORD_AUTH_TIMEOUT_MS)
   try {
     const response = await fetch('https://discord.com/api/v10/oauth2/@me', {
       headers: {
         Authorization: `Bearer ${accessToken}`,
       },
+      signal: controller.signal,
     })
 
     if (!response.ok) {
-      const errorText = await response.text()
+      const transient = response.status === 429 || response.status === 408 || response.status >= 500
+      const retryAfterRaw = response.headers.get('Retry-After')
+      const retryAfterParsed = retryAfterRaw ? Number(retryAfterRaw) : NaN
+      const retryAfterSeconds =
+        Number.isFinite(retryAfterParsed) && retryAfterParsed > 0
+          ? Math.ceil(retryAfterParsed)
+          : undefined
       return {
         success: false,
-        error: `Discord API error: ${response.status} - ${errorText}`,
+        transient,
+        statusCode: response.status,
+        ...(retryAfterSeconds ? { retryAfterSeconds } : {}),
+        error: transient
+          ? 'Discord authentication service temporarily unavailable'
+          : `Discord token rejected (${response.status})`,
       }
     }
 
@@ -99,8 +118,11 @@ export async function validateDiscordAccessToken(
   } catch (error) {
     return {
       success: false,
+      transient: true,
       error: `Failed to validate Discord token: ${error instanceof Error ? error.message : 'Unknown error'}`,
     }
+  } finally {
+    clearTimeout(timeout)
   }
 }
 
