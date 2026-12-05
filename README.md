@@ -34,10 +34,10 @@ Stellaris LLM Companion reads your save, tracks what is changing across time, an
 ```bash
 cd ~/stellaris-companion
 
-# Python deps (declared in pyproject.toml)
+# Python deps (declared in pyproject.toml, versions locked in requirements/constraints.txt)
 python3 -m venv venv
 source venv/bin/activate
-pip install .
+pip install -c requirements/constraints.txt .
 
 # Build Rust parser (required)
 cd stellaris-parser && cargo build --release && cd ..

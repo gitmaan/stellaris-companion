@@ -34,7 +34,9 @@ jobs:
         with:
           python-version: "3.11"
           cache: "pip"
-          cache-dependency-path: "pyproject.toml"
+          cache-dependency-path: |
+            pyproject.toml
+            requirements/constraints.txt
 
       - name: Install Python dependencies
         shell: bash
@@ -43,8 +45,8 @@ jobs:
           PYTHON_BIN="$PWD/.venv-build/Scripts/python.exe"
           VENV_BIN="$PWD/.venv-build/Scripts"
           "$PYTHON_BIN" -m pip install --upgrade pip
-          "$PYTHON_BIN" -m pip install .
-          "$PYTHON_BIN" -m pip install pyinstaller
+          "$PYTHON_BIN" -m pip install -c requirements/constraints.txt .
+          "$PYTHON_BIN" -m pip install -c requirements/constraints.txt pyinstaller
           echo "PYTHON_BIN=$PYTHON_BIN" >> "$GITHUB_ENV"
           echo "$VENV_BIN" >> "$GITHUB_PATH"
 

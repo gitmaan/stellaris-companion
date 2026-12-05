@@ -1,0 +1,62 @@
+name: Dependency drift
+
+# CI and the release build install Python dependencies through
+# requirements/constraints.txt. This job installs the newest versions that
+# pyproject.toml allows instead, so a new release of a dependency that breaks
+# the backend (as opentelemetry-api 1.46.0 did with FastAPI) shows up here,
+# well before `make lock-upgrade` or a lifted pin would ship it.
+
+on:
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  latest-dependencies:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install the newest allowed dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install --upgrade '.[dev]'
+
+      - name: Show versions that differ from the lock
+        shell: python
+        run: |
+          import re
+          from importlib.metadata import distributions
+
+          norm = lambda name: re.sub(r"[-_.]+", "-", name).lower()
+          locked = {}
+          for line in open("requirements/constraints.txt"):
+              m = re.match(r"([A-Za-z0-9_.-]+)==(\S+)", line)
+              if m:
+                  locked.setdefault(norm(m.group(1)), set()).add(m.group(2))
+          for dist in sorted(distributions(), key=lambda d: norm(d.metadata["Name"])):
+              name = norm(dist.metadata["Name"])
+              if name in locked and dist.version not in locked[name]:
+                  print(f"{name}: {dist.version} (lock: {', '.join(sorted(locked[name]))})")
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build Rust parser
+        working-directory: stellaris-parser
+        run: cargo build --release
+
+      - name: Run tests
+        run: pytest tests/ -q --tb=short
