@@ -7,6 +7,10 @@ import json
 from copy import deepcopy
 from typing import Any
 
+# Matches stellaris_save_extractor.geography.UNKNOWN_EMPIRE_NAME and
+# backend.core.model_briefing.UNCONTACTED_EMPIRE_NAME.
+UNKNOWN_EMPIRE_NAME = "Unknown Empire"
+
 
 class ChronicleConflict(ValueError):
     """A source archive changed or disappeared while work was being prepared."""
@@ -151,17 +155,21 @@ def compact_chronicle_context(briefing: dict[str, Any]) -> dict[str, Any]:
         str(r["country_id"]) for r in visible_relations if r.get("country_id") is not None
     }
 
+    # Border empires are shown even before contact, as the Advisor's briefing
+    # does: the player sees their borders on the map. The extractor already
+    # names an uncontacted one with a placeholder (has_contact False). A
+    # briefing stored before 1.2.0 carries the real name and no flag, so an
+    # uncontacted neighbour there gets the placeholder here.
     raw_borders = [v for v in (geography.get("border_neighbors") or []) if isinstance(v, dict)]
     visible_borders = []
     for border in raw_borders:
-        if border.get("has_contact") is False:
-            continue
         if (
-            filtered_any_uncontacted
+            border.get("has_contact") is None
+            and filtered_any_uncontacted
             and border.get("empire_id") is not None
             and str(border["empire_id"]) not in visible_country_ids
         ):
-            continue
+            border = {**border, "empire_name": UNKNOWN_EMPIRE_NAME, "has_contact": False}
         visible_borders.append(border)
 
     fed_details = fields(
