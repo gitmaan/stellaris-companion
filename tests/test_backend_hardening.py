@@ -561,9 +561,49 @@ def test_chronicle_store_retains_federation_alliance_and_filters_uncontacted():
     assert len(compact["diplomacy"]["relations"]) == 1
     assert compact["diplomacy"]["relations"][0]["empire_name"] == "Allied Republic"
     assert compact["diplomacy"]["relations"][0]["alliance"] is True
-    assert [b["empire_name"] for b in compact["strategic_geography"]["border_neighbors"]] == [
-        "Allied Republic"
+    # A briefing stored before 1.2.0 has no has_contact on borders: the
+    # uncontacted neighbour stays, under the placeholder, never its real name.
+    assert compact["strategic_geography"]["border_neighbors"] == [
+        {"empire_name": "Allied Republic", "direction": "north"},
+        {"empire_name": "Unknown Empire", "direction": "south"},
     ]
+    assert "Secret Empire" not in json.dumps(compact)
+
+
+def test_chronicle_context_keeps_uncontacted_border_empires_under_their_placeholder():
+    briefing = {
+        "meta": {"date": "2230.01.01", "empire_name": "Kilik"},
+        "identity": {"empire_name": "Kilik"},
+        "diplomacy": {
+            "relations": [
+                {"country_id": 2, "empire_name": "Allied Republic", "has_contact": True},
+                {"country_id": 9, "empire_name": "Tau Aliens", "has_contact": False},
+            ],
+        },
+        "strategic_geography": {
+            "border_neighbors": [
+                {
+                    "empire_id": 2,
+                    "empire_name": "Allied Republic",
+                    "direction": "north",
+                    "has_contact": True,
+                },
+                {
+                    "empire_id": 9,
+                    "empire_name": "Tau Aliens",
+                    "direction": "south",
+                    "has_contact": False,
+                },
+            ],
+        },
+    }
+    compact = compact_chronicle_context(briefing)
+    assert compact["strategic_geography"]["border_neighbors"] == [
+        {"empire_name": "Allied Republic", "direction": "north"},
+        {"empire_name": "Tau Aliens", "direction": "south"},
+    ]
+    # The relation itself stays hidden until contact.
+    assert [r["empire_name"] for r in compact["diplomacy"]["relations"]] == ["Allied Republic"]
 
 
 def test_mcp_nomad_focus_coverage_date_and_undo_strips_source_bundle(tmp_path):
@@ -1886,7 +1926,9 @@ def test_zero_contact_real_shape_scrubbing_and_compaction_roundtrip():
 
     compact_zero = compact_chronicle_context(zero_contact_briefing)
     assert compact_zero["diplomacy"]["relations"] == []
-    assert compact_zero["strategic_geography"]["border_neighbors"] == []
+    assert compact_zero["strategic_geography"]["border_neighbors"] == [
+        {"empire_name": "Unknown Empire", "direction": "east"}
+    ]
 
     # Contacted neutral empire survives compact_chronicle_context -> build_model_briefing roundtrip.
     mixed_briefing = {
