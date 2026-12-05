@@ -1,5 +1,5 @@
-- Saves with a Fallen Empire in the galaxy now load reliably.
-- Your empire's origin now appears in the Advisor panel, with its ethics, civics and authority under their in-game names.
-- Playing with mods? The Advisor and the Chronicle now know which ones.
-- The Advisor follows Trade and every other resource in your game, by its in-game name.
-- Thanks to @Rampage-S and @arseking, whose reports shaped this release.
+- Steadier start-up: the app finds its Advisor reliably, and an update that fails to install puts the app back as it was.
+- Your campaign history is safer, a save that fails to load can be retried, and saved API keys stay put when you switch AI provider.
+- Sharper reading of your save: Fallen Empires, occupied starbases, claims, espionage, species and Stellaris 4.5.
+- Fewer spoilers: the Advisor no longer names empires or Fallen Empires you haven't met.
+- Thanks to @Rampage-S, whose report of Windows bugs led to the start-up and recovery fixes here.

@@ -1,3 +1,83 @@
+# Beta 1.2.0-beta.1 candidate
+
+The first beta after stable 1.1.3. The maintainer chose a minor version: four broad
+hardening changes, a database migration (schema v11 to v13), a new backend start-up
+handshake and updater rollback.
+
+- #142: Discord relay authentication, rate limits and Durable Object delivery. It is not
+  in the desktop app and reaches players only when `cloudflare/` is deployed by hand.
+  Before that deploy, Discord's Interactions Endpoint URL must be
+  `https://relay.galacticfilingcabinet.com/discord/interaction`: #142 turns off the
+  `workers.dev` address.
+- #143: save accuracy (Fallen Empires, occupied starbases, claims, espionage, species,
+  Cygnus 4.5), spoiler gating, Linux save folders (XDG, Flatpak, Snap) and bridge
+  hardening.
+- #144: database transactions and backups, ingestion recovery and retry, spoiler
+  filtering of the model's briefing, provider base URLs, and the backend's ready line.
+- #145: backend start-up handoff (port 0, ready line with a nonce), updater rollback,
+  provider key isolation, Discord re-authorisation, ingestion retry and per-campaign
+  Chronicle instructions. It needs #144's backend; they ship together.
+- #146: keeps `opentelemetry-api` below 1.46. With FastAPI 0.165.1 and
+  opentelemetry-api 1.46.0, the newest of both, every request fails with a `TypeError`,
+  and the release build installs dependencies without pins.
+
+The maintainer approved the five lines in `electron/release-notes.md`, including the
+thanks to @Rampage-S, whose report (#135) of Windows bugs led to the start-up and
+recovery work.
+
+## Review
+
+Each of #142 to #145 was reviewed on its own and against the others before merging.
+Fixed on the branches before merging:
+
+- #143: a guardian or leviathan the player has killed no longer drops out of the
+  briefing. Empires on the player's border are shown again before contact (the
+  maintainer's call), under the game's pre-contact name or "Unknown Empire", never their
+  real name. A test that failed only on macOS's case-insensitive disk is fixed.
+- #144: chat messages are accepted up to 32,000 characters (4,000 was rejected with a
+  raw error). The first snapshot after the upgrade no longer records every existing
+  embassy and truce as a new treaty (`TREATY_READING_VERSION` 3). A ruler who left the
+  roster is no longer recorded as replaced by election. Fallen Empires the player has
+  not met are now really filtered from the model's briefing.
+- #145: saving settings while another provider is selected no longer deletes a stored
+  custom-endpoint API key. A relay `auth_error` or a 401 from `/relay/session` now asks
+  the player to sign in to Discord again. Saving settings no longer waits for the
+  backend to restart. An update check during an install no longer cancels the install
+  watchdog.
+
+## Release validation
+
+On main with #142 to #146 merged together locally:
+
+- 1136 Python tests, 176 desktop unit tests and 39 parser tests pass; the renderer
+  typechecks and every locale is complete.
+- `scripts/check_local_saves.py --all`: all 22 local saves pass.
+- #145's start-up and health-check code was run against #144's backend: the ready line
+  and nonce are accepted, a wrong nonce is rejected, and ingestion retry and
+  per-campaign Chronicle instructions answer.
+- A copy of a real history database migrated from v11 to v13 kept all 70 events and 66
+  snapshots, and the 1.1.3 fingerprint matches on its stored briefings, so the first
+  ingestion after the update adds no duplicate snapshot.
+
+Still to do before the tag: the candidate build on four platforms, including the
+packaged backend's boot smoke test on Windows (the ready line depends on the frozen
+backend's stdout reaching the app) and the installed-app journeys.
+
+Not claimed:
+
+- All local saves are Stellaris 4.2.4 to 4.4.6. Stellaris 4.5 changes are covered by
+  unit tests only.
+- No local save is of a genocidal empire. If such empires do not write
+  `communications=yes`, contacts without a treaty would be hidden from the model.
+- Counts of guardians are summed per kind: a kind with one country dead and another
+  alive but unmet shows as defeated.
+- Chronicle chapters stored before this version keep the uncontacted relations they
+  were written with.
+- The Playwright `report-saves` journey hangs after Submit on main as well; it is not
+  fixed here.
+
+## Earlier release records
+
 # Stable 1.1.3
 
 Published on 2026-11-14. It promotes 1.1.3-beta.1 to stable with three changes that
