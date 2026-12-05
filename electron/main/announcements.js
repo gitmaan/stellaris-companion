@@ -1,3 +1,4 @@
+const semver = require('semver')
 const { getAnnouncementReadIds } = require('./announcementsState')
 
 const DEFAULT_ANNOUNCEMENTS_URL = 'https://raw.githubusercontent.com/gitmaan/stellaris-companion/main/announcements.json'
@@ -5,21 +6,16 @@ const DEFAULT_FETCH_INTERVAL_MS = 1800000 // 30 minutes
 const IS_E2E = process.env.E2E === '1'
 
 /**
- * Compare two semver strings (e.g. "1.2.3" vs "1.3.0").
+ * Compare two semver strings (e.g. "1.2.3" vs "1.3.0-beta.1").
  * @param {string} a - First version
  * @param {string} b - Second version
- * @returns {number} -1 if a < b, 0 if equal, 1 if a > b
+ * @returns {number|null} -1 if a < b, 0 if equal, 1 if a > b, or null if invalid
  */
 function compareSemver(a, b) {
-  const pa = a.split('.').map(Number)
-  const pb = b.split('.').map(Number)
-  for (let i = 0; i < 3; i++) {
-    const na = pa[i] || 0
-    const nb = pb[i] || 0
-    if (na < nb) return -1
-    if (na > nb) return 1
-  }
-  return 0
+  const va = semver.valid(a) || semver.coerce(a)?.version
+  const vb = semver.valid(b) || semver.coerce(b)?.version
+  if (!va || !vb) return null
+  return semver.compare(va, vb)
 }
 
 /**
@@ -34,8 +30,14 @@ function filterAnnouncements(data, appVersion) {
   return data.announcements.filter((a) => {
     if (!a.publishedAt || new Date(a.publishedAt) > now) return false
     if (a.expiresAt && new Date(a.expiresAt) <= now) return false
-    if (a.minVersion && compareSemver(appVersion, a.minVersion) < 0) return false
-    if (a.maxVersion && compareSemver(appVersion, a.maxVersion) > 0) return false
+    if (a.minVersion) {
+      const cmp = compareSemver(appVersion, a.minVersion)
+      if (cmp === null || cmp < 0) return false
+    }
+    if (a.maxVersion) {
+      const cmp = compareSemver(appVersion, a.maxVersion)
+      if (cmp === null || cmp > 0) return false
+    }
     return true
   })
 }
@@ -128,5 +130,7 @@ function createAnnouncementsService({ app, store, url = DEFAULT_ANNOUNCEMENTS_UR
 }
 
 module.exports = {
+  compareSemver,
   createAnnouncementsService,
+  filterAnnouncements,
 }

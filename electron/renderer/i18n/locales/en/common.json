@@ -173,7 +173,9 @@
       "parsing_t0": "READING SAVE",
       "precomputing_t2": "ANALYZING",
       "persisting": "SAVING"
-    }
+    },
+    "analysisFailed": "ANALYSIS FAILED",
+    "updateFailed": "UPDATE FAILED"
   },
   "languages": {
     "system": "System default",
@@ -192,7 +194,8 @@
       "transmitting": "TRANSMITTING...",
       "advisorInfo": "Advisor Info",
       "sending": "SENDING",
-      "send": "SEND"
+      "send": "SEND",
+      "label": "Ask your advisor"
     },
     "message": {
       "latency": "LATENCY: {{seconds}}s",
@@ -205,7 +208,9 @@
       "routingVia": "ROUTING VIA {{model}}",
       "modelReadout": "MODEL: {{model}}",
       "incomplete": "The provider reached its response limit. This answer is incomplete. Retry, or ask a narrower question.",
-      "retryIncomplete": "Retry response"
+      "retryIncomplete": "Retry response",
+      "userHeader": "CMD_INPUT",
+      "assistantHeader": "SYS_RESPONSE"
     },
     "errors": {
       "briefingNotReady": "The advisor is still analyzing your save file. Please try again in {{seconds}} seconds.",
@@ -223,7 +228,9 @@
       "providerEmptyResponse": "{{provider}} returned an empty response. Try again or choose another model.",
       "providerRequestFailed": "{{provider}} could not reply. Open AI setup and check the connection, then try again.",
       "advisorInternal": "The Advisor hit an unexpected internal error. Please try again. If it keeps happening, report this message so we can trace it.",
-      "reference": "Reference: {{reference}}"
+      "reference": "Reference: {{reference}}",
+      "messageTooLong": "Your message is too long. Shorten it to {{max}} characters or fewer and try again.",
+      "invalidRequest": "The advisor could not accept this request. Please try again."
     },
     "providerSetup": {
       "title": "ADVISOR CONNECTION REQUIRED",
@@ -235,7 +242,10 @@
       "ready": "YOUR FILE IS OPEN // SUBMIT YOUR REQUEST",
       "scanning": "INITIALIZING // SCANNING EMPIRE DATA",
       "scanningShort": "Scanning empire data...",
-      "suggested": "Suggested Inquiries"
+      "suggested": "Suggested Inquiries",
+      "analysisFailed": "Save analysis failed",
+      "analysisFailedHelp": "We could not analyze your latest save file. Try again, or report the issue if it keeps happening.",
+      "staleBriefingWarning": "Latest save refresh failed. Advice is based on your previous save."
     },
     "loading": {
       "universal": [
@@ -296,6 +306,9 @@
         "What would our rivals say about us?"
       ],
       "roast": "Roast my empire"
+    },
+    "providers": {
+      "custom": "Custom provider"
     }
   },
   "advisorPanel": {
@@ -336,7 +349,8 @@
       "emptyTitle": "No Chronicle Yet",
       "emptyBody": "Play your game and accumulate history. Chronicles are generated automatically as your empire progresses through the ages.",
       "noSession": "No session found for this save",
-      "autoRefreshPaused": "Automatic updates are paused to save your quota. Your saved Chronicle is unchanged. Retry when you are ready."
+      "autoRefreshPaused": "Automatic updates are paused to save your quota. Your saved Chronicle is unchanged. Retry when you are ready.",
+      "unknownEmpire": "Unknown Empire"
     },
     "providerSetup": {
       "title": "AI PROVIDER CONNECTION REQUIRED",
@@ -744,7 +758,11 @@
       "description": "Enable subspace communications to query advisor via Discord overlay.",
       "connect": "CONNECT DISCORD",
       "connecting": "INITIATING...",
-      "errorPrefix": "ERR:"
+      "errorPrefix": "ERR:",
+      "signalConnecting": "SIGNAL: CONNECTING",
+      "signalReconnecting": "SIGNAL: RECONNECTING",
+      "signalDisconnected": "SIGNAL: DISCONNECTED",
+      "signalError": "SIGNAL: ERROR"
     },
     "mcpRelay": {
       "loadingSummary": "Checking the local AI app connection.",
@@ -913,7 +931,16 @@
       "catalogFailed": "Could not refresh the catalog. Your model selection is unchanged; availability has not been checked.",
       "latestStableModel": "{{name}} (latest stable)",
       "latestStableDetails": "Currently {{model}}. Automatically follows stable releases in this family; pricing can change.",
-      "geminiStableUpdates": "Gemini automatically uses the latest stable Flash and Flash-Lite models available to your key. Flash is recommended for advice; choose Flash-Lite in Settings for faster responses."
+      "geminiStableUpdates": "Gemini automatically uses the latest stable Flash and Flash-Lite models available to your key. Flash is recommended for advice; choose Flash-Lite in Settings for faster responses.",
+      "customUrlKeyHint": "Saved API keys are bound to this server address. Changing the server clears the saved key.",
+      "customUrlKeyCleared": "Server address changed. Saved API key was cleared — enter a key for this server if required.",
+      "customKeyNeedsReentry": "Your saved custom API key needs to be re-entered to bind it to this server address."
+    },
+    "textSizeHint": "CMD/CTRL +/-/0",
+    "themes": {
+      "stellarisCyan": "Ion Cyan",
+      "tacticaGreen": "Tactica Green",
+      "commandAmber": "Command Amber"
     }
   },
   "update": {
@@ -1094,7 +1121,8 @@
     "details": "Technical details",
     "somethingWentWrong": "Something went wrong",
     "report": "Report",
-    "responseOff": "Does the response seem wrong?"
+    "responseOff": "Does the response seem wrong?",
+    "tryAgain": "Try again"
   },
   "native": {
     "tray": {

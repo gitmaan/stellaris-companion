@@ -123,8 +123,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
         model,
         model_routing_mode: modelRoutingMode,
       }),
-    status: () => ipcRenderer.invoke('backend:status'),
     sessions: () => ipcRenderer.invoke('backend:sessions'),
+    retryIngestion: () => ipcRenderer.invoke('backend:retry-ingestion'),
     playthroughs: (includeTrashed = true) => ipcRenderer.invoke('backend:playthroughs', {
       include_trashed: includeTrashed,
     }),
@@ -194,10 +194,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
         model_routing_mode: modelRoutingMode,
       }),
     endSession: () => ipcRenderer.invoke('backend:end-session'),
-    getChronicleCustom: () => ipcRenderer.invoke('backend:get-chronicle-custom'),
-    setChronicleCustom: (customInstructions) =>
+    getChronicleCustom: (saveId) =>
+      ipcRenderer.invoke('backend:get-chronicle-custom', saveId ? { save_id: saveId } : {}),
+    setChronicleCustom: (customInstructions, saveId) =>
       ipcRenderer.invoke('backend:set-chronicle-custom', {
         custom_instructions: customInstructions,
+        ...(saveId ? { save_id: saveId } : {}),
       }),
     getSessionAdvisorCustom: () => ipcRenderer.invoke('backend:get-session-advisor-custom'),
     setSessionAdvisorCustom: (customInstructions) =>
@@ -220,6 +222,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
 
   // Updates
+  getUpdateState: () => ipcRenderer.invoke('get-update-state'),
   checkForUpdate: () => ipcRenderer.invoke('check-for-update'),
   installUpdate: () => ipcRenderer.invoke('install-update'),
   // Uses managed listener to prevent accumulation

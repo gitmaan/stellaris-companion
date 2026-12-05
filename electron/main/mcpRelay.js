@@ -1,7 +1,7 @@
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
-const { spawn, spawnSync } = require('child_process')
+const { execFile, spawn } = require('child_process')
 
 const SERVER_NAME = 'stellaris-companion'
 const LEGACY_SERVER_NAMES = [SERVER_NAME, 'stellaris_companion', 'stellaris-companion-dev']
@@ -62,30 +62,109 @@ function normalizeConfigEnv(env) {
   return normalized
 }
 
-function findExecutable(command, extraCandidates = []) {
+function findExecutable(command, extraCandidates = [], { platform = process.platform, env = process.env, existsSync = fs.existsSync } = {}) {
   const candidates = [command, ...extraCandidates].filter(Boolean)
-  const pathEnv = process.env.PATH || ''
-  const extensions = process.platform === 'win32'
-    ? (process.env.PATHEXT || '.EXE;.CMD;.BAT').split(';')
+  const pathEnv = env?.PATH || env?.Path || ''
+  const pathApi = platform === 'win32' ? path.win32 : path.posix
+  const delimiter = platform === 'win32' ? ';' : ':'
+  const extensions = platform === 'win32'
+    ? (env?.PATHEXT || '.EXE;.CMD;.BAT').split(';')
     : ['']
   for (const value of candidates) {
-    if (path.isAbsolute(value) || value.includes(path.sep)) {
-      if (fs.existsSync(value)) return value
+    if (pathApi.isAbsolute(value) || value.includes(pathApi.sep) || value.includes('/')) {
+      if (existsSync(value)) return value
       continue
     }
-    for (const directory of pathEnv.split(path.delimiter)) {
+    for (const directory of pathEnv.split(delimiter)) {
       if (!directory) continue
       for (const extension of extensions) {
-        const candidate = path.join(directory, `${value}${extension}`)
-        if (fs.existsSync(candidate)) return candidate
+        const candidate = pathApi.join(directory, `${value}${extension}`)
+        if (existsSync(candidate)) return candidate
       }
     }
   }
   return null
 }
 
+function getCodexCandidatePaths(platform = process.platform, homeDir = os.homedir(), env = process.env) {
+  if (platform === 'darwin') {
+    return [
+      '/Applications/ChatGPT.app/Contents/Resources/codex',
+      '/Applications/Codex.app/Contents/Resources/codex',
+      path.posix.join(homeDir, 'Applications', 'ChatGPT.app', 'Contents', 'Resources', 'codex'),
+      path.posix.join(homeDir, 'Applications', 'Codex.app', 'Contents', 'Resources', 'codex'),
+      path.posix.join(homeDir, '.local', 'bin', 'codex'),
+      path.posix.join(homeDir, '.npm-global', 'bin', 'codex'),
+      '/opt/homebrew/bin/codex',
+      '/usr/local/bin/codex',
+    ]
+  }
+  if (platform === 'win32') {
+    const useEnvDirs = homeDir === os.homedir()
+    const localAppData = (useEnvDirs && env?.LOCALAPPDATA) || path.win32.join(homeDir, 'AppData', 'Local')
+    const appData = (useEnvDirs && env?.APPDATA) || path.win32.join(homeDir, 'AppData', 'Roaming')
+    return [
+      path.win32.join(localAppData, 'Programs', 'Codex', 'resources', 'codex.exe'),
+      path.win32.join(localAppData, 'Programs', 'ChatGPT', 'resources', 'codex.exe'),
+      path.win32.join(localAppData, 'OpenAI', 'Codex', 'codex.exe'),
+      path.win32.join(appData, 'npm', 'codex.exe'),
+      path.win32.join(appData, 'npm', 'codex.cmd'),
+      path.win32.join(homeDir, '.local', 'bin', 'codex.exe'),
+      path.win32.join(homeDir, '.cargo', 'bin', 'codex.exe'),
+    ]
+  }
+  return [
+    path.posix.join(homeDir, '.local', 'bin', 'codex'),
+    path.posix.join(homeDir, '.npm-global', 'bin', 'codex'),
+    path.posix.join(homeDir, '.cargo', 'bin', 'codex'),
+    path.posix.join(homeDir, '.nvm', 'current', 'bin', 'codex'),
+    '/usr/local/bin/codex',
+    '/usr/bin/codex',
+    '/snap/bin/codex',
+  ]
+}
+
 function resolveExecutable(command) {
   return findExecutable(command) || command
+}
+
+function resolveCodexLaunchSpec(
+  executable,
+  args = [],
+  {
+    platform = process.platform,
+    env = process.env,
+    execPath = process.execPath,
+    existsSync = fs.existsSync,
+    readFileSync = fs.readFileSync,
+  } = {},
+) {
+  if (platform === 'win32' && /\.(cmd|bat)$/i.test(String(executable || ''))) {
+    const siblingExe = executable.replace(/\.(cmd|bat)$/i, '.exe')
+    if (existsSync(siblingExe)) {
+      return { command: siblingExe, args, env }
+    }
+    try {
+      const shimText = readFileSync(executable, 'utf8')
+      const match = shimText.match(/(?:%dp0%|%~dp0|[A-Za-z]:)[^"\r\n]*?\.js(?=["\s]|$)/i)
+      if (match) {
+        const rawTarget = match[0].replace(/(?:%dp0%|%~dp0)[\\/]?/gi, '')
+        const scriptPath = path.win32.isAbsolute(rawTarget)
+          ? rawTarget
+          : path.win32.resolve(path.win32.dirname(executable), rawTarget)
+        if (existsSync(scriptPath)) {
+          return {
+            command: execPath,
+            args: [scriptPath, ...args],
+            env: { ...env, ELECTRON_RUN_AS_NODE: '1' },
+          }
+        }
+      }
+    } catch {
+      // Fall through to executable invocation if shim cannot be read
+    }
+  }
+  return { command: executable, args, env }
 }
 
 function sameArray(a, b) {
@@ -194,6 +273,8 @@ function createMcpRelayService({
   getPythonPath,
   getResolvedLanguage,
   homeDir = os.homedir(),
+  platform = process.platform,
+  env: envOverride = process.env,
   codexExecutable: codexExecutableOverride,
   codexRunner: codexRunnerOverride,
 }) {
@@ -358,40 +439,46 @@ function createMcpRelayService({
 
   function getCodexExecutable() {
     if (codexExecutableOverride !== undefined) return codexExecutableOverride
-    const extras = process.platform === 'darwin'
-      ? [
-          '/Applications/ChatGPT.app/Contents/Resources/codex',
-          '/Applications/Codex.app/Contents/Resources/codex',
-          path.join(homeDir, 'Applications', 'ChatGPT.app', 'Contents', 'Resources', 'codex'),
-          path.join(homeDir, 'Applications', 'Codex.app', 'Contents', 'Resources', 'codex'),
-          path.join(homeDir, '.local', 'bin', 'codex'),
-          path.join(homeDir, '.npm-global', 'bin', 'codex'),
-          '/opt/homebrew/bin/codex',
-          '/usr/local/bin/codex',
-        ]
-      : []
-    return findExecutable(process.env.CODEX_CLI_PATH || 'codex', extras)
+    const extras = getCodexCandidatePaths(platform, homeDir, envOverride)
+    return findExecutable(envOverride?.CODEX_CLI_PATH || 'codex', extras, { platform, env: envOverride })
   }
 
-  function runCodex(executable, args) {
+  async function runCodex(executable, args) {
     if (typeof codexRunnerOverride === 'function') {
-      return codexRunnerOverride(executable, args, { cwd: homeDir })
+      return await codexRunnerOverride(executable, args, { cwd: homeDir })
     }
-    const result = spawnSync(executable, args, {
-      encoding: 'utf8',
-      cwd: homeDir,
-      timeout: 3000,
-      windowsHide: true,
-      maxBuffer: 2 * 1024 * 1024,
+    const spec = resolveCodexLaunchSpec(executable, args, { platform, env: envOverride })
+    return await new Promise((resolve) => {
+      execFile(spec.command, spec.args, {
+        encoding: 'utf8',
+        cwd: homeDir,
+        env: spec.env,
+        shell: false,
+        timeout: 3000,
+        windowsHide: true,
+        maxBuffer: 2 * 1024 * 1024,
+      }, (error, stdout, stderr) => {
+        if (error) {
+          const stderrText = typeof stderr === 'string' ? stderr.trim() : ''
+          const errMessage = stderrText
+            || (typeof error.code === 'number' ? `Exit ${error.code}` : error.message)
+          resolve({
+            ok: false,
+            stdout: stdout || '',
+            error: errMessage,
+          })
+          return
+        }
+        resolve({
+          ok: true,
+          stdout: stdout || '',
+          error: null,
+        })
+      })
     })
-    return {
-      ok: !result.error && result.status === 0,
-      stdout: result.stdout || '',
-      error: result.error?.message || (result.status === 0 ? null : (result.stderr || `Exit ${result.status}`).trim()),
-    }
   }
 
-  function getCodexStatus(config) {
+  async function getCodexStatus(config) {
     const executable = getCodexExecutable()
     const status = {
       executable,
@@ -403,7 +490,7 @@ function createMcpRelayService({
       error: null,
     }
     if (!executable) return status
-    const result = runCodex(executable, ['mcp', 'list', '--json'])
+    const result = await runCodex(executable, ['mcp', 'list', '--json'])
     if (!result.ok) {
       status.error = result.error
       return status
@@ -436,11 +523,13 @@ function createMcpRelayService({
     return status
   }
 
-  function getStatus() {
+  async function getStatus() {
     const config = buildLaunchConfig()
-    const claudeDesktop = getClaudeDesktopStatus(config)
-    const codex = getCodexStatus(config)
-    const cursor = getJsonClientStatus(getCursorConfigPath(homeDir), config)
+    const [claudeDesktop, codex, cursor] = await Promise.all([
+      Promise.resolve().then(() => getClaudeDesktopStatus(config)),
+      getCodexStatus(config),
+      Promise.resolve().then(() => getJsonClientStatus(getCursorConfigPath(homeDir), config)),
+    ])
     return {
       ...config,
       snippets: buildSnippets(config),
@@ -451,94 +540,94 @@ function createMcpRelayService({
     }
   }
 
-  function installJsonClient(configPath, includeStatus = true) {
+  async function installJsonClient(configPath, includeStatus = true) {
     const config = buildLaunchConfig()
     try {
       const result = updateJsonClientConfig(configPath, config.serverConfig)
       const response = { success: true, serverName: SERVER_NAME, ...result }
-      if (includeStatus) response.status = getStatus()
+      if (includeStatus) response.status = await getStatus()
       return response
     } catch (error) {
       return { success: false, error: error instanceof Error ? error.message : String(error), configPath }
     }
   }
 
-  function disconnectJsonClient(configPath, includeStatus = true) {
+  async function disconnectJsonClient(configPath, includeStatus = true) {
     try {
       const result = updateJsonClientConfig(configPath, null)
       const response = { success: true, ...result }
-      if (includeStatus) response.status = getStatus()
+      if (includeStatus) response.status = await getStatus()
       return response
     } catch (error) {
       return { success: false, error: error instanceof Error ? error.message : String(error), configPath }
     }
   }
 
-  function installClaudeDesktopConfig() {
-    const result = installJsonClient(getClaudeDesktopConfigPath(homeDir), false)
+  async function installClaudeDesktopConfig() {
+    const result = await installJsonClient(getClaudeDesktopConfigPath(homeDir), false)
     if (!result.success) return result
     const extensionResult = setClaudeMcpbEnabled(false)
     if (extensionResult?.error) {
       result.warning = `Connected Claude Desktop, but could not disable the older MCPB relay: ${extensionResult.error}`
     }
-    result.status = getStatus()
+    result.status = await getStatus()
     return result
   }
 
-  function disconnectClaudeDesktopConfig() {
-    const result = disconnectJsonClient(getClaudeDesktopConfigPath(homeDir), false)
+  async function disconnectClaudeDesktopConfig() {
+    const result = await disconnectJsonClient(getClaudeDesktopConfigPath(homeDir), false)
     if (!result.success) return result
     const extensionResult = setClaudeMcpbEnabled(false)
     if (extensionResult?.error) {
-      return { ...result, success: false, error: extensionResult.error, status: getStatus() }
+      return { ...result, success: false, error: extensionResult.error, status: await getStatus() }
     }
-    result.status = getStatus()
+    result.status = await getStatus()
     return result
   }
 
-  function installCursorConfig() {
+  async function installCursorConfig() {
     return installJsonClient(getCursorConfigPath(homeDir))
   }
 
-  function disconnectCursorConfig() {
+  async function disconnectCursorConfig() {
     return disconnectJsonClient(getCursorConfigPath(homeDir))
   }
 
-  function installCodexConfig() {
+  async function installCodexConfig() {
     const config = buildLaunchConfig()
     const executable = getCodexExecutable()
     if (!executable) {
       return { success: false, error: 'The Codex CLI used by ChatGPT desktop was not found.' }
     }
-    const status = getCodexStatus(config)
+    const status = await getCodexStatus(config)
     if (status.error) return { success: false, error: status.error }
-    const added = runCodex(executable, buildCodexAddArgs(config.serverConfig))
+    const added = await runCodex(executable, buildCodexAddArgs(config.serverConfig))
     if (!added.ok) return { success: false, error: added.error }
     const result = { success: true, serverName: SERVER_NAME }
     for (const legacyName of status.serverNames.filter(name => name !== SERVER_NAME)) {
-      const removed = runCodex(executable, ['mcp', 'remove', legacyName])
+      const removed = await runCodex(executable, ['mcp', 'remove', legacyName])
       if (!removed.ok) {
         result.warning = `Connected Codex, but could not remove the older ${legacyName} entry.`
         break
       }
     }
-    result.status = getStatus()
+    result.status = await getStatus()
     return result
   }
 
-  function disconnectCodexConfig() {
+  async function disconnectCodexConfig() {
     const config = buildLaunchConfig()
     const executable = getCodexExecutable()
     if (!executable) {
       return { success: false, error: 'The Codex CLI used by ChatGPT desktop was not found.' }
     }
-    const status = getCodexStatus(config)
+    const status = await getCodexStatus(config)
     if (status.error) return { success: false, error: status.error }
     for (const serverName of status.serverNames) {
-      const removed = runCodex(executable, ['mcp', 'remove', serverName])
+      const removed = await runCodex(executable, ['mcp', 'remove', serverName])
       if (!removed.ok) return { success: false, error: removed.error }
     }
-    return { success: true, status: getStatus() }
+    return { success: true, status: await getStatus() }
   }
 
   function runHealthCheck() {
@@ -682,6 +771,9 @@ module.exports = {
   SERVER_NAME,
   buildCodexAddArgs,
   createMcpRelayService,
+  findExecutable,
+  getCodexCandidatePaths,
+  resolveCodexLaunchSpec,
   serverLooksCurrent,
   updateJsonClientConfig,
   writeJsonAtomic,

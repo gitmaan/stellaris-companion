@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import Modal from './Modal'
 import { useTranslation } from 'react-i18next'
 import type { ChronicleResponse } from '../hooks/useBackend'
+import { normalizeResolvedLanguage } from '../hooks/useSettings'
 import type {
   ChroniclePublicationReceipt,
   ChroniclePublicationVisibility,
@@ -13,6 +14,7 @@ interface ChroniclePublishDialogProps {
   saveId: string | null
   empireName: string
   chronicle: ChronicleResponse | null
+  language?: string
 }
 
 function ChroniclePublishDialog({
@@ -21,6 +23,7 @@ function ChroniclePublishDialog({
   saveId,
   empireName,
   chronicle,
+  language,
 }: ChroniclePublishDialogProps) {
   const { t, i18n } = useTranslation()
   const defaultTitle = useMemo(
@@ -86,11 +89,16 @@ function ChroniclePublishDialog({
     setError(null)
     setSyncWarning(null)
     try {
+      const publishLanguage = language
+        ? normalizeResolvedLanguage(language)
+        : chronicle.language
+          ? normalizeResolvedLanguage(chronicle.language)
+          : normalizeResolvedLanguage(i18n.resolvedLanguage || i18n.language)
       const result = await window.electronAPI.chroniclePublishing.publish({
         saveId,
         title: title.trim(),
         empireName,
-        language: i18n.resolvedLanguage || i18n.language || 'en',
+        language: publishLanguage,
         visibility,
         document: {
           chapters: chronicle.chapters,

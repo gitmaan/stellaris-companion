@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict')
 const test = require('node:test')
-const { createAnnouncementsService } = require('../main/announcements')
+const { compareSemver, createAnnouncementsService, filterAnnouncements } = require('../main/announcements')
 const { getAnnouncementReadIds } = require('../main/announcementsState')
 const { registerAnnouncementsIpcHandlers } = require('../main/ipc/announcements')
 
@@ -152,4 +152,21 @@ test('a late renderer read acknowledgment cannot mark hidden transmissions as se
   assert.equal(store.get('announcementsLastRead'), 123)
   visible = true
   assert.deepEqual(await markRead(), { success: true, readIds: ['seen', 'received-while-hidden'] })
+})
+
+test('announcement version filtering uses semver semantics including prereleases and rejects invalid bounds', () => {
+  assert.equal(compareSemver('1.1.1-beta.1', '1.1.1-beta.2'), -1)
+  assert.equal(compareSemver('1.1.1-beta.2', '1.1.1'), -1)
+  assert.equal(compareSemver('1.1.1-beta.2', '1.1.0'), 1)
+  assert.equal(compareSemver('1.10.0', '1.2.0'), 1)
+  assert.equal(compareSemver('not-a-version', '1.0.0'), null)
+
+  const data = feed(
+    announcement('beta-only', { minVersion: '1.1.1-beta.2', maxVersion: '1.1.1' }),
+    announcement('bad-bound', { minVersion: 'invalid' }),
+  )
+  assert.deepEqual(filterAnnouncements(data, '1.1.1-beta.1').map((i) => i.id), [])
+  assert.deepEqual(filterAnnouncements(data, '1.1.1-beta.2').map((i) => i.id), ['beta-only'])
+  assert.deepEqual(filterAnnouncements(data, '1.1.1').map((i) => i.id), ['beta-only'])
+  assert.deepEqual(filterAnnouncements(data, '1.1.2').map((i) => i.id), [])
 })

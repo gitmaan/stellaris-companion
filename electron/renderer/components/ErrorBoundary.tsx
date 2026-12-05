@@ -4,12 +4,16 @@ import i18n from '../i18n'
 type ErrorBoundaryProps = {
   children: React.ReactNode
   onError?: (error: Error) => void
+  onReport?: (error: Error) => void
+  resetKey?: string | number
+  inline?: boolean
 }
 
 type ErrorBoundaryState = {
   hasError: boolean
   errorMessage?: string
   errorStack?: string
+  lastError?: Error
 }
 
 class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundaryState> {
@@ -20,9 +24,15 @@ class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundarySta
 
   static getDerivedStateFromError(error: unknown): ErrorBoundaryState {
     if (error instanceof Error) {
-      return { hasError: true, errorMessage: error.message, errorStack: error.stack }
+      return { hasError: true, errorMessage: error.message, errorStack: error.stack, lastError: error }
     }
     return { hasError: true, errorMessage: String(error) }
+  }
+
+  componentDidUpdate(prevProps: ErrorBoundaryProps) {
+    if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ hasError: false, errorMessage: undefined, errorStack: undefined, lastError: undefined })
+    }
   }
 
   componentDidCatch(error: unknown) {
@@ -33,8 +43,18 @@ class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundarySta
     }
   }
 
+  handleReset = () => {
+    this.setState({ hasError: false, errorMessage: undefined, errorStack: undefined, lastError: undefined })
+  }
+
   handleReload = () => {
     window.location.reload()
+  }
+
+  handleReport = () => {
+    if (!this.props.onReport) return
+    const err = this.state.lastError ?? new Error(this.state.errorMessage || i18n.t('recovery.somethingWentWrong'))
+    this.props.onReport(err)
   }
 
   render() {
@@ -43,7 +63,7 @@ class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundarySta
     }
 
     return (
-      <div className="p-6 font-sans bg-bg-primary min-h-screen">
+      <div className={this.props.inline ? 'p-6 font-sans bg-bg-primary h-full overflow-y-auto' : 'p-6 font-sans bg-bg-primary min-h-screen'}>
         <div className="max-w-lg mx-auto pt-12">
           {/* Header */}
           <div className="flex items-center gap-3 mb-4">
@@ -56,13 +76,32 @@ class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundarySta
           </p>
 
           {/* Action buttons */}
-          <div className="flex gap-3 mb-6">
+          <div className="flex flex-wrap gap-3 mb-6">
+            {this.props.inline && (
+              <button
+                type="button"
+                onClick={this.handleReset}
+                className="px-5 py-2.5 border border-accent-cyan/50 rounded text-accent-cyan hover:bg-accent-cyan/20 transition-colors font-medium"
+              >
+                {i18n.t('recovery.tryAgain')}
+              </button>
+            )}
             <button
+              type="button"
               onClick={this.handleReload}
               className="px-5 py-2.5 border border-accent-cyan/50 rounded text-accent-cyan hover:bg-accent-cyan/20 transition-colors font-medium"
             >
               {i18n.t('recovery.reload')}
             </button>
+            {this.props.onReport && (
+              <button
+                type="button"
+                onClick={this.handleReport}
+                className="px-5 py-2.5 border border-border rounded text-text-secondary hover:text-text-primary hover:border-accent-cyan/40 transition-colors font-medium"
+              >
+                {i18n.t('common.reportIssue')}
+              </button>
+            )}
           </div>
 
           {/* Error details */}

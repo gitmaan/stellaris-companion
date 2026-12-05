@@ -26,7 +26,17 @@ const {
   buildHistoryUpgradeFailureDialog,
   extractHistoryUpgradeError,
 } = require('./main/historyUpgrade')
-const { getLinuxSaveDirCandidates } = require('./main/savePaths')
+const {
+  getSaveDirCandidates: resolvePlatformSaveDirCandidates,
+  selectDefaultSaveDir,
+} = require('./main/savePaths')
+const { sanitizeWindowBounds } = require('./main/windowBounds')
+const {
+  createBackendReadyWatcher,
+  createRestartSerializer,
+  terminateChildProcess,
+  validateBackendHealthResponse,
+} = require('./main/backendLifecycle')
 const { createSecretStorage } = require('./main/secureStorage')
 const { createChatGPTService } = require('./main/chatgpt')
 const { createChatGPTBridge } = require('./main/chatgptBridge')
@@ -55,11 +65,17 @@ const { createDiscordOAuth } = require('./main/discord/oauth')
 const { createDiscordRelay } = require('./main/discord/relay')
 const { registerDiscordIpcHandlers } = require('./main/ipc/discord')
 const {
+  computeCustomApiKeyUpdate,
   DEFAULT_ADVISOR_PROVIDER,
   discoverAdvisorModels,
   getAdvisorProviderBaseUrl,
+  getProviderUrlOrigin,
+  isFixedPresetProvider,
   normalizeAdvisorProvider,
   normalizeProviderBaseUrl,
+  parseStoredCustomApiKey,
+  resolveBoundCustomApiKey,
+  serializeBoundCustomApiKey,
   testAdvisorModel,
 } = require('./main/advisorProviders')
 
@@ -135,6 +151,7 @@ if (!IS_DEV && !IS_E2E) {
   const gotSingleInstanceLock = app.requestSingleInstanceLock()
   if (!gotSingleInstanceLock) {
     app.quit()
+    return
   }
 }
 
@@ -240,6 +257,7 @@ const DEFAULT_BACKEND_PORT = (() => {
   const parsed = raw ? Number.parseInt(raw, 10) : 8742
   return Number.isFinite(parsed) && parsed > 0 && parsed <= 65535 ? parsed : 8742
 })()
+const HAS_EXPLICIT_BACKEND_PORT = Boolean(process.env.STELLARIS_API_PORT)
 const HEALTH_CHECK_INTERVAL = parsePositiveIntEnv('E2E_HEALTH_CHECK_INTERVAL_MS', 5000)
 const HEALTH_CHECK_TIMEOUT = parsePositiveIntEnv('E2E_HEALTH_CHECK_TIMEOUT_MS', 30000)
 const HEALTH_CHECK_REQUEST_TIMEOUT = parsePositiveIntEnv('E2E_HEALTH_CHECK_REQUEST_TIMEOUT_MS', 4000)
@@ -260,7 +278,9 @@ const DISCORD_RELAY_URL = process.env.DISCORD_RELAY_URL || 'https://relay.galact
 let mainWindow = null
 let pythonProcess = null
 let authToken = null
-let backendPort = DEFAULT_BACKEND_PORT
+let backendPort = E2E_SKIP_BACKEND_AUTOSTART ? DEFAULT_BACKEND_PORT : null
+let backendInstanceNonce = null
+let backendReadyPromise = null
 let isQuitting = false
 let isQuittingForUpdate = false
 let tray = null
@@ -319,7 +339,7 @@ function getPythonPath() {
  * @param {Object} settings - User settings
  * @returns {Object} Environment variables
  */
-function buildBackendEnv(settings) {
+function buildBackendEnv(settings, { instanceNonce = null } = {}) {
   const env = {
     ...process.env,
     STELLARIS_API_TOKEN: authToken,
@@ -327,6 +347,13 @@ function buildBackendEnv(settings) {
     STELLARIS_DB_PATH: path.join(app.getPath('userData'), 'stellaris_history.db'),
     // Log path uses app data directory for persistence + rotation
     STELLARIS_LOG_DIR: path.join(app.getPath('userData'), 'logs'),
+  }
+  delete env.GOOGLE_GEMINI_BASE_URL
+  delete env.GEMINI_BASE_URL
+  if (instanceNonce) {
+    env.STELLARIS_BACKEND_INSTANCE_NONCE = instanceNonce
+  } else {
+    delete env.STELLARIS_BACKEND_INSTANCE_NONCE
   }
 
   // Add Google API key if provided
@@ -356,7 +383,11 @@ function buildBackendEnv(settings) {
   const advisorApiKey = advisorProvider === 'openrouter'
     ? settings.openRouterApiKey
     : ['custom', 'ollama', 'lm_studio'].includes(advisorProvider)
-      ? settings.customProviderApiKey
+      ? resolveBoundCustomApiKey({
+        provider: advisorProvider,
+        targetBaseUrl: advisorBaseUrl,
+        storedApiKey: settings.customProviderApiKey,
+      })
       : ''
   if (advisorApiKey) {
     env.STELLARIS_ADVISOR_API_KEY = advisorApiKey
@@ -402,16 +433,20 @@ function buildBackendEnv(settings) {
 function startPythonBackend(settings) {
   if (pythonProcess) {
     console.log('Python backend already running')
-    return
+    return pythonProcess
   }
 
   const pythonPath = getPythonPath()
-  const env = buildBackendEnv(settings)
+  const nonce = crypto.randomBytes(16).toString('hex')
+  backendInstanceNonce = nonce
+  const spawnPort = HAS_EXPLICIT_BACKEND_PORT ? DEFAULT_BACKEND_PORT : 0
+  backendPort = null
+  const env = buildBackendEnv(settings, { instanceNonce: nonce })
 
   let args = []
   if (app.isPackaged) {
     // Packaged app runs the bundled executable directly
-    args = ['--host', BACKEND_HOST, '--port', String(backendPort), '--parent-pid', String(process.pid)]
+    args = ['--host', BACKEND_HOST, '--port', String(spawnPort), '--parent-pid', String(process.pid)]
   } else {
     // Development runs the backend as a module so imports resolve naturally.
     // Note: Electron dev runs with cwd = electron/, so we set PYTHONPATH to repo root.
@@ -422,12 +457,12 @@ function startPythonBackend(settings) {
       .filter(Boolean)
       .join(process.platform === 'win32' ? ';' : ':')
 
-    args = ['-m', 'backend.electron_main', '--host', BACKEND_HOST, '--port', String(backendPort), '--parent-pid', String(process.pid)]
+    args = ['-m', 'backend.electron_main', '--host', BACKEND_HOST, '--port', String(spawnPort), '--parent-pid', String(process.pid)]
   }
 
   console.log(`Starting Python backend: ${pythonPath} ${args.join(' ')}`)
 
-  pythonProcess = spawn(pythonPath, args, {
+  const child = spawn(pythonPath, args, {
     env,
     stdio: ['ignore', 'pipe', 'pipe'],
     // Hide child console windows on Windows (prevents cmd popups during backend lifecycle).
@@ -435,30 +470,65 @@ function startPythonBackend(settings) {
     // Detach on Unix so we can kill the whole process group with -pid
     detached: process.platform !== 'win32',
   })
+  pythonProcess = child
+  backendReadyPromise = createBackendReadyWatcher({
+    expectedNonce: nonce,
+    timeoutMs: 0,
+    child,
+    onReady: (ready) => {
+      if (pythonProcess === child && ready?.port) {
+        backendPort = ready.port
+        if (!isQuitting && !isQuittingForUpdate) {
+          startHealthCheck()
+        }
+      }
+    },
+  }).catch(() => null)
 
   let startupStderr = ''
 
-  pythonProcess.stdout.on('data', (data) => {
+  child.stdout.on('data', (data) => {
     console.log(`[Python] ${data.toString().trim()}`)
   })
 
-  pythonProcess.stderr.on('data', (data) => {
+  child.stderr.on('data', (data) => {
     const chunk = data.toString()
     startupStderr = `${startupStderr}${chunk}`.slice(-32768)
     console.error(`[Python Error] ${chunk.trim()}`)
   })
 
-  pythonProcess.on('error', (err) => {
+  child.on('error', (err) => {
     console.error('Failed to start Python backend:', err)
-    pythonProcess = null
+    if (pythonProcess === child) {
+      healthCheckManager.stop()
+      lastBackendConnected = false
+      updateTrayMenu()
+      pythonProcess = null
+      backendInstanceNonce = null
+      backendReadyPromise = null
+      if (!E2E_SKIP_BACKEND_AUTOSTART) {
+        backendPort = null
+      }
+    }
   })
 
-  pythonProcess.on('exit', (code, signal) => {
+  child.on('exit', (code, signal) => {
     console.log(`Python backend exited with code ${code}, signal ${signal}`)
+    if (pythonProcess !== child) {
+      return
+    }
+    healthCheckManager.stop()
+    lastBackendConnected = false
+    updateTrayMenu()
     pythonProcess = null
+    backendInstanceNonce = null
+    backendReadyPromise = null
+    if (!E2E_SKIP_BACKEND_AUTOSTART) {
+      backendPort = null
+    }
 
     // If not quitting, notify renderer of disconnect
-    if (!isQuitting && mainWindow) {
+    if (!isQuitting && mainWindow && !mainWindow.isDestroyed()) {
       const historyUpgradeError = extractHistoryUpgradeError(startupStderr)
       const statusPayload = {
         connected: false,
@@ -480,6 +550,8 @@ function startPythonBackend(settings) {
       }
     }
   })
+
+  return child
 }
 
 /**
@@ -487,6 +559,11 @@ function startPythonBackend(settings) {
  */
 function stopPythonBackend() {
   if (!pythonProcess) {
+    backendInstanceNonce = null
+    backendReadyPromise = null
+    if (!E2E_SKIP_BACKEND_AUTOSTART) {
+      backendPort = null
+    }
     return Promise.resolve()
   }
 
@@ -496,65 +573,36 @@ function stopPythonBackend() {
 
   const child = pythonProcess
   pythonProcess = null
-
-  const waitForExit = (timeoutMs) => new Promise((resolve) => {
-    let settled = false
-    const settle = () => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      child.removeListener('exit', settle)
-      child.removeListener('close', settle)
-      resolve()
-    }
-    const timer = setTimeout(settle, timeoutMs)
-    child.once('exit', settle)
-    child.once('close', settle)
-  })
-
-  const kill = async () => {
-    if (process.platform === 'win32') {
-      // Windows: prefer Node-native kill. The backend is responsible for exiting its own child processes.
-      try {
-        child.kill()
-      } catch (e) {
-        // ignore
-      }
-      await waitForExit(1500)
-      return
-    }
-
-    // Unix: try killing the process group (requires detached: true), fallback to direct kill.
-    try {
-      process.kill(-child.pid, 'SIGTERM')
-    } catch (e) {
-      try {
-        child.kill('SIGTERM')
-      } catch (e2) {
-        // ignore
-      }
-    }
-    await waitForExit(1500)
+  backendInstanceNonce = null
+  backendReadyPromise = null
+  if (!E2E_SKIP_BACKEND_AUTOSTART) {
+    backendPort = null
   }
 
-  return kill()
+  return terminateChildProcess(child)
 }
 
+const backendRestartSerializer = createRestartSerializer({
+  stopBackend: stopPythonBackend,
+  startBackend: async (settings) => {
+    const child = startPythonBackend(settings)
+    await waitForBackendReady(HEALTH_CHECK_TIMEOUT, child)
+  },
+  startHealthCheck: () => {
+    if (pythonProcess || E2E_SKIP_BACKEND_AUTOSTART) {
+      startHealthCheck()
+    }
+  },
+  isQuitting: () => isQuitting,
+  restartDelayMs: 500,
+})
+
 /**
- * Restart the Python backend with new settings.
+ * Restart the Python backend with new settings (serialized; latest settings win).
  * @param {Object} settings - New settings
  */
 function restartPythonBackend(settings) {
-  stopPythonBackend()
-    .catch(() => {})
-    .finally(() => {
-      // Small delay to ensure port is released
-      setTimeout(() => {
-        startPythonBackend(settings)
-        // Start health check after restart
-        startHealthCheck()
-      }, 500)
-    })
+  return backendRestartSerializer.restart(settings)
 }
 
 const backendClient = createBackendClient({
@@ -593,7 +641,8 @@ const discordRelay = createDiscordRelay({
   getMainWindow: () => mainWindow,
   callBackendApiOrThrow,
   getDiscordTokens: () => discordOAuth.getDiscordTokens(),
-  ensureValidTokens: () => discordOAuth.ensureValidTokens(),
+  ensureValidTokens: (options) => discordOAuth.ensureValidTokens(options),
+  getResolvedLanguage: getResolvedLanguageSetting,
 })
 
 discordOAuth.setOnConnected(async () => {
@@ -601,7 +650,8 @@ discordOAuth.setOnConnected(async () => {
 })
 
 async function checkBackendHealth() {
-  return callBackendApiOrThrow('/api/health', { timeoutMs: HEALTH_CHECK_REQUEST_TIMEOUT })
+  const health = await callBackendApiOrThrow('/api/health', { timeoutMs: HEALTH_CHECK_REQUEST_TIMEOUT })
+  return validateBackendHealthResponse(health, { expectedNonce: backendInstanceNonce })
 }
 
 const healthCheckManager = createHealthCheckManager({
@@ -668,11 +718,23 @@ async function findAvailablePort(preferredPort) {
  * @param {number} timeout - Timeout in milliseconds
  * @returns {Promise<boolean>} True if healthy, false if timeout
  */
-async function waitForBackendReady(timeout = HEALTH_CHECK_TIMEOUT) {
+async function waitForBackendReady(timeout = HEALTH_CHECK_TIMEOUT, expectedChild = null) {
   const startTime = Date.now()
   const checkInterval = 500 // Check every 500ms
 
+  if (backendReadyPromise) {
+    const remainingMs = Math.max(0, timeout - (Date.now() - startTime))
+    await Promise.race([
+      backendReadyPromise,
+      new Promise((resolve) => setTimeout(resolve, remainingMs)),
+    ])
+  }
+
   while (Date.now() - startTime < timeout) {
+    if (expectedChild && (expectedChild.exitCode !== null || expectedChild.signalCode !== null)) {
+      console.error('Python backend process exited before becoming ready')
+      return false
+    }
     try {
       await checkBackendHealth()
       console.log('Backend is ready')
@@ -719,10 +781,16 @@ function getPackagedRendererEntryPath() {
   return path.join(__dirname, 'renderer', 'dist', 'index.html')
 }
 
+const DEV_RENDERER_ORIGIN = 'http://localhost:5173'
+
 function isTrustedRendererUrl(candidateUrl) {
   if (!candidateUrl || typeof candidateUrl !== 'string') return false
   if (IS_DEV) {
-    return candidateUrl.startsWith('http://localhost:5173')
+    try {
+      return new URL(candidateUrl).origin === DEV_RENDERER_ORIGIN
+    } catch {
+      return false
+    }
   }
   try {
     const candidatePath = normalizeLocalPath(fileURLToPath(candidateUrl))
@@ -888,6 +956,51 @@ function getSettings() {
   )
   const advisorModel = String(store.get('advisorModel', '') || '')
   const advisorBaseUrl = String(store.get('advisorBaseUrl', '') || '')
+  let effectiveCustomSecret = customProviderApiKey
+  let parsedCustomKey = parseStoredCustomApiKey(effectiveCustomSecret)
+  const isOriginBoundProvider = ['custom', 'ollama', 'lm_studio'].includes(advisorProvider)
+  let currentCustomOrigin = ''
+  if (isOriginBoundProvider) {
+    try {
+      currentCustomOrigin = getProviderUrlOrigin(
+        getAdvisorProviderBaseUrl(advisorProvider, advisorBaseUrl),
+      )
+    } catch {
+      currentCustomOrigin = ''
+    }
+  }
+  // Auto-bind a v1.1.3 plain-string custom key to the active custom origin so upgrades
+  // stay connected, while keeping Ollama/LM Studio fail-closed against leftover remote keys.
+  if (
+    parsedCustomKey.state === 'legacy_unbound'
+    && advisorProvider === 'custom'
+    && currentCustomOrigin
+    && typeof effectiveCustomSecret === 'string'
+    && effectiveCustomSecret.trim()
+    && !effectiveCustomSecret.trim().startsWith('{')
+  ) {
+    const migrated = serializeBoundCustomApiKey(effectiveCustomSecret.trim(), currentCustomOrigin, 'custom')
+    if (migrated) {
+      setSecret(SECRET_STORE_KEYS.customProviderApiKey, migrated)
+      effectiveCustomSecret = migrated
+      parsedCustomKey = parseStoredCustomApiKey(migrated)
+    }
+  }
+  const boundCustomKeyMatches = parsedCustomKey.state === 'bound'
+    && isOriginBoundProvider
+    && parsedCustomKey.provider === advisorProvider
+    && Boolean(currentCustomOrigin)
+    && parsedCustomKey.origin === currentCustomOrigin
+  const customApiKeyNeedsReentry = isOriginBoundProvider
+    && (
+      parsedCustomKey.state === 'legacy_unbound'
+      || (
+        parsedCustomKey.state === 'bound'
+        && parsedCustomKey.provider === advisorProvider
+        && Boolean(currentCustomOrigin)
+        && parsedCustomKey.origin !== currentCustomOrigin
+      )
+    )
   const updateChannel = getUpdateChannelSetting()
 
   return {
@@ -895,8 +1008,11 @@ function getSettings() {
     googleApiKeySet: !!(googleApiKey || store.get(SECRET_STORE_KEYS.googleApiKey)),
     openRouterApiKey: maskedStoredSecret(SECRET_STORE_KEYS.openRouterApiKey, openRouterApiKey),
     openRouterApiKeySet: !!(openRouterApiKey || store.get(SECRET_STORE_KEYS.openRouterApiKey)),
-    customProviderApiKey: maskedStoredSecret(SECRET_STORE_KEYS.customProviderApiKey, customProviderApiKey),
-    customProviderApiKeySet: !!(customProviderApiKey || store.get(SECRET_STORE_KEYS.customProviderApiKey)),
+    customProviderApiKey: boundCustomKeyMatches
+      ? maskSecret(parsedCustomKey.apiKey)
+      : (!customProviderApiKey && store.get(SECRET_STORE_KEYS.customProviderApiKey) ? '...' : ''),
+    customProviderApiKeySet: boundCustomKeyMatches,
+    customApiKeyNeedsReentry,
     secretStorageAvailable: secretStorageStatus.persistentEncryptionAvailable,
     secretStorageReadFailed: secretStorageStatus.decryptionFailed,
     secretStorageBackend: secretStorageStatus.backend,
@@ -952,12 +1068,31 @@ function getSettingsWithSecrets() {
   )
   const advisorModel = String(store.get('advisorModel', '') || '')
   const advisorBaseUrl = String(store.get('advisorBaseUrl', '') || '')
+  let resolvedCustomSecret = customProviderApiKey
+  if (
+    advisorProvider === 'custom'
+    && resolvedCustomSecret
+    && parseStoredCustomApiKey(resolvedCustomSecret).state === 'legacy_unbound'
+    && !resolvedCustomSecret.trim().startsWith('{')
+  ) {
+    let origin = ''
+    try {
+      origin = getProviderUrlOrigin(getAdvisorProviderBaseUrl('custom', advisorBaseUrl))
+    } catch {
+      origin = ''
+    }
+    const migrated = origin ? serializeBoundCustomApiKey(resolvedCustomSecret.trim(), origin, 'custom') : ''
+    if (migrated) {
+      setSecret(SECRET_STORE_KEYS.customProviderApiKey, migrated)
+      resolvedCustomSecret = migrated
+    }
+  }
   const updateChannel = getUpdateChannelSetting()
 
   return {
     googleApiKey,
     openRouterApiKey,
-    customProviderApiKey,
+    customProviderApiKey: resolvedCustomSecret,
     advisorProvider,
     advisorModel,
     advisorBaseUrl,
@@ -986,9 +1121,32 @@ function getSettingsWithSecrets() {
  * @returns {Object} Result with success status
  */
 function saveSettings(settings) {
+  const prevProvider = normalizeAdvisorProvider(
+    store.get('advisorProvider', DEFAULT_ADVISOR_PROVIDER),
+  )
+  const prevBaseUrl = String(store.get('advisorBaseUrl', '') || '')
+  const rawStoredCustomKey = getSecret(SECRET_STORE_KEYS.customProviderApiKey)
+  const parsedStoredCustomKey = parseStoredCustomApiKey(rawStoredCustomKey)
+  const storedKeyUnreadable = !rawStoredCustomKey
+    && Boolean(store.get(SECRET_STORE_KEYS.customProviderApiKey))
+  const prevOrigin = parsedStoredCustomKey.origin
+  const prevKeyProvider = parsedStoredCustomKey.provider || 'custom'
+  const nextProvider = settings.advisorProvider !== undefined
+    ? normalizeAdvisorProvider(settings.advisorProvider)
+    : prevProvider
+
   const normalizedAdvisorBaseUrl = settings.advisorBaseUrl !== undefined
-    ? normalizeProviderBaseUrl(settings.advisorBaseUrl)
+    ? (isFixedPresetProvider(nextProvider) ? '' : normalizeProviderBaseUrl(settings.advisorBaseUrl))
     : null
+
+  const customKeyUpdate = computeCustomApiKeyUpdate({
+    settings,
+    prevProvider,
+    prevBaseUrl,
+    prevOrigin,
+    prevKeyProvider,
+    storedKeyUnreadable,
+  })
 
   if (settings.googleApiKey !== undefined && !settings.googleApiKey.includes('...')) {
     setSecret(SECRET_STORE_KEYS.googleApiKey, settings.googleApiKey || null)
@@ -1002,12 +1160,23 @@ function saveSettings(settings) {
     setSecret(SECRET_STORE_KEYS.openRouterApiKey, settings.openRouterApiKey || null)
   }
 
-  if (settings.customProviderApiKey !== undefined && !settings.customProviderApiKey.includes('...')) {
-    setSecret(SECRET_STORE_KEYS.customProviderApiKey, settings.customProviderApiKey || null)
+  if (customKeyUpdate.action === 'set') {
+    setSecret(
+      SECRET_STORE_KEYS.customProviderApiKey,
+      serializeBoundCustomApiKey(
+        customKeyUpdate.apiKey,
+        customKeyUpdate.origin,
+        customKeyUpdate.provider,
+      ),
+    )
+    store.delete('customProviderApiKeyOrigin')
+  } else if (customKeyUpdate.action === 'clear') {
+    setSecret(SECRET_STORE_KEYS.customProviderApiKey, null)
+    store.delete('customProviderApiKeyOrigin')
   }
 
   if (settings.advisorProvider !== undefined) {
-    store.set('advisorProvider', normalizeAdvisorProvider(settings.advisorProvider))
+    store.set('advisorProvider', nextProvider)
   }
 
   if (settings.advisorModel !== undefined) {
@@ -1080,30 +1249,23 @@ function getSaveDirCandidates() {
   if (IS_E2E && process.env.E2E_SAVE_DIR) return [path.resolve(process.env.E2E_SAVE_DIR)]
   const os = require('os')
 
-  // Covers Steam, GOG, Paradox Launcher ("Stellaris Plaza"), Xbox Game Pass, and Flatpak Steam
+  // Covers Steam (including secondary libraries via libraryfolders.vdf), GOG,
+  // Paradox Launcher ("Stellaris Plaza"), Xbox Game Pass, Flatpak, Snap, and Proton.
   const homedir = os.homedir()
-  const candidates = []
-  if (process.platform === 'linux') {
-    candidates.push(...getLinuxSaveDirCandidates(homedir))
-  } else {
-    let documentsPath
+  let documentsDir = ''
+  if (process.platform !== 'linux') {
     try {
-      documentsPath = app.getPath('documents')
+      documentsDir = app.getPath('documents')
     } catch (err) {
       console.warn('Failed to resolve OS documents path, falling back to homedir/Documents:', err)
     }
-    const docsBase = documentsPath || path.join(homedir, 'Documents')
-    const docs = path.join(docsBase, 'Paradox Interactive')
-    candidates.push(
-      path.join(docs, 'Stellaris', 'save games'),
-      path.join(docs, 'Stellaris Plaza', 'save games'),
-    )
-    if (process.platform === 'win32') {
-      candidates.push(path.join(docs, 'Stellaris GamePass', 'save games'))
-    }
   }
-
-  return candidates
+  return resolvePlatformSaveDirCandidates({
+    platform: process.platform,
+    homedir,
+    documentsDir,
+    env: process.env,
+  })
 }
 
 function deriveSaveDirFromLastSaveFilePath(lastSaveFilePath) {
@@ -1120,16 +1282,7 @@ function deriveSaveDirFromLastSaveFilePath(lastSaveFilePath) {
 }
 
 function detectDefaultSaveDirFast() {
-  const fs = require('fs')
-  for (const dir of getSaveDirCandidates()) {
-    try {
-      fs.accessSync(dir, fs.constants.R_OK)
-      return dir
-    } catch {
-      // keep trying
-    }
-  }
-  return ''
+  return selectDefaultSaveDir(getSaveDirCandidates())
 }
 
 function getEffectiveSaveDir(settings) {
@@ -1369,8 +1522,17 @@ function isMainWindowVisible() {
 }
 
 function createWindow() {
-  // Restore window state from previous session
-  const windowState = store.get('windowState', { width: 1000, height: 700 })
+  // Restore window state from previous session, ensuring restored bounds intersect an active display
+  let displays = []
+  try {
+    displays = screen.getAllDisplays()
+  } catch {
+    displays = []
+  }
+  const windowState = sanitizeWindowBounds(
+    store.get('windowState', { width: 1000, height: 700 }),
+    displays,
+  )
 
   mainWindow = new BrowserWindow({
     show: !E2E_HIDDEN,
@@ -1638,7 +1800,15 @@ async function applySavedSettings(fullSettings, changedSettings = {}) {
   const backendRelevantSettingsChanged = changesBackendConfiguration(changedSettings)
   if (backendRelevantSettingsChanged) backendConfigured = true
   if (changedSettings.language !== undefined) updateTrayMenu()
-  if (backendRelevantSettingsChanged && !E2E_SKIP_BACKEND_AUTOSTART) restartPythonBackend(fullSettings)
+  if (backendRelevantSettingsChanged && !E2E_SKIP_BACKEND_AUTOSTART) {
+    // Restart in the background: the settings are already persisted, and a cold
+    // backend start can take up to HEALTH_CHECK_TIMEOUT on slow or AV-scanned
+    // machines. Progress and failures reach the renderer through the usual
+    // backend-status / health-check updates; the serializer keeps the latest settings.
+    restartPythonBackend(fullSettings).catch((error) => {
+      console.error('Failed to restart Python backend after saving settings:', error)
+    })
+  }
 }
 
 registerChatGPTIpcHandlers({
@@ -1716,14 +1886,33 @@ registerMcpRelayIpcHandlers({
 // =============================================================================
 registerUpdateIpcHandlers({
   ipcMain,
+  validateSender,
   autoUpdater,
   app,
   isDev: IS_DEV,
   getMainWindow: () => mainWindow,
-  prepareForUpdateQuit: () => {
+  prepareForUpdateQuit: async () => {
     isQuittingForUpdate = true
     isQuitting = true
     healthCheckManager.setIsQuitting(true)
+    discordRelay.disconnectFromDiscordRelay()
+    discordOAuth.cancel()
+    await Promise.race([
+      stopPythonBackend().catch(() => {}),
+      new Promise((resolve) => setTimeout(resolve, 3000)),
+    ])
+  },
+  recoverFromFailedUpdateQuit: async () => {
+    isQuittingForUpdate = false
+    isQuitting = false
+    healthCheckManager.setIsQuitting(false)
+    if (!E2E_SKIP_BACKEND_AUTOSTART) {
+      const settings = await getSettingsWithSecrets()
+      await restartPythonBackend(settings)
+    } else {
+      startHealthCheck()
+    }
+    discordRelay.startDiscordRelayIfConnected().catch(() => {})
   },
 })
 wireAutoUpdaterEvents({ autoUpdater, app, getMainWindow: () => mainWindow })
@@ -1918,26 +2107,30 @@ app.whenReady().then(async () => {
     })
   }
 
-  // Use existing token from env (dev mode) or generate new one (production)
+  // Use existing token from env (dev/external mode) or generate new one (production)
+  const allowExternalBackend = IS_DEV || Boolean(process.env.STELLARIS_API_TOKEN)
   authToken = process.env.STELLARIS_API_TOKEN || generateAuthToken()
   await chatgptBridge.start()
   phaseStart = logTiming('Auth token configured', phaseStart)
 
-  // Check if backend is already running on default port BEFORE finding a new port.
-  // This handles dev.sh starting the backend externally.
-  backendPort = DEFAULT_BACKEND_PORT
+  // Only probe/attach to a pre-existing backend in explicit dev/external mode.
+  // Packaged production never sends its freshly generated bearer token to an unowned port.
   let backendAlreadyRunning = false
-  try {
-    await checkBackendHealth()
-    backendAlreadyRunning = true
-    console.log('Backend already running on default port')
-    phaseStart = logTiming('Found existing backend', phaseStart)
-  } catch (e) {
-    backendPort = await findAvailablePort(DEFAULT_BACKEND_PORT)
-    if (backendPort !== DEFAULT_BACKEND_PORT) {
-      console.warn(`Default port ${DEFAULT_BACKEND_PORT} unavailable; using port ${backendPort}`)
+  if (allowExternalBackend) {
+    backendPort = DEFAULT_BACKEND_PORT
+    backendInstanceNonce = null
+    try {
+      await checkBackendHealth()
+      backendAlreadyRunning = true
+      console.log('Backend already running on default port')
+      phaseStart = logTiming('Found existing backend', phaseStart)
+    } catch {
+      if (!E2E_SKIP_BACKEND_AUTOSTART) {
+        backendPort = null
+      }
     }
-    phaseStart = logTiming('Port availability check', phaseStart)
+  } else {
+    backendPort = null
   }
 
   // Create window and tray immediately (user sees UI fast)
@@ -1949,29 +2142,39 @@ app.whenReady().then(async () => {
     phaseStart = logTiming('Create tray', phaseStart)
   }
 
-  // Start health checks immediately - UI handles "connecting..." state
-  startHealthCheck()
-  phaseStart = logTiming('Start health check', phaseStart)
-
-  // Load settings (backend health already checked above)
+  // Load settings before starting the backend (and before health checks send auth credentials)
   const settings = await getSettingsWithSecrets()
   backendConfigured = E2E_BACKEND_CONFIGURED || store.get('hasCompletedOnboarding', false)
   updateTrayMenu()
   phaseStart = logTiming('Load settings', phaseStart)
 
   if (backendAlreadyRunning) {
-    // Already logged above
+    startHealthCheck()
+    phaseStart = logTiming('Start health check', phaseStart)
   } else if (E2E_SKIP_BACKEND_AUTOSTART) {
+    backendPort = DEFAULT_BACKEND_PORT
+    backendInstanceNonce = null
     console.log('E2E backend autostart disabled')
+    startHealthCheck()
+    phaseStart = logTiming('Start health check', phaseStart)
   } else {
-    startPythonBackend(settings)
+    const spawnedProcess = startPythonBackend(settings)
     phaseStart = logTiming('Start Python backend (spawn)', phaseStart)
 
-    // Wait for backend to be ready
-    const ready = await waitForBackendReady()
+    // Wait for backend ready handshake and health check before starting polling
+    const ready = await waitForBackendReady(HEALTH_CHECK_TIMEOUT, spawnedProcess)
     phaseStart = logTiming('Wait for backend ready', phaseStart)
     if (ready) {
       console.log('Backend health check passed')
+      startHealthCheck()
+      phaseStart = logTiming('Start health check', phaseStart)
+    } else if (
+      pythonProcess === spawnedProcess
+      && spawnedProcess.exitCode === null
+      && spawnedProcess.signalCode === null
+    ) {
+      console.warn('Backend still starting after initial wait; continuing health polling')
+      startHealthCheck()
     } else {
       console.error('Backend failed to start')
     }
@@ -2022,6 +2225,8 @@ app.on('before-quit', (event) => {
   isQuitting = true
   chatgptService.close()
   chatgptBridge.close()
+  discordRelay.disconnectFromDiscordRelay()
+  discordOAuth.cancel()
   healthCheckManager.setIsQuitting(true)
 
   if (isQuittingForUpdate) {
@@ -2030,7 +2235,7 @@ app.on('before-quit', (event) => {
       tray.destroy()
       tray = null
     }
-    // Keep updater-driven restart path unblocked.
+    // Keep updater-driven restart path unblocked (prepareForUpdateQuit already awaited stop).
     stopPythonBackend().catch(() => {})
     return
   }
@@ -2041,7 +2246,7 @@ app.on('before-quit', (event) => {
   event.preventDefault()
   Promise.race([
     stopPythonBackend(),
-    new Promise((resolve) => setTimeout(resolve, 2000)),
+    new Promise((resolve) => setTimeout(resolve, 3000)),
   ]).finally(() => {
     if (tray) {
       tray.destroy()
@@ -2061,6 +2266,8 @@ if (nativeAutoUpdater && typeof nativeAutoUpdater.on === 'function') {
   nativeAutoUpdater.on('before-quit-for-update', () => {
     isQuittingForUpdate = true
     isQuitting = true
+    discordRelay.disconnectFromDiscordRelay()
+    discordOAuth.cancel()
     healthCheckManager.setIsQuitting(true)
   })
 }

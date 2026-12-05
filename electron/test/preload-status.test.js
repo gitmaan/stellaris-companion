@@ -5,9 +5,9 @@ const vm = require('node:vm')
 const { EventEmitter } = require('node:events')
 const test = require('node:test')
 
-function setup() {
+function setup({ invokeImpl } = {}) {
   const ipcRenderer = new EventEmitter()
-  ipcRenderer.invoke = () => { throw new Error('Status replay must not issue an IPC request') }
+  ipcRenderer.invoke = invokeImpl || (() => { throw new Error('Status replay must not issue an IPC request') })
   let api
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../preload.js'), 'utf8'), {
     require: name => {
@@ -61,4 +61,32 @@ test('subscriptions before the first health result wait, and a failed replay is 
   unsubscribe()
   assert.throws(() => app.api.onBackendStatus(() => { throw new Error('View failed') }), /View failed/)
   assert.doesNotThrow(() => app.status({ connected: true }))
+})
+
+test('preload exposes backend IPC contracts and removes dead backend.status', async () => {
+  const invoked = []
+  const app = setup({
+    invokeImpl: async (channel, payload) => {
+      invoked.push({ channel, payload })
+      return { ok: true }
+    },
+  })
+
+  assert.equal('status' in app.api.backend, false)
+
+  await app.api.backend.retryIngestion()
+  await app.api.backend.getChronicleCustom('save-42')
+  await app.api.backend.getChronicleCustom()
+  await app.api.backend.setChronicleCustom('Dramatic style', 'save-42')
+  await app.api.backend.setChronicleCustom('Default style')
+  await app.api.getUpdateState()
+
+  assert.deepEqual(structuredClone(invoked), [
+    { channel: 'backend:retry-ingestion', payload: undefined },
+    { channel: 'backend:get-chronicle-custom', payload: { save_id: 'save-42' } },
+    { channel: 'backend:get-chronicle-custom', payload: {} },
+    { channel: 'backend:set-chronicle-custom', payload: { custom_instructions: 'Dramatic style', save_id: 'save-42' } },
+    { channel: 'backend:set-chronicle-custom', payload: { custom_instructions: 'Default style' } },
+    { channel: 'get-update-state', payload: undefined },
+  ])
 })

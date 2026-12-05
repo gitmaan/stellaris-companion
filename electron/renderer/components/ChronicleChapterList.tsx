@@ -2,6 +2,7 @@ import { motion } from 'framer-motion'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { isCompositionKey } from '../lib/compositionKey'
+import { toRoman } from '../lib/roman'
 import { ChronicleChapter, CurrentEra } from '../hooks/useBackend'
 import Tooltip from './Tooltip'
 import PersonIcon from './PersonIcon'
@@ -413,31 +414,6 @@ function CampaignPicker({
       </div>}
     </div>
   )
-}
-
-/**
- * Convert number to Roman numerals
- */
-function toRoman(num: number): string {
-  const romanNumerals: [number, string][] = [
-    [10, 'X'],
-    [9, 'IX'],
-    [5, 'V'],
-    [4, 'IV'],
-    [1, 'I'],
-  ]
-
-  let result = ''
-  let remaining = num
-
-  for (const [value, numeral] of romanNumerals) {
-    while (remaining >= value) {
-      result += numeral
-      remaining -= value
-    }
-  }
-
-  return result
 }
 
 /**

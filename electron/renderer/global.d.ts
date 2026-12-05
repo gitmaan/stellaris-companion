@@ -22,9 +22,9 @@ import type {
   PlaythroughsResponse,
   RecapResponse,
   RegenerateChapterResponse,
+  RetryIngestionResponse,
   SessionEventsResponse,
   SessionsResponse,
-  StatusResponse,
 } from './hooks/useBackend'
 import type { ChronicleRefreshMode, ModelRoutingMode } from './hooks/useSettings'
 
@@ -204,7 +204,7 @@ declare global {
           modelRoutingMode?: ModelRoutingMode,
           continuity?: ChatContinuity,
         ) => Promise<BackendIpcResponse<ChatResponse>>
-        status: () => Promise<BackendIpcResponse<StatusResponse>>
+        retryIngestion: () => Promise<BackendIpcResponse<RetryIngestionResponse>>
         sessions: () => Promise<BackendIpcResponse<SessionsResponse>>
         playthroughs: (includeTrashed?: boolean) => Promise<BackendIpcResponse<PlaythroughsResponse>>
         conversations: (saveId: string) => Promise<BackendIpcResponse<ConversationsResponse>>
@@ -244,8 +244,8 @@ declare global {
           expectedRevision?: string,
         ) => Promise<BackendIpcResponse<RegenerateChapterResponse>>
         endSession: () => Promise<BackendIpcResponse<EndSessionResponse>>
-        getChronicleCustom: () => Promise<BackendIpcResponse<ChronicleCustomResponse>>
-        setChronicleCustom: (customInstructions: string) => Promise<BackendIpcResponse<ChronicleCustomResponse>>
+        getChronicleCustom: (saveId?: string | null) => Promise<BackendIpcResponse<ChronicleCustomResponse>>
+        setChronicleCustom: (customInstructions: string, saveId?: string | null) => Promise<BackendIpcResponse<ChronicleCustomResponse>>
         getSessionAdvisorCustom: () => Promise<BackendIpcResponse<AdvisorCustomResponse>>
         setSessionAdvisorCustom: (customInstructions: string) => Promise<BackendIpcResponse<AdvisorCustomResponse>>
       }
@@ -353,8 +353,21 @@ declare global {
       // Backend status events
       onBackendStatus: (callback: (status: BackendStatusEvent) => void) => () => void
       // Updates
+      getUpdateState: () => Promise<{
+        updateAvailable?: boolean
+        downloaded?: boolean
+        downloading?: boolean
+        installing?: boolean
+        checking?: boolean
+        version?: string | null
+        releaseName?: string | null
+        releaseNotes?: string | null
+        progress?: number | null
+        error?: string | null
+      }>
       checkForUpdate: () => Promise<{
         updateAvailable: boolean
+        downloaded?: boolean
         version?: string
         releaseName?: string
         releaseNotes?: string

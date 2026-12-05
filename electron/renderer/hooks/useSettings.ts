@@ -104,6 +104,7 @@ export interface Settings {
   openRouterApiKeySet: boolean
   customProviderApiKey: string
   customProviderApiKeySet: boolean
+  customApiKeyNeedsReentry?: boolean
   secretStorageAvailable: boolean
   secretStorageReadFailed?: boolean
   secretStorageBackend: string | null
@@ -184,6 +185,7 @@ export function useSettings(): UseSettingsResult {
         openRouterApiKeySet: !!loaded.openRouterApiKeySet,
         customProviderApiKey: loaded.customProviderApiKey || '',
         customProviderApiKeySet: !!loaded.customProviderApiKeySet,
+        customApiKeyNeedsReentry: !!loaded.customApiKeyNeedsReentry,
         updateChannel: normalizeUpdateChannel(loaded.updateChannel),
         secretStorageAvailable: loaded.secretStorageAvailable === true,
         secretStorageReadFailed: loaded.secretStorageReadFailed === true,
@@ -234,6 +236,7 @@ export function useSettings(): UseSettingsResult {
 
         if (newSettings.customProviderApiKey !== undefined && !newSettings.customProviderApiKey.includes('...')) {
           updated.customProviderApiKeySet = !!newSettings.customProviderApiKey
+          updated.customApiKeyNeedsReentry = false
         }
 
         // If discordToken was changed (not masked), update the Set flag

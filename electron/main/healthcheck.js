@@ -17,6 +17,8 @@ function createHealthCheckManager({
   let inFlight = false
   let failCount = 0
   let isQuitting = false
+  let lastSentPayloadJson = null
+  let lastSentWebContents = null
 
   function stop() {
     if (timer) {
@@ -29,9 +31,26 @@ function createHealthCheckManager({
     isQuitting = !!next
   }
 
+  function publishStatus(payload) {
+    onStatusPayload(payload)
+
+    const mainWindow = getMainWindow()
+    if (!mainWindow || mainWindow.isDestroyed?.()) return
+
+    const serialized = JSON.stringify(payload)
+    if (serialized === lastSentPayloadJson && mainWindow.webContents === lastSentWebContents) {
+      return
+    }
+    lastSentPayloadJson = serialized
+    lastSentWebContents = mainWindow.webContents
+    mainWindow.webContents.send('backend-status', payload)
+  }
+
   function start() {
     stop()
     failCount = 0
+    lastSentPayloadJson = null
+    lastSentWebContents = null
 
     const perform = async () => {
       if (isQuitting || inFlight) return
@@ -46,12 +65,7 @@ function createHealthCheckManager({
           ...health,
         }
 
-        onStatusPayload(payload)
-
-        const mainWindow = getMainWindow()
-        if (mainWindow) {
-          mainWindow.webContents.send('backend-status', payload)
-        }
+        publishStatus(payload)
       } catch (e) {
         failCount++
 
@@ -62,12 +76,7 @@ function createHealthCheckManager({
             error: e instanceof Error ? e.message : 'Backend health check failed',
           }
 
-          onStatusPayload(payload)
-
-          const mainWindow = getMainWindow()
-          if (mainWindow) {
-            mainWindow.webContents.send('backend-status', payload)
-          }
+          publishStatus(payload)
         }
       } finally {
         inFlight = false
@@ -89,4 +98,3 @@ function createHealthCheckManager({
 module.exports = {
   createHealthCheckManager,
 }
-

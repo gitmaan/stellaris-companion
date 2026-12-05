@@ -103,8 +103,12 @@ test('offers recovery for failed setup and keeps campaign readiness separate', a
     await panel.getByRole('button', { name: 'Add to Cursor', exact: true }).click()
     await expect(panel.getByText('Setup added. Restart your AI app to use it.')).toBeVisible()
     await expect(panel.getByText(/Campaign ready ·/)).toHaveCount(0)
-    page.once('dialog', dialog => dialog.accept())
     await panel.getByRole('button', { name: 'DISCONNECT', exact: true }).click()
+    const disconnectDialog = page.getByRole('dialog', { name: 'DISCONNECT', exact: true })
+    await expect(disconnectDialog).toBeVisible()
+    await expect(disconnectDialog.getByText(/Cursor/)).toBeVisible()
+    await disconnectDialog.getByRole('button', { name: 'DISCONNECT', exact: true }).click()
+    await expect(disconnectDialog).toHaveCount(0)
     await expect(panel.getByRole('button', { name: 'Add to Cursor', exact: true })).toBeEnabled()
     await expect(panel.getByText('Setup added. Restart your AI app to use it.')).toHaveCount(0)
   } finally { await cleanup() }

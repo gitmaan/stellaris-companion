@@ -38,7 +38,9 @@
       "parsing_t0": "LENDO SAVE",
       "precomputing_t2": "ANALISANDO",
       "persisting": "SALVANDO"
-    }
+    },
+    "analysisFailed": "FALHA NA ANÁLISE",
+    "updateFailed": "FALHA NA ATUALIZAÇÃO"
   },
   "languages": {
     "system": "Padrao do sistema",
@@ -57,7 +59,8 @@
       "transmitting": "TRANSMITINDO...",
       "advisorInfo": "Info do conselheiro",
       "sending": "ENVIANDO",
-      "send": "ENVIAR"
+      "send": "ENVIAR",
+      "label": "Perguntar ao conselheiro"
     },
     "message": {
       "latency": "LATENCIA: {{seconds}}s",
@@ -70,7 +73,9 @@
       "routingVia": "ROTEAMENTO POR {{model}}",
       "modelReadout": "MODELO: {{model}}",
       "incomplete": "O provedor atingiu o limite de resposta. Esta resposta está incompleta. Tente novamente ou faça uma pergunta mais específica.",
-      "retryIncomplete": "Tentar responder novamente"
+      "retryIncomplete": "Tentar responder novamente",
+      "userHeader": "ENTRADA",
+      "assistantHeader": "RESPOSTA"
     },
     "errors": {
       "briefingNotReady": "O conselheiro ainda esta analisando seu arquivo de salvamento. Tente novamente em {{seconds}} segundos.",
@@ -88,7 +93,9 @@
       "providerEmptyResponse": "{{provider}} retornou uma resposta vazia. Tente novamente ou escolha outro modelo.",
       "providerRequestFailed": "{{provider}} não conseguiu responder. Verifique a conexão em Configuração de IA e tente novamente.",
       "advisorInternal": "O Conselheiro encontrou um erro interno inesperado. Tente novamente. Se continuar acontecendo, relate esta mensagem para que possamos rastreá-la.",
-      "reference": "Referência: {{reference}}"
+      "reference": "Referência: {{reference}}",
+      "messageTooLong": "Sua mensagem é longa demais. Reduza-a para no máximo {{max}} caracteres e tente novamente.",
+      "invalidRequest": "O conselheiro não conseguiu aceitar esta solicitação. Tente novamente."
     },
     "newChat": "Novo chat",
     "welcome": {
@@ -96,7 +103,10 @@
       "ready": "SEU ARQUIVO ESTA ABERTO // ENVIE SUA SOLICITACAO",
       "scanning": "INICIALIZANDO // ANALISANDO DADOS DO IMPERIO",
       "scanningShort": "Analisando dados do imperio...",
-      "suggested": "Consultas sugeridas"
+      "suggested": "Consultas sugeridas",
+      "analysisFailed": "Falha ao analisar o save",
+      "analysisFailedHelp": "Não foi possível analisar seu save mais recente. Tente novamente ou relate o problema se continuar ocorrendo.",
+      "staleBriefingWarning": "Falha ao atualizar com o save mais recente. Os conselhos usam o save anterior."
     },
     "loading": {
       "universal": [
@@ -161,6 +171,9 @@
     "providerSetup": {
       "title": "CONEXÃO DE CONSULTOR NECESSÁRIA",
       "description": "{{provider}} está selecionado, mas não está pronto. Abra Configurações do Provedor para finalizar a conexão e escolher um modelo."
+    },
+    "providers": {
+      "custom": "Provedor personalizado"
     }
   },
   "chronicle": {
@@ -172,7 +185,8 @@
       "emptyTitle": "Ainda sem cronica",
       "emptyBody": "Jogue e acumule historia. Cronicas sao geradas automaticamente conforme seu imperio avanca pelas eras.",
       "noSession": "Nenhuma sessao encontrada para este save",
-      "autoRefreshPaused": "As atualizações automáticas estão pausadas para poupar sua cota. Sua Crônica salva não foi alterada. Tente novamente quando quiser."
+      "autoRefreshPaused": "As atualizações automáticas estão pausadas para poupar sua cota. Sua Crônica salva não foi alterada. Tente novamente quando quiser.",
+      "unknownEmpire": "Império desconhecido"
     },
     "sidebar": {
       "empireArchives": "Arquivos do imperio",
@@ -475,7 +489,11 @@
       "description": "Ative comunicacoes subespaciais para consultar o conselheiro pelo overlay do Discord.",
       "connect": "CONECTAR DISCORD",
       "connecting": "INICIANDO...",
-      "errorPrefix": "ERR:"
+      "errorPrefix": "ERR:",
+      "signalConnecting": "SINAL: CONECTANDO",
+      "signalReconnecting": "SINAL: RECONECTANDO",
+      "signalDisconnected": "SINAL: DESCONECTADO",
+      "signalError": "SINAL: ERRO"
     },
     "feedback": {
       "label": "RELATORIOS DO SISTEMA",
@@ -756,7 +774,16 @@
       "catalogFailed": "Não foi possível atualizar o catálogo. Sua seleção foi mantida; a disponibilidade não foi verificada.",
       "latestStableModel": "{{name}} (versão estável mais recente)",
       "latestStableDetails": "Atualmente {{model}}. Acompanha automaticamente as versões estáveis desta família; os preços podem mudar.",
-      "geminiStableUpdates": "O Gemini usa automaticamente os modelos estáveis mais recentes Flash e Flash-Lite disponíveis para sua chave. Flash é recomendado para conselhos; escolha Flash-Lite nas Configurações para respostas mais rápidas."
+      "geminiStableUpdates": "O Gemini usa automaticamente os modelos estáveis mais recentes Flash e Flash-Lite disponíveis para sua chave. Flash é recomendado para conselhos; escolha Flash-Lite nas Configurações para respostas mais rápidas.",
+      "customUrlKeyHint": "Chaves de API salvas ficam vinculadas a este endereço do servidor. Alterar o servidor limpa a chave salva.",
+      "customUrlKeyCleared": "Endereço do servidor alterado. A chave de API salva foi limpa — informe uma chave para este servidor, se necessário.",
+      "customKeyNeedsReentry": "Sua chave de API personalizada salva precisa ser informada novamente para vinculá-la a este endereço do servidor."
+    },
+    "textSizeHint": "CMD/CTRL +/-/0",
+    "themes": {
+      "stellarisCyan": "Ciano Iônico",
+      "tacticaGreen": "Verde Tático",
+      "commandAmber": "Âmbar de Comando"
     }
   },
   "update": {
@@ -983,7 +1010,8 @@
     "details": "Detalhes técnicos",
     "somethingWentWrong": "Algo deu errado",
     "report": "Relatar",
-    "responseOff": "A resposta parece incorreta?"
+    "responseOff": "A resposta parece incorreta?",
+    "tryAgain": "Tentar novamente"
   },
   "advisorInfo": {
     "title": "Conselheiro",

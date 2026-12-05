@@ -1,13 +1,16 @@
 const assert = require('node:assert/strict')
 const test = require('node:test')
+const { serializeBoundCustomApiKey } = require('../main/advisorProviders')
 const { registerSettingsIpcHandlers } = require('../main/ipc/settings')
 
 function setup() {
   const handlers = new Map()
   const state = {
     advisorProvider: 'gemini',
+    advisorBaseUrl: '',
     googleApiKey: 'saved-google-key',
     openRouterApiKey: 'saved-router-key',
+    customProviderApiKey: serializeBoundCustomApiKey('saved-custom-key', 'https://custom.example'),
   }
   let pendingKey = 'browser-key'
   let failSave = false
@@ -111,4 +114,81 @@ test('failed persistence retains both the saved key and pending authorization fo
     ).apiKey,
     'browser-key'
   )
+})
+
+test('provider IPC binds stored custom keys to origin, isolates local providers, and strips OpenRouter baseUrl', async () => {
+  const app = setup()
+  for (const channel of ['advisor-provider:list-models', 'advisor-provider:test-model']) {
+    // OpenRouter drops any attacker-supplied baseUrl override
+    const routerCall = await app.invoke(channel, {
+      provider: 'openrouter',
+      baseUrl: 'https://attacker.example/v1',
+      apiKey: '****...****',
+    })
+    assert.equal(routerCall.baseUrl, undefined)
+    assert.equal(routerCall.apiKey, 'saved-router-key')
+
+    // Local providers do not receive stored customProviderApiKey when apiKey is omitted or masked
+    for (const localProvider of ['ollama', 'lm_studio']) {
+      assert.equal(
+        (await app.invoke(channel, { provider: localProvider })).apiKey,
+        '',
+      )
+      assert.equal(
+        (await app.invoke(channel, { provider: localProvider, apiKey: '****...****' })).apiKey,
+        '',
+      )
+      // Explicit non-masked key is still respected when supplied
+      assert.equal(
+        (await app.invoke(channel, { provider: localProvider, apiKey: 'explicit-local-key' })).apiKey,
+        'explicit-local-key',
+      )
+    }
+
+    // Custom provider injects stored key only for its bound origin
+    assert.equal(
+      (await app.invoke(channel, {
+        provider: 'custom',
+        baseUrl: 'https://custom.example/v1',
+        apiKey: '****...****',
+      })).apiKey,
+      'saved-custom-key',
+    )
+    assert.equal(
+      (await app.invoke(channel, {
+        provider: 'custom',
+        baseUrl: 'https://attacker.example/v1',
+        apiKey: '****...****',
+      })).apiKey,
+      '',
+    )
+  }
+
+  // Omitting baseUrl for Ollama when a remote custom key is bound must NOT leak the remote key
+  app.state.advisorProvider = 'ollama'
+  app.state.advisorBaseUrl = 'https://remote-ollama.example/v1'
+  app.state.customProviderApiKey = serializeBoundCustomApiKey('sk-remote-ollama', 'https://remote-ollama.example', 'ollama')
+  for (const channel of ['advisor-provider:list-models', 'advisor-provider:test-model']) {
+    // Switching to lm_studio without baseUrl must not borrow saved ollama baseUrl or key
+    const lmCall = await app.invoke(channel, { provider: 'lm_studio', apiKey: '****...****' })
+    assert.equal(lmCall.baseUrl, undefined)
+    assert.equal(lmCall.apiKey, '')
+    // Same saved provider with omitted baseUrl passes the exact saved URL to both lookup and transport
+    const sameCall = await app.invoke(channel, { provider: 'ollama', apiKey: '****...****' })
+    assert.equal(sameCall.baseUrl, 'https://remote-ollama.example/v1')
+    assert.equal(sameCall.apiKey, 'sk-remote-ollama')
+  }
+
+  // Legacy plain-string secret requires explicit re-entry and is never sent to any endpoint
+  app.state.customProviderApiKey = 'legacy-plain-custom-key'
+  for (const channel of ['advisor-provider:list-models', 'advisor-provider:test-model']) {
+    assert.equal(
+      (await app.invoke(channel, {
+        provider: 'custom',
+        baseUrl: 'https://custom.example/v1',
+        apiKey: '****...****',
+      })).apiKey,
+      '',
+    )
+  }
 })

@@ -173,7 +173,7 @@ const ChatMessage = forwardRef<HTMLDivElement, ChatMessageProps>(function ChatMe
         {/* Header Line */}
         <div className="flex items-baseline gap-3 mb-1">
           <span className={`font-mono text-[13px] font-bold tracking-wide ${headerColor}`}>
-             {isUser ? 'CMD_INPUT' : 'SYS_RESPONSE'}
+             {isUser ? t('chat.message.userHeader') : t('chat.message.assistantHeader')}
           </span>
           {timestamp && (
              <span className="font-mono text-[10px] text-white/30">

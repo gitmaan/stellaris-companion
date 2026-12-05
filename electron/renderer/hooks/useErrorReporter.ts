@@ -89,6 +89,17 @@ export function useErrorReporter() {
   }, [showToast, openLLMReportModal, t])
 
   /**
+   * Open the report modal directly with error context
+   */
+  const openErrorReportModal = useCallback((error: Error | string, source: ErrorContext['source']) => {
+    const errorContext: ErrorContext = error instanceof Error
+      ? { message: error.message, stack: error.stack, source }
+      : { message: error, source }
+    setModalPrefill({ category: 'Bug', error: errorContext })
+    setModalOpen(true)
+  }, [])
+
+  /**
    * Open the report modal directly (without toast)
    * Used for Settings page "Report Issue" button
    */
@@ -109,6 +120,7 @@ export function useErrorReporter() {
     promptErrorReport,
     promptLLMReport,
     openLLMReportModal,
+    openErrorReportModal,
     openReportModal,
     modalOpen,
     modalPrefill,

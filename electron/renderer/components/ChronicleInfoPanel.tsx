@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import Modal from './Modal'
 import { useTranslation } from 'react-i18next'
 import PersonIcon from './PersonIcon'
@@ -27,50 +27,86 @@ export default function ChronicleInfoPanel({
   const [customInstructions, setCustomInstructions] = useState('')
   const [saving, setSaving] = useState(false)
   const [saveResult, setSaveResult] = useState<{ ok: boolean; message: string } | null>(null)
+  const editedSinceOpen = useRef(false)
+  const requestIdRef = useRef(0)
+  const activeSaveIdRef = useRef(selectedSaveId)
+  activeSaveIdRef.current = selectedSaveId
 
-  useEffect(() => {
-    if (!isOpen) return
-
+  const editInstructions = (value: string) => {
+    editedSinceOpen.current = true
+    setCustomInstructions(value)
     setSaveResult(null)
-
-  }, [isOpen, selectedSaveId])
+  }
 
   useEffect(() => {
+    requestIdRef.current += 1
+    setSaveResult(null)
+    setSaving(false)
+    editedSinceOpen.current = false
+    setCustomInstructions('')
     if (!isOpen || !selectedSaveId) return
+    const requestId = requestIdRef.current
+    const targetSaveId = selectedSaveId
 
     const load = async () => {
       try {
-        const res = await window.electronAPI?.backend?.getChronicleCustom()
+        const res = await window.electronAPI?.backend?.getChronicleCustom(targetSaveId)
+        if (
+          requestId !== requestIdRef.current
+          || activeSaveIdRef.current !== targetSaveId
+          || editedSinceOpen.current
+        ) {
+          return
+        }
         if (res && typeof res === 'object' && 'ok' in res && res.ok) {
           setCustomInstructions((res.data.custom_instructions || '') as string)
         } else {
           setCustomInstructions('')
         }
       } catch {
-        setCustomInstructions('')
+        if (
+          requestId === requestIdRef.current
+          && activeSaveIdRef.current === targetSaveId
+          && !editedSinceOpen.current
+        ) {
+          setCustomInstructions('')
+        }
       }
     }
 
-    load()
+    void load()
   }, [isOpen, selectedSaveId])
 
   const handleApply = async () => {
-    if (!window.electronAPI?.backend?.setChronicleCustom) return
+    if (!selectedSaveId || !window.electronAPI?.backend?.setChronicleCustom) return
+    const requestId = ++requestIdRef.current
+    const targetSaveId = selectedSaveId
     setSaving(true)
     setSaveResult(null)
     try {
-      const res = await window.electronAPI.backend.setChronicleCustom(customInstructions)
+      const res = await window.electronAPI.backend.setChronicleCustom(customInstructions, targetSaveId)
+      if (requestId !== requestIdRef.current || activeSaveIdRef.current !== targetSaveId) return
       if (res && typeof res === 'object' && 'ok' in res && res.ok) {
+        if (res.data.persisted === false || res.data.error) {
+          setSaveResult({ ok: false, message: res.data.error || t('chronicle.narrator.applyError') })
+          return
+        }
+        editedSinceOpen.current = false
         setCustomInstructions((res.data.custom_instructions || '') as string)
         setSaveResult({ ok: true, message: t('chronicle.narrator.applySuccess') })
       } else {
-        const message = (res as any)?.error || t('chronicle.narrator.applyError')
+        const message = (res && typeof res === 'object' && 'error' in res && typeof res.error === 'string' && res.error)
+          || t('chronicle.narrator.applyError')
         setSaveResult({ ok: false, message })
       }
     } catch (e) {
-      setSaveResult({ ok: false, message: e instanceof Error ? e.message : t('chronicle.narrator.applyError') })
+      if (requestId === requestIdRef.current && activeSaveIdRef.current === targetSaveId) {
+        setSaveResult({ ok: false, message: e instanceof Error ? e.message : t('chronicle.narrator.applyError') })
+      }
     } finally {
-      setSaving(false)
+      if (requestId === requestIdRef.current && activeSaveIdRef.current === targetSaveId) {
+        setSaving(false)
+      }
     }
   }
 
@@ -104,7 +140,7 @@ export default function ChronicleInfoPanel({
                     className="text-text-secondary hover:text-text-primary transition-colors text-lg leading-none px-2 py-1 rounded hover:bg-bg-tertiary/60"
                     aria-label={t('chronicle.narrator.close')}
                   >
-                    x
+                    ×
                   </button>
                 </div>
               </div>
@@ -118,11 +154,12 @@ export default function ChronicleInfoPanel({
                   </p>
                   <textarea
                     value={customInstructions}
-                    onChange={(e) => setCustomInstructions(e.target.value)}
+                    onChange={(e) => editInstructions(e.target.value)}
                     placeholder={t('chronicle.narrator.placeholder')}
+                    aria-label={t('chronicle.narrator.instructions')}
                     maxLength={500}
                     rows={4}
-                    disabled={!hasSave}
+                    disabled={!hasSave || saving}
                     className="w-full px-4 py-3 border border-border rounded-md bg-bg-primary/50 text-text-primary text-sm font-sans outline-none transition-all duration-200 focus:border-accent-cyan/50 focus:shadow-glow-sm placeholder:text-text-secondary/60 resize-none disabled:opacity-60 disabled:cursor-not-allowed"
                   />
 
@@ -136,8 +173,8 @@ export default function ChronicleInfoPanel({
                             <button
                               key={exampleKey}
                               type="button"
-                              disabled={!hasSave}
-                              onClick={() => setCustomInstructions(example)}
+                              disabled={!hasSave || saving}
+                              onClick={() => editInstructions(example)}
                               className="px-2.5 py-1.5 text-xs text-text-secondary border border-border/60 rounded bg-bg-primary/30 hover:text-accent-cyan hover:border-accent-cyan/40 hover:bg-accent-cyan/5 transition-all duration-150 text-left disabled:opacity-40 disabled:cursor-not-allowed"
                             >
                               {example}

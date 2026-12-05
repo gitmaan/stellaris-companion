@@ -13,6 +13,8 @@ type Model = { id: string; name: string; recommended?: boolean; updatePolicy?: '
 const presets = { ollama: 'http://127.0.0.1:11434/v1', lm_studio: 'http://127.0.0.1:1234/v1' }
 const customUrlHint = 'http://127.0.0.1:8080/v1'
 const isOpenAI = (url: string) => url.trim().replace(/\/+$/, '') === modelCatalog.openai.baseUrl
+const providerOrigin = (selected: AdvisorProvider): View =>
+  selected === 'openrouter' ? 'openrouter' : selected === 'custom' ? 'custom' : selected === 'gemini' ? 'gemini' : 'local'
 export const providerName = (provider: AdvisorProvider) => ({ chatgpt: 'ChatGPT', gemini: 'Gemini', openrouter: 'OpenRouter', ollama: 'Ollama', lm_studio: 'LM Studio', custom: 'Custom' })[provider]
 
 // The controller lives in the wizard, so navigating to saves and back keeps drafts.
@@ -47,7 +49,7 @@ export function useOnboardingAdvisor(onConnected: (provider: AdvisorProvider) =>
       if (!raw || typeof raw !== 'object') throw new Error('Invalid settings')
       const settings = raw as Settings
       setStoredKeys({ gemini: !!settings.googleApiKeySet, openrouter: !!settings.openRouterApiKeySet,
-        custom: !!settings.customProviderApiKeySet, ollama: !!settings.customProviderApiKeySet, lm_studio: !!settings.customProviderApiKeySet })
+        custom: !!settings.customProviderApiKeySet, ollama: false, lm_studio: false })
       const id = settings.advisorProvider
       if (id && id !== 'chatgpt') setDrafts(current => ({ ...current, [id]: { ...current[id],
         baseUrl: current[id].baseUrl === (presets[id as keyof typeof presets] || '') ? settings.advisorBaseUrl || current[id].baseUrl : current[id].baseUrl,
@@ -123,16 +125,22 @@ export function useOnboardingAdvisor(onConnected: (provider: AdvisorProvider) =>
     // requested model/alias; a connection check must not change their selection.
     await persist(id, selected, selected === 'gemini' ? '' : model, result.baseUrl || baseUrl, credentialId)
   }
-  async function connect(selected = provider, origin: View = view, draft = drafts[selected]) {
+  async function connect(
+    selected = provider,
+    origin: View = view,
+    draft = drafts[selected],
+    options?: { refreshOnly?: boolean },
+  ) {
     // Do not capture an empty draft while the saved selection is still loading.
     if (settingsState !== 'ready') return
     if ((selected === 'gemini' || selected === 'openrouter') && !draft.apiKey.trim() && !storedKeys[selected] && !draft.credentialId) return
     if (selected === 'custom' && (!draft.baseUrl.trim() || (!draft.model.trim() && !isOpenAI(draft.baseUrl)))) return
     const id = ++request.current
-    returnView.current = origin; setError(''); setView('connecting')
-    retry.current = () => void connect(selected, origin, draft)
+    returnView.current = origin === 'models' ? providerOrigin(selected) : origin
+    setError(''); setView('connecting')
+    retry.current = () => void connect(selected, origin, draft, options)
     try {
-      if ((selected === 'custom' && origin === 'custom' && draft.model.trim()) || origin === 'models') {
+      if (!options?.refreshOnly && ((selected === 'custom' && origin === 'custom' && draft.model.trim()) || origin === 'models')) {
         await connectModel(id, selected, draft.model.trim(), draft.baseUrl.trim()); return
       }
       setCatalogLoaded(false)
@@ -150,7 +158,7 @@ export function useOnboardingAdvisor(onConnected: (provider: AdvisorProvider) =>
       const model = draft.model || suggested?.id || ''
       const baseUrl = result.baseUrl || draft.baseUrl
       setDrafts(current => ({ ...current, [selected]: { ...current[selected], model, baseUrl } }))
-      if (found.length > 1 || !found.some(item => item.id === model)) { setView('models'); return }
+      if (options?.refreshOnly || found.length > 1 || !found.some(item => item.id === model)) { setView('models'); return }
       await connectModel(id, selected, model, baseUrl, draft.credentialId)
     } catch { fail(id, t('onboarding.slim.connectionHelp')) }
   }
@@ -277,7 +285,7 @@ export function OnboardingAdvisorContent({ controller: c, onSkip, onConnectAIApp
     {listedSelection?.updatePolicy === 'latest_stable' && <p role="status" className="text-sm text-text-secondary">
       {t('settings.aiSetup.latestStableDetails', { model: listedSelection.resolvedName || listedSelection.resolvedModel })}
     </p>}
-    <button type="button" className={linkClass} onClick={() => void c.connect(provider, 'local')}>{t('onboarding.slim.refreshModels')}</button>
+    <button type="button" className={linkClass} onClick={() => void c.connect(provider, providerOrigin(provider), draft, { refreshOnly: true })}>{t('onboarding.slim.refreshModels')}</button>
   </div>
   if (view === 'local') return <div className="flex flex-1 flex-col justify-center gap-4 py-2">
     <p className="text-sm text-text-secondary">{t('onboarding.slim.chooseApp')}</p>
@@ -302,8 +310,12 @@ export function OnboardingAdvisorActions({ controller: c, onBack, onSkip }: { co
   const busy = c.saving || c.cancelling
   const skip = async () => { await c.cancel(); onSkip() }
   const back = async () => {
-    if (c.view === 'models' && c.provider === 'openrouter') { c.choose('openrouter', 'openrouter'); return }
-    if (c.view === 'models' || c.view === 'details') { c.local(); return }
+    if (c.view === 'models') {
+      if (c.provider === 'openrouter') { c.choose('openrouter', 'openrouter'); return }
+      if (c.provider === 'custom') { c.choose('custom', 'custom'); return }
+      c.local(); return
+    }
+    if (c.view === 'details') { c.local(); return }
     await c.cancel(); if (c.view === 'choice') onBack()
   }
   const disabled = (c.view === 'gemini' || c.view === 'openrouter') ? !c.draft.apiKey.trim() && !c.storedKey && !c.draft.credentialId

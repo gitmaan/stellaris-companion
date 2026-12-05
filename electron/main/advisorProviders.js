@@ -9,16 +9,19 @@ const ADVISOR_PROVIDER_PRESETS = {
     label: 'Ollama',
     baseUrl: 'http://127.0.0.1:11434/v1',
     requiresApiKey: false,
+    allowBaseUrlOverride: true,
   },
   lm_studio: {
     label: 'LM Studio',
     baseUrl: 'http://127.0.0.1:1234/v1',
     requiresApiKey: false,
+    allowBaseUrlOverride: true,
   },
   openrouter: {
     label: 'OpenRouter',
     baseUrl: 'https://openrouter.ai/api/v1',
     requiresApiKey: true,
+    allowBaseUrlOverride: false,
   },
 }
 
@@ -102,12 +105,174 @@ function isLocalOrPrivateHost(rawHostname) {
   return false
 }
 
+function isFixedPresetProvider(provider) {
+  const selected = normalizeAdvisorProvider(provider)
+  if (selected === 'chatgpt' || selected === 'gemini') return true
+  return ADVISOR_PROVIDER_PRESETS[selected]?.allowBaseUrlOverride === false
+}
+
+function getProviderUrlOrigin(rawUrl) {
+  try {
+    const normalized = normalizeProviderBaseUrl(rawUrl)
+    if (!normalized) return ''
+    return new URL(normalized).origin
+  } catch {
+    return ''
+  }
+}
+
 function getAdvisorProviderBaseUrl(provider, override = '') {
   const selected = normalizeAdvisorProvider(provider)
-  if (selected === 'chatgpt') return ''
+  if (selected === 'chatgpt' || selected === 'gemini') return ''
+  const preset = ADVISOR_PROVIDER_PRESETS[selected]
+  if (preset && preset.allowBaseUrlOverride === false) {
+    return preset.baseUrl
+  }
   const normalizedOverride = normalizeProviderBaseUrl(override)
   if (normalizedOverride) return normalizedOverride
-  return ADVISOR_PROVIDER_PRESETS[selected]?.baseUrl || ''
+  return preset?.baseUrl || ''
+}
+
+const BINDABLE_KEY_PROVIDERS = new Set(['custom', 'ollama', 'lm_studio'])
+
+function safeProviderOrigin(provider, rawUrl) {
+  try {
+    return getProviderUrlOrigin(getAdvisorProviderBaseUrl(provider, rawUrl))
+  } catch {
+    return ''
+  }
+}
+
+function serializeBoundCustomApiKey(apiKey, origin, provider = 'custom') {
+  const trimmed = String(apiKey || '').trim()
+  const normalizedOrigin = getProviderUrlOrigin(origin)
+  const normalizedProvider = normalizeAdvisorProvider(provider)
+  if (!trimmed || !normalizedOrigin || !BINDABLE_KEY_PROVIDERS.has(normalizedProvider)) return ''
+  return JSON.stringify({
+    v: 1,
+    apiKey: trimmed,
+    origin: normalizedOrigin,
+    provider: normalizedProvider,
+  })
+}
+
+function parseStoredCustomApiKey(rawSecret) {
+  const raw = typeof rawSecret === 'string' ? rawSecret.trim() : ''
+  if (!raw) {
+    return { state: 'empty', apiKey: '', origin: '', provider: '' }
+  }
+  try {
+    const parsed = JSON.parse(raw)
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const apiKey = typeof parsed.apiKey === 'string' ? parsed.apiKey.trim() : ''
+      const origin = typeof parsed.origin === 'string' ? getProviderUrlOrigin(parsed.origin) : ''
+      const rawProvider = typeof parsed.provider === 'string'
+        ? normalizeAdvisorProvider(parsed.provider)
+        : 'custom'
+      const provider = BINDABLE_KEY_PROVIDERS.has(rawProvider) ? rawProvider : 'custom'
+      if (apiKey && origin) {
+        return { state: 'bound', apiKey, origin, provider }
+      }
+      if (apiKey || parsed.origin) {
+        return { state: 'legacy_unbound', apiKey: '', origin: '', provider: '' }
+      }
+    }
+  } catch {
+    // Plain-string legacy secrets require explicit re-entry to bind to an origin atomically.
+  }
+  return { state: 'legacy_unbound', apiKey: '', origin: '', provider: '' }
+}
+
+function resolveBoundCustomApiKey({
+  provider,
+  targetBaseUrl,
+  storedApiKey,
+}) {
+  const normalizedProvider = normalizeAdvisorProvider(provider)
+  if (!BINDABLE_KEY_PROVIDERS.has(normalizedProvider) || !storedApiKey) return ''
+  const targetOrigin = safeProviderOrigin(normalizedProvider, targetBaseUrl)
+  if (!targetOrigin) return ''
+  const parsed = parseStoredCustomApiKey(storedApiKey)
+  if (
+    parsed.state !== 'bound'
+    || parsed.origin !== targetOrigin
+    || parsed.provider !== normalizedProvider
+  ) {
+    return ''
+  }
+  return parsed.apiKey
+}
+
+function computeCustomApiKeyUpdate({
+  settings = {},
+  prevProvider = DEFAULT_ADVISOR_PROVIDER,
+  prevBaseUrl = '',
+  prevOrigin = '',
+  prevKeyProvider = 'custom',
+  storedKeyUnreadable = false,
+}) {
+  const normalizedPrevProvider = normalizeAdvisorProvider(prevProvider)
+  const normalizedPrevKeyProvider = BINDABLE_KEY_PROVIDERS.has(normalizeAdvisorProvider(prevKeyProvider))
+    ? normalizeAdvisorProvider(prevKeyProvider)
+    : 'custom'
+  const nextProvider = settings.advisorProvider !== undefined
+    ? normalizeAdvisorProvider(settings.advisorProvider)
+    : normalizedPrevProvider
+  const nextBaseUrl = settings.advisorBaseUrl !== undefined
+    ? (isFixedPresetProvider(nextProvider) ? '' : normalizeProviderBaseUrl(settings.advisorBaseUrl))
+    : String(prevBaseUrl || '')
+  const nextOrigin = BINDABLE_KEY_PROVIDERS.has(nextProvider)
+    ? safeProviderOrigin(nextProvider, nextBaseUrl)
+    : ''
+  const effectivePrevOrigin = prevOrigin ? getProviderUrlOrigin(prevOrigin) : ''
+
+  const rawKey = settings.customProviderApiKey
+  const explicitKeySubmitted = typeof rawKey === 'string' && !rawKey.includes('...')
+
+  // The custom key field only exists for origin-bound providers. When the user saves
+  // while Gemini/OpenRouter/ChatGPT is selected, whatever the form carries for it is
+  // stale state, so it can never replace or delete the stored key.
+  if (explicitKeySubmitted && BINDABLE_KEY_PROVIDERS.has(nextProvider)) {
+    const trimmed = rawKey.trim()
+    if (!trimmed) {
+      // getSettings() hides a stored key (returns '') unless it is bound to the stored
+      // provider and origin, so an empty field only means "remove it" when the key was
+      // actually shown to the user. Otherwise the form never had it and keeps it.
+      const prevOriginForProvider = BINDABLE_KEY_PROVIDERS.has(normalizedPrevProvider)
+        ? safeProviderOrigin(normalizedPrevProvider, prevBaseUrl)
+        : ''
+      // A locked (unreadable) key is always shown as the '...' placeholder.
+      const storedKeyWasShown = storedKeyUnreadable || (
+        Boolean(effectivePrevOrigin)
+        && normalizedPrevKeyProvider === normalizedPrevProvider
+        && prevOriginForProvider === effectivePrevOrigin
+      )
+      return storedKeyWasShown ? { action: 'clear' } : { action: 'keep' }
+    }
+    if (nextOrigin) {
+      return { action: 'set', apiKey: trimmed, origin: nextOrigin, provider: nextProvider }
+    }
+    return { action: 'clear' }
+  }
+
+  if (storedKeyUnreadable) {
+    return { action: 'keep' }
+  }
+
+  const providerChanged = settings.advisorProvider !== undefined && nextProvider !== normalizedPrevProvider
+  if (providerChanged) {
+    return { action: 'keep' }
+  }
+
+  const baseUrlOriginChanged = nextProvider === normalizedPrevKeyProvider
+    && settings.advisorBaseUrl !== undefined
+    && Boolean(effectivePrevOrigin)
+    && nextOrigin !== effectivePrevOrigin
+  if (baseUrlOriginChanged) {
+    return { action: 'clear' }
+  }
+
+  return { action: 'keep' }
 }
 
 function getAdvisorProviderLabel(provider) {
@@ -594,10 +759,16 @@ module.exports = {
   ADVISOR_PROVIDER_VALUES,
   ADVISOR_PROVIDER_PRESETS,
   DEFAULT_ADVISOR_PROVIDER,
+  computeCustomApiKeyUpdate,
+  isFixedPresetProvider,
   isLocalOrPrivateHost,
   normalizeAdvisorProvider,
   normalizeProviderBaseUrl,
+  getProviderUrlOrigin,
   getAdvisorProviderBaseUrl,
+  parseStoredCustomApiKey,
+  resolveBoundCustomApiKey,
+  serializeBoundCustomApiKey,
   discoverAdvisorModels,
   testAdvisorModel,
 }

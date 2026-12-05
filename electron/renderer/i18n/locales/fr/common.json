@@ -38,7 +38,9 @@
       "parsing_t0": "LECTURE SAUVEGARDE",
       "precomputing_t2": "ANALYSE",
       "persisting": "ENREGISTREMENT"
-    }
+    },
+    "analysisFailed": "ÉCHEC DE L’ANALYSE",
+    "updateFailed": "ÉCHEC DE LA MISE À JOUR"
   },
   "languages": {
     "system": "Langue du systeme",
@@ -57,7 +59,8 @@
       "transmitting": "TRANSMISSION...",
       "advisorInfo": "Infos conseiller",
       "sending": "ENVOI",
-      "send": "ENVOYER"
+      "send": "ENVOYER",
+      "label": "Poser une question au conseiller"
     },
     "message": {
       "latency": "LATENCE : {{seconds}}s",
@@ -70,7 +73,9 @@
       "routingVia": "ROUTAGE VIA {{model}}",
       "modelReadout": "MODÈLE : {{model}}",
       "incomplete": "Le fournisseur a atteint sa limite de réponse. Cette réponse est incomplète. Réessayez ou posez une question plus précise.",
-      "retryIncomplete": "Réessayer la réponse"
+      "retryIncomplete": "Réessayer la réponse",
+      "userHeader": "ENTRÉE",
+      "assistantHeader": "RÉPONSE"
     },
     "errors": {
       "briefingNotReady": "Le conseiller analyse encore votre sauvegarde. Reessayez dans {{seconds}} secondes.",
@@ -88,7 +93,9 @@
       "providerEmptyResponse": "{{provider}} a renvoyé une réponse vide. Réessayez ou choisissez un autre modèle.",
       "providerRequestFailed": "{{provider}} n’a pas pu répondre. Vérifiez la connexion dans la configuration IA, puis réessayez.",
       "advisorInternal": "Le Conseiller a rencontré une erreur interne inattendue. Réessayez. Si cela se reproduit, signalez ce message afin que nous puissions le retracer.",
-      "reference": "Référence : {{reference}}"
+      "reference": "Référence : {{reference}}",
+      "messageTooLong": "Votre message est trop long. Réduisez-le à {{max}} caractères maximum et réessayez.",
+      "invalidRequest": "Le conseiller n’a pas pu accepter cette demande. Veuillez réessayer."
     },
     "newChat": "Nouveau chat",
     "welcome": {
@@ -96,7 +103,10 @@
       "ready": "VOTRE FICHIER EST OUVERT // ENVOYEZ VOTRE DEMANDE",
       "scanning": "INITIALISATION // ANALYSE DES DONNEES DE L'EMPIRE",
       "scanningShort": "Analyse des donnees de l'empire...",
-      "suggested": "Questions suggerees"
+      "suggested": "Questions suggerees",
+      "analysisFailed": "L’analyse de la sauvegarde a échoué",
+      "analysisFailedHelp": "Impossible d’analyser votre dernière sauvegarde. Réessayez ou signalez le problème s’il persiste.",
+      "staleBriefingWarning": "L’actualisation de la dernière sauvegarde a échoué. Les conseils s’appuient sur la sauvegarde précédente."
     },
     "loading": {
       "universal": [
@@ -161,6 +171,9 @@
     "providerSetup": {
       "title": "CONNEXION DE CONSEILLER REQUISE",
       "description": "{{provider}} est sélectionné mais n'est pas prêt. Ouvrez les paramètres du fournisseur pour terminer la connexion et choisir un modèle."
+    },
+    "providers": {
+      "custom": "Fournisseur personnalisé"
     }
   },
   "chronicle": {
@@ -172,7 +185,8 @@
       "emptyTitle": "Aucune chronique",
       "emptyBody": "Jouez votre partie et accumulez de l'histoire. Les chroniques sont generees automatiquement quand votre empire traverse les ages.",
       "noSession": "Aucune session trouvee pour cette sauvegarde",
-      "autoRefreshPaused": "Les mises à jour automatiques sont en pause pour préserver votre quota. Votre Chronique enregistrée reste inchangée. Réessayez quand vous le souhaitez."
+      "autoRefreshPaused": "Les mises à jour automatiques sont en pause pour préserver votre quota. Votre Chronique enregistrée reste inchangée. Réessayez quand vous le souhaitez.",
+      "unknownEmpire": "Empire inconnu"
     },
     "sidebar": {
       "empireArchives": "Archives de l'empire",
@@ -475,7 +489,11 @@
       "description": "Activez les communications subspatiales pour interroger le conseiller via l'overlay Discord.",
       "connect": "CONNECTER DISCORD",
       "connecting": "INITIALISATION...",
-      "errorPrefix": "ERR :"
+      "errorPrefix": "ERR :",
+      "signalConnecting": "SIGNAL : CONNEXION",
+      "signalReconnecting": "SIGNAL : RECONNEXION",
+      "signalDisconnected": "SIGNAL : DÉCONNECTÉ",
+      "signalError": "SIGNAL : ERREUR"
     },
     "feedback": {
       "label": "RAPPORT SYSTEME",
@@ -756,7 +774,16 @@
       "catalogFailed": "Impossible d’actualiser le catalogue. Votre sélection est conservée ; la disponibilité n’a pas été vérifiée.",
       "latestStableModel": "{{name}} (dernière version stable)",
       "latestStableDetails": "Actuellement {{model}}. Suit automatiquement les versions stables de cette famille ; les tarifs peuvent changer.",
-      "geminiStableUpdates": "Gemini utilise automatiquement les derniers modèles stables Flash et Flash-Lite disponibles pour votre clé. Flash est recommandé pour les conseils ; choisissez Flash-Lite dans les paramètres pour des réponses plus rapides."
+      "geminiStableUpdates": "Gemini utilise automatiquement les derniers modèles stables Flash et Flash-Lite disponibles pour votre clé. Flash est recommandé pour les conseils ; choisissez Flash-Lite dans les paramètres pour des réponses plus rapides.",
+      "customUrlKeyHint": "Les clés API enregistrées sont liées à cette adresse serveur. Changer de serveur efface la clé enregistrée.",
+      "customUrlKeyCleared": "Adresse serveur modifiée. La clé API enregistrée a été effacée — saisissez une clé pour ce serveur si nécessaire.",
+      "customKeyNeedsReentry": "Votre clé API personnalisée enregistrée doit être saisie de nouveau pour la lier à cette adresse serveur."
+    },
+    "textSizeHint": "CMD/CTRL +/-/0",
+    "themes": {
+      "stellarisCyan": "Cyan ionique",
+      "tacticaGreen": "Vert tactique",
+      "commandAmber": "Ambre de commandement"
     }
   },
   "update": {
@@ -983,7 +1010,8 @@
     "details": "Détails techniques",
     "somethingWentWrong": "Un problème est survenu",
     "report": "Signaler",
-    "responseOff": "La réponse semble incorrecte ?"
+    "responseOff": "La réponse semble incorrecte ?",
+    "tryAgain": "Réessayer"
   },
   "advisorInfo": {
     "title": "Conseiller",

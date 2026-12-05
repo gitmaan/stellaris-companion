@@ -173,11 +173,24 @@ function App() {
   const {
     promptErrorReport,
     openLLMReportModal,
+    openErrorReportModal,
     openReportModal,
     modalOpen,
     modalPrefill,
     closeModal,
   } = useErrorReporter()
+
+  const handleReportIngestionIssue = useCallback((message?: string | null) => {
+    openErrorReportModal(message || t('chat.welcome.analysisFailed'), 'extraction')
+  }, [openErrorReportModal, t])
+
+  const handleUiError = useCallback((err: Error) => {
+    promptErrorReport(err, 'ui')
+  }, [promptErrorReport])
+
+  const handleUiReport = useCallback((err: Error) => {
+    openErrorReportModal(err, 'ui')
+  }, [openErrorReportModal])
 
   // Announcements
   const {
@@ -258,127 +271,146 @@ function App() {
   if (!languageReady || onboardingDone === null) return null
 
   return (
-    <ErrorBoundary onError={(err) => promptErrorReport(err, 'ui')}>
-      <HUDContainer data-theme={uiTheme} className="flex flex-col h-screen">
-        {/* Top Status Bar - Fixed */}
-        <div className="flex-none">
-            <HUDStatusBar
-              transmissionsOpen={transmissionsOpen}
-              transmissionsTotal={totalTransmissions}
-              transmissionsUnread={unreadCount}
-              onToggleTransmissions={hasTransmissions ? handleToggleTransmissions : undefined}
-            />
-        </div>
+    <>
+      <ErrorBoundary onError={handleUiError} onReport={handleUiReport}>
+        <HUDContainer data-theme={uiTheme} className="flex flex-col h-screen">
+          {/* Top Status Bar - Fixed */}
+          <div className="flex-none">
+              <HUDStatusBar
+                transmissionsOpen={transmissionsOpen}
+                transmissionsTotal={totalTransmissions}
+                transmissionsUnread={unreadCount}
+                onToggleTransmissions={hasTransmissions ? handleToggleTransmissions : undefined}
+                onReportIngestionIssue={handleReportIngestionIssue}
+              />
+          </div>
 
-        {/* Floating Navigation */}
-        <div className="app-navigation flex-none pt-2 pb-2">
-            <HUDNavBar
-              tabs={tabs}
-              activeTab={activeTab}
-              onTabChange={(id) => setActiveTab(id as Tab)}
-            />
-        </div>
+          {/* Floating Navigation */}
+          <div className="app-navigation flex-none pt-2 pb-2">
+              <HUDNavBar
+                tabs={tabs}
+                activeTab={activeTab}
+                onTabChange={(id) => setActiveTab(id as Tab)}
+              />
+          </div>
 
-        <AnnouncementPanel
-          announcements={announcements}
-          unreadCount={unreadCount}
-          isOpen={transmissionsOpen}
-          onClose={handleCloseTransmissions}
-          onDismiss={dismissAnnouncement}
-          onDismissAll={dismissAllAnnouncements}
-          onMarkRead={markAllRead}
-        />
-
-        {/* Main Content Area */}
-        <main className="flex-1 min-h-0 relative overflow-hidden">
-            {(['chat', 'chronicle', 'settings'] as const).map((tab) => {
-              const isActive = activeTab === tab
-              return (
-                <motion.div
-                  key={tab}
-                  id={`page-${tab}`}
-                  data-active={isActive}
-                  className="app-page absolute inset-0 px-4 pb-4 min-h-0 overflow-hidden"
-                  initial={false}
-                  animate={{
-                    opacity: isActive ? 1 : 0,
-                  }}
-                  transition={tabTransition}
-                  style={{
-                    pointerEvents: isActive ? 'auto' : 'none',
-                    zIndex: isActive ? 1 : 0,
-                  }}
-                  // React 18 forwards inert as a string attribute, not a boolean.
-                  // @ts-expect-error framer-motion types do not include inert yet
-                  inert={isActive ? undefined : ''}
-                  aria-hidden={!isActive}
-                >
-                  <div className="h-full w-full">
-                    <Suspense fallback={<div role="status" className="p-6 text-text-secondary">{t('common.loading')}</div>}>
-                    {tab === 'chat' && (
-                      <ChatPage
-                        isActive={isActive}
-                        modelRoutingMode={modelRoutingMode}
-                        onOpenSettings={() => openAISetup()}
-                        onOpenSaveSettings={() => openAISetup('save-data')}
-                        onReportLlmIssue={openLLMReportModal}
-                      />
-                    )}
-                    {tab === 'chronicle' && (isActive || mountedTabs.has(tab)) && (
-                      <ChroniclePage
-                        isActive={isActive}
-                        refreshMode={chronicleRefreshMode}
-                        modelRoutingMode={modelRoutingMode}
-                        onOpenSettings={() => openAISetup()}
-                        historyOpenRequest={campaignHistoryOpenRequest}
-                      />
-                    )}
-                    {tab === 'settings' && (isActive || mountedTabs.has(tab)) && (
-                      <SettingsPage
-                        isActive={isActive}
-                        openTarget={settingsTarget}
-                        key={onboardingDone ? 'post-onboarding' : 'pre-onboarding'}
-                        onReportIssue={openReportModal}
-                        onThemeChange={setUiTheme}
-                        onChronicleRefreshModeChange={setChronicleRefreshMode}
-                        onModelRoutingModeChange={setModelRoutingMode}
-                        onLanguageSelect={changeLanguage}
-                        onOpenCampaignHistory={handleOpenCampaignHistory}
-                      />
-                    )}
-                    </Suspense>
-                  </div>
-                </motion.div>
-              )
-            })}
-        </main>
-      </HUDContainer>
-
-      {/* Onboarding Modal */}
-      <AnimatePresence>
-        {onboardingDone === false && (
-          <OnboardingModal
-            onComplete={openAIApps => {
-              setOnboardingDone(true)
-              if (openAIApps) openAISetup('ai-app-connections')
-            }}
-            language={language}
-            onLanguageSelect={changeLanguage}
+          <AnnouncementPanel
+            announcements={announcements}
+            unreadCount={unreadCount}
+            isOpen={transmissionsOpen}
+            onClose={handleCloseTransmissions}
+            onDismiss={dismissAnnouncement}
+            onDismissAll={dismissAllAnnouncements}
+            onMarkRead={markAllRead}
           />
-        )}
-      </AnimatePresence>
 
-      {/* Report Issue Modal */}
-      <ChatGPTWelcome enabled={onboardingDone === true} />
-      <ReportIssueModal
-        isOpen={modalOpen}
-        onClose={closeModal}
-        prefill={modalPrefill || undefined}
-      />
+          {/* Main Content Area */}
+          <main className="flex-1 min-h-0 relative overflow-hidden">
+              {(['chat', 'chronicle', 'settings'] as const).map((tab) => {
+                const isActive = activeTab === tab
+                return (
+                  <motion.div
+                    key={tab}
+                    id={`page-${tab}`}
+                    data-active={isActive}
+                    className="app-page absolute inset-0 px-4 pb-4 min-h-0 overflow-hidden"
+                    initial={false}
+                    animate={{
+                      opacity: isActive ? 1 : 0,
+                    }}
+                    transition={tabTransition}
+                    style={{
+                      pointerEvents: isActive ? 'auto' : 'none',
+                      zIndex: isActive ? 1 : 0,
+                    }}
+                    // React 18 forwards inert as a string attribute, not a boolean.
+                    // @ts-expect-error framer-motion types do not include inert yet
+                    inert={isActive ? undefined : ''}
+                    aria-hidden={!isActive}
+                  >
+                    <div className="h-full w-full">
+                      <ErrorBoundary
+                        inline
+                        resetKey={activeTab}
+                        onError={handleUiError}
+                        onReport={handleUiReport}
+                      >
+                        <Suspense fallback={<div role="status" className="p-6 text-text-secondary">{t('common.loading')}</div>}>
+                        {tab === 'chat' && (
+                          <ChatPage
+                            isActive={isActive}
+                            modelRoutingMode={modelRoutingMode}
+                            onOpenSettings={() => openAISetup()}
+                            onOpenSaveSettings={() => openAISetup('save-data')}
+                            onReportIssue={openReportModal}
+                            onReportIngestionIssue={handleReportIngestionIssue}
+                            onReportLlmIssue={openLLMReportModal}
+                          />
+                        )}
+                        {tab === 'chronicle' && (isActive || mountedTabs.has(tab)) && (
+                          <ChroniclePage
+                            isActive={isActive}
+                            refreshMode={chronicleRefreshMode}
+                            modelRoutingMode={modelRoutingMode}
+                            onOpenSettings={() => openAISetup()}
+                            historyOpenRequest={campaignHistoryOpenRequest}
+                          />
+                        )}
+                        {tab === 'settings' && (isActive || mountedTabs.has(tab)) && (
+                          <SettingsPage
+                            isActive={isActive}
+                            openTarget={settingsTarget}
+                            key={onboardingDone ? 'post-onboarding' : 'pre-onboarding'}
+                            onReportIssue={openReportModal}
+                            onThemeChange={setUiTheme}
+                            onChronicleRefreshModeChange={setChronicleRefreshMode}
+                            onModelRoutingModeChange={setModelRoutingMode}
+                            onLanguageSelect={changeLanguage}
+                            onOpenCampaignHistory={handleOpenCampaignHistory}
+                          />
+                        )}
+                        </Suspense>
+                      </ErrorBoundary>
+                    </div>
+                  </motion.div>
+                )
+              })}
+          </main>
+        </HUDContainer>
 
-      {/* Update Dialog */}
-      <UpdateDialog />
-    </ErrorBoundary>
+        {/* Onboarding Modal */}
+        <ErrorBoundary inline onError={handleUiError} onReport={handleUiReport}>
+          <AnimatePresence>
+            {onboardingDone === false && (
+              <OnboardingModal
+                onComplete={openAIApps => {
+                  setOnboardingDone(true)
+                  if (openAIApps) openAISetup('ai-app-connections')
+                }}
+                language={language}
+                onLanguageSelect={changeLanguage}
+              />
+            )}
+          </AnimatePresence>
+        </ErrorBoundary>
+
+        <ErrorBoundary inline onError={handleUiError} onReport={handleUiReport}>
+          <ChatGPTWelcome enabled={onboardingDone === true} />
+        </ErrorBoundary>
+      </ErrorBoundary>
+
+      {/* Report Issue Modal & Update Dialog stay mounted outside content ErrorBoundary */}
+      <ErrorBoundary inline onError={handleUiError}>
+        <ReportIssueModal
+          isOpen={modalOpen}
+          onClose={closeModal}
+          prefill={modalPrefill || undefined}
+        />
+      </ErrorBoundary>
+      <ErrorBoundary inline onError={handleUiError} onReport={handleUiReport}>
+        <UpdateDialog />
+      </ErrorBoundary>
+    </>
   )
 }
 

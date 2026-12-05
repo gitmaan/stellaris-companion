@@ -1,7 +1,7 @@
 // IPC wrapper for API calls - uses window.electronAPI.backend.* internally
 // Implements UI-006: useBackend hook with loading states and error handling
 
-import { useState, useCallback, useMemo, useRef } from 'react'
+import { useCallback, useMemo } from 'react'
 import type { ChronicleRefreshMode, ModelRoutingMode } from './useSettings'
 
 // ============================================
@@ -34,6 +34,7 @@ export interface HealthResponse {
   empire_name: string | null
   game_date: string | null
   precompute_ready: boolean
+  snapshot_count?: number | null
   advisor_provider?: string | null
   advisor_configured?: boolean
   chronicle_provider?: string | null
@@ -55,6 +56,7 @@ export interface HealthResponse {
     t2_game_date?: string | null
     t2_updated_at?: number | null
     t2_last_duration_ms?: number | null
+    snapshot_count?: number | null
     cancel_count?: number
   }
 }
@@ -150,25 +152,13 @@ export interface ChatRetryResponse {
   retry_after_ms: number
 }
 
-export interface ResourceStats {
-  income: number
-  expense: number
-  net: number
-}
-
-export interface StatusResponse {
-  empire_name: string
-  game_date: string
-  military_power: number
-  economy: {
-    energy: ResourceStats
-    minerals: ResourceStats
-    alloys: ResourceStats
-    [key: string]: ResourceStats  // Allow additional resources
-  }
-  colonies: number
-  pops: number
-  active_wars: number
+export interface RetryIngestionResponse {
+  ok: boolean
+  requeued: boolean
+  status?: string
+  stage?: string
+  message?: string
+  error?: string
 }
 
 export interface Session {
@@ -493,30 +483,10 @@ export interface UseBackendResult<T> {
  *   else { use result.data }
  */
 export function useBackend() {
-  // Track loading states per-method
-  const [loadingStates, setLoadingStates] = useState<Record<string, boolean>>({})
-  const loadingStatesRef = useRef<Record<string, boolean>>({})
-  loadingStatesRef.current = loadingStates
-
-  // Set loading state, removing key when done to prevent object growth
-  const setLoading = useCallback((key: string, loading: boolean) => {
-    setLoadingStates(prev => {
-      if (loading) {
-        return { ...prev, [key]: true }
-      } else {
-        // Remove key when not loading to prevent unbounded object growth
-        const next = { ...prev }
-        delete next[key]
-        return next
-      }
-    })
-  }, [])
-
   /**
-   * Generic wrapper for API calls with loading/error handling
+   * Generic wrapper for API calls with consistent error handling
    */
   const callApi = useCallback(async <T>(
-    key: string,
     apiCall: () => Promise<BackendIpcResponse<T>>
   ): Promise<UseBackendResult<T>> => {
     // Check if electronAPI is available
@@ -527,8 +497,6 @@ export function useBackend() {
         error: 'Backend API not available (not running in Electron)',
       }
     }
-
-    setLoading(key, true)
 
     try {
       const response = await apiCall()
@@ -557,13 +525,7 @@ export function useBackend() {
         loading: false,
         error: errorMessage,
       }
-    } finally {
-      setLoading(key, false)
     }
-  }, [setLoading])
-
-  const isLoading = useCallback((key: string) => {
-    return loadingStatesRef.current[key] ?? false
   }, [])
 
   // ============================================
@@ -574,7 +536,7 @@ export function useBackend() {
    * Check backend health status
    */
   const health = useCallback(async (): Promise<UseBackendResult<HealthResponse>> => {
-    return callApi<HealthResponse>('health', () =>
+    return callApi<HealthResponse>(() =>
       window.electronAPI!.backend.health()
     )
   }, [callApi])
@@ -592,17 +554,17 @@ export function useBackend() {
     modelRoutingMode?: ModelRoutingMode,
     continuity?: ChatContinuity,
   ): Promise<UseBackendResult<ChatResponse>> => {
-    return callApi<ChatResponse>('chat', () =>
+    return callApi<ChatResponse>(() =>
       window.electronAPI!.backend.chat(message, sessionKey, model, modelRoutingMode, continuity)
     )
   }, [callApi])
 
   /**
-   * Get current empire status
+   * Retry Tier-2 save ingestion
    */
-  const status = useCallback(async (): Promise<UseBackendResult<StatusResponse>> => {
-    return callApi<StatusResponse>('status', () =>
-      window.electronAPI!.backend.status()
+  const retryIngestion = useCallback(async (): Promise<UseBackendResult<RetryIngestionResponse>> => {
+    return callApi<RetryIngestionResponse>(() =>
+      window.electronAPI!.backend.retryIngestion()
     )
   }, [callApi])
 
@@ -610,7 +572,7 @@ export function useBackend() {
    * Get all sessions
    */
   const sessions = useCallback(async (): Promise<UseBackendResult<SessionsResponse>> => {
-    return callApi<SessionsResponse>('sessions', () =>
+    return callApi<SessionsResponse>(() =>
       window.electronAPI!.backend.sessions()
     )
   }, [callApi])
@@ -618,23 +580,23 @@ export function useBackend() {
   const playthroughs = useCallback(async (
     includeTrashed = true,
   ): Promise<UseBackendResult<PlaythroughsResponse>> => {
-    return callApi<PlaythroughsResponse>('playthroughs', () =>
+    return callApi<PlaythroughsResponse>(() =>
       window.electronAPI!.backend.playthroughs(includeTrashed)
     )
   }, [callApi])
 
-  const conversations = useCallback((saveId: string) => callApi<ConversationsResponse>('conversations', () => window.electronAPI!.backend.conversations(saveId)), [callApi])
-  const story = useCallback((saveId: string) => callApi<StoryContinuationResponse>('story', () => window.electronAPI!.backend.story(saveId)), [callApi])
-  const setStory = useCallback((saveId: string, predecessorSaveId: string | null, expectedRevision: string) => callApi<StoryContinuationResponse>('setStory', () => window.electronAPI!.backend.setStory(saveId, predecessorSaveId, expectedRevision)), [callApi])
-  const createConversation = useCallback((saveId: string) => callApi<CreatedConversationResponse>('createConversation', () => window.electronAPI!.backend.createConversation(saveId)), [callApi])
-  const conversation = useCallback((saveId: string, conversationId: string, beforeTurnId?: string) => callApi<ConversationResponse>('conversation', () => window.electronAPI!.backend.conversation(saveId, conversationId, beforeTurnId)), [callApi])
-  const editChapter = useCallback((saveId: string, chapterNumber: number, expectedRevision: string, title: string, narrative: string) => callApi<ChronicleResponse>('editChapter', () => window.electronAPI!.backend.editChapter(saveId, chapterNumber, expectedRevision, title, narrative)), [callApi])
-  const undoChapter = useCallback((saveId: string, chapterNumber: number, expectedRevision: string) => callApi<ChronicleResponse>('undoChapter', () => window.electronAPI!.backend.undoChapter(saveId, chapterNumber, expectedRevision)), [callApi])
+  const conversations = useCallback((saveId: string) => callApi<ConversationsResponse>(() => window.electronAPI!.backend.conversations(saveId)), [callApi])
+  const story = useCallback((saveId: string) => callApi<StoryContinuationResponse>(() => window.electronAPI!.backend.story(saveId)), [callApi])
+  const setStory = useCallback((saveId: string, predecessorSaveId: string | null, expectedRevision: string) => callApi<StoryContinuationResponse>(() => window.electronAPI!.backend.setStory(saveId, predecessorSaveId, expectedRevision)), [callApi])
+  const createConversation = useCallback((saveId: string) => callApi<CreatedConversationResponse>(() => window.electronAPI!.backend.createConversation(saveId)), [callApi])
+  const conversation = useCallback((saveId: string, conversationId: string, beforeTurnId?: string) => callApi<ConversationResponse>(() => window.electronAPI!.backend.conversation(saveId, conversationId, beforeTurnId)), [callApi])
+  const editChapter = useCallback((saveId: string, chapterNumber: number, expectedRevision: string, title: string, narrative: string) => callApi<ChronicleResponse>(() => window.electronAPI!.backend.editChapter(saveId, chapterNumber, expectedRevision, title, narrative)), [callApi])
+  const undoChapter = useCallback((saveId: string, chapterNumber: number, expectedRevision: string) => callApi<ChronicleResponse>(() => window.electronAPI!.backend.undoChapter(saveId, chapterNumber, expectedRevision)), [callApi])
 
   const cachedChronicle = useCallback(async (
     saveId: string,
   ): Promise<UseBackendResult<ChronicleResponse>> => {
-    return callApi<ChronicleResponse>('cachedChronicle', () =>
+    return callApi<ChronicleResponse>(() =>
       window.electronAPI!.backend.cachedChronicle(saveId)
     )
   }, [callApi])
@@ -643,7 +605,7 @@ export function useBackend() {
     saveId: string,
     displayLabel: string | null,
   ): Promise<UseBackendResult<PlaythroughMutationResponse>> => {
-    return callApi<PlaythroughMutationResponse>('setPlaythroughLabel', () =>
+    return callApi<PlaythroughMutationResponse>(() =>
       window.electronAPI!.backend.setPlaythroughLabel(saveId, displayLabel)
     )
   }, [callApi])
@@ -651,7 +613,7 @@ export function useBackend() {
   const trashPlaythrough = useCallback(async (
     saveId: string,
   ): Promise<UseBackendResult<PlaythroughMutationResponse>> => {
-    return callApi<PlaythroughMutationResponse>('trashPlaythrough', () =>
+    return callApi<PlaythroughMutationResponse>(() =>
       window.electronAPI!.backend.trashPlaythrough(saveId)
     )
   }, [callApi])
@@ -659,7 +621,7 @@ export function useBackend() {
   const restorePlaythrough = useCallback(async (
     saveId: string,
   ): Promise<UseBackendResult<PlaythroughMutationResponse>> => {
-    return callApi<PlaythroughMutationResponse>('restorePlaythrough', () =>
+    return callApi<PlaythroughMutationResponse>(() =>
       window.electronAPI!.backend.restorePlaythrough(saveId)
     )
   }, [callApi])
@@ -668,7 +630,7 @@ export function useBackend() {
     saveId: string,
     expectedRevision?: string,
   ): Promise<UseBackendResult<PlaythroughMutationResponse>> => {
-    return callApi<PlaythroughMutationResponse>('resetChronicle', () =>
+    return callApi<PlaythroughMutationResponse>(() =>
       window.electronAPI!.backend.resetChronicle(saveId, expectedRevision)
     )
   }, [callApi])
@@ -676,7 +638,7 @@ export function useBackend() {
   const undoChronicleReset = useCallback(async (
     saveId: string,
   ): Promise<UseBackendResult<PlaythroughMutationResponse>> => {
-    return callApi<PlaythroughMutationResponse>('undoChronicleReset', () =>
+    return callApi<PlaythroughMutationResponse>(() =>
       window.electronAPI!.backend.undoChronicleReset(saveId)
     )
   }, [callApi])
@@ -684,13 +646,13 @@ export function useBackend() {
   const deletePlaythrough = useCallback(async (
     saveId: string,
   ): Promise<UseBackendResult<PlaythroughMutationResponse>> => {
-    return callApi<PlaythroughMutationResponse>('deletePlaythrough', () =>
+    return callApi<PlaythroughMutationResponse>(() =>
       window.electronAPI!.backend.deletePlaythrough(saveId)
     )
   }, [callApi])
 
   const historyStorage = useCallback(async (): Promise<UseBackendResult<HistoryStorageResponse>> => {
-    return callApi<HistoryStorageResponse>('historyStorage', () =>
+    return callApi<HistoryStorageResponse>(() =>
       window.electronAPI!.backend.historyStorage()
     )
   }, [callApi])
@@ -702,7 +664,7 @@ export function useBackend() {
     sessionId: string,
     limit?: number
   ): Promise<UseBackendResult<SessionEventsResponse>> => {
-    return callApi<SessionEventsResponse>('sessionEvents', () =>
+    return callApi<SessionEventsResponse>(() =>
       window.electronAPI!.backend.sessionEvents(sessionId, limit)
     )
   }, [callApi])
@@ -716,7 +678,7 @@ export function useBackend() {
     style?: string,
     modelRoutingMode?: ModelRoutingMode,
   ): Promise<UseBackendResult<RecapResponse>> => {
-    return callApi<RecapResponse>('recap', () =>
+    return callApi<RecapResponse>(() =>
       window.electronAPI!.backend.recap(sessionId, style, modelRoutingMode)
     )
   }, [callApi])
@@ -733,7 +695,7 @@ export function useBackend() {
     refreshMode?: ChronicleRefreshMode,
     modelRoutingMode?: ModelRoutingMode,
   ): Promise<UseBackendResult<ChronicleResponse>> => {
-    return callApi<ChronicleResponse>('chronicle', () =>
+    return callApi<ChronicleResponse>(() =>
       window.electronAPI!.backend.chronicle(
         sessionId,
         forceRefresh,
@@ -757,7 +719,7 @@ export function useBackend() {
     modelRoutingMode?: ModelRoutingMode,
     expectedRevision?: string,
   ): Promise<UseBackendResult<RegenerateChapterResponse>> => {
-    return callApi<RegenerateChapterResponse>('regenerateChapter', () =>
+    return callApi<RegenerateChapterResponse>(() =>
       window.electronAPI!.backend.regenerateChapter(
         sessionId,
         chapterNumber,
@@ -773,28 +735,31 @@ export function useBackend() {
    * End the current active session
    */
   const endSession = useCallback(async (): Promise<UseBackendResult<EndSessionResponse>> => {
-    return callApi<EndSessionResponse>('endSession', () =>
+    return callApi<EndSessionResponse>(() =>
       window.electronAPI!.backend.endSession()
     )
   }, [callApi])
 
   /**
-   * Get chronicle custom instructions for the current playthrough
+   * Get chronicle custom instructions for a playthrough
    */
-  const getChronicleCustom = useCallback(async (): Promise<UseBackendResult<ChronicleCustomResponse>> => {
-    return callApi<ChronicleCustomResponse>('getChronicleCustom', () =>
-      window.electronAPI!.backend.getChronicleCustom()
+  const getChronicleCustom = useCallback(async (
+    saveId?: string | null,
+  ): Promise<UseBackendResult<ChronicleCustomResponse>> => {
+    return callApi<ChronicleCustomResponse>(() =>
+      window.electronAPI!.backend.getChronicleCustom(saveId)
     )
   }, [callApi])
 
   /**
-   * Set chronicle custom instructions for the current playthrough
+   * Set chronicle custom instructions for a playthrough
    */
   const setChronicleCustom = useCallback(async (
-    customInstructions: string
+    customInstructions: string,
+    saveId?: string | null,
   ): Promise<UseBackendResult<ChronicleCustomResponse>> => {
-    return callApi<ChronicleCustomResponse>('setChronicleCustom', () =>
-      window.electronAPI!.backend.setChronicleCustom(customInstructions)
+    return callApi<ChronicleCustomResponse>(() =>
+      window.electronAPI!.backend.setChronicleCustom(customInstructions, saveId)
     )
   }, [callApi])
 
@@ -806,7 +771,7 @@ export function useBackend() {
     // Methods
     health,
     chat,
-    status,
+    retryIngestion,
     sessions,
     playthroughs,
     cachedChronicle,
@@ -826,13 +791,7 @@ export function useBackend() {
     endSession,
     getChronicleCustom,
     setChronicleCustom,
-
-    // Loading states (for UI components that need to track multiple calls)
-    isLoading,
-    get loadingStates() {
-      return loadingStatesRef.current
-    },
-  }), [health, chat, status, sessions, playthroughs, cachedChronicle, conversations, story, setStory, createConversation, conversation, editChapter, undoChapter, setPlaythroughLabel, trashPlaythrough, restorePlaythrough, resetChronicle, undoChronicleReset, deletePlaythrough, historyStorage, sessionEvents, recap, chronicle, regenerateChapter, endSession, getChronicleCustom, setChronicleCustom, isLoading])
+  }), [health, chat, retryIngestion, sessions, playthroughs, cachedChronicle, conversations, story, setStory, createConversation, conversation, editChapter, undoChapter, setPlaythroughLabel, trashPlaythrough, restorePlaythrough, resetChronicle, undoChronicleReset, deletePlaythrough, historyStorage, sessionEvents, recap, chronicle, regenerateChapter, endSession, getChronicleCustom, setChronicleCustom])
 }
 
 export default useBackend

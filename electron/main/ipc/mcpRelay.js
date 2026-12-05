@@ -51,7 +51,7 @@ function registerMcpRelayIpcHandlers({
 
   ipcMain.handle('mcp-relay:reveal-path', async (event, payload) => {
     validateSender(event)
-    const status = mcpRelayService.getStatus()
+    const status = await mcpRelayService.getStatus()
     const allowed = new Set([
       status?.claudeDesktop?.configPath,
       status?.cursor?.configPath,
@@ -65,7 +65,7 @@ function registerMcpRelayIpcHandlers({
 
   ipcMain.handle('mcp-relay:open-claude-config-folder', async (event) => {
     validateSender(event)
-    const status = mcpRelayService.getStatus()
+    const status = await mcpRelayService.getStatus()
     const configPath = status?.claudeDesktop?.configPath
     if (!configPath || !shell?.showItemInFolder) return { success: false }
     shell.showItemInFolder(configPath)

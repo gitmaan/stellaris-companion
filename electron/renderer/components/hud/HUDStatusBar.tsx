@@ -1,9 +1,10 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 import { BackendStatusEvent } from '../../hooks/useBackend'
+import { useToast } from '../Toast'
 import { HUDLabel, HUDValue } from './HUDText'
 
-type ConnectionStatus = 'ready' | 'warning' | 'analyzing' | 'connecting' | 'no-save' | 'not-configured' | 'disconnected'
+type ConnectionStatus = 'ready' | 'warning' | 'stale' | 'error' | 'analyzing' | 'connecting' | 'no-save' | 'not-configured' | 'disconnected'
 
 interface StatusState {
   connectionStatus: ConnectionStatus
@@ -11,6 +12,12 @@ interface StatusState {
   gameDate: string | null
   stage: string | null
   error: string | null
+}
+
+function isStaleBriefingError(stage: string | null, lastError: string | null): boolean {
+  if (stage === 'error') return true
+  if (!lastError) return false
+  return /\b(t2 failed|tier 2|activation failed|extraction failed)\b/i.test(lastError)
 }
 
 function getConnectionStatus(payload: BackendStatusEvent | null): ConnectionStatus {
@@ -23,9 +30,32 @@ function getConnectionStatus(payload: BackendStatusEvent | null): ConnectionStat
   const healthy = payload.status === 'healthy' || payload.status === 'ok'
   if (!healthy) return 'disconnected'
 
-  if (!payload.save_loaded) return 'no-save'
-  if (payload.precompute_ready && payload.ingestion?.last_error) return 'warning'
-  return payload.precompute_ready ? 'ready' : 'analyzing'
+  const stage = payload.ingestion?.stage ?? null
+  const lastError = payload.ingestion?.last_error ?? null
+
+  if (!payload.save_loaded) {
+    if (stage === 'error' || Boolean(lastError)) return 'error'
+    if (
+      stage === 'waiting_for_stable_save' ||
+      stage === 'parsing_t0' ||
+      stage === 'precomputing_t2' ||
+      stage === 'persisting'
+    ) {
+      return 'analyzing'
+    }
+    return 'no-save'
+  }
+
+  if (!payload.precompute_ready) {
+    return stage === 'error' || Boolean(lastError) ? 'error' : 'analyzing'
+  }
+
+  if (lastError) {
+    return isStaleBriefingError(stage, lastError) ? 'stale' : 'warning'
+  }
+  if (stage === 'error') return 'stale'
+
+  return 'ready'
 }
 
 function getStageLabel(
@@ -41,6 +71,8 @@ function getStatusLabel(status: ConnectionStatus, stage: string | null, t: (key:
   switch (status) {
     case 'ready': return t('status.ready')
     case 'warning': return t('status.historyNotSaved')
+    case 'stale': return t('status.updateFailed')
+    case 'error': return t('status.analysisFailed')
     case 'analyzing': {
       const label = getStageLabel(stage, t)
       return label ? t('status.analyzingWithStage', { stage: label }) : t('status.analyzing')
@@ -55,6 +87,8 @@ function getStatusLabel(status: ConnectionStatus, stage: string | null, t: (key:
 const statusColors: Record<ConnectionStatus, string> = {
   ready: 'text-accent-green',
   warning: 'text-accent-yellow',
+  stale: 'text-accent-yellow',
+  error: 'text-accent-red',
   analyzing: 'text-accent-yellow',
   connecting: 'text-accent-yellow',
   'no-save': 'text-accent-cyan',
@@ -67,6 +101,7 @@ interface HUDStatusBarProps {
   transmissionsTotal?: number
   transmissionsUnread?: number
   onToggleTransmissions?: () => void
+  onReportIngestionIssue?: (error?: string | null) => void
 }
 
 export const HUDStatusBar: React.FC<HUDStatusBarProps> = ({
@@ -74,8 +109,10 @@ export const HUDStatusBar: React.FC<HUDStatusBarProps> = ({
   transmissionsTotal = 0,
   transmissionsUnread = 0,
   onToggleTransmissions,
+  onReportIngestionIssue,
 }) => {
   const { t } = useTranslation()
+  const { showToast } = useToast()
   const [state, setState] = useState<StatusState>({
     connectionStatus: 'connecting',
     empireName: null,
@@ -83,22 +120,31 @@ export const HUDStatusBar: React.FC<HUDStatusBarProps> = ({
     stage: null,
     error: null,
   })
+  const [retrying, setRetrying] = useState(false)
 
   useEffect(() => {
     if (!window.electronAPI?.onBackendStatus) {
-      setState(prev => ({ ...prev, connectionStatus: 'disconnected' }))
+      setState(prev => (prev.connectionStatus === 'disconnected' ? prev : { ...prev, connectionStatus: 'disconnected' }))
       return
     }
 
     const cleanup = window.electronAPI.onBackendStatus((health) => {
-      const stage = health?.ingestion?.stage ?? null
-      setState({
+      const next: StatusState = {
         connectionStatus: getConnectionStatus(health),
         empireName: health?.empire_name ?? null,
         gameDate: health?.game_date ?? null,
-        stage,
+        stage: health?.ingestion?.stage ?? null,
         error: health?.ingestion?.last_error ?? null,
-      })
+      }
+      setState(prev => (
+        prev.connectionStatus === next.connectionStatus &&
+        prev.empireName === next.empireName &&
+        prev.gameDate === next.gameDate &&
+        prev.stage === next.stage &&
+        prev.error === next.error
+          ? prev
+          : next
+      ))
     })
 
     return () => {
@@ -106,8 +152,35 @@ export const HUDStatusBar: React.FC<HUDStatusBarProps> = ({
     }
   }, [])
 
+  const handleRetryIngestion = useCallback(async () => {
+    if (!window.electronAPI?.backend?.retryIngestion || retrying) return
+    setRetrying(true)
+    try {
+      const result = await window.electronAPI.backend.retryIngestion()
+      if (!result?.ok) {
+        showToast({
+          type: 'error',
+          message: result?.error || t('chat.welcome.analysisFailed'),
+        })
+      } else if (result.data?.ok === false) {
+        showToast({
+          type: 'error',
+          message: t('chat.welcome.analysisFailed'),
+        })
+      }
+    } catch {
+      showToast({
+        type: 'error',
+        message: t('chat.welcome.analysisFailed'),
+      })
+    } finally {
+      setRetrying(false)
+    }
+  }, [retrying, showToast, t])
+
   const statusColor = statusColors[state.connectionStatus]
   const statusLabel = getStatusLabel(state.connectionStatus, state.stage, t)
+  const canRecoverIngestion = state.connectionStatus === 'error' || state.connectionStatus === 'stale'
 
   return (
     <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,0.55fr)] items-center gap-4 px-6 h-12 title-bar-drag-region status-bar z-50 pointer-events-none">
@@ -129,6 +202,7 @@ export const HUDStatusBar: React.FC<HUDStatusBarProps> = ({
       <div className="flex min-w-0 items-center justify-end gap-2 pointer-events-auto" title={state.error ?? statusLabel}>
         {onToggleTransmissions && transmissionsTotal > 0 && (
           <button
+            type="button"
             onClick={onToggleTransmissions}
             className={`mr-3 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-sm border transition-colors ${
               transmissionsOpen
@@ -147,6 +221,27 @@ export const HUDStatusBar: React.FC<HUDStatusBarProps> = ({
               <span className="w-1.5 h-1.5 rounded-full bg-accent-cyan shadow-glow-dot animate-pulse" />
             )}
           </button>
+        )}
+        {canRecoverIngestion && (
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => void handleRetryIngestion()}
+              disabled={retrying}
+              className="px-2 py-0.5 rounded-sm border border-accent-cyan/40 bg-accent-cyan/10 font-mono text-[10px] uppercase tracking-wider text-accent-cyan hover:bg-accent-cyan/20 disabled:opacity-50 transition-colors"
+            >
+              {retrying ? t('common.retrying') : t('common.retry')}
+            </button>
+            {onReportIngestionIssue && (
+              <button
+                type="button"
+                onClick={() => onReportIngestionIssue(state.error)}
+                className="px-2 py-0.5 rounded-sm border border-white/15 bg-black/30 font-mono text-[10px] uppercase tracking-wider text-text-secondary hover:text-text-primary hover:border-white/35 transition-colors"
+              >
+                {t('recovery.report')}
+              </button>
+            )}
+          </div>
         )}
         <HUDLabel className={`${statusColor} truncate whitespace-nowrap transition-colors duration-150`}>
           {statusLabel}
