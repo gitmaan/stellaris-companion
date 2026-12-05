@@ -59,9 +59,12 @@ On main with #142 to #146 merged together locally:
   snapshots, and the 1.1.3 fingerprint matches on its stored briefings, so the first
   ingestion after the update adds no duplicate snapshot.
 
-Still to do before the tag: the candidate build on four platforms, including the
-packaged backend's boot smoke test on Windows (the ready line depends on the frozen
-backend's stdout reaching the app) and the installed-app journeys.
+- A candidate build of this branch (run 47479547677) passed on four platforms at the
+  first attempt: the packaged smoke check on each, and the installed-app journeys on
+  Windows, where the ready line depends on the frozen backend's stdout reaching the app.
+
+Still to do: tag the merged main commit as `v1.2.0-beta.1`, then verify signing and
+notarization, package versions, the beta feeds and the payload checksums.
 
 Not claimed:
 
