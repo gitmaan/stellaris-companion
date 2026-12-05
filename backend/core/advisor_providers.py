@@ -48,6 +48,7 @@ ADVISOR_PROVIDER_GEMINI = "gemini"
 ADVISOR_PROVIDER_OLLAMA = "ollama"
 ADVISOR_PROVIDER_LM_STUDIO = "lm_studio"
 ADVISOR_PROVIDER_OPENROUTER = "openrouter"
+ADVISOR_PROVIDER_DEEPSEEK = "deepseek"
 ADVISOR_PROVIDER_CUSTOM = "custom"
 ADVISOR_PROVIDER_CHATGPT = "chatgpt"
 
@@ -56,6 +57,7 @@ ADVISOR_PROVIDERS = {
     ADVISOR_PROVIDER_OLLAMA,
     ADVISOR_PROVIDER_LM_STUDIO,
     ADVISOR_PROVIDER_OPENROUTER,
+    ADVISOR_PROVIDER_DEEPSEEK,
     ADVISOR_PROVIDER_CUSTOM,
     ADVISOR_PROVIDER_CHATGPT,
 }
@@ -66,10 +68,12 @@ PROVIDER_BASE_URLS = {
     ADVISOR_PROVIDER_OLLAMA: "http://127.0.0.1:11434/v1",
     ADVISOR_PROVIDER_LM_STUDIO: "http://127.0.0.1:1234/v1",
     ADVISOR_PROVIDER_OPENROUTER: "https://openrouter.ai/api/v1",
+    ADVISOR_PROVIDER_DEEPSEEK: "https://api.deepseek.com",
 }
 
 FIXED_PROVIDER_BASE_URLS = {
     ADVISOR_PROVIDER_OPENROUTER: PROVIDER_BASE_URLS[ADVISOR_PROVIDER_OPENROUTER],
+    ADVISOR_PROVIDER_DEEPSEEK: PROVIDER_BASE_URLS[ADVISOR_PROVIDER_DEEPSEEK],
 }
 
 _LOCAL_TRUNCATION_CHECK_PROVIDERS = frozenset(
@@ -94,6 +98,7 @@ def normalize_advisor_provider(value: Any) -> str:
     aliases = {
         "lmstudio": ADVISOR_PROVIDER_LM_STUDIO,
         "open_router": ADVISOR_PROVIDER_OPENROUTER,
+        "deep_seek": ADVISOR_PROVIDER_DEEPSEEK,
         "openai_compatible": ADVISOR_PROVIDER_CUSTOM,
     }
     normalized = aliases.get(normalized, normalized)
@@ -227,7 +232,7 @@ class AdvisorProviderConfig:
             return bool(self.base_url and self.api_key and self.model)
         if not self.base_url or not self.model:
             return False
-        if self.provider == ADVISOR_PROVIDER_OPENROUTER:
+        if self.provider in {ADVISOR_PROVIDER_OPENROUTER, ADVISOR_PROVIDER_DEEPSEEK}:
             return bool(self.api_key)
         return True
 
@@ -238,6 +243,7 @@ class AdvisorProviderConfig:
             ADVISOR_PROVIDER_OLLAMA: "Ollama",
             ADVISOR_PROVIDER_LM_STUDIO: "LM Studio",
             ADVISOR_PROVIDER_OPENROUTER: "OpenRouter",
+            ADVISOR_PROVIDER_DEEPSEEK: "DeepSeek",
             ADVISOR_PROVIDER_CUSTOM: "Custom provider",
             ADVISOR_PROVIDER_CHATGPT: "ChatGPT",
         }[self.provider]
@@ -272,6 +278,31 @@ def _openai_reasoning_effort(config: AdvisorProviderConfig, model: str, purpose:
     return efforts.get("chronicle" if purpose == "chronicle" else "advisor")
 
 
+def _is_official_deepseek(config: AdvisorProviderConfig) -> bool:
+    """True when targeting an official DeepSeek endpoint via the preset or custom URL."""
+    return config.provider in {
+        ADVISOR_PROVIDER_DEEPSEEK,
+        ADVISOR_PROVIDER_CUSTOM,
+    } and config.base_url in set(MODEL_CATALOG["deepseek"]["officialBaseUrls"])
+
+
+def _deepseek_reasoning_effort(
+    config: AdvisorProviderConfig, model: str, purpose: str
+) -> str | None:
+    """Effort for a known official DeepSeek model, else None."""
+    if not _is_official_deepseek(config):
+        return None
+    catalog = MODEL_CATALOG["deepseek"]
+    efforts = catalog["reasoningEffort"].get(model)
+    if efforts is None and model not in catalog["outputLimits"]:
+        # A model this catalog does not list yet. DeepSeek thinks at high effort
+        # unless told otherwise, which can spend the whole output allowance on
+        # reasoning. Listed legacy models keep their own behaviour.
+        efforts = catalog.get("defaultReasoningEffort")
+    efforts = efforts or {}
+    return efforts.get("chronicle" if purpose == "chronicle" else "advisor")
+
+
 def generation_output_limits(
     config: AdvisorProviderConfig, model: str, purpose: str, requested: int | None = None
 ) -> tuple[int, int]:
@@ -295,15 +326,10 @@ def generation_output_limits(
     elif _openai_reasoning_effort(config, model, purpose):
         # Includes reasoning tokens; keep room for a complete Advisor/Chronicle.
         ceiling = 16384
-    elif config.provider == ADVISOR_PROVIDER_CUSTOM and config.base_url in {
-        "https://api.deepseek.com",
-        "https://api.deepseek.com/v1",
-        "https://api.deepseek.com/beta",
-    }:
-        if model == "deepseek-chat":
-            ceiling = 8192
-        elif model in {"deepseek-reasoner", "deepseek-flash", "deepseek-v4-pro"}:
-            ceiling = 16384
+    elif _is_official_deepseek(config):
+        limit = MODEL_CATALOG["deepseek"]["outputLimits"].get(model)
+        if isinstance(limit, int) and limit > 0:
+            ceiling = limit
     initial = requested if requested is not None else min(8192, ceiling)
     if purpose == "chronicle" and ceiling > 4096:
         initial = max(initial, 8192)
@@ -791,6 +817,8 @@ class OpenAICompatibleAdvisorGenerator:
         requested_model = str(model or self.config.model).strip()
         resolved_model = self._resolve_model(requested_model)
         reasoning_effort = _openai_reasoning_effort(self.config, resolved_model, purpose)
+        is_official_deepseek = _is_official_deepseek(self.config)
+        deepseek_effort = _deepseek_reasoning_effort(self.config, resolved_model, purpose)
         token_limit_key = "max_completion_tokens" if reasoning_effort else "max_tokens"
         output_limit, retry_ceiling = generation_output_limits(
             self.config, resolved_model, purpose, max_output_tokens
@@ -820,17 +848,24 @@ class OpenAICompatibleAdvisorGenerator:
         }
         if reasoning_effort:
             request_body["reasoning_effort"] = reasoning_effort
+        elif deepseek_effort:
+            request_body["reasoning_effort"] = deepseek_effort
+            if deepseek_effort == "none" and response_schema is None:
+                request_body["temperature"] = temperature
         elif response_schema is None:
             request_body["temperature"] = temperature
         if response_schema is not None:
-            request_body["response_format"] = {
-                "type": "json_schema",
-                "json_schema": {
-                    "name": _structured_schema_name(response_schema, schema_name),
-                    "strict": True,
-                    "schema": _portable_json_schema(response_schema),
-                },
-            }
+            if is_official_deepseek:
+                request_body["response_format"] = {"type": "json_object"}
+            else:
+                request_body["response_format"] = {
+                    "type": "json_schema",
+                    "json_schema": {
+                        "name": _structured_schema_name(response_schema, schema_name),
+                        "strict": True,
+                        "schema": _portable_json_schema(response_schema),
+                    },
+                }
             if self.config.provider == ADVISOR_PROVIDER_OPENROUTER:
                 request_body["provider"] = {"require_parameters": True}
 
@@ -919,13 +954,21 @@ class OpenAICompatibleAdvisorGenerator:
                         call["prompt_token_count"],
                         estimated_tokens,
                     )
-                if choice["message"].get("refusal") or finish == "content_filter":
+                finish_normalized = finish.strip().lower() if finish else None
+                if choice["message"].get("refusal") or finish_normalized == "content_filter":
                     partial = None
                     raise AdvisorProviderError(
                         "The provider stopped without completing the response",
                         code="PROVIDER_REQUEST_FAILED",
                     )
-                if finish not in (None, "", "stop", "end_turn", "eos", "length"):
+                if finish_normalized in ("insufficient_system_resource", "aborted"):
+                    partial = None
+                    raise AdvisorProviderError(
+                        f"{self.config.display_name} is temporarily overloaded and could not finish the response. Please try again.",
+                        code="PROVIDER_UNAVAILABLE",
+                        status_code=503,
+                    )
+                if finish_normalized not in (None, "", "stop", "end_turn", "eos", "length"):
                     partial = None
                     raise AdvisorProviderError(
                         "The provider returned an unsupported completion state",
@@ -933,9 +976,9 @@ class OpenAICompatibleAdvisorGenerator:
                     )
                 status = (
                     "truncated"
-                    if finish == "length"
+                    if finish_normalized == "length"
                     else "complete"
-                    if finish in {"stop", "end_turn", "eos"}
+                    if finish_normalized in {"stop", "end_turn", "eos"}
                     else "unknown"
                 )
                 result = AdvisorGenerationResult(
@@ -947,7 +990,7 @@ class OpenAICompatibleAdvisorGenerator:
                     diagnostics=diagnostics,
                     completion=_completion_metadata(call, diagnostics, status),
                 )
-                if finish == "length":
+                if finish_normalized == "length":
                     last_error = AdvisorProviderError(
                         "The provider reached the response length limit. Please request a shorter response.",
                         code="PROVIDER_INVALID_RESPONSE",

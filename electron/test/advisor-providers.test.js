@@ -3,10 +3,13 @@ const test = require('node:test')
 const { modelCatalog } = require('../main/modelCatalog')
 
 const {
+  ADVISOR_PROVIDER_PRESETS,
+  ADVISOR_PROVIDER_VALUES,
   computeCustomApiKeyUpdate,
   discoverAdvisorModels,
   getAdvisorProviderBaseUrl,
   getProviderUrlOrigin,
+  isOfficialDeepSeek,
   normalizeAdvisorProvider,
   normalizeProviderBaseUrl,
   parseStoredCustomApiKey,
@@ -485,6 +488,10 @@ test('fixed cloud presets ignore arbitrary baseUrl overrides', () => {
     getAdvisorProviderBaseUrl('openrouter', 'https://attacker.example/v1'),
     'https://openrouter.ai/api/v1',
   )
+  assert.equal(
+    getAdvisorProviderBaseUrl('deepseek', 'https://attacker.example/v1'),
+    'https://api.deepseek.com',
+  )
   assert.equal(getAdvisorProviderBaseUrl('gemini', 'https://attacker.example/v1'), '')
   assert.equal(getAdvisorProviderBaseUrl('chatgpt', 'https://attacker.example/v1'), '')
   assert.equal(
@@ -734,4 +741,313 @@ test('custom key survives saving settings after switching to a non-custom provid
     prevOrigin: '',
     storedKeyUnreadable: true,
   }), { action: 'clear' })
+})
+
+test('DeepSeek preset normalizes aliases and pins the base URL against overrides', () => {
+  assert.equal(ADVISOR_PROVIDER_VALUES.includes('deepseek'), true)
+  assert.deepEqual(ADVISOR_PROVIDER_PRESETS.deepseek, {
+    label: 'DeepSeek',
+    baseUrl: 'https://api.deepseek.com',
+    requiresApiKey: true,
+    allowBaseUrlOverride: false,
+  })
+  assert.equal(normalizeAdvisorProvider('deepseek'), 'deepseek')
+  assert.equal(normalizeAdvisorProvider('DeepSeek'), 'deepseek')
+  assert.equal(normalizeAdvisorProvider('deep_seek'), 'deepseek')
+  assert.equal(normalizeAdvisorProvider('Deep Seek'), 'deepseek')
+  assert.equal(normalizeAdvisorProvider('deep-seek'), 'deepseek')
+  assert.equal(getAdvisorProviderBaseUrl('deepseek'), 'https://api.deepseek.com')
+  assert.equal(
+    getAdvisorProviderBaseUrl('deepseek', 'https://evil.example/v1'),
+    'https://api.deepseek.com',
+  )
+  assert.equal(
+    getAdvisorProviderBaseUrl('deepseek', 'not-a-valid-url'),
+    'https://api.deepseek.com',
+  )
+  assert.equal(isOfficialDeepSeek('deepseek', 'https://api.deepseek.com'), true)
+  assert.equal(isOfficialDeepSeek('custom', 'https://api.deepseek.com'), true)
+  assert.equal(isOfficialDeepSeek('custom', 'https://api.deepseek.com/v1'), true)
+  assert.equal(isOfficialDeepSeek('custom', 'https://api.deepseek.com/beta'), true)
+  assert.equal(isOfficialDeepSeek('custom', 'https://api.deepseek.com.example/v1'), false)
+  assert.equal(isOfficialDeepSeek('openrouter', 'https://api.deepseek.com'), false)
+})
+
+test('DeepSeek discovery requires an API key and pins requests to api.deepseek.com', async () => {
+  const missing = await discoverAdvisorModels({
+    provider: 'deepseek',
+    apiKey: '',
+    fetchImpl: async () => {
+      throw new Error('fetch should not run')
+    },
+  })
+  assert.equal(missing.ok, false)
+  assert.equal(missing.errorCode, 'PROVIDER_AUTH_FAILED')
+  assert.match(missing.error, /DeepSeek requires an API key/i)
+
+  let capturedUrl = null
+  let capturedHeaders = null
+  const result = await discoverAdvisorModels({
+    provider: 'deepseek',
+    baseUrl: 'https://evil.example/v1',
+    apiKey: 'ds-secret-key',
+    fetchImpl: async (url, options) => {
+      capturedUrl = url
+      capturedHeaders = options.headers
+      return Response.json({
+        data: [
+          { id: 'deepseek-chat' },
+          { id: 'deepseek-flash' },
+          { id: 'deepseek-reasoner' },
+        ],
+      })
+    },
+  })
+
+  assert.equal(result.ok, true)
+  assert.equal(capturedUrl, 'https://api.deepseek.com/models')
+  assert.equal(capturedHeaders.Authorization, 'Bearer ds-secret-key')
+  assert.equal('X-OpenRouter-Title' in capturedHeaders, false)
+  assert.equal(result.baseUrl, 'https://api.deepseek.com')
+  assert.equal(result.suggestedModel, 'deepseek-flash')
+  assert.equal(result.models[1].recommended, true)
+  assert.equal(result.models[0].recommended, undefined)
+})
+
+test('official DeepSeek discovery suggests deepseek-flash only when listed and never on proxies', async () => {
+  const discover = (provider, baseUrl, ids) => discoverAdvisorModels({
+    provider,
+    baseUrl,
+    apiKey: 'fixture-key',
+    fetchImpl: async () => Response.json({ data: ids.map(id => ({ id })) }),
+  })
+  const ids = ['deepseek-chat', 'deepseek-flash', 'deepseek-reasoner']
+
+  const absent = await discover('deepseek', '', ['deepseek-chat', 'deepseek-reasoner'])
+  assert.equal(absent.suggestedModel, undefined)
+  assert.equal(absent.models.some(model => model.recommended), false)
+
+  for (const url of ['https://api.deepseek.com', 'https://api.deepseek.com/v1/', 'https://api.deepseek.com/beta']) {
+    const official = await discover('custom', url, ids)
+    assert.equal(official.suggestedModel, 'deepseek-flash')
+    assert.equal(official.models.find(model => model.id === 'deepseek-flash')?.recommended, true)
+  }
+
+  for (const url of ['https://proxy.example/v1', 'https://api.deepseek.com.example/v1', 'http://127.0.0.1:1234/v1']) {
+    const other = await discover('custom', url, ids)
+    assert.equal(other.suggestedModel, undefined)
+    assert.equal(other.models.some(model => model.recommended), false)
+  }
+})
+
+test('official DeepSeek model test uses json_object, probe reasoning_effort, and 2048 max_tokens', async () => {
+  const runProbe = async ({ provider, baseUrl, model }) => {
+    let capturedUrl = null
+    let capturedBody = null
+    const result = await testAdvisorModel({
+      provider,
+      baseUrl,
+      model,
+      apiKey: 'ds-secret-key',
+      fetchImpl: async (url, options) => {
+        capturedUrl = url
+        capturedBody = JSON.parse(options.body)
+        return Response.json({
+          model,
+          choices: [{ message: { content: '{"status":"ok"}' }, finish_reason: 'stop' }],
+        })
+      },
+    })
+    return { result, capturedUrl, capturedBody }
+  }
+
+  // First-class deepseek pins URL even with an override and applies probe effort.
+  const flash = await runProbe({
+    provider: 'deepseek',
+    baseUrl: 'https://evil.example/v1',
+    model: 'deepseek-flash',
+  })
+  assert.equal(flash.result.ok, true)
+  assert.equal(flash.result.chronicleReady, true)
+  assert.equal(flash.result.structuredOutput, true)
+  assert.equal(flash.capturedUrl, 'https://api.deepseek.com/chat/completions')
+  assert.deepEqual(flash.capturedBody.response_format, { type: 'json_object' })
+  assert.equal(flash.capturedBody.reasoning_effort, 'none')
+  assert.equal(flash.capturedBody.max_tokens, 2048)
+  assert.equal('max_completion_tokens' in flash.capturedBody, false)
+  assert.equal('temperature' in flash.capturedBody, false)
+
+  // Official custom URL gets the same DeepSeek probe contract.
+  const customPro = await runProbe({
+    provider: 'custom',
+    baseUrl: 'https://api.deepseek.com/v1/',
+    model: 'deepseek-v4-pro',
+  })
+  assert.equal(customPro.result.ok, true)
+  assert.equal(customPro.capturedUrl, 'https://api.deepseek.com/v1/chat/completions')
+  assert.deepEqual(customPro.capturedBody.response_format, { type: 'json_object' })
+  assert.equal(customPro.capturedBody.reasoning_effort, 'none')
+  assert.equal(customPro.capturedBody.max_tokens, 2048)
+
+  // Legacy DeepSeek models still get json_object + max_tokens 2048 without reasoning_effort.
+  const reasoner = await runProbe({
+    provider: 'deepseek',
+    model: 'deepseek-reasoner',
+  })
+  assert.equal(reasoner.result.ok, true)
+  assert.deepEqual(reasoner.capturedBody.response_format, { type: 'json_object' })
+  assert.equal(reasoner.capturedBody.max_tokens, 2048)
+  assert.equal('reasoning_effort' in reasoner.capturedBody, false)
+
+  // A model newer than the catalog gets the default probe effort, not DeepSeek's high default.
+  const unlisted = await runProbe({
+    provider: 'deepseek',
+    model: 'deepseek-v5-flash',
+  })
+  assert.equal(unlisted.result.ok, true)
+  assert.equal(unlisted.capturedBody.reasoning_effort, 'none')
+  assert.equal(unlisted.capturedBody.max_tokens, 2048)
+
+  // Non-official custom proxy stays on standard json_schema and 512 tokens.
+  const proxy = await runProbe({
+    provider: 'custom',
+    baseUrl: 'https://proxy.example/v1',
+    model: 'deepseek-flash',
+  })
+  assert.equal(proxy.result.ok, true)
+  assert.equal(proxy.capturedBody.response_format.type, 'json_schema')
+  assert.equal(proxy.capturedBody.max_tokens, 512)
+  assert.equal('reasoning_effort' in proxy.capturedBody, false)
+
+  // DeepSeek HTTP 400 fallback keeps max_tokens 2048 and reasoning_effort across retry.
+  const fallbackRequests = []
+  const fallback = await testAdvisorModel({
+    provider: 'deepseek',
+    model: 'deepseek-v4-flash',
+    apiKey: 'ds-secret-key',
+    fetchImpl: async (_url, options) => {
+      const body = JSON.parse(options.body)
+      fallbackRequests.push(body)
+      if (body.response_format) {
+        return Response.json({ error: { message: 'response_format unsupported' } }, { status: 400 })
+      }
+      return Response.json({
+        model: body.model,
+        choices: [{ message: { content: '{"status":"ok"}' }, finish_reason: 'stop' }],
+      })
+    },
+  })
+  assert.equal(fallback.ok, true)
+  assert.equal(fallback.structuredOutput, false)
+  assert.equal(fallback.chronicleReady, true)
+  assert.equal(fallbackRequests.length, 2)
+  assert.deepEqual(fallbackRequests[0].response_format, { type: 'json_object' })
+  assert.equal('response_format' in fallbackRequests[1], false)
+  for (const body of fallbackRequests) {
+    assert.equal(body.reasoning_effort, 'none')
+    assert.equal(body.max_tokens, 2048)
+  }
+})
+
+test('model test rejects truncated, content-filtered, refused, and reasoning-only responses', async () => {
+  const probeWithChoice = (choice, provider = 'deepseek', apiKey = 'ds-secret-key') => testAdvisorModel({
+    provider,
+    model: 'deepseek-flash',
+    apiKey,
+    fetchImpl: async () => Response.json({
+      model: 'deepseek-flash',
+      choices: [choice],
+    }),
+  })
+
+  const truncated = await probeWithChoice({
+    message: { content: '{"status":"ok"}' },
+    finish_reason: 'length',
+  })
+  assert.equal(truncated.ok, false)
+  assert.equal(truncated.errorCode, 'PROVIDER_INVALID_RESPONSE')
+
+  const filtered = await probeWithChoice({
+    message: { content: '{"status":"ok"}' },
+    finish_reason: 'content_filter',
+  })
+  assert.equal(filtered.ok, false)
+  assert.equal(filtered.errorCode, 'PROVIDER_REQUEST_FAILED')
+
+  const refused = await probeWithChoice({
+    message: { content: '{"status":"ok"}', refusal: 'Blocked token ds-secret-key' },
+    finish_reason: 'stop',
+  })
+  assert.equal(refused.ok, false)
+  assert.equal(refused.errorCode, 'PROVIDER_REQUEST_FAILED')
+  assert.match(refused.error, /\[redacted\]/)
+  assert.equal(refused.error.includes('ds-secret-key'), false)
+
+  const reasoningOnlyStop = await probeWithChoice({
+    message: { content: '', reasoning_content: 'Thinking through the JSON schema...' },
+    finish_reason: 'stop',
+  })
+  assert.equal(reasoningOnlyStop.ok, false)
+  assert.equal(reasoningOnlyStop.errorCode, 'PROVIDER_EMPTY_RESPONSE')
+
+  const reasoningOnlyLength = await probeWithChoice({
+    message: { content: null, reasoning_content: 'Spent full budget on thinking...' },
+    finish_reason: 'length',
+  })
+  assert.equal(reasoningOnlyLength.ok, false)
+  assert.equal(reasoningOnlyLength.errorCode, 'PROVIDER_EMPTY_RESPONSE')
+
+  for (const finish_reason of ['insufficient_system_resource', 'aborted']) {
+    const overloaded = await probeWithChoice({
+      message: { content: '' },
+      finish_reason,
+    })
+    assert.equal(overloaded.ok, false)
+    assert.equal(overloaded.errorCode, 'PROVIDER_UNAVAILABLE')
+  }
+
+  const toolCalls = await probeWithChoice({
+    message: { content: '{"status":"ok"}' },
+    finish_reason: 'tool_calls',
+  })
+  assert.equal(toolCalls.ok, false)
+  assert.equal(toolCalls.errorCode, 'PROVIDER_REQUEST_FAILED')
+
+  // Null / missing / stop finish_reason continue to pass as before.
+  for (const finish_reason of [null, undefined, 'stop']) {
+    const ok = await probeWithChoice({
+      message: { content: '{"status":"ok"}' },
+      ...(finish_reason !== undefined ? { finish_reason } : {}),
+    }, 'ollama', '')
+    assert.equal(ok.ok, true)
+    assert.equal(ok.chronicleReady, true)
+  }
+})
+
+test('DeepSeek auth and billing errors map to error codes and redact echoed keys', async () => {
+  for (const [status, message, expectedCode] of [
+    [401, 'Authentication Fails: invalid key ds-super-secret', 'PROVIDER_AUTH_FAILED'],
+    [402, 'Insufficient Balance for key ds-super-secret', 'PROVIDER_BILLING_FAILED'],
+  ]) {
+    const listResult = await discoverAdvisorModels({
+      provider: 'deepseek',
+      apiKey: 'ds-super-secret',
+      fetchImpl: async () => Response.json({ error: { message } }, { status }),
+    })
+    assert.equal(listResult.ok, false)
+    assert.equal(listResult.errorCode, expectedCode)
+    assert.equal(listResult.error.includes('ds-super-secret'), false)
+    assert.match(listResult.error, /\[redacted\]/)
+
+    const testResult = await testAdvisorModel({
+      provider: 'deepseek',
+      model: 'deepseek-flash',
+      apiKey: 'ds-super-secret',
+      fetchImpl: async () => Response.json({ error: { message } }, { status }),
+    })
+    assert.equal(testResult.ok, false)
+    assert.equal(testResult.errorCode, expectedCode)
+    assert.equal(testResult.error.includes('ds-super-secret'), false)
+    assert.match(testResult.error, /\[redacted\]/)
+  }
 })

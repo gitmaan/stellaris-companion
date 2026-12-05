@@ -11,7 +11,7 @@ interface AdvisorProviderChooserProps {
 }
 
 const LOCAL_PROVIDERS: AdvisorProvider[] = ['ollama', 'lm_studio']
-const OTHER_PROVIDERS: AdvisorProvider[] = ['openrouter', 'custom']
+const OTHER_PROVIDERS: AdvisorProvider[] = ['openrouter', 'deepseek', 'custom']
 
 function providerGroup(provider: AdvisorProvider): ProviderGroup {
   if (provider === 'chatgpt') return 'chatgpt'
@@ -21,7 +21,7 @@ function providerGroup(provider: AdvisorProvider): ProviderGroup {
 }
 
 export function AdvisorProviderChooser({ provider, onChange }: AdvisorProviderChooserProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const selectedGroup = providerGroup(provider)
   const groups: ProviderGroup[] = ['chatgpt', 'gemini', 'local', 'other']
   const groupIcons: Record<ProviderGroup, string> = {
@@ -36,7 +36,7 @@ export function AdvisorProviderChooser({ provider, onChange }: AdvisorProviderCh
     if (group === 'chatgpt') onChange('chatgpt')
     if (group === 'gemini') onChange('gemini')
     if (group === 'local') onChange('ollama')
-    if (group === 'other') onChange('openrouter')
+    if (group === 'other') onChange((i18n.resolvedLanguage || i18n.language) === 'zh-Hans' ? 'deepseek' : 'openrouter')
   }
 
   const providerOptions = selectedGroup === 'local'
@@ -46,6 +46,7 @@ export function AdvisorProviderChooser({ provider, onChange }: AdvisorProviderCh
     ]
     : [
       { value: 'openrouter', label: 'OpenRouter' },
+      { value: 'deepseek', label: 'DeepSeek' },
       { value: 'custom', label: t('settings.advisor.providers.custom') },
     ]
 

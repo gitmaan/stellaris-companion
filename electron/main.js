@@ -160,6 +160,7 @@ if (!IS_DEV && !IS_E2E) {
 const SECRET_STORE_KEYS = {
   googleApiKey: 'secrets.google-api-key',
   openRouterApiKey: 'secrets.openrouter-api-key',
+  deepSeekApiKey: 'secrets.deepseek-api-key',
   customProviderApiKey: 'secrets.custom-provider-api-key',
   discordToken: 'secrets.discord-token',
   discordAccessToken: 'secrets.discord-access-token',
@@ -382,13 +383,15 @@ function buildBackendEnv(settings, { instanceNonce = null } = {}) {
   }
   const advisorApiKey = advisorProvider === 'openrouter'
     ? settings.openRouterApiKey
-    : ['custom', 'ollama', 'lm_studio'].includes(advisorProvider)
-      ? resolveBoundCustomApiKey({
-        provider: advisorProvider,
-        targetBaseUrl: advisorBaseUrl,
-        storedApiKey: settings.customProviderApiKey,
-      })
-      : ''
+    : advisorProvider === 'deepseek'
+      ? settings.deepSeekApiKey
+      : ['custom', 'ollama', 'lm_studio'].includes(advisorProvider)
+        ? resolveBoundCustomApiKey({
+          provider: advisorProvider,
+          targetBaseUrl: advisorBaseUrl,
+          storedApiKey: settings.customProviderApiKey,
+        })
+        : ''
   if (advisorApiKey) {
     env.STELLARIS_ADVISOR_API_KEY = advisorApiKey
   }
@@ -935,6 +938,7 @@ function stepUiScale(direction) {
 function getSettings() {
   const googleApiKey = getSecret(SECRET_STORE_KEYS.googleApiKey)
   const openRouterApiKey = getSecret(SECRET_STORE_KEYS.openRouterApiKey)
+  const deepSeekApiKey = getSecret(SECRET_STORE_KEYS.deepSeekApiKey)
   const customProviderApiKey = getSecret(SECRET_STORE_KEYS.customProviderApiKey)
   const discordToken = getSecret(SECRET_STORE_KEYS.discordToken)
   const secretStorageStatus = secretStorage.getStatus()
@@ -1008,6 +1012,8 @@ function getSettings() {
     googleApiKeySet: !!(googleApiKey || store.get(SECRET_STORE_KEYS.googleApiKey)),
     openRouterApiKey: maskedStoredSecret(SECRET_STORE_KEYS.openRouterApiKey, openRouterApiKey),
     openRouterApiKeySet: !!(openRouterApiKey || store.get(SECRET_STORE_KEYS.openRouterApiKey)),
+    deepSeekApiKey: maskedStoredSecret(SECRET_STORE_KEYS.deepSeekApiKey, deepSeekApiKey),
+    deepSeekApiKeySet: !!(deepSeekApiKey || store.get(SECRET_STORE_KEYS.deepSeekApiKey)),
     customProviderApiKey: boundCustomKeyMatches
       ? maskSecret(parsedCustomKey.apiKey)
       : (!customProviderApiKey && store.get(SECRET_STORE_KEYS.customProviderApiKey) ? '...' : ''),
@@ -1045,6 +1051,7 @@ function getSettingsWithSecrets() {
   const secretStorageStatus = secretStorage.getStatus()
   const googleApiKey = getSecret(SECRET_STORE_KEYS.googleApiKey) || ''
   const openRouterApiKey = getSecret(SECRET_STORE_KEYS.openRouterApiKey) || ''
+  const deepSeekApiKey = getSecret(SECRET_STORE_KEYS.deepSeekApiKey) || ''
   const customProviderApiKey = getSecret(SECRET_STORE_KEYS.customProviderApiKey) || ''
   if (!secretStorageStatus.persistentEncryptionAvailable) {
     // Remove a legacy publisher key from unprotected disk storage, retaining it
@@ -1092,6 +1099,7 @@ function getSettingsWithSecrets() {
   return {
     googleApiKey,
     openRouterApiKey,
+    deepSeekApiKey,
     customProviderApiKey: resolvedCustomSecret,
     advisorProvider,
     advisorModel,
@@ -1158,6 +1166,10 @@ function saveSettings(settings) {
 
   if (settings.openRouterApiKey !== undefined && !settings.openRouterApiKey.includes('...')) {
     setSecret(SECRET_STORE_KEYS.openRouterApiKey, settings.openRouterApiKey || null)
+  }
+
+  if (settings.deepSeekApiKey !== undefined && !settings.deepSeekApiKey.includes('...')) {
+    setSecret(SECRET_STORE_KEYS.deepSeekApiKey, settings.deepSeekApiKey || null)
   }
 
   if (customKeyUpdate.action === 'set') {

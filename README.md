@@ -8,7 +8,7 @@
 
 Your empire's strategic council, on demand.
 
-Stellaris LLM Companion reads your save, tracks what is changing across time, and gives actionable strategic advice in your empire's voice. Gemini is the default, with ChatGPT plan usage, Ollama, LM Studio, OpenRouter, and custom OpenAI-compatible endpoints also supported for both Advisor and Chronicle.
+Stellaris LLM Companion reads your save, tracks what is changing across time, and gives actionable strategic advice in your empire's voice. Gemini is the default, with ChatGPT plan usage, DeepSeek, Ollama, LM Studio, OpenRouter, and custom OpenAI-compatible endpoints also supported for both Advisor and Chronicle.
 
 ![Stellaris Companion Hero Screenshot](docs/images/hero-screenshot.jpeg)
 
@@ -71,6 +71,7 @@ for the current session. Access depends on account and workspace eligibility dur
 Open **Config** and choose **Chat in Companion**, or follow the first-run setup:
 
 - **Gemini:** create a key in [Google AI Studio](https://aistudio.google.com/app/apikey), paste it, and choose **Check and save**. Model selection is automatic.
+- **DeepSeek:** choose **Online provider → DeepSeek** (or **DeepSeek** during onboarding), create an API key on the [DeepSeek platform](https://platform.deepseek.com/api_keys), paste it, choose a model, and choose **Check and save**.
 - **OpenRouter:** choose **Online provider**, connect in your browser, select a model, and choose **Check and save**. Model costs are shown before you save; provider credits may be required.
 - **Ollama or LM Studio:** start the local app, load a model, and enable its server. Choose **On this device**, find models, select one, and choose **Check and save**.
 - **Custom:** enter a compatible API URL and optional key under **Online provider**. Advanced settings accept a model ID directly.
@@ -106,7 +107,7 @@ For development, set `GOOGLE_API_KEY` in `.env` or use the same setup screen.
 - **Your `.sav` files stay on your machine.**
 - **Local processing by default**: parsing, extraction, and history storage are local.
 - **Real in-game names, read locally**: when Stellaris is installed on the same machine, the app reads the game's own text files so buildings, traditions, technologies and the rest are called what your game calls them, in your game's language and with your mods. Nothing is copied; only the names of things in your campaign travel with the extracted context.
-- **What leaves your machine**: Advisor questions, Chronicle prompts, and extracted game context are sent to the provider and model you select. Ollama and LM Studio connect through local loopback addresses by default, but Ollama cloud models process prompts remotely. OpenRouter and custom remote endpoints receive that context over the network.
+- **What leaves your machine**: Advisor questions, Chronicle prompts, and extracted game context are sent to the provider and model you select. Ollama and LM Studio connect through local loopback addresses by default, but Ollama cloud models process prompts remotely. Gemini, ChatGPT, DeepSeek, OpenRouter, and custom remote endpoints receive that context over the network.
 - **One selected AI provider**: The same provider and model power Advisor and in-app Chronicle generation; existing Chronicle chapters remain readable when that provider is offline.
 - **MCP client access**: configured local AI apps can read the extracted campaign cache through the MCP Relay.
 - **Chronicle write-back**: MCP clients can save Chronicle edits only through explicit Chronicle save/update tools, and those edits stay in the local Chronicle cache.

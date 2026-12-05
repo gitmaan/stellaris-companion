@@ -143,6 +143,8 @@ function getAdvisorProviderName(provider: string | null, t: TFunction): string {
       return 'LM Studio'
     case 'openrouter':
       return 'OpenRouter'
+    case 'deepseek':
+      return 'DeepSeek'
     case 'custom':
       return String(t('chat.providers.custom'))
     default:

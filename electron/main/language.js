@@ -21,7 +21,7 @@ function resolveLanguage(language, osLocale = '') {
 }
 
 const BACKEND_SETTINGS_KEYS = [
-  'googleApiKey', 'openRouterApiKey', 'customProviderApiKey',
+  'googleApiKey', 'openRouterApiKey', 'deepSeekApiKey', 'customProviderApiKey',
   'advisorProvider', 'advisorModel', 'advisorBaseUrl',
   'saveDir', 'savePath', 'modelRoutingMode',
   'playerName', 'playerCountryId',

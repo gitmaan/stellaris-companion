@@ -10,6 +10,7 @@ function setup() {
     advisorBaseUrl: '',
     googleApiKey: 'saved-google-key',
     openRouterApiKey: 'saved-router-key',
+    deepSeekApiKey: 'saved-deepseek-key',
     customProviderApiKey: serializeBoundCustomApiKey('saved-custom-key', 'https://custom.example'),
   }
   let pendingKey = 'browser-key'
@@ -19,7 +20,13 @@ function setup() {
     validateSender: (event) => {
       if (event !== 'trusted') throw new Error('Untrusted sender')
     },
-    getSettings: () => ({ ...state, googleApiKey: '****...****', openRouterApiKey: '****...****' }),
+    getSettings: () => ({
+      ...state,
+      googleApiKey: '****...****',
+      openRouterApiKey: '****...****',
+      deepSeekApiKey: '****...****',
+      customProviderApiKey: '****...****',
+    }),
     getSettingsWithSecrets: async () => ({ ...state }),
     saveSettings: async (values) => {
       if (failSave) throw new Error('Storage unavailable')
@@ -59,6 +66,23 @@ test('model checks resolve saved masked keys and respect explicit empty keys', a
       'saved-google-key'
     )
     assert.equal((await app.invoke(channel, { provider: 'gemini', apiKey: '' })).apiKey, '')
+    assert.equal(
+      (await app.invoke(channel, { provider: 'deepseek', apiKey: '****...****' })).apiKey,
+      'saved-deepseek-key'
+    )
+    assert.equal(
+      (await app.invoke(channel, { provider: 'deepseek', apiKey: ' sk-fresh-ds ' })).apiKey,
+      'sk-fresh-ds'
+    )
+    assert.equal((await app.invoke(channel, { provider: 'deepseek', apiKey: '' })).apiKey, '')
+    assert.equal(
+      (await app.invoke(channel, {
+        provider: 'custom',
+        baseUrl: 'https://custom.example/v1',
+        apiKey: '****...****',
+      })).apiKey,
+      'saved-custom-key'
+    )
     assert.equal(
       (await app.invoke(channel, { provider: 'openrouter', credentialId: 'pending-id' })).apiKey,
       'browser-key'

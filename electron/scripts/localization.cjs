@@ -4,7 +4,7 @@ const path = require('node:path')
 const root = path.join(__dirname, '..', 'renderer', 'i18n', 'locales')
 const locales = ['de', 'fr', 'es', 'pt-BR', 'ja', 'zh-Hans']
 const english = JSON.parse(fs.readFileSync(path.join(root, 'en', 'common.json'), 'utf8'))
-const protectedWords = new Set(['Stellaris', 'Companion', 'ChatGPT', 'OpenAI', 'Gemini', 'Ollama', 'OpenRouter', 'LM', 'Studio', 'Claude', 'Codex', 'Cursor', 'Discord', 'GitHub', 'API', 'MCP', 'JSON', 'HTML', 'HTTPS', 'SQLite', 'Flash', 'Lite', 'AI', 'OS', 'K', 'MB'])
+const protectedWords = new Set(['Stellaris', 'Companion', 'ChatGPT', 'OpenAI', 'Gemini', 'DeepSeek', 'Ollama', 'OpenRouter', 'LM', 'Studio', 'Claude', 'Codex', 'Cursor', 'Discord', 'GitHub', 'API', 'MCP', 'JSON', 'HTML', 'HTTPS', 'SQLite', 'Flash', 'Lite', 'AI', 'OS', 'K', 'MB'])
 const accent = { a:'à', b:'ƀ', c:'ç', d:'ď', e:'ë', f:'ƒ', g:'ğ', h:'ĥ', i:'ï', j:'ĵ', k:'ķ', l:'ĺ', m:'ṁ', n:'ñ', o:'õ', p:'ṕ', q:'ɋ', r:'ŕ', s:'š', t:'ŧ', u:'ü', v:'ṽ', w:'ŵ', x:'ẋ', y:'ÿ', z:'ž' }
 
 function pseudoString(input) {
@@ -94,7 +94,7 @@ const migratedComponents = [
   'CampaignHistoryDialog', 'ChronicleContent', 'ChronicleChapterList',
   'ChatGPTConnection', 'ChatGPTWelcome', 'ChatGPTUsage',
 ]
-const literalAllowlist = new Set(['Electron', '&gt;', 'AIza...'])
+const literalAllowlist = new Set(['Electron', '&gt;', 'AIza...', 'sk-or-…', 'sk-…'])
 for (const component of migratedComponents) {
   const file = path.join(__dirname, '..', 'renderer', 'components', `${component}.tsx`)
   const source = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)

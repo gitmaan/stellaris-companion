@@ -18,6 +18,29 @@
     },
     "reasoningSource": "https://developers.openai.com/api/docs/guides/latest-model"
   },
+  "deepseek": {
+    "baseUrl": "https://api.deepseek.com",
+    "officialBaseUrls": [
+      "https://api.deepseek.com",
+      "https://api.deepseek.com/v1",
+      "https://api.deepseek.com/beta"
+    ],
+    "defaultModel": "deepseek-flash",
+    "outputLimits": {
+      "deepseek-flash": 16384,
+      "deepseek-v4-flash": 16384,
+      "deepseek-v4-pro": 16384,
+      "deepseek-reasoner": 16384,
+      "deepseek-chat": 8192
+    },
+    "reasoningEffort": {
+      "deepseek-flash": { "advisor": "low", "chronicle": "none", "probe": "none" },
+      "deepseek-v4-flash": { "advisor": "low", "chronicle": "none", "probe": "none" },
+      "deepseek-v4-pro": { "advisor": "low", "chronicle": "none", "probe": "none" }
+    },
+    "defaultReasoningEffort": { "advisor": "low", "chronicle": "none", "probe": "none" },
+    "source": "https://api-docs.deepseek.com/api/create-chat-completion/"
+  },
   "openrouterRecommendations": ["gemini-flash-lite", "deepseek-flash", "claude-sonnet"],
   "families": {
     "gemini-flash-lite": {

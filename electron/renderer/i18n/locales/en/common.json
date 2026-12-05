@@ -96,7 +96,7 @@
       "stepTitle": "AI setup",
       "defaultProvider": "Default provider",
       "title": "Google Gemini API key (optional)",
-      "description": "Gemini powers the Advisor and Chronicle by default. You can skip this step and set up Ollama, LM Studio, or OpenRouter in Settings.",
+      "description": "Gemini powers the Advisor and Chronicle by default. You can skip this step and set up Ollama, LM Studio, OpenRouter, or DeepSeek in Settings.",
       "keyLabel": "API key",
       "ready": "Ready",
       "missing": "Not entered",
@@ -675,6 +675,7 @@
         "ollama": "OLLAMA",
         "lm_studio": "LM STUDIO",
         "openrouter": "OPENROUTER",
+        "deepseek": "DEEPSEEK",
         "custom": "CUSTOM ENDPOINT"
       },
       "providerHelp": {
@@ -682,6 +683,7 @@
         "ollama": "Runs Advisor and Chronicle through Ollama on this device. Open Ollama and load a model before continuing.",
         "lm_studio": "Runs Advisor and Chronicle through LM Studio on this device. Open LM Studio and load a model before continuing.",
         "openrouter": "Uses your OpenRouter account and lets you choose from hosted models.",
+        "deepseek": "Uses your DeepSeek API key and lets you choose from DeepSeek models.",
         "custom": "Connects another compatible AI service to Advisor and Chronicle."
       }
     },
@@ -909,9 +911,12 @@
       "keyRemoved": "Saved key removed.",
       "copyDetails": "Copy support details",
       "testNotice": "Checks send a small test request, which may use your provider allowance. Campaign data is not sent.",
+      "deepseekKey": "DEEPSEEK API KEY",
+      "getDeepSeekKey": "Get DeepSeek API key",
       "help": {
         "gemini": "Use Google AI in Companion. Create a connection key in Google AI Studio and paste it below.",
         "openrouter": "Choose from many models using one OpenRouter account. Connect in your browser or enter an existing key.",
+        "deepseek": "Use DeepSeek in Companion. Create an API key on the DeepSeek platform and paste it below.",
         "ollama": "Open Ollama and download a chat model. Companion can then find it on this computer.",
         "lm_studio": "Open LM Studio, load a chat model, and start its local server in the Developer tab.",
         "custom": "Use an OpenAI-compatible service. Enter the connection address supplied by your provider."

@@ -614,6 +614,7 @@
         "ollama": "OLLAMA",
         "lm_studio": "LM STUDIO",
         "openrouter": "OPENROUTER",
+        "deepseek": "DEEPSEEK",
         "custom": "カスタム エンドポイント"
       },
       "providerHelp": {
@@ -621,6 +622,7 @@
         "ollama": "このデバイス上で Ollama を介して Advisor と Chronicle を実行します。続行する前に、Ollama を開いてモデルをロードします。",
         "lm_studio": "このデバイス上で LM Studio を介して Advisor と Chronicle を実行します。続行する前に、LM Studio を開いてモデルをロードします。",
         "openrouter": "OpenRouter アカウントを使用し、ホストされているモデルから選択できるようにします。",
+        "deepseek": "DeepSeek API キーを使用し、DeepSeek モデルから選択できます。",
         "custom": "別の互換性のある AI サービスを Advisor と Chronicle に接続します。"
       }
     },
@@ -745,9 +747,12 @@
       "keyRemoved": "保存済みのキーを削除しました。",
       "copyDetails": "サポート用の情報をコピー",
       "testNotice": "接続確認では、利用枠を消費する場合がある短いテストを送信します。キャンペーンの情報は送信しません。",
+      "deepseekKey": "DEEPSEEK API キー",
+      "getDeepSeekKey": "DeepSeek API キーを取得",
       "help": {
         "gemini": "Companion で Google の AI を使います。Google AI Studio で接続用のキーを作成し、下に貼り付けてください。",
         "openrouter": "1つの OpenRouter アカウントでさまざまなモデルを選べます。ブラウザーで接続するか、既存のキーを入力してください。",
+        "deepseek": "Companion で DeepSeek を使います。DeepSeek プラットフォームで API キーを作成し、下に貼り付けてください。",
         "ollama": "Ollama を開き、チャット用モデルをダウンロードしてください。Companion がこのコンピューター上のモデルを探します。",
         "lm_studio": "LM Studio でチャット用モデルを読み込み、Developer タブでローカルサーバーを起動してください。",
         "custom": "OpenAI 互換サービスを使います。提供元の接続先アドレスを入力してください。"
@@ -880,7 +885,7 @@
       "stepTitle": "AIの設定",
       "defaultProvider": "標準プロバイダー",
       "title": "Google Gemini APIキー（任意）",
-      "description": "標準ではGeminiがアドバイザーと年代記に使われます。この手順を飛ばして、設定からOllama、LM Studio、OpenRouterを利用することもできます。",
+      "description": "標準ではGeminiがアドバイザーと年代記に使われます。この手順を飛ばして、設定からOllama、LM Studio、OpenRouter、DeepSeekを利用することもできます。",
       "keyLabel": "APIキー",
       "ready": "入力済み",
       "missing": "未入力",
