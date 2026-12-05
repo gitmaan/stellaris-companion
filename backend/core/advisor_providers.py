@@ -7,6 +7,8 @@ import json
 import logging
 import os
 import ssl
+import threading
+import time
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
@@ -58,11 +60,23 @@ ADVISOR_PROVIDERS = {
     ADVISOR_PROVIDER_CHATGPT,
 }
 
+GEMINI_BASE_URL = "https://generativelanguage.googleapis.com"
+
 PROVIDER_BASE_URLS = {
     ADVISOR_PROVIDER_OLLAMA: "http://127.0.0.1:11434/v1",
     ADVISOR_PROVIDER_LM_STUDIO: "http://127.0.0.1:1234/v1",
     ADVISOR_PROVIDER_OPENROUTER: "https://openrouter.ai/api/v1",
 }
+
+FIXED_PROVIDER_BASE_URLS = {
+    ADVISOR_PROVIDER_OPENROUTER: PROVIDER_BASE_URLS[ADVISOR_PROVIDER_OPENROUTER],
+}
+
+_LOCAL_TRUNCATION_CHECK_PROVIDERS = frozenset(
+    {ADVISOR_PROVIDER_OLLAMA, ADVISOR_PROVIDER_LM_STUDIO, ADVISOR_PROVIDER_CUSTOM}
+)
+_TRANSIENT_HTTP_STATUS_CODES = frozenset({500, 502, 503, 504})
+_TRANSIENT_RETRY_DELAY_SECONDS = 0.2
 
 _PRIVATE_IPV4_NETWORKS = (
     ipaddress.ip_network("10.0.0.0/8"),
@@ -161,13 +175,19 @@ class AdvisorProviderConfig:
         if selected_provider == ADVISOR_PROVIDER_GEMINI and not configured_model:
             configured_model = GEMINI_FLASH_MODEL
 
-        configured_url = str(
-            base_url
-            or os.environ.get("STELLARIS_ADVISOR_BASE_URL")
-            or PROVIDER_BASE_URLS.get(selected_provider, "")
-        ).strip()
-        if configured_url:
-            configured_url = normalize_base_url(configured_url)
+        if selected_provider in FIXED_PROVIDER_BASE_URLS:
+            # Pin fixed cloud presets to their canonical destination; ignore arbitrary overrides.
+            configured_url = FIXED_PROVIDER_BASE_URLS[selected_provider]
+        elif selected_provider == ADVISOR_PROVIDER_GEMINI:
+            configured_url = ""
+        else:
+            configured_url = str(
+                base_url
+                or os.environ.get("STELLARIS_ADVISOR_BASE_URL")
+                or PROVIDER_BASE_URLS.get(selected_provider, "")
+            ).strip()
+            if configured_url:
+                configured_url = normalize_base_url(configured_url)
 
         if selected_provider == ADVISOR_PROVIDER_GEMINI:
             configured_key = str(google_api_key or os.environ.get("GOOGLE_API_KEY") or "")
@@ -290,10 +310,37 @@ def generation_output_limits(
     return max(1, min(initial, ceiling)), ceiling
 
 
+def _detect_prompt_truncation(
+    *,
+    provider: str,
+    display_name: str,
+    prompt_chars: int,
+    reported_prompt_tokens: int | None,
+) -> tuple[int, str] | None:
+    """Detect likely silent prompt truncation on local/OpenAI-compatible runtimes."""
+    if provider not in _LOCAL_TRUNCATION_CHECK_PROVIDERS:
+        return None
+    if reported_prompt_tokens is None or reported_prompt_tokens <= 0:
+        return None
+    if prompt_chars < 2000:
+        return None
+    estimated_tokens = prompt_chars // 4
+    if estimated_tokens < 500:
+        return None
+    if reported_prompt_tokens < int(estimated_tokens * 0.65):
+        warning = (
+            f"{display_name} reported {reported_prompt_tokens:,} prompt tokens for an estimated "
+            f"~{estimated_tokens:,}-token prompt. The model may have silently truncated the "
+            "campaign briefing; increase its context window (e.g. num_ctx) if details look missing."
+        )
+        return estimated_tokens, warning
+    return None
+
+
 def _completion_metadata(
     call: dict[str, Any], diagnostics: list[dict[str, Any]], status: str
 ) -> dict[str, Any]:
-    return {
+    metadata: dict[str, Any] = {
         "status": status,
         "finish_reason": call.get("finish_reason"),
         "output_limit": call.get("output_limit"),
@@ -306,6 +353,11 @@ def _completion_metadata(
         "recovered": len(diagnostics) > 1 and status == "complete",
         "returned_text_chars": call.get("returned_text_chars"),
     }
+    if call.get("prompt_truncation_warning"):
+        metadata["prompt_truncated"] = True
+        metadata["estimated_input_tokens"] = call.get("estimated_prompt_tokens")
+        metadata["prompt_truncation_warning"] = call["prompt_truncation_warning"]
+    return metadata
 
 
 def _preserve_partial(
@@ -374,10 +426,16 @@ class AdvisorGenerator(Protocol):
 class GeminiAdvisorGenerator:
     """Native Gemini adapter retaining the existing quota fallback behavior."""
 
-    def __init__(self, *, config: AdvisorProviderConfig, client: Any):
+    def __init__(
+        self,
+        *,
+        config: AdvisorProviderConfig,
+        client: Any,
+        catalog: ModelCatalogCache | None = None,
+    ):
         self.config = config
         self.client = client
-        self._catalog = ModelCatalogCache()
+        self._catalog = catalog if catalog is not None else ModelCatalogCache()
 
     def _default_models(self, mode: str | None, purpose: str) -> list[str]:
         fallback = route_models_for(mode=mode, purpose=purpose)
@@ -640,11 +698,13 @@ class OpenAICompatibleAdvisorGenerator:
         *,
         config: AdvisorProviderConfig,
         client: httpx.Client | None = None,
+        catalog: ModelCatalogCache | None = None,
     ):
         self.config = config
         self._client = client
         self._owns_client = client is None
-        self._catalog = ModelCatalogCache()
+        self._client_lock = threading.Lock()
+        self._catalog = catalog if catalog is not None else ModelCatalogCache()
 
     def _resolve_model(self, requested_model: str) -> str:
         try:
@@ -657,9 +717,12 @@ class OpenAICompatibleAdvisorGenerator:
             return requested_model
 
         def load() -> list[dict[str, Any]]:
+            headers = (
+                {"Authorization": f"Bearer {self.config.api_key}"} if self.config.api_key else {}
+            )
             response = self.client.get(
                 f"{self.config.base_url}/models",
-                headers={"Authorization": f"Bearer {self.config.api_key}"},
+                headers=headers,
                 timeout=10.0,
             )
             if not response.is_success:
@@ -687,18 +750,20 @@ class OpenAICompatibleAdvisorGenerator:
     @property
     def client(self) -> httpx.Client:
         """Lazily create one connection pool for this generator's lifetime."""
-        if self._client is None:
-            self._client = httpx.Client(
-                timeout=httpx.Timeout(self.config.timeout_seconds, connect=10.0),
-                follow_redirects=False,
-            )
-        return self._client
+        with self._client_lock:
+            if self._client is None:
+                self._client = httpx.Client(
+                    timeout=httpx.Timeout(self.config.timeout_seconds, connect=10.0),
+                    follow_redirects=False,
+                )
+            return self._client
 
     def close(self) -> None:
         """Close the connection pool when this generator created it."""
-        if self._owns_client and self._client is not None:
-            self._client.close()
-            self._client = None
+        with self._client_lock:
+            if self._owns_client and self._client is not None:
+                self._client.close()
+                self._client = None
 
     def generate(
         self,
@@ -801,6 +866,14 @@ class OpenAICompatibleAdvisorGenerator:
                         request_body.pop("provider", None)
                         schema_fallback_used = True
                         continue
+                    if (
+                        attempt + 1 < GENERATION_MAX_ATTEMPTS
+                        and response.status_code in _TRANSIENT_HTTP_STATUS_CODES
+                        and last_error.code != "PROVIDER_CONTEXT_LIMIT"
+                    ):
+                        call["transient_retry"] = True
+                        time.sleep(_TRANSIENT_RETRY_DELAY_SECONDS)
+                        continue
                     break
 
                 payload = response.json()
@@ -825,13 +898,34 @@ class OpenAICompatibleAdvisorGenerator:
                 details = usage.get("completion_tokens_details")
                 details = details if isinstance(details, dict) else {}
                 call["thoughts_token_count"] = _token_count(details.get("reasoning_tokens"))
+                prompt_chars = len(system_prompt) + len(
+                    str(request_body["messages"][1].get("content") or "")
+                )
+                truncation = _detect_prompt_truncation(
+                    provider=self.config.provider,
+                    display_name=self.config.display_name,
+                    prompt_chars=prompt_chars,
+                    reported_prompt_tokens=call["prompt_token_count"],
+                )
+                if truncation is not None:
+                    estimated_tokens, warning_text = truncation
+                    call["prompt_truncation_suspected"] = True
+                    call["estimated_prompt_tokens"] = estimated_tokens
+                    call["prompt_truncation_warning"] = warning_text
+                    logger.warning(
+                        "Possible silent prompt truncation on %s (%s): reported=%s estimated=%s",
+                        self.config.provider,
+                        response_model,
+                        call["prompt_token_count"],
+                        estimated_tokens,
+                    )
                 if choice["message"].get("refusal") or finish == "content_filter":
                     partial = None
                     raise AdvisorProviderError(
                         "The provider stopped without completing the response",
                         code="PROVIDER_REQUEST_FAILED",
                     )
-                if finish not in (None, "stop", "length"):
+                if finish not in (None, "", "stop", "end_turn", "eos", "length"):
                     partial = None
                     raise AdvisorProviderError(
                         "The provider returned an unsupported completion state",
@@ -841,7 +935,7 @@ class OpenAICompatibleAdvisorGenerator:
                     "truncated"
                     if finish == "length"
                     else "complete"
-                    if finish == "stop"
+                    if finish in {"stop", "end_turn", "eos"}
                     else "unknown"
                 )
                 result = AdvisorGenerationResult(
@@ -891,6 +985,10 @@ class OpenAICompatibleAdvisorGenerator:
                     status_code=503,
                 )
                 call["error_code"] = last_error.code
+                if attempt + 1 < GENERATION_MAX_ATTEMPTS:
+                    call["transient_retry"] = True
+                    time.sleep(_TRANSIENT_RETRY_DELAY_SECONDS)
+                    continue
                 break
             except (AdvisorProviderError, KeyError, IndexError, TypeError, ValueError) as exc:
                 last_error = (
@@ -919,6 +1017,28 @@ class ChatGPTAdvisorGenerator:
     def __init__(self, *, config: AdvisorProviderConfig, client: httpx.Client | None = None):
         self.config = config
         self._client = client
+        self._owns_client = client is None
+        self._client_lock = threading.Lock()
+
+    def _get_or_create_client(self) -> httpx.Client:
+        with self._client_lock:
+            if self._client is None:
+                # The desktop bridge is HTTP-only. Skip loading CA files, but
+                # keep TLS verification enabled so unexpected HTTPS fails closed.
+                self._client = httpx.Client(
+                    timeout=self.config.timeout_seconds + 10,
+                    follow_redirects=False,
+                    trust_env=False,
+                    verify=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT),
+                )
+            return self._client
+
+    def close(self) -> None:
+        """Close the pooled HTTP client when owned by this generator."""
+        with self._client_lock:
+            if self._owns_client and self._client is not None:
+                self._client.close()
+                self._client = None
 
     def generate(
         self,
@@ -959,17 +1079,8 @@ class ChatGPTAdvisorGenerator:
             body["schema"] = _portable_json_schema(response_schema)
             body["schemaName"] = _structured_schema_name(response_schema, schema_name)
             body["allowSchemaFallback"] = allow_schema_fallback
-        client = self._client
         try:
-            if client is None:
-                # The desktop bridge is HTTP-only. Skip loading CA files, but
-                # keep TLS verification enabled so unexpected HTTPS fails closed.
-                client = httpx.Client(
-                    timeout=self.config.timeout_seconds + 10,
-                    follow_redirects=False,
-                    trust_env=False,
-                    verify=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT),
-                )
+            client = self._get_or_create_client()
             response = client.post(
                 f"{self.config.base_url}/generate",
                 json=body,
@@ -982,9 +1093,6 @@ class ChatGPTAdvisorGenerator:
                 code="CHATGPT_UNAVAILABLE",
                 status_code=503,
             ) from exc
-        finally:
-            if self._client is None and client is not None:
-                client.close()
         if not response.is_success:
             allowed_codes = {
                 "CHATGPT_LIMIT",
@@ -1036,6 +1144,7 @@ def create_advisor_generator(
     *,
     config: AdvisorProviderConfig,
     gemini_client: Any | None = None,
+    catalog: ModelCatalogCache | None = None,
 ) -> AdvisorGenerator | None:
     """Create the configured generator, or None when required settings are missing."""
     if not config.is_configured:
@@ -1043,10 +1152,76 @@ def create_advisor_generator(
     if config.provider == ADVISOR_PROVIDER_GEMINI:
         if gemini_client is None:
             return None
-        return GeminiAdvisorGenerator(config=config, client=gemini_client)
+        return GeminiAdvisorGenerator(config=config, client=gemini_client, catalog=catalog)
     if config.provider == ADVISOR_PROVIDER_CHATGPT:
         return ChatGPTAdvisorGenerator(config=config)
-    return OpenAICompatibleAdvisorGenerator(config=config)
+    return OpenAICompatibleAdvisorGenerator(config=config, catalog=catalog)
+
+
+class SharedProviderPool:
+    """Process-local cache reusing provider clients and ModelCatalogCache across Chronicle calls."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._config: AdvisorProviderConfig | None = None
+        self._generator: AdvisorGenerator | None = None
+        self._catalog: ModelCatalogCache | None = None
+        self._retired: list[AdvisorGenerator] = []
+
+    def get(
+        self,
+        config: AdvisorProviderConfig,
+        *,
+        gemini_client_factory: Any | None = None,
+    ) -> AdvisorGenerator | None:
+        if not config.is_configured:
+            return None
+        with self._lock:
+            if self._generator is not None and self._config == config:
+                return self._generator
+            old = self._generator
+            self._generator = None
+            self._config = None
+            self._catalog = ModelCatalogCache()
+            gemini_client = None
+            if config.provider == ADVISOR_PROVIDER_GEMINI:
+                if callable(gemini_client_factory):
+                    gemini_client = gemini_client_factory(config.api_key)
+                else:
+                    from google import genai
+
+                    gemini_client = genai.Client(
+                        api_key=config.api_key,
+                        http_options=types.HttpOptions(base_url=GEMINI_BASE_URL),
+                    )
+            generator = create_advisor_generator(
+                config=config,
+                gemini_client=gemini_client,
+                catalog=self._catalog,
+            )
+            if generator is not None:
+                self._config = config
+                self._generator = generator
+            if old is not None:
+                # Defer closing replaced generators until pool.close() so in-flight
+                # requests holding a reference to their HTTP client are never interrupted.
+                self._retired.append(old)
+        return generator
+
+    def close(self) -> None:
+        with self._lock:
+            to_close: list[AdvisorGenerator] = []
+            if self._generator is not None:
+                to_close.append(self._generator)
+            to_close.extend(self._retired)
+            self._retired.clear()
+            self._generator = None
+            self._config = None
+            self._catalog = None
+        for item in to_close:
+            close = getattr(item, "close", None)
+            if callable(close):
+                close()
 
 
 def _token_count(value: Any) -> int | None:
@@ -1072,6 +1247,8 @@ def _compatible_http_error(
         504: "PROVIDER_TIMEOUT",
         429: "PROVIDER_RATE_LIMITED",
         404: "PROVIDER_MODEL_NOT_FOUND",
+        500: "PROVIDER_UNAVAILABLE",
+        502: "PROVIDER_UNAVAILABLE",
         503: "PROVIDER_UNAVAILABLE",
     }.get(response.status_code, "PROVIDER_REQUEST_FAILED")
     return AdvisorProviderError(f"{config.display_name}: {message}", code=code)
@@ -1181,15 +1358,14 @@ def _should_retry_without_schema(response: httpx.Response, *, provider: str) -> 
         return True
     if provider != ADVISOR_PROVIDER_OPENROUTER:
         return False
-    if response.status_code == 503:
-        return True
-    if response.status_code != 404:
+    if response.status_code not in {404, 503}:
         return False
 
     normalized = " ".join(message.lower().replace("_", " ").split())
     route_markers = (
         "no endpoints can handle requested parameters",
         "no endpoints found that can handle requested parameters",
+        "no available model provider meets your routing requirements",
         "routing requirements",
         "require parameters",
     )

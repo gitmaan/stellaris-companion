@@ -27,7 +27,8 @@ SIGNALS_FORMAT_VERSION = 1
 # Bump when the way treaties are read from a save changes. Two snapshots read
 # differently are not compared, so a corrected reading is not recorded in the
 # campaign history as treaties signed or ended on the day the app was updated.
-TREATY_READING_VERSION = 2
+# 3: embassies and truces are also read from the player's relation flags.
+TREATY_READING_VERSION = 3
 
 _MEGASTRUCTURE_STAGE_SUFFIX_RE = re.compile(r"_(\d+)$")
 
@@ -265,14 +266,15 @@ def _extract_leader_signals(extractor: SaveExtractor) -> dict[str, Any]:
         if leader_id_int is None:
             continue
 
-        # Check if this leader is the ruler
-        # Primary: use the ruler field from country entry (exact match)
-        # Fallback: class == "official" (for cases where country entry unavailable)
+        # Check if this leader is the ruler.
+        # Primary: use the ruler field from country entry (exact match).
+        # Fallback: only honor an explicit is_ruler flag — never mark every
+        # official as ruler when country.ruler is unavailable.
         leader_class = leader.get("class")
         if actual_ruler_id is not None:
             is_ruler = leader_id_int == actual_ruler_id
         else:
-            is_ruler = leader_class == "official"
+            is_ruler = bool(leader.get("is_ruler"))
 
         # Build normalized leader entry
         entry: dict[str, Any] = {
@@ -332,7 +334,14 @@ def _extract_war_signals(extractor: SaveExtractor) -> dict[str, Any]:
         - battle_locations: dict mapping war name to its top battle systems
     """
     raw = extractor.get_wars()
-    empty = {"player_at_war": False, "count": 0, "wars": [], "by_id": {}, "battle_locations": {}}
+    empty = {
+        "player_at_war": False,
+        "count": 0,
+        "wars": [],
+        "by_id": {},
+        "battle_locations": {},
+        "details_by_id": {},
+    }
     if not isinstance(raw, dict):
         return empty
     player_at_war = bool(raw.get("player_at_war", False))
@@ -343,6 +352,7 @@ def _extract_war_signals(extractor: SaveExtractor) -> dict[str, Any]:
     war_names: list[str] = []
     by_id: dict[str, str] = {}
     battle_locations: dict[str, list[str]] = {}
+    details_by_id: dict[str, dict[str, Any]] = {}
     for war in raw_wars:
         if not isinstance(war, dict):
             continue
@@ -351,10 +361,12 @@ def _extract_war_signals(extractor: SaveExtractor) -> dict[str, Any]:
             continue
         name = name.strip()
         war_names.append(name)
-        if war.get("id") is not None:
-            by_id[str(war["id"])] = name
+        war_id = str(war["id"]) if war.get("id") is not None else None
+        if war_id is not None:
+            by_id[war_id] = name
         stats = war.get("battle_stats", {})
         locations = stats.get("battle_locations", []) if isinstance(stats, dict) else []
+        systems: list[str] = []
         if isinstance(locations, list):
             systems = [
                 loc.get("system")
@@ -364,12 +376,44 @@ def _extract_war_signals(extractor: SaveExtractor) -> dict[str, Any]:
             if systems:
                 battle_locations[name] = systems
 
+        if war_id is not None:
+            detail: dict[str, Any] = {"name": name}
+            if war.get("start_date"):
+                detail["start_date"] = war["start_date"]
+            if war.get("our_side"):
+                detail["our_side"] = war["our_side"]
+            if war.get("war_goal"):
+                detail["war_goal"] = war["war_goal"]
+            if systems:
+                detail["battle_locations"] = systems
+            if isinstance(stats, dict):
+                compact_stats = {
+                    k: stats[k]
+                    for k in (
+                        "total_battles",
+                        "our_victories",
+                        "their_victories",
+                        "our_ship_losses",
+                        "their_ship_losses",
+                        "our_army_losses",
+                        "their_army_losses",
+                    )
+                    if k in stats and stats[k] is not None
+                }
+                if compact_stats:
+                    detail["battle_stats"] = compact_stats
+            strategic = war.get("strategic_control")
+            if isinstance(strategic, dict) and strategic:
+                detail["strategic_control"] = strategic
+            details_by_id[war_id] = detail
+
     return {
         "player_at_war": player_at_war,
         "count": len(war_names),
         "wars": war_names,
         "by_id": by_id,
         "battle_locations": battle_locations,
+        "details_by_id": details_by_id,
     }
 
 
@@ -396,6 +440,15 @@ def _extract_diplomacy_signals(extractor: SaveExtractor) -> dict[str, Any]:
             "rivals": [],
             "treaties": {},
             "empire_names": {},
+        }
+    if raw.get("error"):
+        return {
+            "player_id": None,
+            "allies": [],
+            "rivals": [],
+            "treaties": {},
+            "empire_names": {},
+            "error": str(raw["error"]),
         }
 
     # Extract player ID from extractor
@@ -431,18 +484,53 @@ def _extract_diplomacy_signals(extractor: SaveExtractor) -> dict[str, Any]:
     collect_empire_names(raw.get("migration_treaties", []))
     collect_empire_names(raw.get("closed_borders", []))
 
-    # Also collect from relations list which has more contacts
+    # Also collect from relations list, gated strictly on established contact
+    # (spoiler baseline: uncontacted relation stubs must not leak into known_empire_ids).
+    active_relation_flags = (
+        "alliance",
+        "rival",
+        "defensive_pact",
+        "non_aggression_pact",
+        "commercial_pact",
+        "research_agreement",
+        "migration_treaty",
+        "embassy",
+        "has_truce",
+    )
+    relation_embassy_ids: list[int] = []
+    relation_truce_ids: list[int] = []
     relations = raw.get("relations", [])
     if isinstance(relations, list):
         for rel in relations:
-            if isinstance(rel, dict):
-                cid = rel.get("country_id")
-                name = rel.get("empire_name")
-                if cid is not None and name and isinstance(name, str):
-                    try:
-                        empire_names[int(cid)] = name
-                    except (ValueError, TypeError):
-                        continue
+            if not isinstance(rel, dict):
+                continue
+            if rel.get("has_contact") is False:
+                continue
+            comms = rel.get("communications")
+            if isinstance(comms, str) and comms.strip().lower() == "no":
+                continue
+            is_contacted = (
+                rel.get("has_contact") is True
+                or (isinstance(comms, str) and comms.strip().lower() == "yes")
+                or any(bool(rel.get(flag)) for flag in active_relation_flags)
+            )
+            if not is_contacted:
+                continue
+            cid = rel.get("country_id")
+            name = rel.get("empire_name")
+            cid_int: int | None = None
+            if cid is not None:
+                try:
+                    cid_int = int(cid)
+                except (ValueError, TypeError):
+                    cid_int = None
+            if cid_int is not None:
+                if name and isinstance(name, str):
+                    empire_names[cid_int] = name
+                if rel.get("embassy") is True:
+                    relation_embassy_ids.append(cid_int)
+                if rel.get("has_truce") is True:
+                    relation_truce_ids.append(cid_int)
 
     # Helper to extract country IDs from list of {id, name} dicts
     def extract_ids(items: Any) -> list[int]:
@@ -485,14 +573,13 @@ def _extract_diplomacy_signals(extractor: SaveExtractor) -> dict[str, Any]:
         if ids:
             treaties[treaty_name] = ids
 
-    # Also check treaties list for research_agreement and embassy
-    # which may not have their own top-level keys
+    # Also check treaties list for research_agreement, embassy, and truce
+    # alongside relation flags emitted by get_diplomacy().
     raw_treaties = raw.get("treaties", [])
+    research_ids: list[int] = []
+    embassy_ids: list[int] = list(relation_embassy_ids)
+    truce_ids: list[int] = list(relation_truce_ids)
     if isinstance(raw_treaties, list):
-        research_ids: list[int] = []
-        embassy_ids: list[int] = []
-        truce_ids: list[int] = []
-
         for t in raw_treaties:
             if not isinstance(t, dict):
                 continue
@@ -510,12 +597,12 @@ def _extract_diplomacy_signals(extractor: SaveExtractor) -> dict[str, Any]:
                 except (ValueError, TypeError):
                     continue
 
-        if research_ids:
-            treaties["research_agreement"] = sorted(set(research_ids))
-        if embassy_ids:
-            treaties["embassy"] = sorted(set(embassy_ids))
-        if truce_ids:
-            treaties["truce"] = sorted(set(truce_ids))
+    if research_ids:
+        treaties["research_agreement"] = sorted(set(research_ids))
+    if embassy_ids:
+        treaties["embassy"] = sorted(set(embassy_ids))
+    if truce_ids:
+        treaties["truce"] = sorted(set(truce_ids))
 
     # Extract list of all known empire IDs for first contact detection
     # This includes all empires we have any relation entry with
@@ -548,80 +635,130 @@ def _extract_subjects_signals(extractor: SaveExtractor) -> dict[str, Any]:
         - subject_details: dict mapping country_id to {preset, specialization}
         - empire_names: dict mapping country_id to empire name
     """
-    with contextlib.suppress(Exception):
-        raw = extractor.get_subjects()
+    raw = extractor.get_subjects()
 
-        if not isinstance(raw, dict):
-            return {"as_overlord": [], "as_subject": [], "subject_details": {}, "empire_names": {}}
+    if not isinstance(raw, dict):
+        return {"as_overlord": [], "as_subject": [], "subject_details": {}, "empire_names": {}}
 
-        overlord_data = raw.get("as_overlord")
-        subject_data = raw.get("as_subject")
+    overlord_data = raw.get("as_overlord")
+    subject_data = raw.get("as_subject")
 
-        overlord_ids: list[int] = []
-        subject_ids: list[int] = []
-        details: dict[int, dict[str, Any]] = {}
-        empire_names: dict[int, str] = {}
+    overlord_ids: list[int] = []
+    subject_ids: list[int] = []
+    details: dict[int, dict[str, Any]] = {}
+    empire_names: dict[int, str] = {}
 
-        # Extract IDs and details from agreements where we are overlord
-        if isinstance(overlord_data, dict):
-            subjects_list = overlord_data.get("subjects", [])
-            if isinstance(subjects_list, list):
-                for entry in subjects_list:
-                    if not isinstance(entry, dict):
-                        continue
-                    target_id = entry.get("target_id")
-                    if target_id is None:
-                        continue
-                    try:
-                        cid = int(target_id)
-                    except (ValueError, TypeError):
-                        continue
-                    overlord_ids.append(cid)
-                    preset = entry.get("preset")
-                    specialization = entry.get("specialization")
-                    if preset or specialization:
-                        detail: dict[str, Any] = {}
-                        if preset and isinstance(preset, str):
-                            detail["preset"] = preset
-                        if specialization and isinstance(specialization, str):
-                            detail["specialization"] = specialization
-                        details[cid] = detail
-
-        # Extract IDs from agreements where we are subject
-        if isinstance(subject_data, dict):
-            overlords_list = subject_data.get("overlords", [])
-            if isinstance(overlords_list, list):
-                for entry in overlords_list:
-                    if not isinstance(entry, dict):
-                        continue
-                    owner_id = entry.get("owner_id")
-                    if owner_id is None:
-                        continue
-                    try:
-                        cid = int(owner_id)
-                    except (ValueError, TypeError):
-                        continue
-                    subject_ids.append(cid)
-                    preset = entry.get("preset")
+    # Extract IDs and details from agreements where we are overlord
+    if isinstance(overlord_data, dict):
+        subjects_list = overlord_data.get("subjects", [])
+        if isinstance(subjects_list, list):
+            for entry in subjects_list:
+                if not isinstance(entry, dict):
+                    continue
+                target_id = entry.get("target_id")
+                if target_id is None:
+                    continue
+                try:
+                    cid = int(target_id)
+                except (ValueError, TypeError):
+                    continue
+                overlord_ids.append(cid)
+                target_name = entry.get("target_name") or entry.get("empire_name")
+                if isinstance(target_name, str) and target_name.strip():
+                    empire_names[cid] = target_name.strip()
+                preset = entry.get("preset")
+                specialization = entry.get("specialization")
+                if preset or specialization:
+                    detail: dict[str, Any] = {}
                     if preset and isinstance(preset, str):
-                        detail = {"preset": preset}
-                        specialization = entry.get("specialization")
-                        if specialization and isinstance(specialization, str):
-                            detail["specialization"] = specialization
-                        details[cid] = detail
+                        detail["preset"] = preset
+                    if specialization and isinstance(specialization, str):
+                        detail["specialization"] = specialization
+                    details[cid] = detail
 
-        # Convert int keys to strings for JSON serialization (orjson requires str keys)
-        str_details = {str(k): v for k, v in details.items()}
-        str_names = {str(k): v for k, v in empire_names.items()}
+    # Extract IDs from agreements where we are subject
+    if isinstance(subject_data, dict):
+        overlords_list = subject_data.get("overlords", [])
+        if isinstance(overlords_list, list):
+            for entry in overlords_list:
+                if not isinstance(entry, dict):
+                    continue
+                owner_id = entry.get("owner_id")
+                if owner_id is None:
+                    continue
+                try:
+                    cid = int(owner_id)
+                except (ValueError, TypeError):
+                    continue
+                subject_ids.append(cid)
+                owner_name = entry.get("owner_name") or entry.get("empire_name")
+                if isinstance(owner_name, str) and owner_name.strip():
+                    empire_names[cid] = owner_name.strip()
+                preset = entry.get("preset")
+                if preset and isinstance(preset, str):
+                    detail = {"preset": preset}
+                    specialization = entry.get("specialization")
+                    if specialization and isinstance(specialization, str):
+                        detail["specialization"] = specialization
+                    details[cid] = detail
 
-        return {
-            "as_overlord": sorted(overlord_ids),
-            "as_subject": sorted(subject_ids),
-            "subject_details": str_details,
-            "empire_names": str_names,
-        }
+    unresolved_ids = {cid for cid in (*overlord_ids, *subject_ids) if cid not in empire_names}
+    if unresolved_ids:
+        with contextlib.suppress(Exception):
+            dip = extractor.get_diplomacy()
+            if isinstance(dip, dict):
+                for rel in dip.get("relations", []) or []:
+                    if not isinstance(rel, dict):
+                        continue
+                    cid_raw = rel.get("country_id")
+                    name = rel.get("empire_name")
+                    if cid_raw is not None and isinstance(name, str) and name.strip():
+                        with contextlib.suppress(ValueError, TypeError):
+                            cid_int = int(cid_raw)
+                            if cid_int in unresolved_ids:
+                                empire_names[cid_int] = name.strip()
+                for group_key in (
+                    "allies",
+                    "rivals",
+                    "defensive_pacts",
+                    "non_aggression_pacts",
+                    "commercial_pacts",
+                    "migration_treaties",
+                    "closed_borders",
+                ):
+                    for item in dip.get(group_key, []) or []:
+                        if not isinstance(item, dict):
+                            continue
+                        cid_raw = item.get("id")
+                        name = item.get("name")
+                        if cid_raw is not None and isinstance(name, str) and name.strip():
+                            with contextlib.suppress(ValueError, TypeError):
+                                cid_int = int(cid_raw)
+                                if cid_int in unresolved_ids:
+                                    empire_names[cid_int] = name.strip()
 
-    return {"as_overlord": [], "as_subject": [], "subject_details": {}, "empire_names": {}}
+        unresolved_ids = {cid for cid in (*overlord_ids, *subject_ids) if cid not in empire_names}
+        if unresolved_ids:
+            with contextlib.suppress(Exception):
+                resolver = getattr(extractor, "_get_country_names", None)
+                if callable(resolver):
+                    country_names = resolver()
+                    if isinstance(country_names, dict):
+                        for cid in unresolved_ids:
+                            resolved = country_names.get(cid) or country_names.get(str(cid))
+                            if isinstance(resolved, str) and resolved.strip():
+                                empire_names[cid] = resolved.strip()
+
+    # Convert int keys to strings for JSON serialization (orjson requires str keys)
+    str_details = {str(k): v for k, v in details.items()}
+    str_names = {str(k): v for k, v in empire_names.items()}
+
+    return {
+        "as_overlord": sorted(overlord_ids),
+        "as_subject": sorted(subject_ids),
+        "subject_details": str_details,
+        "empire_names": str_names,
+    }
 
 
 def _extract_technology_signals(extractor: SaveExtractor) -> dict[str, Any]:
@@ -864,6 +1001,8 @@ def _extract_fallen_empires_signals(extractor: SaveExtractor) -> dict[str, Any]:
     for fe in raw_fe_list:
         if not isinstance(fe, dict):
             continue
+        if fe.get("has_contact") is False:
+            continue
 
         # Get name - required field for events.py keying
         name = fe.get("name")
@@ -1079,42 +1218,38 @@ def _extract_galaxy_settings_rust(session) -> dict[str, Any]:
     Returns:
         Galaxy settings dict
     """
-    try:
-        sections = session.extract_sections(["galaxy"])
-        galaxy = sections.get("galaxy", {})
+    sections = session.extract_sections(["galaxy"])
+    galaxy = sections.get("galaxy", {})
 
-        if not isinstance(galaxy, dict):
-            return {}
+    if not isinstance(galaxy, dict):
+        return {}
 
-        # Helper to safely get int value
-        def _safe_int(val: Any) -> int | None:
-            if val is None:
-                return None
-            try:
-                return int(val)
-            except (ValueError, TypeError):
-                return None
-
-        # Helper to safely get str value
-        def _safe_str(val: Any) -> str | None:
-            if val is None:
-                return None
-            if isinstance(val, str) and val.strip():
-                return val.strip()
+    # Helper to safely get int value
+    def _safe_int(val: Any) -> int | None:
+        if val is None:
+            return None
+        try:
+            return int(val)
+        except (ValueError, TypeError):
             return None
 
-        return {
-            "galaxy_name": _safe_str(galaxy.get("name")),
-            "mid_game_start": _safe_int(galaxy.get("mid_game_start")),
-            "end_game_start": _safe_int(galaxy.get("end_game_start")),
-            "victory_year": _safe_int(galaxy.get("victory_year")),
-            "ironman": _safe_str(galaxy.get("ironman")),
-            "difficulty": _safe_str(galaxy.get("difficulty")),
-            "crisis_type": _safe_str(galaxy.get("crisis_type")),
-        }
-    except Exception:
-        # On any error, return empty dict (gamestate fallback in history.py)
-        return {}
+    # Helper to safely get str value
+    def _safe_str(val: Any) -> str | None:
+        if val is None:
+            return None
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+        return None
+
+    return {
+        "galaxy_name": _safe_str(galaxy.get("name")),
+        "mid_game_start": _safe_int(galaxy.get("mid_game_start")),
+        "end_game_start": _safe_int(galaxy.get("end_game_start")),
+        "victory_year": _safe_int(galaxy.get("victory_year")),
+        "ironman": _safe_str(galaxy.get("ironman")),
+        "difficulty": _safe_str(galaxy.get("difficulty")),
+        "crisis_type": _safe_str(galaxy.get("crisis_type")),
+    }
 
 
 def _extract_systems_signals(extractor: SaveExtractor) -> dict[str, Any]:
@@ -1176,22 +1311,19 @@ def _extract_ascension_perks_signals(extractor: SaveExtractor) -> dict[str, Any]
         - perks: list of ascension perk IDs (e.g., ['ap_synthetic_evolution', ...])
         - count: number of perks selected
     """
-    try:
-        raw = extractor.get_ascension_perks()
-        if not isinstance(raw, dict):
-            return {"perks": [], "count": 0}
-
-        # Note: extractor returns 'ascension_perks', we normalize to 'perks'
-        perks = raw.get("ascension_perks", [])
-        if not isinstance(perks, list):
-            perks = []
-
-        return {
-            "perks": perks,
-            "count": len(perks),
-        }
-    except Exception:
+    raw = extractor.get_ascension_perks()
+    if not isinstance(raw, dict):
         return {"perks": [], "count": 0}
+
+    # Note: extractor returns 'ascension_perks', we normalize to 'perks'
+    perks = raw.get("ascension_perks", [])
+    if not isinstance(perks, list):
+        perks = []
+
+    return {
+        "perks": perks,
+        "count": len(perks),
+    }
 
 
 def _extract_lgate_signals(extractor: SaveExtractor) -> dict[str, Any]:
@@ -1207,24 +1339,21 @@ def _extract_lgate_signals(extractor: SaveExtractor) -> dict[str, Any]:
         - insights_collected: number of L-Gate insights found
         - insights_required: usually 7
     """
-    try:
-        raw = extractor.get_lgate_status()
-        if not isinstance(raw, dict):
-            return {
-                "enabled": False,
-                "opened": False,
-                "insights_collected": 0,
-                "insights_required": 7,
-            }
-
+    raw = extractor.get_lgate_status()
+    if not isinstance(raw, dict):
         return {
-            "enabled": bool(raw.get("lgate_enabled", False)),
-            "opened": bool(raw.get("lgate_opened", False)),
-            "insights_collected": raw.get("insights_collected", 0),
-            "insights_required": raw.get("insights_required", 7),
+            "enabled": False,
+            "opened": False,
+            "insights_collected": 0,
+            "insights_required": 7,
         }
-    except Exception:
-        return {"enabled": False, "opened": False, "insights_collected": 0, "insights_required": 7}
+
+    return {
+        "enabled": bool(raw.get("lgate_enabled", False)),
+        "opened": bool(raw.get("lgate_opened", False)),
+        "insights_collected": raw.get("insights_collected", 0),
+        "insights_required": raw.get("insights_required", 7),
+    }
 
 
 def _extract_menace_signals(extractor: SaveExtractor) -> dict[str, Any]:
@@ -1239,18 +1368,21 @@ def _extract_menace_signals(extractor: SaveExtractor) -> dict[str, Any]:
         - menace_level: current menace accumulated (0 if no perk)
         - crisis_level: crisis ascension tier 0-5 (0 if no perk)
     """
-    try:
-        raw = extractor.get_menace()
-        if not isinstance(raw, dict):
-            return {"has_crisis_perk": False, "menace_level": 0, "crisis_level": 0}
-
+    raw = extractor.get_menace()
+    if not isinstance(raw, dict):
         return {
-            "has_crisis_perk": bool(raw.get("has_crisis_perk", False)),
-            "menace_level": raw.get("menace_level", 0),
-            "crisis_level": raw.get("crisis_level", 0),
+            "has_crisis_perk": False,
+            "crisis_path": None,
+            "menace_level": 0,
+            "crisis_level": 0,
         }
-    except Exception:
-        return {"has_crisis_perk": False, "menace_level": 0, "crisis_level": 0}
+
+    return {
+        "has_crisis_perk": bool(raw.get("has_crisis_perk", False)),
+        "crisis_path": raw.get("crisis_path"),
+        "menace_level": raw.get("menace_level", 0),
+        "crisis_level": raw.get("crisis_level", 0),
+    }
 
 
 def _extract_great_khan_signals(extractor: SaveExtractor) -> dict[str, Any]:
@@ -1267,25 +1399,8 @@ def _extract_great_khan_signals(extractor: SaveExtractor) -> dict[str, Any]:
         - khan_status: current state ('active', 'defeated', or None)
         - khan_country_id: country ID of the Khan's empire if active
     """
-    try:
-        raw = extractor.get_great_khan()
-        if not isinstance(raw, dict):
-            return {
-                "marauders_present": False,
-                "marauder_count": 0,
-                "khan_risen": False,
-                "khan_status": None,
-                "khan_country_id": None,
-            }
-
-        return {
-            "marauders_present": bool(raw.get("marauders_present", False)),
-            "marauder_count": raw.get("marauder_count", 0),
-            "khan_risen": bool(raw.get("khan_risen", False)),
-            "khan_status": raw.get("khan_status"),
-            "khan_country_id": raw.get("khan_country_id"),
-        }
-    except Exception:
+    raw = extractor.get_great_khan()
+    if not isinstance(raw, dict):
         return {
             "marauders_present": False,
             "marauder_count": 0,
@@ -1293,6 +1408,14 @@ def _extract_great_khan_signals(extractor: SaveExtractor) -> dict[str, Any]:
             "khan_status": None,
             "khan_country_id": None,
         }
+
+    return {
+        "marauders_present": bool(raw.get("marauders_present", False)),
+        "marauder_count": raw.get("marauder_count", 0),
+        "khan_risen": bool(raw.get("khan_risen", False)),
+        "khan_status": raw.get("khan_status"),
+        "khan_country_id": raw.get("khan_country_id"),
+    }
 
 
 def _extract_galactic_community_signals(extractor: SaveExtractor) -> dict[str, Any]:
@@ -1308,47 +1431,39 @@ def _extract_galactic_community_signals(extractor: SaveExtractor) -> dict[str, A
         - council_member: whether player is on the council
         - members_count: total number of GC members
     """
-    try:
-        raw = extractor.get_galactic_community()
-        if not isinstance(raw, dict):
-            return {
-                "exists": False,
-                "member": False,
-                "council_member": False,
-                "members_count": 0,
-            }
-
-        # Check if GC exists (community_formed field is set when GC is formed)
-        exists = bool(raw.get("community_formed"))
-
-        # Player membership status
-        member = bool(raw.get("player_is_member", False))
-
-        # Check if player is on the council
-        council_member = False
-        council_members = raw.get("council_members", [])
-        if isinstance(council_members, list):
-            player_id = None
-            try:
-                player_id = extractor.get_player_empire_id()
-            except Exception:
-                pass
-            if player_id is not None:
-                council_member = player_id in council_members
-
-        return {
-            "exists": exists,
-            "member": member,
-            "council_member": council_member,
-            "members_count": raw.get("members_count", 0),
-        }
-    except Exception:
+    raw = extractor.get_galactic_community()
+    if not isinstance(raw, dict):
         return {
             "exists": False,
             "member": False,
             "council_member": False,
             "members_count": 0,
         }
+
+    # Check if GC exists (community_formed field is set when GC is formed)
+    exists = bool(raw.get("community_formed"))
+
+    # Player membership status
+    member = bool(raw.get("player_is_member", False))
+
+    # Check if player is on the council
+    council_member = False
+    council_members = raw.get("council_members", [])
+    if isinstance(council_members, list):
+        player_id = None
+        try:
+            player_id = extractor.get_player_empire_id()
+        except Exception:
+            pass
+        if player_id is not None:
+            council_member = player_id in council_members
+
+    return {
+        "exists": exists,
+        "member": member,
+        "council_member": council_member,
+        "members_count": raw.get("members_count", 0),
+    }
 
 
 def _extract_traditions_signals(extractor: SaveExtractor) -> dict[str, Any]:
@@ -1363,34 +1478,31 @@ def _extract_traditions_signals(extractor: SaveExtractor) -> dict[str, Any]:
         - by_tree: dict mapping tree name to {finished: bool}
         - total_traditions: int (total individual traditions picked)
     """
-    try:
-        raw = extractor.get_traditions()
-        if not isinstance(raw, dict):
-            return {"finished_trees": [], "by_tree": {}, "total_traditions": 0}
-
-        by_tree_raw = raw.get("by_tree", {})
-        if not isinstance(by_tree_raw, dict):
-            return {"finished_trees": [], "by_tree": {}, "total_traditions": 0}
-
-        # Extract just the finished status for each tree (we only care about tree completion)
-        finished_trees: list[str] = []
-        by_tree: dict[str, dict[str, bool]] = {}
-
-        for tree_name, tree_data in by_tree_raw.items():
-            if not isinstance(tree_data, dict):
-                continue
-            is_finished = bool(tree_data.get("finished", False))
-            by_tree[tree_name] = {"finished": is_finished}
-            if is_finished:
-                finished_trees.append(tree_name)
-
-        return {
-            "finished_trees": sorted(finished_trees),
-            "by_tree": by_tree,
-            "total_traditions": raw.get("count", 0),
-        }
-    except Exception:
+    raw = extractor.get_traditions()
+    if not isinstance(raw, dict):
         return {"finished_trees": [], "by_tree": {}, "total_traditions": 0}
+
+    by_tree_raw = raw.get("by_tree", {})
+    if not isinstance(by_tree_raw, dict):
+        return {"finished_trees": [], "by_tree": {}, "total_traditions": 0}
+
+    # Extract just the finished status for each tree (we only care about tree completion)
+    finished_trees: list[str] = []
+    by_tree: dict[str, dict[str, bool]] = {}
+
+    for tree_name, tree_data in by_tree_raw.items():
+        if not isinstance(tree_data, dict):
+            continue
+        is_finished = bool(tree_data.get("finished", False))
+        by_tree[tree_name] = {"finished": is_finished}
+        if is_finished:
+            finished_trees.append(tree_name)
+
+    return {
+        "finished_trees": sorted(finished_trees),
+        "by_tree": by_tree,
+        "total_traditions": raw.get("count", 0),
+    }
 
 
 def _extract_precursor_signals(extractor: SaveExtractor) -> dict[str, Any]:
@@ -1404,42 +1516,39 @@ def _extract_precursor_signals(extractor: SaveExtractor) -> dict[str, Any]:
         - discovered_homeworlds: list of precursor keys where homeworld was found
         - precursor_progress: dict mapping precursor key to {name, stage, homeworld_found}
     """
-    try:
-        raw = extractor.get_special_projects()
-        if not isinstance(raw, dict):
-            return {"discovered_homeworlds": [], "precursor_progress": {}}
-
-        precursor_progress_raw = raw.get("precursor_progress", {})
-        if not isinstance(precursor_progress_raw, dict):
-            return {"discovered_homeworlds": [], "precursor_progress": {}}
-
-        # Extract discovered homeworlds and simplified progress
-        discovered_homeworlds: list[str] = []
-        precursor_progress: dict[str, dict[str, Any]] = {}
-
-        for precursor_key, progress_data in precursor_progress_raw.items():
-            if not isinstance(progress_data, dict):
-                continue
-
-            homeworld_found = bool(progress_data.get("homeworld_found", False))
-            stage = progress_data.get("stage", "not_started")
-            name = progress_data.get("name", precursor_key)
-
-            precursor_progress[precursor_key] = {
-                "name": name,
-                "stage": stage,
-                "homeworld_found": homeworld_found,
-            }
-
-            if homeworld_found:
-                discovered_homeworlds.append(precursor_key)
-
-        return {
-            "discovered_homeworlds": sorted(discovered_homeworlds),
-            "precursor_progress": precursor_progress,
-        }
-    except Exception:
+    raw = extractor.get_special_projects()
+    if not isinstance(raw, dict):
         return {"discovered_homeworlds": [], "precursor_progress": {}}
+
+    precursor_progress_raw = raw.get("precursor_progress", {})
+    if not isinstance(precursor_progress_raw, dict):
+        return {"discovered_homeworlds": [], "precursor_progress": {}}
+
+    # Extract discovered homeworlds and simplified progress
+    discovered_homeworlds: list[str] = []
+    precursor_progress: dict[str, dict[str, Any]] = {}
+
+    for precursor_key, progress_data in precursor_progress_raw.items():
+        if not isinstance(progress_data, dict):
+            continue
+
+        homeworld_found = bool(progress_data.get("homeworld_found", False))
+        stage = progress_data.get("stage", "not_started")
+        name = progress_data.get("name", precursor_key)
+
+        precursor_progress[precursor_key] = {
+            "name": name,
+            "stage": stage,
+            "homeworld_found": homeworld_found,
+        }
+
+        if homeworld_found:
+            discovered_homeworlds.append(precursor_key)
+
+    return {
+        "discovered_homeworlds": sorted(discovered_homeworlds),
+        "precursor_progress": precursor_progress,
+    }
 
 
 def _extract_geography_signals(extractor: SaveExtractor) -> dict[str, Any]:
@@ -1455,20 +1564,14 @@ def _extract_geography_signals(extractor: SaveExtractor) -> dict[str, Any]:
         - empire_centroid: {x, y} or None
         - total_player_systems: int
     """
-    try:
-        raw = extractor.get_strategic_geography()
-        if not isinstance(raw, dict):
-            return {
-                "border_neighbors": [],
-                "chokepoints": [],
-                "empire_centroid": None,
-                "total_player_systems": 0,
-            }
-        return raw
-    except Exception:
+    raw = extractor.get_strategic_geography()
+    if not isinstance(raw, dict):
         return {
             "border_neighbors": [],
             "chokepoints": [],
             "empire_centroid": None,
             "total_player_systems": 0,
         }
+    # Uncontacted border empires are kept: the player sees their borders on the
+    # map, and the extractor names them with a placeholder until contact.
+    return raw

@@ -38,7 +38,12 @@ def describe_report_save(path: Path) -> dict[str, Any]:
         after.st_ctime_ns,
     ):
         raise ValueError("The save changed. Select it again after saving finishes.")
-    values = dict(re.findall(r'^\s*(name|date|version)\s*=\s*"?([^"\r\n]+)', text, re.M))
+    values: dict[str, str] = {}
+    for key, val in re.findall(r'^(name|date|version)\s*=\s*"?([^"\r\n]+)', text, re.M):
+        values.setdefault(key, val)
+    if len(values) < 3:
+        for key, val in re.findall(r'^\s*(name|date|version)\s*=\s*"?([^"\r\n]+)', text, re.M):
+            values.setdefault(key, val)
     return {
         # This authenticated route is called only by Electron's main process.
         # The IPC service strips this path before returning the consent preview.

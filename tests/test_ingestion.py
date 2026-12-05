@@ -116,9 +116,8 @@ class TestIngestionWorker:
         assert "game_date" in payload
         assert isinstance(payload["meta"], dict)
         assert isinstance(payload["meta"].get("required_dlcs"), list)
-        assert isinstance(payload["meta"].get("missing_dlcs"), list)
+        assert "missing_dlcs" not in payload["meta"]
         assert "Overlord" in payload["meta"].get("required_dlcs", [])
-        assert "Overlord" not in payload["meta"].get("missing_dlcs", [])
 
 
 # --- Integration Tests ---

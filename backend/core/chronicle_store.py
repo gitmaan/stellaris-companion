@@ -102,27 +102,89 @@ def compact_chronicle_context(briefing: dict[str, Any]) -> dict[str, Any]:
         "ethics",
         "authority",
         "opinion",
+        "has_contact",
+        "alliance",
         "rival",
         "defensive_pact",
         "non_aggression_pact",
         "commercial_pact",
         "research_agreement",
+        "migration_treaty",
+        "embassy",
         "closed_borders",
         "has_truce",
     )
-    return {
+
+    raw_relations = [v for v in (diplomacy.get("relations") or []) if isinstance(v, dict)]
+    enforce_positive_contact = any(
+        "has_contact" in r or "communications" in r or "country_id" in r for r in raw_relations
+    )
+    active_tie_keys = (
+        "alliance",
+        "rival",
+        "defensive_pact",
+        "non_aggression_pact",
+        "commercial_pact",
+        "research_agreement",
+        "migration_treaty",
+        "embassy",
+        "has_truce",
+    )
+
+    def _relation_visible(rel: dict[str, Any]) -> bool:
+        if rel.get("has_contact") is False:
+            return False
+        comms = rel.get("communications")
+        if isinstance(comms, str) and comms.strip().lower() == "no":
+            return False
+        if enforce_positive_contact:
+            if rel.get("has_contact") is True:
+                return True
+            if isinstance(comms, str) and comms.strip().lower() == "yes":
+                return True
+            return any(bool(rel.get(k)) for k in active_tie_keys)
+        return True
+
+    visible_relations = [r for r in raw_relations if _relation_visible(r)]
+    filtered_any_uncontacted = len(visible_relations) < len(raw_relations)
+    visible_country_ids = {
+        str(r["country_id"]) for r in visible_relations if r.get("country_id") is not None
+    }
+
+    raw_borders = [v for v in (geography.get("border_neighbors") or []) if isinstance(v, dict)]
+    visible_borders = []
+    for border in raw_borders:
+        if border.get("has_contact") is False:
+            continue
+        if (
+            filtered_any_uncontacted
+            and border.get("empire_id") is not None
+            and str(border["empire_id"]) not in visible_country_ids
+        ):
+            continue
+        visible_borders.append(border)
+
+    fed_details = fields(
+        briefing.get("federation_details"),
+        ("federation_id", "name", "type", "level"),
+    )
+    dip_fed = diplomacy.get("federation")
+    dip_fed_dict = fields(dip_fed, ("name",)) if isinstance(dip_fed, dict) else {}
+    if not fed_details.get("name") and dip_fed_dict.get("name"):
+        fed_details["name"] = dip_fed_dict["name"]
+    if not dip_fed_dict.get("name") and fed_details.get("name"):
+        dip_fed_dict["name"] = fed_details["name"]
+
+    compact: dict[str, Any] = {
         "meta": meta,
         "identity": identity,
         "diplomacy": {
-            "relations": [
-                fields(v, relation_fields) for v in (diplomacy.get("relations") or [])[:40]
-            ],
-            "federation": fields(diplomacy.get("federation"), ("name",)),
+            "relations": [fields(v, relation_fields) for v in visible_relations[:40]],
+            "federation": dip_fed_dict,
         },
         "strategic_geography": {
             "border_neighbors": [
-                fields(v, ("empire_name", "direction"))
-                for v in (geography.get("border_neighbors") or [])[:5]
+                fields(v, ("empire_name", "direction")) for v in visible_borders[:5]
             ],
             "chokepoints": [
                 fields(v, ("system_name", "enemy_neighbors"))
@@ -130,6 +192,9 @@ def compact_chronicle_context(briefing: dict[str, Any]) -> dict[str, Any]:
             ],
         },
     }
+    if fed_details:
+        compact["federation_details"] = fed_details
+    return compact
 
 
 def source_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -158,7 +223,12 @@ def chapter_identity(chapter: dict[str, Any]) -> str:
 
 def chronicle_revision(data: dict[str, Any]) -> str:
     visible = deepcopy(data)
-    for key in ("external_edit_history", "external_edit_last_updated_at", "chapter_undo"):
+    for key in (
+        "external_edit_history",
+        "external_edit_last_updated_at",
+        "chapter_undo",
+        "auto_chapter_sync",
+    ):
         visible.pop(key, None)
     encoded = json.dumps(
         visible, ensure_ascii=False, sort_keys=True, separators=(",", ":")

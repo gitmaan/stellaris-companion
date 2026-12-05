@@ -10,6 +10,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
+from backend.core.chronicle_store import game_date_key
 from backend.core.database import DEFAULT_KEEP_FULL_BRIEFINGS_RECENT
 from backend.core.history import compute_save_id, record_snapshot_from_briefing
 from backend.core.ingestion_worker import WorkerJob, run_worker_job
@@ -28,6 +29,73 @@ IngestionStage = Literal[
     "error",
 ]
 
+_IN_PROGRESS_STAGES = frozenset(
+    {"waiting_for_stable_save", "parsing_t0", "precomputing_t2", "persisting"}
+)
+
+
+def _is_same_campaign_forward_update(
+    *,
+    active_meta: dict[str, Any],
+    active_path: str | None,
+    new_meta: dict[str, Any],
+    new_path: Path,
+) -> bool:
+    """Return True only when ``new_meta`` is clearly an in-place forward/same-date update.
+
+    Any empire switch, different save folder, or timeline rewind returns False so
+    stale advice from a different campaign or future timeline is blocked promptly.
+    """
+    if not active_meta or not active_path:
+        return False
+
+    try:
+        if Path(active_path).parent.resolve(strict=False) != new_path.parent.resolve(strict=False):
+            return False
+    except OSError:
+        return False
+
+    active_campaign = active_meta.get("campaign_id")
+    new_campaign = new_meta.get("campaign_id")
+    if active_campaign and new_campaign:
+        if str(active_campaign) != str(new_campaign):
+            return False
+    else:
+        try:
+            same_file = Path(active_path).resolve(strict=False) == new_path.resolve(strict=False)
+        except OSError:
+            same_file = False
+        if not same_file:
+            folder_name = new_path.parent.name.strip().lower()
+            is_per_campaign_folder = bool(folder_name) and folder_name not in {
+                "save games",
+                "saves",
+            }
+            active_name_lower = Path(active_path).name.lower()
+            new_name_lower = new_path.name.lower()
+            both_rolling_autosaves = (
+                active_name_lower.startswith("autosave")
+                and active_name_lower.endswith(".sav")
+                and new_name_lower.startswith("autosave")
+                and new_name_lower.endswith(".sav")
+            )
+            if not (is_per_campaign_folder and both_rolling_autosaves):
+                return False
+
+    active_player = active_meta.get("player_id")
+    new_player = new_meta.get("player_id")
+    if active_player is not None and new_player is not None and active_player != new_player:
+        return False
+
+    active_name = str(active_meta.get("empire_name") or active_meta.get("name") or "").strip()
+    new_name = str(new_meta.get("empire_name") or new_meta.get("name") or "").strip()
+    if not active_name or not new_name or active_name != new_name:
+        return False
+
+    active_date = game_date_key(active_meta.get("date"))
+    new_date = game_date_key(new_meta.get("date"))
+    return not (active_date is not None and new_date is not None and new_date < active_date)
+
 
 @dataclass
 class IngestionStatus:
@@ -42,6 +110,7 @@ class IngestionStatus:
 
     pending_save_path: str | None = None
     pending_requested_at: float | None = None
+    pending_meta: dict[str, Any] = field(default_factory=dict)
 
     last_error: str | None = None
 
@@ -84,12 +153,14 @@ class IngestionManager:
 
         self._lock = threading.RLock()
         self._wakeup = threading.Event()
+        self._stop_event = threading.Event()
         self._thread = threading.Thread(target=self._run, daemon=True, name="ingestion-manager")
         self._started = False
 
         self._request_id = 0
         self._force_t2 = False
         self._last_save_event_at: float | None = None
+        self._last_requested_save_path: Path | None = None
 
         self._active_worker: threading.Thread | None = None
         self._active_worker_job: WorkerJob | None = None
@@ -101,8 +172,20 @@ class IngestionManager:
         with self._lock:
             if self._started:
                 return
+            self._stop_event.clear()
             self._started = True
             self._thread.start()
+
+    def stop(self, timeout: float = 5.0) -> None:
+        """Stop the ingestion coordinator and cancel any running worker process."""
+        self._stop_event.set()
+        with self._lock:
+            self._request_id += 1
+            self._cancel_active_worker_locked()
+            self._wakeup.set()
+            started = self._started
+        if started and self._thread.is_alive():
+            self._thread.join(timeout=max(0.1, float(timeout)))
 
     def get_status(self) -> dict[str, Any]:
         with self._lock:
@@ -122,6 +205,7 @@ class IngestionManager:
 
     def get_health_payload(self) -> dict[str, Any]:
         with self._lock:
+            save_id = self._status.save_id
             meta = (
                 dict(self._status.t2_meta or {})
                 if self._status.t2_ready
@@ -131,7 +215,8 @@ class IngestionManager:
             game_date = meta.get("date") or self._status.t2_game_date
             payload = {
                 "save_loaded": bool(self._status.save_loaded),
-                "save_id": self._status.save_id,
+                "save_id": save_id,
+                "snapshot_count": 0,
                 "empire_name": empire_name,
                 "game_date": game_date,
                 "precompute_ready": bool(self._status.t2_ready),
@@ -154,6 +239,10 @@ class IngestionManager:
         if db is not None:
             with contextlib.suppress(Exception):
                 payload["ingestion"]["db"] = db.get_db_stats()
+            if save_id:
+                with contextlib.suppress(Exception):
+                    snapshot_range = db.get_snapshot_range_for_save(save_id)
+                    payload["snapshot_count"] = int(snapshot_range.get("snapshot_count") or 0)
 
         # Add empire_type for themed UI messages
         try:
@@ -180,31 +269,85 @@ class IngestionManager:
 
         return payload
 
+    def _invalidate_active_briefing_locked(self) -> None:
+        self._status.save_id = None
+        self._status.t2_ready = False
+        self._status.t2_meta = {}
+        self._status.t2_game_date = None
+        self._status.t2_updated_at = None
+
+    def _is_superseded(self, request_id: int) -> bool:
+        with self._lock:
+            return request_id != self._request_id or self._stop_event.is_set()
+
     def notify_save(self, save_path: Path) -> None:
         path = Path(save_path)
-        with self._lock:
+        should_mark_stale = False
+        briefing_lock = getattr(self._companion, "_briefing_lock", contextlib.nullcontext())
+        with briefing_lock, self._lock:
             self._request_id += 1
             self._last_save_event_at = time.time()
+            self._last_requested_save_path = path
             self._status.pending_save_path = str(path)
             self._status.pending_requested_at = self._last_save_event_at
+            self._status.pending_meta = {}
             self._status.stage = "waiting_for_stable_save"
             self._status.stage_detail = "save event received"
             self._status.updated_at = time.time()
             self._status.last_error = None
-            self._status.t2_ready = False
-            self._status.t2_meta = {}
-            self._status.t2_game_date = None
-            self._status.t2_updated_at = None
             self._force_t2 = False
             self._cancel_active_worker_locked()
-            with contextlib.suppress(Exception):
-                self._companion.mark_precompute_stale()
+
+            # Keep a valid prior briefing servable only while refreshing a save in the
+            # same campaign folder; cold starts or folder switches mark stale immediately.
+            same_folder = False
+            if self._status.t2_ready and self._status.current_save_path:
+                with contextlib.suppress(OSError):
+                    same_folder = Path(self._status.current_save_path).parent.resolve(
+                        strict=False
+                    ) == path.parent.resolve(strict=False)
+            if not same_folder:
+                self._invalidate_active_briefing_locked()
+                should_mark_stale = True
             self._wakeup.set()
 
-    def request_t2_on_demand(self) -> None:
+        if should_mark_stale:
+            with contextlib.suppress(Exception):
+                self._companion.mark_precompute_stale()
+
+    def request_t2_on_demand(self, *, force_if_stalled_seconds: float | None = 30.0) -> bool:
+        """Re-queue Tier-2 ingestion when idle/errored, or force-cancel a stalled active job."""
         with self._lock:
+            companion_save_path = getattr(self._companion, "save_path", None)
+            target = (
+                self._last_requested_save_path
+                or (
+                    Path(self._status.current_save_path) if self._status.current_save_path else None
+                )
+                or (Path(companion_save_path) if companion_save_path else None)
+            )
+            if self._status.pending_save_path or self._status.stage in _IN_PROGRESS_STAGES:
+                in_flight_age = time.time() - self._status.updated_at
+                if (
+                    force_if_stalled_seconds is None
+                    or in_flight_age < force_if_stalled_seconds
+                    or target is None
+                ):
+                    self._wakeup.set()
+                    return False
+                self._cancel_active_worker_locked()
+            if target is None:
+                return False
+            self._request_id += 1
             self._force_t2 = True
+            self._last_save_event_at = time.time()
+            self._status.pending_save_path = str(target)
+            self._status.pending_requested_at = self._last_save_event_at
+            self._status.pending_meta = {}
+            self._status.last_error = None
+            self._set_stage_locked("waiting_for_stable_save", "retry requested")
             self._wakeup.set()
+            return True
 
     # --- internals ---
 
@@ -224,42 +367,57 @@ class IngestionManager:
         """The save's header, read the way the full extraction reads it."""
         return SaveExtractor(str(save_path)).get_metadata()
 
-    def _wait_for_stable_save(self, save_path: Path, request_id: int) -> bool:
+    def _wait_for_stable_save(self, save_path: Path, request_id: int) -> bool | str:
         """Wait until save file is stable and readable as a zip/meta."""
         stable_for = 0.0
-        last_mtime = None
-        last_size = None
-        started = time.time()
+        last_identity: tuple[int, int] | None = None
+        started = time.monotonic()
+        missing_count = 0
 
-        while time.time() - started < self._stable_max_wait_seconds:
+        while (time.monotonic() - started) < self._stable_max_wait_seconds:
+            if self._stop_event.is_set():
+                return "stopped"
             with self._lock:
                 if request_id != self._request_id:
-                    return False
+                    return "superseded"
 
             try:
                 stat = save_path.stat()
+                missing_count = 0
             except FileNotFoundError:
+                missing_count += 1
+                stable_for = 0.0
+                last_identity = None
+                time.sleep(0.2)
+                continue
+            except (PermissionError, OSError):
+                stable_for = 0.0
+                last_identity = None
+                time.sleep(0.2)
+                continue
+
+            current_identity = (stat.st_mtime_ns, stat.st_size)
+            if last_identity is None:
+                last_identity = current_identity
                 stable_for = 0.0
                 time.sleep(0.2)
                 continue
 
-            if last_mtime is None:
-                last_mtime = stat.st_mtime
-                last_size = stat.st_size
-                stable_for = 0.0
-                time.sleep(0.2)
-                continue
-
-            if stat.st_mtime == last_mtime and stat.st_size == last_size:
+            if current_identity == last_identity:
                 stable_for += 0.2
             else:
                 stable_for = 0.0
-                last_mtime = stat.st_mtime
-                last_size = stat.st_size
+                last_identity = current_identity
 
             if stable_for >= self._stable_window_seconds:
                 try:
                     self._read_meta_only(save_path)
+                    after_stat = save_path.stat()
+                    if (after_stat.st_mtime_ns, after_stat.st_size) != current_identity:
+                        stable_for = 0.0
+                        last_identity = (after_stat.st_mtime_ns, after_stat.st_size)
+                        time.sleep(0.2)
+                        continue
                     return True
                 except (zipfile.BadZipFile, KeyError):
                     stable_for = 0.0
@@ -272,30 +430,61 @@ class IngestionManager:
 
             time.sleep(0.2)
 
-        return False
+        return "missing" if missing_count > 0 else "timeout"
 
     def _run(self) -> None:
-        while True:
+        while not self._stop_event.is_set():
             self._wakeup.wait(timeout=0.5)
             self._wakeup.clear()
+            if self._stop_event.is_set():
+                break
 
             with self._lock:
                 request_id = self._request_id
                 pending = self._status.pending_save_path
+                force_t2 = self._force_t2
+                if not pending and force_t2:
+                    fallback = self._last_requested_save_path or (
+                        Path(self._status.current_save_path)
+                        if self._status.current_save_path
+                        else None
+                    )
+                    if fallback is not None:
+                        pending = str(fallback)
+                        self._status.pending_save_path = pending
+                        self._status.pending_requested_at = time.time()
 
             if not pending:
                 with self._lock:
-                    if self._status.stage != "ready":
+                    if self._status.stage not in ("ready", "error", "idle"):
                         self._set_stage_locked("idle")
                 continue
 
             save_path = Path(pending)
 
             with self._lock:
+                if request_id != self._request_id:
+                    continue
                 self._set_stage_locked("waiting_for_stable_save", "waiting for file stability")
 
             stable_start = time.time()
-            if not self._wait_for_stable_save(save_path, request_id=request_id):
+            stable_result = self._wait_for_stable_save(save_path, request_id=request_id)
+            if stable_result is not True:
+                if stable_result in ("timeout", "missing"):
+                    with self._lock:
+                        if request_id == self._request_id:
+                            self._status.pending_save_path = None
+                            self._status.pending_requested_at = None
+                            self._status.pending_meta = {}
+                            self._force_t2 = False
+                            if stable_result == "missing":
+                                self._status.last_error = (
+                                    f"Save file could not be found: {save_path.name}"
+                                )
+                                self._set_stage_locked("error", "save file missing")
+                            else:
+                                self._status.last_error = f"Timed out waiting for save file to finish writing: {save_path.name}"
+                                self._set_stage_locked("error", "save stability timeout")
                 continue
             logger.info(
                 "[TIMING] Save stability wait: %.1fms",
@@ -312,27 +501,53 @@ class IngestionManager:
                 mtime = save_path.stat().st_mtime
             except Exception as e:
                 with self._lock:
-                    self._status.last_error = f"Tier 0 failed: {e}"
-                    self._set_stage_locked("error", "tier 0 failed")
+                    if request_id == self._request_id:
+                        self._status.pending_save_path = None
+                        self._status.pending_requested_at = None
+                        self._status.pending_meta = {}
+                        self._force_t2 = False
+                        self._status.last_error = f"Tier 0 failed: {e}"
+                        self._set_stage_locked("error", "tier 0 failed")
                 continue
 
-            with self._lock:
+            should_mark_stale = False
+            briefing_lock = getattr(self._companion, "_briefing_lock", contextlib.nullcontext())
+            with briefing_lock, self._lock:
                 if request_id != self._request_id:
                     continue
-                self._status.save_loaded = True
-                self._status.current_save_path = str(save_path)
-                self._status.current_save_mtime = mtime
-                self._status.t0_meta = meta
-                self._status.pending_save_path = None
-                self._status.pending_requested_at = None
+                self._status.pending_meta = dict(meta)
+                if self._status.t2_ready and self._status.t2_meta:
+                    same_forward = _is_same_campaign_forward_update(
+                        active_meta=self._status.t2_meta,
+                        active_path=self._status.current_save_path,
+                        new_meta=meta,
+                        new_path=save_path,
+                    )
+                    if not same_forward:
+                        # Campaign switch or timeline rewind: invalidate stale briefing immediately
+                        # and keep save_id coherent (cleared until T2 commits the new campaign).
+                        self._invalidate_active_briefing_locked()
+                        self._status.save_id = None
+                        self._status.save_loaded = True
+                        self._status.current_save_path = str(save_path)
+                        self._status.current_save_mtime = mtime
+                        self._status.t0_meta = dict(meta)
+                        should_mark_stale = True
+                else:
+                    self._status.save_id = None
+                    self._status.save_loaded = True
+                    self._status.current_save_path = str(save_path)
+                    self._status.current_save_mtime = mtime
+                    self._status.t0_meta = dict(meta)
 
-            # Tier 2: Start immediately after T0 - cancellation handles rapid saves
-            with self._lock:
-                if request_id != self._request_id:
-                    continue
                 self._force_t2 = False
                 self._set_stage_locked("precomputing_t2", "building complete briefing")
 
+            if should_mark_stale:
+                with contextlib.suppress(Exception):
+                    self._companion.mark_precompute_stale()
+
+            # Tier 2: Start immediately after T0 - cancellation handles rapid saves
             t2_start = time.time()
             t2 = self._run_worker_tier("t2", save_path=save_path, request_id=request_id)
             if t2 is None:
@@ -346,22 +561,25 @@ class IngestionManager:
             save_hash = t2.get("save_hash")
             game_date = t2.get("game_date")
             duration_ms = t2.get("duration_ms")
-            with self._lock:
-                t0_meta = (
-                    dict(self._status.t0_meta) if isinstance(self._status.t0_meta, dict) else {}
-                )
-            merged_meta = dict(t0_meta)
+            merged_meta = dict(meta) if isinstance(meta, dict) else {}
             if isinstance(t2_meta, dict):
                 merged_meta.update(t2_meta)
 
             if not isinstance(briefing_json, str) or not briefing_json:
                 with self._lock:
-                    self._status.last_error = "Tier 2 returned empty briefing"
-                    self._set_stage_locked("error", "tier 2 failed")
+                    if request_id == self._request_id:
+                        self._status.pending_save_path = None
+                        self._status.pending_requested_at = None
+                        self._status.pending_meta = {}
+                        self._force_t2 = False
+                        self._status.last_error = "Tier 2 returned empty briefing"
+                        self._set_stage_locked("error", "tier 2 failed")
                 continue
 
+            if self._is_superseded(request_id):
+                continue
             with self._lock:
-                if request_id != self._request_id:
+                if request_id != self._request_id or self._stop_event.is_set():
                     continue
                 self._set_stage_locked("persisting", "saving snapshot and activating cache")
 
@@ -375,6 +593,7 @@ class IngestionManager:
                 empire_name=merged_meta.get("empire_name") or merged_meta.get("name"),
                 save_path=save_path,
             )
+            superseded_during_persist = False
             try:
                 parsed = json.loads(briefing_json)
                 if isinstance(parsed, dict):
@@ -384,42 +603,59 @@ class IngestionManager:
                         save_hash=save_hash if isinstance(save_hash, str) else None,
                         briefing=parsed,
                         briefing_json=briefing_json,
+                        is_superseded=lambda rid=request_id: self._is_superseded(rid),
+                        commit_lock=self._lock,
                     )
-                    custom_instructions = self._db.get_session_advisor_custom(
-                        session_id=session_id,
-                    )
+                    if self._is_superseded(request_id):
+                        superseded_during_persist = True
+                    elif session_id is not None:
+                        custom_instructions = self._db.get_session_advisor_custom(
+                            session_id=session_id,
+                        )
             except Exception as e:
-                persist_error = f"Campaign history could not be saved: {e}"
-                logger.warning("snapshot_persist_failed error=%s", e)
+                if self._is_superseded(request_id):
+                    superseded_during_persist = True
+                else:
+                    persist_error = f"Campaign history could not be saved: {e}"
+                    logger.warning("snapshot_persist_failed error=%s", e)
+            if superseded_during_persist or self._is_superseded(request_id):
+                continue
             logger.info("[TIMING] DB persist: %.1fms", (time.time() - persist_start) * 1000)
 
             activate_start = time.time()
-            try:
-                self._companion.apply_precomputed_briefing(
-                    save_path=save_path,
-                    briefing_json=briefing_json,
-                    game_date=str(game_date) if game_date is not None else None,
-                    identity=identity if isinstance(identity, dict) else None,
-                    situation=situation if isinstance(situation, dict) else None,
-                    metadata=merged_meta or None,
-                    save_hash=save_hash if isinstance(save_hash, str) else None,
-                    custom_instructions=custom_instructions,
-                )
-            except Exception as e:
-                with self._lock:
+            # Acquire companion._briefing_lock before self._lock (matching server.py lock order)
+            # so a newer notify_save() cannot race activation and install stale results.
+            with briefing_lock, self._lock:
+                if request_id != self._request_id or self._stop_event.is_set():
+                    continue
+                try:
+                    self._companion.apply_precomputed_briefing(
+                        save_path=save_path,
+                        briefing_json=briefing_json,
+                        game_date=str(game_date) if game_date is not None else None,
+                        identity=identity if isinstance(identity, dict) else None,
+                        situation=situation if isinstance(situation, dict) else None,
+                        metadata=merged_meta or None,
+                        save_hash=save_hash if isinstance(save_hash, str) else None,
+                        custom_instructions=custom_instructions,
+                    )
+                except Exception as e:
+                    self._status.pending_save_path = None
+                    self._status.pending_requested_at = None
+                    self._status.pending_meta = {}
                     self._status.last_error = f"Failed to activate cache: {e}"
                     self._set_stage_locked("error", "activation failed")
-                continue
-            logger.info(
-                "[TIMING] Cache activation: %.1fms",
-                (time.time() - activate_start) * 1000,
-            )
-
-            with self._lock:
-                if request_id != self._request_id:
                     continue
-                self._status.t2_ready = True
+
+                self._status.save_loaded = True
                 self._status.save_id = save_id
+                self._status.current_save_path = str(save_path)
+                self._status.current_save_mtime = mtime
+                self._status.t0_meta = dict(meta)
+                self._status.pending_save_path = None
+                self._status.pending_requested_at = None
+                self._status.pending_meta = {}
+                self._status.t2_ready = True
                 self._status.t2_meta = merged_meta
                 self._status.t2_game_date = str(game_date) if game_date is not None else None
                 self._status.t2_updated_at = time.time()
@@ -429,7 +665,12 @@ class IngestionManager:
                 self._status.t2_last_save_hash = save_hash if isinstance(save_hash, str) else None
                 self._status.last_error = persist_error
                 self._set_stage_locked("ready", "complete briefing ready")
-                logger.info("[TIMING] T2 complete - status now 'ready'")
+
+            logger.info(
+                "[TIMING] Cache activation: %.1fms",
+                (time.time() - activate_start) * 1000,
+            )
+            logger.info("[TIMING] T2 complete - status now 'ready'")
 
     def _run_worker_tier(
         self, tier: Literal["t2"], *, save_path: Path, request_id: int
@@ -441,40 +682,47 @@ class IngestionManager:
             "requested_at": time.time(),
         }
         with self._lock:
+            if request_id != self._request_id or self._stop_event.is_set():
+                return None
             self._active_worker_job = job
             self._active_worker_cancel = cancel_event
             self._status.worker_tier = tier
             self._status.worker_pid = None
 
+        def _record_pid(pid: int) -> None:
+            with self._lock:
+                if request_id == self._request_id and self._active_worker_cancel is cancel_event:
+                    self._status.worker_pid = pid
+
         result: dict[str, Any]
         try:
-            result = run_worker_job(job=job, cancel_event=cancel_event)
+            result = run_worker_job(job=job, cancel_event=cancel_event, on_pid=_record_pid)
         except Exception as e:
             result = {"ok": False, "error": str(e)}
+        finally:
+            with self._lock:
+                if self._active_worker_cancel is cancel_event:
+                    self._cancel_active_worker_locked()
+                self._status.worker_pid = None
+                self._status.worker_tier = None
 
         with self._lock:
-            self._cancel_active_worker_locked()
-            self._status.worker_pid = None
-            self._status.worker_tier = None
+            if request_id != self._request_id or self._stop_event.is_set():
+                return None
 
-        if request_id != self._request_id:
-            return None
-
-        if result.get("error") == "cancelled":
-            with self._lock:
+            if result.get("error") == "cancelled":
                 self._status.cancel_count += 1
-            return None
+                return None
 
-        if not result.get("ok"):
-            err = result.get("error") or "unknown error"
-            with self._lock:
+            if not result.get("ok"):
+                err = result.get("error") or "unknown error"
+                self._status.pending_save_path = None
+                self._status.pending_requested_at = None
+                self._status.pending_meta = {}
+                self._force_t2 = False
                 self._status.last_error = f"{tier} failed: {err}"
                 self._set_stage_locked("error", f"{tier} failed")
-            return None
-        if isinstance(result.get("worker_pid"), int):
-            with self._lock:
-                self._status.worker_pid = int(result["worker_pid"])
-                self._status.worker_tier = tier
+                return None
 
         payload = result.get("payload") if isinstance(result.get("payload"), dict) else None
         return payload or {}

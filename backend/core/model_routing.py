@@ -7,6 +7,7 @@ Advisor and Chronicle generation.
 from __future__ import annotations
 
 import re
+import threading
 import time
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
@@ -72,6 +73,7 @@ class _ModelState:
     reason: str | None = None
 
 
+_MODEL_STATE_LOCK = threading.RLock()
 _MODEL_STATE: dict[str, _ModelState] = {}
 
 
@@ -120,14 +122,15 @@ def route_models_for(
 
 
 def is_model_temporarily_unavailable(model_id: str, *, now: float | None = None) -> bool:
-    state = _MODEL_STATE.get(model_id)
-    if state is None:
-        return False
     timestamp = time.time() if now is None else now
-    if state.unavailable_until <= timestamp:
-        _MODEL_STATE.pop(model_id, None)
-        return False
-    return True
+    with _MODEL_STATE_LOCK:
+        state = _MODEL_STATE.get(model_id)
+        if state is None:
+            return False
+        if state.unavailable_until <= timestamp:
+            _MODEL_STATE.pop(model_id, None)
+            return False
+        return True
 
 
 def get_model_unavailable_event(
@@ -136,7 +139,9 @@ def get_model_unavailable_event(
     skipped_model: str,
     final_model: str,
 ) -> ModelRouteEvent | None:
-    state = _MODEL_STATE.get(skipped_model)
+    with _MODEL_STATE_LOCK:
+        state = _MODEL_STATE.get(skipped_model)
+        reason = state.reason if state is not None else None
     if state is None:
         return None
     return ModelRouteEvent(
@@ -144,8 +149,8 @@ def get_model_unavailable_event(
         attempted_model=skipped_model,
         final_model=final_model,
         fallback=True,
-        reason=state.reason,
-        notice=fallback_notice(skipped_model, final_model, reason=state.reason),
+        reason=reason,
+        notice=fallback_notice(skipped_model, final_model, reason=reason),
     )
 
 
@@ -158,15 +163,17 @@ def mark_model_failure(model_id: str, failure: ModelFailure) -> None:
     else:
         unavailable_until = now + max(float(failure.retry_after_s or 60.0), 5.0)
 
-    _MODEL_STATE[model_id] = _ModelState(
-        unavailable_until=unavailable_until,
-        reason=failure.reason,
-    )
+    with _MODEL_STATE_LOCK:
+        _MODEL_STATE[model_id] = _ModelState(
+            unavailable_until=unavailable_until,
+            reason=failure.reason,
+        )
 
 
 def clear_model_state() -> None:
     """Clear process-local routing state. Intended for tests."""
-    _MODEL_STATE.clear()
+    with _MODEL_STATE_LOCK:
+        _MODEL_STATE.clear()
 
 
 def classify_model_error(error: BaseException | str) -> ModelFailure | None:

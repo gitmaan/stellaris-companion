@@ -68,6 +68,8 @@ def build_model_briefing(briefing: dict[str, Any]) -> dict[str, Any]:
     version = str(meta.get("version") or "").strip()
     major_version = _major_version(version)
 
+    _project_model_history(result)
+    _strip_model_spoilers(result)
     _add_model_facing_war_stats(result)
 
     population: dict[str, Any] = {
@@ -317,18 +319,377 @@ def _version_tuple(version: str) -> tuple[int, int, int] | None:
     return int(match.group(1)), int(match.group(2)), int(match.group(3) or 0)
 
 
-def _add_model_facing_war_stats(briefing: dict[str, Any]) -> None:
-    """Add unambiguous aliases without changing the stored extraction artifact."""
-    military = briefing.get("military")
-    if not isinstance(military, dict):
-        return
-    wars_block = military.get("wars")
-    if not isinstance(wars_block, dict):
-        return
-    wars = wars_block.get("wars")
-    if not isinstance(wars, list):
+def _project_model_history(briefing: dict[str, Any]) -> None:
+    """Replace duplicated briefing['history'] with an explicit non-spoiler allow-list.
+
+    The full HISTORY_SIGNALS payload stays in SQLite for snapshot event detection,
+    while models only receive unique history fields not already present in top-level
+    briefing sections.
+    """
+    raw_history = briefing.get("history")
+    if not isinstance(raw_history, dict):
         return
 
+    projected: dict[str, Any] = {}
+
+    edicts = raw_history.get("edicts")
+    if edicts:
+        projected["edicts"] = edicts
+
+    galaxy = raw_history.get("galaxy")
+    if isinstance(galaxy, dict) and galaxy:
+        safe_galaxy = {k: v for k, v in galaxy.items() if k != "crisis_type" and v is not None}
+        if safe_galaxy:
+            projected["galaxy"] = safe_galaxy
+
+    unread = raw_history.get("unread")
+    if isinstance(unread, list) and unread:
+        projected["unread"] = unread
+
+    leaders = raw_history.get("leaders")
+    if isinstance(leaders, dict):
+        ruler_evidence: dict[str, Any] = {}
+        if leaders.get("ruler_id") is not None:
+            ruler_evidence["ruler_id"] = leaders["ruler_id"]
+        if leaders.get("ruler_name"):
+            ruler_evidence["ruler_name"] = leaders["ruler_name"]
+        if ruler_evidence:
+            projected["ruler"] = ruler_evidence
+
+    subjects = raw_history.get("subjects")
+    if isinstance(subjects, dict) and (
+        subjects.get("as_overlord") or subjects.get("as_subject") or subjects.get("subject_details")
+    ):
+        projected["subjects"] = subjects
+
+    if projected:
+        briefing["history"] = projected
+    else:
+        briefing.pop("history", None)
+
+
+# Shown for a border empire the player has not contacted yet.
+UNCONTACTED_EMPIRE_NAME = "Unknown Empire"  # matches geography.UNKNOWN_EMPIRE_NAME
+
+_DIPLOMATIC_EMPIRE_TYPES = frozenset({"default", "fallen_empire", "awakened_fallen_empire"})
+_ACTIVE_RELATION_KEYS = (
+    "alliance",
+    "rival",
+    "defensive_pact",
+    "non_aggression_pact",
+    "commercial_pact",
+    "research_agreement",
+    "migration_treaty",
+    "embassy",
+    "has_truce",
+)
+
+
+def _relation_has_contact(rel: dict[str, Any], enforce_positive_contact: bool) -> bool:
+    """Return False when a diplomacy relation entry represents an uncontacted empire."""
+    if rel.get("has_contact") is False:
+        return False
+    comms = rel.get("communications")
+    if isinstance(comms, str) and comms.strip().lower() == "no":
+        return False
+    if enforce_positive_contact:
+        if rel.get("has_contact") is True:
+            return True
+        if isinstance(comms, str) and comms.strip().lower() == "yes":
+            return True
+        return any(bool(rel.get(key)) for key in _ACTIVE_RELATION_KEYS)
+    return True
+
+
+def _strip_model_spoilers(briefing: dict[str, Any]) -> None:
+    """Defense-in-depth stripping of hidden-state spoiler fields from model payloads."""
+    species = briefing.get("species")
+    if isinstance(species, dict):
+        species.pop("galaxy_summary", None)
+
+    leviathans = briefing.get("leviathans")
+    if isinstance(leviathans, dict):
+        lev_list = leviathans.get("leviathans")
+        if isinstance(lev_list, list):
+            for entry in lev_list:
+                if isinstance(entry, dict):
+                    entry.pop("reward", None)
+
+    filtered_any_uncontacted = False
+    visible_country_ids: set[str] = set()
+    visible_empire_names: set[str] = set()
+    uncontacted_country_ids: set[str] = set()
+    uncontacted_empire_names: set[str] = set()
+
+    # Whether the relation list says which empires the player has met. Without
+    # it, nothing beyond explicit has_contact flags can be filtered.
+    contacts_known = False
+
+    diplomacy = briefing.get("diplomacy")
+    if isinstance(diplomacy, dict):
+        relations = diplomacy.get("relations")
+        if isinstance(relations, list):
+            dict_relations = [rel for rel in relations if isinstance(rel, dict)]
+            contacts_known = not diplomacy.get("error") and bool(
+                not relations or any(rel.get("country_id") is not None for rel in dict_relations)
+            )
+            enforce_positive_contact = any(
+                "has_contact" in rel or "communications" in rel or "country_id" in rel
+                for rel in dict_relations
+            )
+            visible_relations: list[Any] = []
+            hidden_names: list[str] = []
+            for rel in relations:
+                if not isinstance(rel, dict):
+                    visible_relations.append(rel)
+                    continue
+                if _relation_has_contact(rel, enforce_positive_contact):
+                    visible_relations.append(rel)
+                    if rel.get("country_id") is not None:
+                        visible_country_ids.add(str(rel["country_id"]))
+                    if isinstance(rel.get("empire_name"), str) and rel["empire_name"]:
+                        visible_empire_names.add(rel["empire_name"])
+                else:
+                    if rel.get("country_id") is not None:
+                        uncontacted_country_ids.add(str(rel["country_id"]))
+                    if isinstance(rel.get("empire_name"), str) and rel["empire_name"]:
+                        hidden_names.append(rel["empire_name"])
+
+            uncontacted_empire_names = set(hidden_names) - visible_empire_names
+            filtered_any_uncontacted = len(visible_relations) < len(relations)
+            visible_dict_relations = [rel for rel in visible_relations if isinstance(rel, dict)]
+            diplomacy["relations"] = visible_relations
+
+            if filtered_any_uncontacted:
+                if "relation_count" in diplomacy:
+                    diplomacy["relation_count"] = len(visible_relations)
+                has_country_type = any("country_type" in rel for rel in dict_relations)
+                if "empire_count" in diplomacy or has_country_type:
+                    diplomacy["empire_count"] = (
+                        sum(
+                            1
+                            for rel in visible_dict_relations
+                            if rel.get("country_type") in _DIPLOMATIC_EMPIRE_TYPES
+                        )
+                        if has_country_type
+                        else len(visible_relations)
+                    )
+                if isinstance(diplomacy.get("summary"), dict):
+                    summary = diplomacy["summary"]
+                    if "total_contacts" in summary:
+                        summary["total_contacts"] = len(visible_relations)
+                    if any(k in summary for k in ("positive", "negative", "neutral")):
+
+                        def _rel_opinion(rel: dict[str, Any]) -> float:
+                            val = rel.get("opinion")
+                            return (
+                                val
+                                if isinstance(val, (int, float)) and not isinstance(val, bool)
+                                else 0
+                            )
+
+                        if "positive" in summary:
+                            summary["positive"] = sum(
+                                1 for r in visible_dict_relations if _rel_opinion(r) > 0
+                            )
+                        if "negative" in summary:
+                            summary["negative"] = sum(
+                                1 for r in visible_dict_relations if _rel_opinion(r) < 0
+                            )
+                        if "neutral" in summary:
+                            summary["neutral"] = sum(
+                                1 for r in visible_dict_relations if _rel_opinion(r) == 0
+                            )
+                if "relations_by_type" in diplomacy and isinstance(
+                    diplomacy.get("relations_by_type"), dict
+                ):
+                    by_type: dict[str, int] = {}
+                    for rel in visible_dict_relations:
+                        ctype = rel.get("country_type") or "unknown"
+                        by_type[ctype] = by_type.get(ctype, 0) + 1
+                    diplomacy["relations_by_type"] = by_type
+
+                for partner_key in (
+                    "allies",
+                    "rivals",
+                    "defensive_pacts",
+                    "non_aggression_pacts",
+                    "closed_borders",
+                    "migration_treaties",
+                    "commercial_pacts",
+                ):
+                    partners = diplomacy.get(partner_key)
+                    if isinstance(partners, list):
+                        diplomacy[partner_key] = [
+                            p
+                            for p in partners
+                            if not (
+                                isinstance(p, dict)
+                                and (
+                                    (
+                                        p.get("id") is not None
+                                        and str(p["id"]) not in visible_country_ids
+                                    )
+                                    or (
+                                        p.get("country_id") is not None
+                                        and str(p["country_id"]) not in visible_country_ids
+                                    )
+                                )
+                            )
+                        ]
+                treaties = diplomacy.get("treaties")
+                if isinstance(treaties, list):
+                    diplomacy["treaties"] = [
+                        t
+                        for t in treaties
+                        if not (
+                            isinstance(t, dict)
+                            and t.get("country_id") is not None
+                            and str(t["country_id"]) not in visible_country_ids
+                        )
+                    ]
+
+    if isinstance(species, dict) and filtered_any_uncontacted:
+        known = species.get("known_empire_species")
+        if isinstance(known, list):
+            species["known_empire_species"] = [
+                sp
+                for sp in known
+                if not (
+                    isinstance(sp, dict)
+                    and (
+                        (
+                            sp.get("country_id") is not None
+                            and str(sp["country_id"]) in uncontacted_country_ids
+                        )
+                        or (
+                            isinstance(sp.get("empire"), str)
+                            and sp["empire"] in uncontacted_empire_names
+                        )
+                    )
+                )
+            ]
+        if isinstance(species.get("_note"), str):
+            kept_count = (
+                len(species["known_empire_species"])
+                if isinstance(species.get("known_empire_species"), list)
+                else 0
+            )
+            species["_note"] = (
+                f"Species data covers your empire and {kept_count} "
+                f"diplomatically contacted empires in detail; uncontacted species "
+                f"and gene-modded subspecies are not included."
+            )
+
+    def _keep_fallen_empire(fe: Any) -> bool:
+        # Fallen empires stay hidden until met. A never-met one has no relation
+        # entry at all, so it is kept only when its id is a contacted relation.
+        if not isinstance(fe, dict):
+            return True
+        if fe.get("has_contact") is not None:
+            return fe["has_contact"] is True
+        if not contacts_known:
+            return True
+        cid = fe.get("country_id") if fe.get("country_id") is not None else fe.get("id")
+        if cid is None:
+            return False
+        return str(cid) in visible_country_ids
+
+    for section_key in ("strategic_geography", "geography"):
+        section = briefing.get(section_key)
+        if not isinstance(section, dict):
+            continue
+        borders = section.get("border_neighbors")
+        if isinstance(borders, list):
+            # Border empires are shown even before contact: the player can see
+            # their borders on the map. The extractor names an uncontacted one
+            # with a placeholder (has_contact False); one without that flag whose
+            # id is not among the contacted relations gets the placeholder here.
+            for border in borders:
+                if (
+                    isinstance(border, dict)
+                    and border.get("has_contact") is None
+                    and contacts_known
+                    and border.get("empire_id") is not None
+                    and str(border["empire_id"]) not in visible_country_ids
+                ):
+                    border["empire_name"] = UNCONTACTED_EMPIRE_NAME
+                    border["has_contact"] = False
+        fallen = section.get("fallen_empires")
+        if isinstance(fallen, list):
+            section["fallen_empires"] = [fe for fe in fallen if _keep_fallen_empire(fe)]
+
+    top_fallen = briefing.get("fallen_empires")
+    if isinstance(top_fallen, dict):
+        fe_list = top_fallen.get("fallen_empires")
+        if isinstance(fe_list, list):
+            kept_fe: list[Any] = []
+            hidden_fe: list[Any] = []
+            for fe in fe_list:
+                (kept_fe if _keep_fallen_empire(fe) else hidden_fe).append(fe)
+            kept_ids = {
+                str(fe["country_id"])
+                for fe in kept_fe
+                if isinstance(fe, dict) and fe.get("country_id") is not None
+            }
+            kept_names = {
+                fe["name"]
+                for fe in kept_fe
+                if isinstance(fe, dict) and isinstance(fe.get("name"), str)
+            }
+            hidden_names = {
+                fe["name"]
+                for fe in hidden_fe
+                if isinstance(fe, dict) and isinstance(fe.get("name"), str)
+            } - kept_names
+
+            top_fallen["fallen_empires"] = kept_fe
+            top_fallen["total_count"] = len(kept_fe)
+            top_fallen["dormant_count"] = sum(
+                1 for fe in kept_fe if isinstance(fe, dict) and fe.get("status") == "dormant"
+            )
+            top_fallen["awakened_count"] = sum(
+                1 for fe in kept_fe if isinstance(fe, dict) and fe.get("status") == "awakened"
+            )
+            situation = briefing.get("situation")
+            if isinstance(situation, dict) and isinstance(situation.get("fallen_empires"), dict):
+                if kept_fe:
+                    sit_fe = situation["fallen_empires"]
+                    sit_fe["total_count"] = top_fallen["total_count"]
+                    sit_fe["dormant_count"] = top_fallen["dormant_count"]
+                    sit_fe["awakened_count"] = top_fallen["awakened_count"]
+                    if isinstance(sit_fe.get("empires"), list):
+                        # Situation entries come from the same list; older ones
+                        # carry only the name.
+                        sit_fe["empires"] = [
+                            fe
+                            for fe in sit_fe["empires"]
+                            if not isinstance(fe, dict)
+                            or (
+                                str(fe["country_id"]) in kept_ids
+                                if fe.get("country_id") is not None
+                                else fe.get("name") not in hidden_names
+                            )
+                        ]
+                else:
+                    situation.pop("fallen_empires", None)
+    elif isinstance(top_fallen, list):
+        briefing["fallen_empires"] = [fe for fe in top_fallen if _keep_fallen_empire(fe)]
+
+    situation = briefing.get("situation")
+    if (
+        isinstance(situation, dict)
+        and isinstance(diplomacy, dict)
+        and isinstance(diplomacy.get("relation_count"), int)
+        and "contact_count" in situation
+    ):
+        # Both come from the same relation list, which is filtered above.
+        situation["contact_count"] = diplomacy["relation_count"]
+        situation["contacts_made"] = diplomacy["relation_count"] > 0
+
+
+def _add_model_facing_war_stats(briefing: dict[str, Any]) -> None:
+    """Add unambiguous aliases without changing the stored extraction artifact."""
     aliases = {
         "player_involved_battles": "total_battles",
         "our_side_victories": "our_victories",
@@ -339,15 +700,29 @@ def _add_model_facing_war_stats(briefing: dict[str, Any]) -> None:
         "our_side_army_losses": "our_army_losses",
         "opposing_side_army_losses": "their_army_losses",
     }
-    for war in wars:
-        if not isinstance(war, dict):
-            continue
-        stats = war.get("battle_stats")
-        if not isinstance(stats, dict):
-            continue
-        for alias, source in aliases.items():
-            if source in stats:
-                stats[alias] = stats[source]
+
+    def _apply_aliases(wars_list: Any) -> None:
+        if not isinstance(wars_list, list):
+            return
+        for war in wars_list:
+            if not isinstance(war, dict):
+                continue
+            stats = war.get("battle_stats")
+            if not isinstance(stats, dict):
+                continue
+            for alias, source in aliases.items():
+                if source in stats:
+                    stats[alias] = stats[source]
+
+    military = briefing.get("military")
+    if isinstance(military, dict):
+        wars_block = military.get("wars")
+        if isinstance(wars_block, dict):
+            _apply_aliases(wars_block.get("wars"))
+
+    situation = briefing.get("situation")
+    if isinstance(situation, dict):
+        _apply_aliases(situation.get("wars"))
 
 
 def build_model_briefing_json(raw_briefing_json: str) -> str:

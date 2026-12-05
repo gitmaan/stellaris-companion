@@ -9,8 +9,9 @@ Notifies callbacks when saves are created or modified.
 import asyncio
 import logging
 import sys
+import threading
+import time
 from collections.abc import Awaitable, Callable
-from datetime import datetime
 from pathlib import Path
 
 from watchdog.events import FileSystemEvent, FileSystemEventHandler
@@ -27,7 +28,7 @@ logger = logging.getLogger(__name__)
 
 
 class SaveFileHandler(FileSystemEventHandler):
-    """Handler for save file system events."""
+    """Handler for save file system events with monotonic trailing-edge debounce."""
 
     def __init__(
         self,
@@ -42,55 +43,86 @@ class SaveFileHandler(FileSystemEventHandler):
             on_save_detected: Sync callback when a new save is detected
             on_save_detected_async: Async callback when a new save is detected
             loop: Event loop for async callbacks
-            debounce_seconds: Minimum time between callbacks for same file
+            debounce_seconds: Quiet period before dispatching callbacks for a file
         """
         super().__init__()
         self.on_save_detected = on_save_detected
         self.on_save_detected_async = on_save_detected_async
         self.loop = loop
-        self.debounce_seconds = debounce_seconds
+        self.debounce_seconds = max(0.0, float(debounce_seconds))
+        self._lock = threading.Lock()
         self._last_event: dict[str, float] = {}
+        self._pending_timers: dict[str, threading.Timer] = {}
+        self._stopped = False
 
-    def _should_process(self, path: Path) -> bool:
-        """Check if we should process this event (debouncing)."""
-        path_str = str(path)
-        now = datetime.now().timestamp()
+    def stop(self) -> None:
+        """Cancel any pending debounced callbacks."""
+        with self._lock:
+            self._stopped = True
+            timers = list(self._pending_timers.values())
+            self._pending_timers.clear()
+        for timer in timers:
+            timer.cancel()
 
-        if path_str in self._last_event:
-            elapsed = now - self._last_event[path_str]
-            if elapsed < self.debounce_seconds:
-                return False
-
-        self._last_event[path_str] = now
-        return True
-
-    def _handle_save_event(self, path: Path) -> None:
-        """Handle a detected save file event."""
-        if not self._should_process(path):
-            return
-
+    def _dispatch_save_event(self, path: Path) -> None:
+        """Invoke sync/async callbacks for a debounced save event."""
         logger.info(f"Save file detected: {path.name}")
 
-        # Call sync callback if provided
         if self.on_save_detected:
             try:
                 self.on_save_detected(path)
             except Exception as e:
                 logger.error(f"Error in sync callback: {e}")
 
-        # Call async callback if provided
         if self.on_save_detected_async and self.loop:
             try:
                 asyncio.run_coroutine_threadsafe(self.on_save_detected_async(path), self.loop)
             except Exception as e:
                 logger.error(f"Error scheduling async callback: {e}")
 
+    def _flush_debounced(self, path_str: str, path: Path, token: float) -> None:
+        with self._lock:
+            if self._stopped:
+                return
+            if self._last_event.get(path_str) != token:
+                return
+            self._pending_timers.pop(path_str, None)
+        self._dispatch_save_event(path)
+
+    def _handle_save_event(self, path: Path) -> None:
+        """Schedule a trailing-edge debounced save file notification."""
+        path_str = str(path)
+        now = time.monotonic()
+
+        with self._lock:
+            if self._stopped:
+                return
+            self._last_event[path_str] = now
+            previous = self._pending_timers.pop(path_str, None)
+            if previous is not None:
+                previous.cancel()
+            if self.debounce_seconds <= 0.0:
+                dispatch_now = True
+            else:
+                dispatch_now = False
+                timer = threading.Timer(
+                    self.debounce_seconds,
+                    self._flush_debounced,
+                    args=(path_str, path, now),
+                )
+                timer.daemon = True
+                self._pending_timers[path_str] = timer
+                timer.start()
+
+        if dispatch_now:
+            self._dispatch_save_event(path)
+
     def on_created(self, event: FileSystemEvent) -> None:
         """Handle file creation events."""
         if event.is_directory:
             return
 
-        path = Path(event.src_path)
+        path = Path(str(event.src_path))
         if path.suffix.lower() == ".sav":
             self._handle_save_event(path)
 
@@ -99,7 +131,19 @@ class SaveFileHandler(FileSystemEventHandler):
         if event.is_directory:
             return
 
-        path = Path(event.src_path)
+        path = Path(str(event.src_path))
+        if path.suffix.lower() == ".sav":
+            self._handle_save_event(path)
+
+    def on_moved(self, event: FileSystemEvent) -> None:
+        """Handle atomic temp-file-then-rename save writes."""
+        if event.is_directory:
+            return
+
+        dest_path = getattr(event, "dest_path", None)
+        if not dest_path:
+            return
+        path = Path(str(dest_path))
         if path.suffix.lower() == ".sav":
             self._handle_save_event(path)
 
@@ -128,6 +172,7 @@ class SaveWatcher:
         self.debounce_seconds = debounce_seconds
 
         self._observer: Observer | None = None
+        self._handler: SaveFileHandler | None = None
         self._running = False
         self._loop: asyncio.AbstractEventLoop | None = None
 
@@ -167,6 +212,7 @@ class SaveWatcher:
             loop=self._loop,
             debounce_seconds=self.debounce_seconds,
         )
+        self._handler = handler
 
         # Create and start observer
         self._observer = Observer()
@@ -184,6 +230,10 @@ class SaveWatcher:
         """Stop watching for save files."""
         if not self._running:
             return
+
+        if self._handler is not None:
+            self._handler.stop()
+            self._handler = None
 
         if self._observer:
             self._observer.stop()

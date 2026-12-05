@@ -8,12 +8,21 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import inspect
+import logging
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from backend.core.database import GameDatabase
 from backend.core.json_utils import json_dumps
-from backend.core.utils import safe_float, safe_int
+from backend.core.utils import compute_legacy_snapshot_fingerprint, safe_float, safe_int
+
+logger = logging.getLogger(__name__)
+
+
+class _SupersededCommit(Exception):
+    """Internal control-flow signal to abort a superseded DB transaction cleanly."""
 
 
 def extract_campaign_id_from_gamestate(gamestate: str) -> str | None:
@@ -179,10 +188,28 @@ def build_event_state_from_briefing(briefing: dict[str, Any]) -> dict[str, Any]:
         if k in military
     }
 
-    technology_state = {k: technology.get(k) for k in ("tech_count",) if k in technology}
+    technology_state: dict[str, Any] = {}
+    if "completed_count" in technology:
+        technology_state["completed_count"] = technology.get("completed_count")
+    if "tech_count" in technology:
+        technology_state["tech_count"] = technology.get("tech_count")
+    elif "completed_count" in technology_state:
+        technology_state["tech_count"] = technology_state["completed_count"]
+
     diplomacy_state = {}
     if "federation" in diplomacy:
         diplomacy_state["federation"] = diplomacy.get("federation")
+
+    federation_details_raw = briefing.get("federation_details")
+    federation_details_state: dict[str, Any] | None = None
+    if isinstance(federation_details_raw, dict):
+        filtered_fed = {
+            k: federation_details_raw.get(k)
+            for k in ("federation_id", "name", "type", "level")
+            if k in federation_details_raw and federation_details_raw.get(k) is not None
+        }
+        if filtered_fed:
+            federation_details_state = filtered_fed
 
     # History payload is already “small by design” (built by history enrichment helpers).
     history = briefing.get("history") if isinstance(briefing.get("history"), dict) else {}
@@ -197,6 +224,8 @@ def build_event_state_from_briefing(briefing: dict[str, Any]) -> dict[str, Any]:
         "technology": technology_state,
         "diplomacy": diplomacy_state,
     }
+    if federation_details_state:
+        event_state["federation_details"] = federation_details_state
     if history:
         event_state["history"] = history
 
@@ -340,6 +369,32 @@ def build_history_enrichment(
     return history
 
 
+def _record_events_in_savepoint(
+    db: GameDatabase,
+    *,
+    session_id: str,
+    snapshot_id: int,
+    current_briefing: dict[str, Any],
+) -> None:
+    """Record diff events inside a SAVEPOINT so event failures never lose the snapshot."""
+    db.execute("SAVEPOINT record_events;")
+    try:
+        db.record_events_for_new_snapshot(
+            session_id=session_id,
+            snapshot_id=snapshot_id,
+            current_briefing=current_briefing,
+        )
+    except Exception as exc:
+        logger.warning(
+            "Failed to record events for snapshot %s (preserving snapshot): %s",
+            snapshot_id,
+            exc,
+        )
+        db.execute("ROLLBACK TO SAVEPOINT record_events;")
+    finally:
+        db.execute("RELEASE SAVEPOINT record_events;")
+
+
 def record_snapshot_from_briefing(
     *,
     db: GameDatabase,
@@ -347,7 +402,9 @@ def record_snapshot_from_briefing(
     save_hash: str | None,
     briefing: dict[str, Any],
     briefing_json: str | None = None,
-) -> tuple[bool, int | None, str]:
+    is_superseded: Callable[[], bool] | None = None,
+    commit_lock: Any | None = None,
+) -> tuple[bool, int | None, str | None]:
     """Record a snapshot when you already have a full briefing dict.
 
     This avoids re-parsing gamestate in the main process (useful when ingestion happens
@@ -361,56 +418,83 @@ def record_snapshot_from_briefing(
     history = briefing.get("history") if isinstance(briefing.get("history"), dict) else None
     wars = history.get("wars") if isinstance(history, dict) else None
 
-    session_id = db.get_or_create_active_session(
-        save_id=compute_save_id(
-            campaign_id=resolved_campaign_id,
-            player_id=resolved_player_id,
-            empire_name=metrics.get("empire_name"),
-            save_path=save_path,
-        ),
-        save_path=str(save_path) if save_path else None,
-        empire_name=metrics.get("empire_name"),
-        last_game_date=metrics.get("game_date"),
-    )
-
     from backend.core.story_continuity import register_campaign_source
-
-    register_campaign_source(db, db.get_save_id_for_session(session_id), briefing)
 
     full_json = (
         briefing_json if isinstance(briefing_json, str) and briefing_json else json_dumps(briefing)
     )
-    inserted, snapshot_id = db.insert_snapshot_if_new(
-        session_id=session_id,
-        game_date=metrics.get("game_date"),
-        save_hash=save_hash,
-        military_power=metrics.get("military_power"),
-        colony_count=metrics.get("colony_count"),
-        wars_count=(wars.get("count") if isinstance(wars, dict) else metrics.get("wars_count")),
-        energy_net=metrics.get("energy_net"),
-        alloys_net=metrics.get("alloys_net"),
-        # Full briefings are stored on the session row (latest) and only kept per-snapshot for the baseline.
-        full_briefing_json=full_json,
-        event_state_json=json_dumps(build_event_state_from_briefing(briefing)),
+    event_state_json = json_dumps(build_event_state_from_briefing(briefing))
+    save_id = compute_save_id(
+        campaign_id=resolved_campaign_id,
+        player_id=resolved_player_id,
+        empire_name=metrics.get("empire_name"),
+        save_path=save_path,
     )
+
+    if is_superseded is not None and is_superseded():
+        return False, None, None
+
+    def _before_commit() -> None:
+        if is_superseded is not None and is_superseded():
+            raise _SupersededCommit()
+
+    tx_kwargs: dict[str, Any] = {"immediate": True}
     try:
-        # Reprocessing the same save can contain extractor fixes even when the
-        # snapshot identity is unchanged. Keep the latest briefing fresh without
-        # manufacturing another historical snapshot.
-        db.update_session_latest_briefing(
-            session_id=session_id,
-            latest_briefing_json=full_json,
-            last_game_date=metrics.get("game_date"),
-        )
-    except Exception:
-        pass
-    if inserted and snapshot_id is not None:
-        with contextlib.suppress(Exception):
-            db.record_events_for_new_snapshot(
-                session_id=session_id,
-                snapshot_id=snapshot_id,
-                current_briefing=briefing,
+        params = inspect.signature(db.transaction).parameters
+    except (TypeError, ValueError):
+        params = {}
+    if commit_lock is not None and "commit_lock" in params:
+        tx_kwargs["commit_lock"] = commit_lock
+    if is_superseded is not None and "before_commit" in params:
+        tx_kwargs["before_commit"] = _before_commit
+
+    try:
+        with db.transaction(**tx_kwargs):
+            session_id = db.get_or_create_active_session(
+                save_id=save_id,
+                save_path=str(save_path) if save_path else None,
+                empire_name=metrics.get("empire_name"),
+                last_game_date=metrics.get("game_date"),
             )
+            register_campaign_source(db, db.get_save_id_for_session(session_id), briefing)
+            legacy_save_hash = compute_legacy_snapshot_fingerprint(briefing)
+            inserted, snapshot_id = db.insert_snapshot_if_new(
+                session_id=session_id,
+                game_date=metrics.get("game_date"),
+                save_hash=save_hash,
+                legacy_save_hash=legacy_save_hash,
+                military_power=metrics.get("military_power"),
+                colony_count=metrics.get("colony_count"),
+                wars_count=(
+                    wars.get("count") if isinstance(wars, dict) else metrics.get("wars_count")
+                ),
+                energy_net=metrics.get("energy_net"),
+                alloys_net=metrics.get("alloys_net"),
+                # Full briefings are stored on the session row (latest) and only kept per-snapshot for the baseline.
+                full_briefing_json=full_json,
+                event_state_json=event_state_json,
+            )
+            # Reprocessing the same save can contain extractor fixes even when the
+            # snapshot identity is unchanged. Keep the latest briefing fresh without
+            # manufacturing another historical snapshot.
+            db.update_session_latest_briefing(
+                session_id=session_id,
+                latest_briefing_json=full_json,
+                last_game_date=metrics.get("game_date"),
+            )
+            if inserted and snapshot_id is not None:
+                _record_events_in_savepoint(
+                    db,
+                    session_id=session_id,
+                    snapshot_id=snapshot_id,
+                    current_briefing=briefing,
+                )
+            if is_superseded is not None and is_superseded():
+                raise _SupersededCommit()
+    except _SupersededCommit:
+        return False, None, None
+
+    if inserted and snapshot_id is not None:
         with contextlib.suppress(Exception):
             db.enforce_full_briefing_retention(session_id=session_id)
         with contextlib.suppress(Exception):
@@ -454,51 +538,53 @@ def record_snapshot_from_companion(
     history = briefing.get("history") if isinstance(briefing.get("history"), dict) else {}
     wars = history.get("wars") if isinstance(history, dict) else None
 
-    session_id = db.get_or_create_active_session(
-        save_id=compute_save_id(
-            campaign_id=resolved_campaign_id,
-            player_id=resolved_player_id,
-            empire_name=metrics.get("empire_name"),
-            save_path=save_path,
-        ),
-        save_path=str(save_path) if save_path else None,
-        empire_name=metrics.get("empire_name"),
-        last_game_date=metrics.get("game_date"),
-    )
-
     from backend.core.story_continuity import register_campaign_source
 
-    register_campaign_source(db, db.get_save_id_for_session(session_id), briefing_for_storage)
-
     full_json = json_dumps(briefing_for_storage)
-    inserted, snapshot_id = db.insert_snapshot_if_new(
-        session_id=session_id,
-        game_date=metrics.get("game_date"),
-        save_hash=save_hash,
-        military_power=metrics.get("military_power"),
-        colony_count=metrics.get("colony_count"),
-        wars_count=(wars.get("count") if isinstance(wars, dict) else metrics.get("wars_count")),
-        energy_net=metrics.get("energy_net"),
-        alloys_net=metrics.get("alloys_net"),
-        full_briefing_json=full_json,
-        event_state_json=json_dumps(build_event_state_from_briefing(briefing_for_storage)),
+    event_state_json = json_dumps(build_event_state_from_briefing(briefing_for_storage))
+    save_id = compute_save_id(
+        campaign_id=resolved_campaign_id,
+        player_id=resolved_player_id,
+        empire_name=metrics.get("empire_name"),
+        save_path=save_path,
     )
-    with contextlib.suppress(Exception):
+
+    with db.transaction(immediate=True):
+        session_id = db.get_or_create_active_session(
+            save_id=save_id,
+            save_path=str(save_path) if save_path else None,
+            empire_name=metrics.get("empire_name"),
+            last_game_date=metrics.get("game_date"),
+        )
+        register_campaign_source(db, db.get_save_id_for_session(session_id), briefing_for_storage)
+        legacy_save_hash = compute_legacy_snapshot_fingerprint(briefing_for_storage)
+        inserted, snapshot_id = db.insert_snapshot_if_new(
+            session_id=session_id,
+            game_date=metrics.get("game_date"),
+            save_hash=save_hash,
+            legacy_save_hash=legacy_save_hash,
+            military_power=metrics.get("military_power"),
+            colony_count=metrics.get("colony_count"),
+            wars_count=(wars.get("count") if isinstance(wars, dict) else metrics.get("wars_count")),
+            energy_net=metrics.get("energy_net"),
+            alloys_net=metrics.get("alloys_net"),
+            full_briefing_json=full_json,
+            event_state_json=event_state_json,
+        )
         db.update_session_latest_briefing(
             session_id=session_id,
             latest_briefing_json=full_json,
             last_game_date=metrics.get("game_date"),
         )
-    if inserted and snapshot_id is not None:
-        try:
-            db.record_events_for_new_snapshot(
+        if inserted and snapshot_id is not None:
+            _record_events_in_savepoint(
+                db,
                 session_id=session_id,
                 snapshot_id=snapshot_id,
                 current_briefing=briefing_for_storage,
             )
-        except Exception:
-            # Event generation should never break snapshot recording.
-            pass
+
+    if inserted and snapshot_id is not None:
         with contextlib.suppress(Exception):
             db.enforce_full_briefing_retention(session_id=session_id)
         with contextlib.suppress(Exception):

@@ -139,6 +139,15 @@ def get_war_battle_locations(briefing: dict[str, Any]) -> dict[str, list[str]]:
     return locs
 
 
+def get_war_details_by_id(briefing: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Get preserved war evidence keyed by war ID."""
+    wars = get_wars(briefing)
+    details = wars.get("details_by_id")
+    if not isinstance(details, dict):
+        return {}
+    return {str(war_id): detail for war_id, detail in details.items() if isinstance(detail, dict)}
+
+
 # =============================================================================
 # LEADERS & RULERS
 # =============================================================================
@@ -212,24 +221,23 @@ def get_diplomacy(briefing: dict[str, Any]) -> dict[str, Any]:
 
 
 def get_empire_names(briefing: dict[str, Any]) -> dict[int, str]:
-    """Get empire_names mapping from history.diplomacy.
+    """Get empire_names mapping from history.diplomacy and history.subjects.
 
     Returns:
         Dict mapping country_id (int) to empire name (str)
     """
-    dip = get_diplomacy(briefing)
-    names = dip.get("empire_names")
-    if not isinstance(names, dict):
-        return {}
-
     result: dict[int, str] = {}
-    for k, v in names.items():
-        try:
-            cid = int(k)
-            if isinstance(v, str) and v.strip():
-                result[cid] = v.strip()
-        except (ValueError, TypeError):
+    for source in (get_subjects(briefing), get_diplomacy(briefing)):
+        names = source.get("empire_names") if isinstance(source, dict) else None
+        if not isinstance(names, dict):
             continue
+        for k, v in names.items():
+            try:
+                cid = int(k)
+                if isinstance(v, str) and v.strip():
+                    result[cid] = v.strip()
+            except (ValueError, TypeError):
+                continue
     return result
 
 

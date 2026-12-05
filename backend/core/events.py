@@ -43,6 +43,7 @@ from backend.core.snapshot_reader import (
     get_treaty_reading,
     get_unread_signals,
     get_war_battle_locations,
+    get_war_details_by_id,
     get_wars_by_id,
 )
 from stellaris_companion.technology_names import technology_label
@@ -96,10 +97,28 @@ def _federation(briefing: dict[str, Any]) -> tuple[int | None, str | None]:
     snapshots taken before it was recorded.
     """
     diplomacy = briefing.get("diplomacy") if isinstance(briefing, dict) else None
-    federation_id = safe_int(diplomacy.get("federation")) if isinstance(diplomacy, dict) else None
+    raw_fed = diplomacy.get("federation") if isinstance(diplomacy, dict) else None
+    details = briefing.get("federation_details") if isinstance(briefing, dict) else None
+    if isinstance(raw_fed, dict):
+        federation_id = safe_int(
+            raw_fed.get("federation_id")
+            if raw_fed.get("federation_id") is not None
+            else raw_fed.get("id")
+        )
+        name = (
+            (details.get("name") if isinstance(details, dict) else None)
+            or raw_fed.get("name")
+            or raw_fed.get("federation_name")
+        )
+        if federation_id is None and isinstance(details, dict):
+            federation_id = safe_int(details.get("federation_id"))
+        if federation_id is None:
+            return None, None
+        return federation_id, name.strip() if isinstance(name, str) and name.strip() else None
+
+    federation_id = safe_int(raw_fed)
     if federation_id is None:
         return None, None
-    details = briefing.get("federation_details")
     name = details.get("name") if isinstance(details, dict) else None
     return federation_id, name.strip() if isinstance(name, str) and name.strip() else None
 
@@ -285,7 +304,20 @@ def carry_unread_history(
     the previous reading of each signal it could not read itself, and still
     names as unread the signals no earlier snapshot read either.
     """
+
+    def _diplomacy_has_error(snapshot: dict[str, Any]) -> bool:
+        hist = snapshot.get("history")
+        dip = hist.get("diplomacy") if isinstance(hist, dict) else None
+        if isinstance(dip, dict) and dip.get("error"):
+            return True
+        top_dip = snapshot.get("diplomacy")
+        return isinstance(top_dip, dict) and bool(top_dip.get("error"))
+
     prev_unread, curr_unread = get_unread_signals(prev), get_unread_signals(curr)
+    if _diplomacy_has_error(prev):
+        prev_unread = prev_unread | {"diplomacy"}
+    if _diplomacy_has_error(curr):
+        curr_unread = curr_unread | {"diplomacy"}
     if not prev_unread and not curr_unread:
         return prev, curr
     if not isinstance(prev.get("history"), dict) or not prev["history"]:
@@ -355,8 +387,18 @@ def compute_events(
             )
 
     # Military fleet count change
-    prev_mil_fleets = safe_int(prev.get("military", {}).get("military_fleets"))
-    curr_mil_fleets = safe_int(curr.get("military", {}).get("military_fleets"))
+    prev_mil_dict = prev.get("military", {}) if isinstance(prev.get("military"), dict) else {}
+    curr_mil_dict = curr.get("military", {}) if isinstance(curr.get("military"), dict) else {}
+    prev_mil_fleets = safe_int(
+        prev_mil_dict.get("military_fleets")
+        if prev_mil_dict.get("military_fleets") is not None
+        else prev_mil_dict.get("fleet_count")
+    )
+    curr_mil_fleets = safe_int(
+        curr_mil_dict.get("military_fleets")
+        if curr_mil_dict.get("military_fleets") is not None
+        else curr_mil_dict.get("fleet_count")
+    )
     if (
         prev_mil_fleets is not None
         and curr_mil_fleets is not None
@@ -402,8 +444,18 @@ def compute_events(
         )
 
     # Tech count change
-    prev_tech = safe_int(prev.get("technology", {}).get("tech_count"))
-    curr_tech = safe_int(curr.get("technology", {}).get("tech_count"))
+    prev_tech_dict = prev.get("technology", {}) if isinstance(prev.get("technology"), dict) else {}
+    curr_tech_dict = curr.get("technology", {}) if isinstance(curr.get("technology"), dict) else {}
+    prev_tech = safe_int(
+        prev_tech_dict.get("completed_count")
+        if prev_tech_dict.get("completed_count") is not None
+        else prev_tech_dict.get("tech_count")
+    )
+    curr_tech = safe_int(
+        curr_tech_dict.get("completed_count")
+        if curr_tech_dict.get("completed_count") is not None
+        else curr_tech_dict.get("tech_count")
+    )
     if prev_tech is not None and curr_tech is not None and curr_tech > prev_tech:
         diff = curr_tech - prev_tech
         events.append(
@@ -565,35 +617,62 @@ def compute_events(
     curr_wars = get_wars_by_id(curr)
     if prev_wars is None or curr_wars is None:
         prev_wars = curr_wars = {}
-    started = sorted(curr_wars[war_id] for war_id in set(curr_wars) - set(prev_wars))
-    ended = sorted(prev_wars[war_id] for war_id in set(prev_wars) - set(curr_wars))
-    for name in started[:5]:
+    started_ids = sorted(set(curr_wars) - set(prev_wars), key=lambda wid: (curr_wars[wid], wid))
+    ended_ids = sorted(set(prev_wars) - set(curr_wars), key=lambda wid: (prev_wars[wid], wid))
+    curr_war_details = get_war_details_by_id(curr)
+    for war_id in started_ids[:5]:
+        name = curr_wars[war_id]
+        detail = curr_war_details.get(war_id, {})
+        started_data: dict[str, Any] = {
+            "war_id": war_id,
+            "war_name": name,
+            "from_snapshot_id": from_snapshot_id,
+            "to_snapshot_id": to_snapshot_id,
+        }
+        if detail.get("war_goal"):
+            started_data["war_goal"] = detail["war_goal"]
         events.append(
             DetectedEvent(
                 event_type="war_started",
                 summary=f"War started: {name}",
-                data={
-                    "war_name": name,
-                    "from_snapshot_id": from_snapshot_id,
-                    "to_snapshot_id": to_snapshot_id,
-                },
+                data=started_data,
             )
         )
     prev_battle_locs = get_war_battle_locations(prev)
-    for name in ended[:5]:
-        # Enrich with battle locations from previous snapshot (where war still existed)
-        locs = prev_battle_locs.get(name, [])
+    prev_war_details = get_war_details_by_id(prev)
+    for war_id in ended_ids[:5]:
+        name = prev_wars[war_id]
+        detail = prev_war_details.get(war_id, {})
+        # Enrich with preserved war evidence from previous snapshot (where war still existed)
+        raw_locs = detail.get("battle_locations")
+        locs = (
+            [str(loc) for loc in raw_locs[:3] if loc]
+            if isinstance(raw_locs, list) and raw_locs
+            else prev_battle_locs.get(name, [])[:3]
+        )
         loc_text = f" (fought at {', '.join(locs[:3])})" if locs else ""
+        ended_data: dict[str, Any] = {
+            "war_id": war_id,
+            "war_name": name,
+            "battle_locations": locs[:3],
+            "from_snapshot_id": from_snapshot_id,
+            "to_snapshot_id": to_snapshot_id,
+        }
+        if detail.get("war_goal"):
+            ended_data["war_goal"] = detail["war_goal"]
+        if detail.get("our_side"):
+            ended_data["our_side"] = detail["our_side"]
+        if detail.get("start_date"):
+            ended_data["start_date"] = detail["start_date"]
+        if isinstance(detail.get("battle_stats"), dict) and detail["battle_stats"]:
+            ended_data["battle_stats"] = detail["battle_stats"]
+        if isinstance(detail.get("strategic_control"), dict) and detail["strategic_control"]:
+            ended_data["strategic_control"] = detail["strategic_control"]
         events.append(
             DetectedEvent(
                 event_type="war_ended",
                 summary=f"War ended: {name}{loc_text}",
-                data={
-                    "war_name": name,
-                    "battle_locations": locs[:3],
-                    "from_snapshot_id": from_snapshot_id,
-                    "to_snapshot_id": to_snapshot_id,
-                },
+                data=ended_data,
             )
         )
 
@@ -716,29 +795,45 @@ def compute_events(
     curr_ruler_id = curr_ruler.get("ruler_id")
 
     if prev_ruler_id is not None and curr_ruler_id is not None and prev_ruler_id != curr_ruler_id:
-        old_ruler_died = prev_ruler_id in removed
-        if not old_ruler_died and prev_ruler_id in curr_leaders:
-            old_ruler_data = curr_leaders.get(prev_ruler_id, {})
-            if old_ruler_data.get("death_date"):
-                old_ruler_died = True
+        old_ruler_data = curr_leaders.get(prev_ruler_id, {})
+        old_ruler_died = bool(old_ruler_data.get("death_date"))
+        # The game deletes a leader who dies, so a previous ruler missing from
+        # the new roster died or otherwise left; an election leaves them in it.
+        old_ruler_gone = (
+            not old_ruler_died
+            and bool(curr_leaders)
+            and prev_ruler_id in prev_leaders
+            and prev_ruler_id not in curr_leaders
+        )
 
-        if not old_ruler_died:
-            prev_name = prev_ruler.get("ruler_name") or f"Ruler #{prev_ruler_id}"
-            curr_name = curr_ruler.get("ruler_name") or f"Ruler #{curr_ruler_id}"
-            events.append(
-                DetectedEvent(
-                    event_type="ruler_changed",
-                    summary=f"New ruler: {curr_name} (replacing {prev_name})",
-                    data={
-                        "prev_ruler_id": prev_ruler_id,
-                        "prev_ruler_name": prev_name,
-                        "new_ruler_id": curr_ruler_id,
-                        "new_ruler_name": curr_name,
-                        "from_snapshot_id": from_snapshot_id,
-                        "to_snapshot_id": to_snapshot_id,
-                    },
-                )
+        prev_name = prev_ruler.get("ruler_name") or f"Ruler #{prev_ruler_id}"
+        curr_name = curr_ruler.get("ruler_name") or f"Ruler #{curr_ruler_id}"
+        if old_ruler_died:
+            summary = f"New ruler: {curr_name} (succeeded {prev_name} after death)"
+            cause = "succession_after_death"
+        elif old_ruler_gone:
+            summary = f"New ruler: {curr_name} (succeeded {prev_name}, who died or left office)"
+            cause = "previous_ruler_died_or_left"
+        else:
+            summary = f"New ruler: {curr_name} (replacing {prev_name})"
+            cause = "election_or_change"
+        events.append(
+            DetectedEvent(
+                event_type="ruler_changed",
+                summary=summary,
+                data={
+                    "prev_ruler_id": prev_ruler_id,
+                    "prev_ruler_name": prev_name,
+                    "new_ruler_id": curr_ruler_id,
+                    "new_ruler_name": curr_name,
+                    "old_ruler_died": old_ruler_died,
+                    "old_ruler_left_roster": old_ruler_gone,
+                    "cause": cause,
+                    "from_snapshot_id": from_snapshot_id,
+                    "to_snapshot_id": to_snapshot_id,
+                },
             )
+        )
 
     # Diplomacy shifts - using snapshot_reader
     prev_allies, prev_rivals, prev_treaties = get_diplomacy_sets(prev)
@@ -1256,21 +1351,30 @@ def compute_events(
     prev_crisis_level = prev_menace.get("crisis_level", 0)
     curr_crisis_level = curr_menace.get("crisis_level", 0)
     if curr_menace.get("has_crisis_perk") and curr_crisis_level > prev_crisis_level:
+        crisis_path = curr_menace.get("crisis_path")
         if curr_crisis_level == 5:
-            summary = "Became the Crisis! (level 5 - Aetherophasic Engine unlocked)"
+            if crisis_path == "cosmogenesis":
+                summary = "Became the Crisis! (level 5 - Horizon Needle / Cosmogenesis apex)"
+            elif isinstance(crisis_path, str) and crisis_path and crisis_path != "galactic_nemesis":
+                summary = f"Became the Crisis! (level 5 - {crisis_path.replace('_', ' ').title()})"
+            else:
+                summary = "Became the Crisis! (level 5 - Aetherophasic Engine unlocked)"
         else:
             summary = f"Crisis level increased to {curr_crisis_level}"
+        data: dict[str, Any] = {
+            "prev_level": prev_crisis_level,
+            "new_level": curr_crisis_level,
+            "menace_level": curr_menace.get("menace_level", 0),
+            "from_snapshot_id": from_snapshot_id,
+            "to_snapshot_id": to_snapshot_id,
+        }
+        if isinstance(crisis_path, str) and crisis_path:
+            data["crisis_path"] = crisis_path
         events.append(
             DetectedEvent(
                 event_type="crisis_level_increased",
                 summary=summary,
-                data={
-                    "prev_level": prev_crisis_level,
-                    "new_level": curr_crisis_level,
-                    "menace_level": curr_menace.get("menace_level", 0),
-                    "from_snapshot_id": from_snapshot_id,
-                    "to_snapshot_id": to_snapshot_id,
-                },
+                data=data,
             )
         )
 
