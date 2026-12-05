@@ -621,6 +621,7 @@
         "ollama": "OLLAMA",
         "lm_studio": "LM STUDIO",
         "openrouter": "OPENROUTER",
+        "deepseek": "DEEPSEEK",
         "custom": "POINT DE TERMINAISON PERSONNALISÉ"
       },
       "providerHelp": {
@@ -628,6 +629,7 @@
         "ollama": "Exécute Advisor et Chronicle via Ollama sur cet appareil. Ouvrez Ollama et chargez un modèle avant de continuer.",
         "lm_studio": "Exécute Advisor et Chronicle via LM Studio sur cet appareil. Ouvrez LM Studio et chargez un modèle avant de continuer.",
         "openrouter": "Utilise votre compte OpenRouter et vous permet de choisir parmi les modèles hébergés.",
+        "deepseek": "Utilise votre clé API DeepSeek et vous permet de choisir parmi les modèles DeepSeek.",
         "custom": "Connecte un autre service d'IA compatible à Advisor et Chronicle."
       }
     },
@@ -752,9 +754,12 @@
       "keyRemoved": "Clé enregistrée supprimée.",
       "copyDetails": "Copier les informations d’assistance",
       "testNotice": "La vérification envoie une petite requête de test pouvant consommer votre quota. Aucune donnée de campagne n’est envoyée.",
+      "deepseekKey": "CLÉ API DEEPSEEK",
+      "getDeepSeekKey": "Obtenir une clé API DeepSeek",
       "help": {
         "gemini": "Utilisez l’IA Google dans Companion. Créez une clé de connexion dans Google AI Studio et collez-la ci-dessous.",
         "openrouter": "Choisissez parmi de nombreux modèles avec un compte OpenRouter. Connectez-vous dans le navigateur ou saisissez une clé existante.",
+        "deepseek": "Utilisez DeepSeek dans Companion. Créez une clé API sur la plateforme DeepSeek et collez-la ci-dessous.",
         "ollama": "Ouvrez Ollama et téléchargez un modèle de discussion. Companion pourra alors le trouver sur cet ordinateur.",
         "lm_studio": "Ouvrez LM Studio, chargez un modèle de discussion et démarrez le serveur local dans l’onglet Developer.",
         "custom": "Utilisez un service compatible OpenAI. Saisissez l’adresse de connexion fournie par votre fournisseur."
@@ -889,7 +894,7 @@
       "stepTitle": "Configurer l’IA",
       "defaultProvider": "Fournisseur par défaut",
       "title": "Clé API Google Gemini (facultative)",
-      "description": "Gemini alimente le conseiller et la Chronique par défaut. Vous pouvez ignorer cette étape et configurer Ollama, LM Studio ou OpenRouter dans les paramètres.",
+      "description": "Gemini alimente le conseiller et la Chronique par défaut. Vous pouvez ignorer cette étape et configurer Ollama, LM Studio, OpenRouter ou DeepSeek dans les paramètres.",
       "keyLabel": "Clé API",
       "ready": "Prêt",
       "missing": "Non renseignée",

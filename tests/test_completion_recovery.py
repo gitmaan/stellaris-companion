@@ -34,7 +34,9 @@ def reply(text="完整回答。", finish="stop", **extra):
     )
 
 
-def generator_with(*responses, model="deepseek-flash", url="https://api.deepseek.com/v1"):
+def generator_with(
+    *responses, model="deepseek-flash", url="https://api.deepseek.com/v1", provider="custom"
+):
     requests = []
     queue = iter(responses)
 
@@ -47,7 +49,7 @@ def generator_with(*responses, model="deepseek-flash", url="https://api.deepseek
 
     generator = OpenAICompatibleAdvisorGenerator(
         config=AdvisorProviderConfig(
-            provider="custom", model=model, base_url=url, api_key="secret"
+            provider=provider, model=model, base_url=url, api_key="secret"
         ),
         client=httpx.Client(transport=httpx.MockTransport(handle)),
     )
@@ -55,17 +57,25 @@ def generator_with(*responses, model="deepseek-flash", url="https://api.deepseek
 
 
 @pytest.mark.parametrize(
-    ("model", "url", "limits"),
+    ("provider", "model", "url", "limits"),
     [
-        ("deepseek-flash", "https://api.deepseek.com/v1", [8192, 16384]),
-        ("deepseek-chat", "https://api.deepseek.com", [8192, 8192]),
-        ("deepseek-flash", "http://127.0.0.1:1234/v1", [4096, 4096]),
-        ("future-model", "https://api.deepseek.com", [4096, 4096]),
-        ("deepseek-flash", "https://proxy.example/v1", [4096, 4096]),
+        ("deepseek", "deepseek-flash", "https://api.deepseek.com", [8192, 16384]),
+        ("deepseek", "deepseek-v4-flash", "https://api.deepseek.com", [8192, 16384]),
+        ("deepseek", "deepseek-v4-pro", "https://api.deepseek.com", [8192, 16384]),
+        ("deepseek", "deepseek-reasoner", "https://api.deepseek.com", [8192, 16384]),
+        ("deepseek", "deepseek-chat", "https://api.deepseek.com", [8192, 8192]),
+        ("custom", "deepseek-flash", "https://api.deepseek.com/v1", [8192, 16384]),
+        ("custom", "deepseek-v4-flash", "https://api.deepseek.com/beta", [8192, 16384]),
+        ("custom", "deepseek-chat", "https://api.deepseek.com", [8192, 8192]),
+        ("custom", "deepseek-flash", "http://127.0.0.1:1234/v1", [4096, 4096]),
+        ("custom", "future-model", "https://api.deepseek.com", [4096, 4096]),
+        ("custom", "deepseek-flash", "https://proxy.example/v1", [4096, 4096]),
     ],
 )
-def test_truncation_recovers_once_with_supported_limits(model, url, limits, caplog):
-    generator, requests = generator_with(reply("半个句子", "length"), reply(), model=model, url=url)
+def test_truncation_recovers_once_with_supported_limits(provider, model, url, limits, caplog):
+    generator, requests = generator_with(
+        reply("半个句子", "length"), reply(), model=model, url=url, provider=provider
+    )
     with caplog.at_level(logging.INFO):
         result = generator.generate(
             system_prompt="private instructions", user_prompt="private campaign"
@@ -283,3 +293,84 @@ def test_chronicle_rejects_partial_even_from_an_adapter_that_returns_valid_json(
             purpose_label="Current era",
         )
     assert generator.generate.call_count == 1
+
+
+def test_deepseek_preset_recovery_preserves_reasoning_effort_and_omits_temperature():
+    generator, requests = generator_with(
+        reply("半个句子", "length"),
+        reply("完整回答。", "stop"),
+        model="deepseek-v4-flash",
+        url="https://api.deepseek.com",
+        provider="deepseek",
+    )
+    result = generator.generate(system_prompt="system", user_prompt="question", purpose="advisor")
+    assert result.completion["status"] == "complete"
+    assert result.completion["recovered"] is True
+    assert [request["max_tokens"] for request in requests] == [8192, 16384]
+    for request in requests:
+        assert request["reasoning_effort"] == "low"
+        assert "temperature" not in request
+        assert "max_completion_tokens" not in request
+
+
+def test_deepseek_blank_stop_repairs_once_at_same_allowance():
+    generator, requests = generator_with(
+        reply("", "stop"),
+        reply("完整回答。", "stop"),
+        model="deepseek-flash",
+        url="https://api.deepseek.com",
+        provider="deepseek",
+    )
+    result = generator.generate(system_prompt="system", user_prompt="question", purpose="advisor")
+    assert result.text == "完整回答。"
+    assert result.completion["status"] == "complete"
+    assert result.completion["attempts"] == 2
+    assert result.completion["recovered"] is True
+    assert [request["max_tokens"] for request in requests] == [8192, 8192]
+    assert "non-empty, complete response" in requests[1]["messages"][1]["content"]
+
+
+def test_deepseek_repeated_blank_stop_raises_empty_response():
+    generator, requests = generator_with(
+        reply("", "stop"),
+        reply("   ", "stop"),
+        model="deepseek-flash",
+        url="https://api.deepseek.com",
+        provider="deepseek",
+    )
+    with pytest.raises(AdvisorProviderError) as error:
+        generator.generate(system_prompt="system", user_prompt="question", purpose="advisor")
+    assert error.value.code == "PROVIDER_EMPTY_RESPONSE"
+    assert len(requests) == 2
+
+
+@pytest.mark.parametrize(
+    ("provider", "model", "url"),
+    [
+        ("custom", "deepseek-flash", "https://proxy.example/v1"),
+        ("custom", "deepseek-v4-flash", "https://api.deepseek.com.example/v1"),
+        ("custom", "deepseek-flash", "http://127.0.0.1:1234/v1"),
+        ("openrouter", "deepseek/deepseek-v4-flash", "https://openrouter.ai/api/v1"),
+    ],
+)
+def test_deepseek_proxy_or_third_party_endpoints_stay_isolated(provider, model, url):
+    generator, requests = generator_with(
+        reply(),
+        reply(VALID_JSON),
+        model=model,
+        url=url,
+        provider=provider,
+    )
+    generator.generate(system_prompt="system", user_prompt="question", purpose="advisor")
+    generator.generate(
+        system_prompt="system",
+        user_prompt="history",
+        purpose="chronicle",
+        response_schema=CurrentEraOutput,
+    )
+    assert requests[0]["max_tokens"] == 4096
+    assert requests[0]["temperature"] == 1
+    assert "reasoning_effort" not in requests[0]
+    assert requests[1]["max_tokens"] == 4096
+    assert requests[1]["response_format"]["type"] == "json_schema"
+    assert "reasoning_effort" not in requests[1]

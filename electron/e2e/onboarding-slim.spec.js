@@ -5,6 +5,7 @@ const http = require('node:http')
 const { test, expect, _electron: electron } = require('@playwright/test')
 const { createMockChronicleBackend } = require('./helpers/mockBackend')
 const { getElectronLaunchArgs } = require('./helpers/electronLaunch')
+const zhHans = require('../renderer/i18n/locales/zh-Hans/common.json')
 const dir = path.resolve(__dirname, '..')
 const artifacts = path.resolve(dir, '..', 'artifacts/onboarding-slim-2026-10-02')
 async function fixture(options = {}) {
@@ -500,5 +501,110 @@ test('OpenRouter browser credentials stay opaque and late sign-in cannot save af
     await expect(page.getByRole('heading', { name: 'Find your saves' })).toBeVisible()
     expect(await app.evaluate(() => globalThis.__browserCancelled)).toBe(1)
     expect(await app.evaluate(() => globalThis.__browserSaves.length)).toBe(1)
+  } finally { await f.close() }
+})
+
+test('DeepSeek onboarding prioritizes zh-Hans card order, supports Back from model picker, and saves the chosen model and key', async () => {
+  const f = await fixture()
+  try {
+    const { page, app } = f
+    await app.evaluate(() => {
+      const originalFetch = globalThis.fetch
+      globalThis.__deepSeekOnboardingRequests = []
+      globalThis.fetch = async (url, options = {}) => {
+        const href = String(url)
+        if (!href.startsWith('https://api.deepseek.com/')) return originalFetch(url, options)
+        const headers = options.headers || {}
+        const auth = typeof headers.get === 'function'
+          ? headers.get('authorization')
+          : headers.Authorization || headers.authorization || ''
+        if (href.endsWith('/models')) {
+          return Response.json({
+            data: [
+              { id: 'deepseek-flash' },
+              { id: 'deepseek-v4-pro' },
+            ],
+          })
+        }
+        const body = JSON.parse(options.body)
+        globalThis.__deepSeekOnboardingRequests.push({ url: href, auth, body })
+        return Response.json({
+          model: body.model,
+          choices: [{ message: { content: '{"status":"ok"}' }, finish_reason: 'stop' }],
+        })
+      }
+    })
+
+    await start(page)
+    const cards = page.locator('[data-onboarding-content] .grid button')
+    await expect(cards).toHaveCount(4)
+    await expect(cards.nth(0)).toContainText('Gemini')
+    await expect(cards.nth(1)).toContainText('DeepSeek')
+    await expect(cards.nth(2)).toContainText('OpenRouter')
+    await expect(cards.nth(3)).toContainText('Local models')
+
+    await page.getByTestId('onboarding-language').selectOption('zh-Hans')
+    await expect(page.locator('html')).toHaveAttribute('lang', 'zh-Hans')
+    await expect(cards.nth(0)).toContainText('DeepSeek')
+    await expect(cards.nth(1)).toContainText('Gemini')
+    await expect(cards.nth(2)).toContainText('OpenRouter')
+    await expect(cards.nth(3)).toContainText(zhHans.onboarding.slim.localModels)
+
+    await cards.nth(0).click()
+    const connectDeepSeek = page.getByRole('button', {
+      name: zhHans.onboarding.slim.connectProvider.replace('{{provider}}', 'DeepSeek'),
+      exact: true,
+    })
+    await expect(connectDeepSeek).toBeDisabled()
+    await page.locator('#onboarding-api-key').fill('sk-deepseek-onboarding')
+    await connectDeepSeek.click()
+
+    await expect(page.getByRole('radio', { name: 'deepseek-flash', exact: true })).toBeChecked()
+    await expect(page.getByRole('radio', { name: 'deepseek-v4-pro', exact: true })).toBeVisible()
+
+    // Back from the DeepSeek model picker must return to DeepSeek key entry with the draft intact.
+    await page.getByRole('button', { name: zhHans.onboarding.actions.back, exact: true }).click()
+    await expect(page.locator('#onboarding-api-key')).toHaveValue('sk-deepseek-onboarding')
+    await connectDeepSeek.click()
+
+    await expect(page.getByRole('radio', { name: 'deepseek-flash', exact: true })).toBeChecked()
+    await page.getByRole('button', { name: zhHans.onboarding.slim.refreshModels, exact: true }).click()
+    await expect(page.getByRole('radio', { name: 'deepseek-flash', exact: true })).toBeChecked()
+    expect(await app.evaluate(() => globalThis.__deepSeekOnboardingRequests.length)).toBe(0)
+
+    await page.getByRole('radio', { name: 'deepseek-v4-pro', exact: true }).check()
+    await page.getByRole('button', { name: zhHans.onboarding.slim.useModel, exact: true }).click()
+    await expect(page.getByRole('heading', { name: zhHans.onboarding.slim.findSaves })).toBeVisible()
+    await expect(page.getByText(
+      zhHans.onboarding.slim.providerConnected.replace('{{provider}}', 'DeepSeek'),
+      { exact: true },
+    )).toBeVisible()
+
+    let settings = await page.evaluate(() => window.electronAPI.getSettings())
+    expect(settings.advisorProvider).toBe('deepseek')
+    expect(settings.advisorModel).toBe('deepseek-v4-pro')
+    expect(settings.deepSeekApiKeySet).toBe(true)
+    expect(settings.deepSeekApiKey).not.toContain('sk-deepseek-onboarding')
+
+    const firstProbe = await app.evaluate(() => globalThis.__deepSeekOnboardingRequests[0])
+    expect(firstProbe.auth).toBe('Bearer sk-deepseek-onboarding')
+    expect(firstProbe.body.model).toBe('deepseek-v4-pro')
+    expect(firstProbe.body.response_format).toEqual({ type: 'json_object' })
+    expect(firstProbe.body.reasoning_effort).toBe('none')
+
+    // Re-entering DeepSeek preserves the entered key and allows switching to deepseek-flash.
+    await page.getByRole('button', { name: zhHans.onboarding.actions.back, exact: true }).click()
+    await cards.nth(0).click()
+    await expect(page.locator('#onboarding-api-key')).toHaveValue('sk-deepseek-onboarding')
+    await connectDeepSeek.click()
+    await expect(page.getByRole('radio', { name: 'deepseek-v4-pro', exact: true })).toBeChecked()
+    await page.getByRole('radio', { name: 'deepseek-flash', exact: true }).check()
+    await page.getByRole('button', { name: zhHans.onboarding.slim.useModel, exact: true }).click()
+    await expect(page.getByRole('heading', { name: zhHans.onboarding.slim.findSaves })).toBeVisible()
+
+    settings = await page.evaluate(() => window.electronAPI.getSettings())
+    expect(settings.advisorProvider).toBe('deepseek')
+    expect(settings.advisorModel).toBe('deepseek-flash')
+    expect(settings.deepSeekApiKeySet).toBe(true)
   } finally { await f.close() }
 })

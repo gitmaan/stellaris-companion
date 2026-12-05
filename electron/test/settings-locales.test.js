@@ -66,3 +66,21 @@ test('keeps provider setup simple without overstating the connection probe', () 
   assert.match(advisor.modelReady, /structured responses supported/i)
   assert.doesNotMatch(advisor.modelReady, /advisor.*chronicle ready/i)
 })
+
+test('ships DeepSeek provider copy across every locale and preserves the brand in en-XA', () => {
+  for (const locale of fs.readdirSync(localesDir)) {
+    const filePath = path.join(localesDir, locale, 'common.json')
+    const messages = JSON.parse(fs.readFileSync(filePath, 'utf8'))
+
+    assert.ok(messages.settings?.advisor?.providers?.deepseek, `${locale}: missing DeepSeek provider label`)
+    assert.ok(messages.settings?.advisor?.providerHelp?.deepseek, `${locale}: missing DeepSeek provider help`)
+    assert.ok(messages.settings?.aiSetup?.help?.deepseek, `${locale}: missing DeepSeek AI setup help`)
+    assert.ok(messages.settings?.aiSetup?.deepseekKey, `${locale}: missing DeepSeek key label`)
+    assert.ok(messages.settings?.aiSetup?.getDeepSeekKey, `${locale}: missing DeepSeek key link label`)
+    assert.match(messages.onboarding?.provider?.description || '', /DeepSeek/, `${locale}: onboarding description should mention DeepSeek`)
+  }
+
+  const pseudo = JSON.parse(fs.readFileSync(path.join(localesDir, 'en-XA', 'common.json'), 'utf8'))
+  assert.match(pseudo.settings.aiSetup.help.deepseek, /DeepSeek/)
+  assert.match(pseudo.settings.aiSetup.getDeepSeekKey, /DeepSeek/)
+})

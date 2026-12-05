@@ -12,10 +12,10 @@ Usage:
 
 Environment Variables:
     GOOGLE_API_KEY: Google API key when Gemini is selected
-    STELLARIS_ADVISOR_PROVIDER: gemini, ollama, lm_studio, openrouter, or custom
+    STELLARIS_ADVISOR_PROVIDER: gemini, chatgpt, ollama, lm_studio, openrouter, deepseek, or custom
     STELLARIS_ADVISOR_MODEL: Model used for non-Gemini Advisor and Chronicle calls
-    STELLARIS_ADVISOR_BASE_URL: OpenAI-compatible API base URL
-    STELLARIS_ADVISOR_API_KEY: Optional key for the selected compatible provider
+    STELLARIS_ADVISOR_BASE_URL: OpenAI-compatible API base URL (pinned for fixed-endpoint presets like deepseek)
+    STELLARIS_ADVISOR_API_KEY: API key for DeepSeek, OpenRouter, or a custom provider
     STELLARIS_API_TOKEN: Bearer token for API authentication (required)
     STELLARIS_DB_PATH: Path to SQLite history DB (optional)
     STELLARIS_SAVE_PATH: Path to a specific save file to load (optional)
@@ -105,12 +105,13 @@ Environment Variables:
   GOOGLE_API_KEY        Google API key when Gemini is selected
   STELLARIS_ADVISOR_PROVIDER
                         Provider for Advisor and Chronicle generation
+                        (gemini, chatgpt, ollama, lm_studio, openrouter, deepseek, or custom)
   STELLARIS_ADVISOR_MODEL
                         Model identifier for a non-Gemini provider
   STELLARIS_ADVISOR_BASE_URL
                         OpenAI-compatible provider API base URL
   STELLARIS_ADVISOR_API_KEY
-                        API key for OpenRouter or a custom provider
+                        API key for DeepSeek, OpenRouter, or a custom provider
   STELLARIS_API_TOKEN   Bearer token for API authentication (required)
   STELLARIS_DB_PATH     Path to SQLite history DB (optional)
   STELLARIS_SAVE_PATH   Path to a specific save file (optional)

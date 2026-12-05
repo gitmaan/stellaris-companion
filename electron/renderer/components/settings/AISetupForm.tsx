@@ -15,6 +15,7 @@ export type AISetupValues = Pick<
   | 'advisorBaseUrl'
   | 'googleApiKey'
   | 'openRouterApiKey'
+  | 'deepSeekApiKey'
   | 'customProviderApiKey'
 > & { openRouterCredentialId?: string }
 interface Model {
@@ -59,6 +60,7 @@ function initialValues(settings?: Partial<Settings> | null): AISetupValues {
     advisorBaseUrl: settings?.advisorBaseUrl || '',
     googleApiKey: settings?.googleApiKey || '',
     openRouterApiKey: settings?.openRouterApiKey || '',
+    deepSeekApiKey: settings?.deepSeekApiKey || '',
     customProviderApiKey: settings?.customProviderApiKey || '',
   }
 }
@@ -66,6 +68,7 @@ const names: Record<AdvisorProvider, string> = {
   chatgpt: 'ChatGPT',
   gemini: 'Gemini',
   openrouter: 'OpenRouter',
+  deepseek: 'DeepSeek',
   ollama: 'Ollama',
   lm_studio: 'LM Studio',
   custom: 'Custom',
@@ -78,6 +81,7 @@ const errorKeys: Record<string, string> = {
   PROVIDER_RATE_LIMITED: 'providerRateLimited',
   PROVIDER_BILLING_FAILED: 'providerBillingFailed',
   PROVIDER_CONTEXT_LIMIT: 'providerContextLimit',
+  PROVIDER_INVALID_RESPONSE: 'providerInvalidResponse',
   PROVIDER_EMPTY_RESPONSE: 'providerEmptyResponse',
   PROVIDER_REQUEST_FAILED: 'providerRequestFailed',
 }
@@ -121,7 +125,9 @@ export function AISetupForm({
       ? 'googleApiKey'
       : provider === 'openrouter'
         ? 'openRouterApiKey'
-        : 'customProviderApiKey'
+        : provider === 'deepseek'
+          ? 'deepSeekApiKey'
+          : 'customProviderApiKey'
   const apiKey = isLocal ? '' : values[keyField]
   const hasKey = Boolean(
     apiKey.trim() || (provider === 'openrouter' && values.openRouterCredentialId)
@@ -145,6 +151,7 @@ export function AISetupForm({
       next.advisorProvider ||
       next.advisorBaseUrl !== undefined ||
       next.openRouterApiKey !== undefined ||
+      next.deepSeekApiKey !== undefined ||
       next.customProviderApiKey !== undefined
     ) {
       setModels([])
@@ -197,9 +204,11 @@ export function AISetupForm({
         ? draft.googleApiKey
         : draft.advisorProvider === 'openrouter'
           ? draft.openRouterApiKey
-          : draft.advisorProvider === 'custom'
-            ? draft.customProviderApiKey
-            : '',
+          : draft.advisorProvider === 'deepseek'
+            ? draft.deepSeekApiKey
+            : draft.advisorProvider === 'custom'
+              ? draft.customProviderApiKey
+              : '',
     credentialId: draft.advisorProvider === 'openrouter' ? draft.openRouterCredentialId : undefined,
   })
 
@@ -373,8 +382,10 @@ export function AISetupForm({
       ? 'https://aistudio.google.com/usage'
       : provider === 'openrouter'
         ? 'https://openrouter.ai/credits'
-        : null
-  const requiresKey = provider === 'gemini' || provider === 'openrouter'
+        : provider === 'deepseek'
+          ? 'https://platform.deepseek.com/top_up'
+          : null
+  const requiresKey = provider === 'gemini' || provider === 'openrouter' || provider === 'deepseek'
   const missingRequired =
     (requiresKey && !hasKey) || (provider === 'custom' && !values.advisorBaseUrl.trim())
   const errorKey = errorKeys[result?.errorCode || ''] || 'providerRequestFailed'
@@ -451,6 +462,26 @@ export function AISetupForm({
                 />
               </div>
             </details>
+          </>
+        )}
+        {provider === 'deepseek' && (
+          <>
+            <HUDInput
+              label={t('settings.aiSetup.deepseekKey')}
+              type="password"
+              autoComplete="off"
+              value={values.deepSeekApiKey}
+              onChange={(event) => change({ deepSeekApiKey: event.target.value })}
+              placeholder="sk-…"
+            />
+            <a
+              className="inline-block text-sm text-accent-cyan underline"
+              href="https://platform.deepseek.com/api_keys"
+              target="_blank"
+              rel="noreferrer"
+            >
+              {t('settings.aiSetup.getDeepSeekKey')}
+            </a>
           </>
         )}
         {provider === 'custom' && (
@@ -610,6 +641,7 @@ export function AISetupForm({
           </a>
         )}
         {(provider === 'openrouter' ||
+          provider === 'deepseek' ||
           provider === 'custom' ||
           provider === 'gemini' ||
           values.advisorModel.includes(':cloud')) && (

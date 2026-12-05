@@ -1,7 +1,7 @@
 const net = require('node:net')
 const { modelCatalog, selectionFamily, stableFamilyModels } = require('./modelCatalog')
 
-const ADVISOR_PROVIDER_VALUES = ['gemini', 'chatgpt', 'ollama', 'lm_studio', 'openrouter', 'custom']
+const ADVISOR_PROVIDER_VALUES = ['gemini', 'chatgpt', 'ollama', 'lm_studio', 'openrouter', 'deepseek', 'custom']
 const DEFAULT_ADVISOR_PROVIDER = 'gemini'
 
 const ADVISOR_PROVIDER_PRESETS = {
@@ -23,6 +23,12 @@ const ADVISOR_PROVIDER_PRESETS = {
     requiresApiKey: true,
     allowBaseUrlOverride: false,
   },
+  deepseek: {
+    label: 'DeepSeek',
+    baseUrl: modelCatalog.deepseek?.baseUrl || 'https://api.deepseek.com',
+    requiresApiKey: true,
+    allowBaseUrlOverride: false,
+  },
 }
 
 function normalizeAdvisorProvider(rawValue) {
@@ -31,6 +37,7 @@ function normalizeAdvisorProvider(rawValue) {
   const aliases = {
     lmstudio: 'lm_studio',
     open_router: 'openrouter',
+    deep_seek: 'deepseek',
     openai_compatible: 'custom',
   }
   const resolved = aliases[normalized] || normalized
@@ -275,6 +282,15 @@ function computeCustomApiKeyUpdate({
   return { action: 'keep' }
 }
 
+function isOfficialDeepSeek(selected, resolvedBaseUrl) {
+  if (selected === 'deepseek') return true
+  if (selected !== 'custom') return false
+  const officialUrls = Array.isArray(modelCatalog.deepseek?.officialBaseUrls)
+    ? modelCatalog.deepseek.officialBaseUrls
+    : [ADVISOR_PROVIDER_PRESETS.deepseek.baseUrl]
+  return officialUrls.includes(resolvedBaseUrl)
+}
+
 function getAdvisorProviderLabel(provider) {
   const selected = normalizeAdvisorProvider(provider)
   if (selected === 'gemini') return 'Gemini'
@@ -473,11 +489,16 @@ async function discoverAdvisorModels({
       : undefined
     if (openaiDefault) openaiDefault.recommended = true
 
+    const deepseekDefault = isOfficialDeepSeek(selected, resolvedBaseUrl)
+      ? models.find(model => model.id === modelCatalog.deepseek?.defaultModel)
+      : undefined
+    if (deepseekDefault) deepseekDefault.recommended = true
+
     return {
       ok: true,
       models: [...latestChoices, ...models],
       // A family choice resolves only to a concrete model observed in this catalog.
-      suggestedModel: openaiDefault?.id || latestChoices[0]?.id || (models.length === 1 ? models[0].id : undefined),
+      suggestedModel: openaiDefault?.id || deepseekDefault?.id || latestChoices[0]?.id || (models.length === 1 ? models[0].id : undefined),
       baseUrl: resolvedBaseUrl,
       provider: selected,
     }
@@ -616,16 +637,26 @@ async function testAdvisorModel({
     baseBody.max_completion_tokens = 2048
     baseBody.reasoning_effort = effort
   }
+  const officialDeepSeek = isOfficialDeepSeek(selected, resolvedBaseUrl)
+  if (officialDeepSeek) {
+    baseBody.max_tokens = 2048
+    const deepseekProbeEffort = modelCatalog.deepseek?.reasoningEffort?.[resolvedModel]?.probe
+    if (deepseekProbeEffort) {
+      baseBody.reasoning_effort = deepseekProbeEffort
+    }
+  }
   const structuredBody = {
     ...baseBody,
-    response_format: {
-      type: 'json_schema',
-      json_schema: {
-        name: 'stellaris_connection_test',
-        strict: true,
-        schema: responseSchema,
-      },
-    },
+    response_format: officialDeepSeek
+      ? { type: 'json_object' }
+      : {
+          type: 'json_schema',
+          json_schema: {
+            name: 'stellaris_connection_test',
+            strict: true,
+            schema: responseSchema,
+          },
+        },
   }
   if (selected === 'openrouter') {
     structuredBody.provider = { require_parameters: true }
@@ -653,13 +684,50 @@ async function testAdvisorModel({
       return providerFailure(selected, response, payload, apiKey)
     }
 
-    const content = payload?.choices?.[0]?.message?.content
+    const choice = payload?.choices?.[0]
+    const finishReason = typeof choice?.finish_reason === 'string'
+      ? choice.finish_reason.trim().toLowerCase()
+      : ''
+    const refusal = typeof choice?.message?.refusal === 'string'
+      ? choice.message.refusal.trim()
+      : ''
+    const content = choice?.message?.content
     const text = typeof content === 'string'
       ? content
       : Array.isArray(content)
         ? content.map((part) => typeof part === 'string' ? part : part?.text || '').join('\n')
         : ''
+    if (refusal || finishReason === 'content_filter') {
+      return {
+        ok: false,
+        errorCode: 'PROVIDER_REQUEST_FAILED',
+        error: refusal
+          ? `${getAdvisorProviderLabel(selected)} refused the model test: ${redactProviderMessage(refusal, apiKey)}`
+          : `${getAdvisorProviderLabel(selected)} blocked the model test response (${finishReason}).`,
+      }
+    }
+    if (finishReason === 'insufficient_system_resource' || finishReason === 'aborted') {
+      return {
+        ok: false,
+        errorCode: 'PROVIDER_UNAVAILABLE',
+        error: `${getAdvisorProviderLabel(selected)} could not finish the model test right now (${finishReason}). Try again shortly.`,
+      }
+    }
     if (!text.trim()) return { ok: false, errorCode: 'PROVIDER_EMPTY_RESPONSE', error: 'The model returned no answer.' }
+    if (finishReason === 'length') {
+      return {
+        ok: false,
+        errorCode: 'PROVIDER_INVALID_RESPONSE',
+        error: `${getAdvisorProviderLabel(selected)} returned an incomplete model test response (${finishReason}).`,
+      }
+    }
+    if (finishReason && finishReason !== 'stop') {
+      return {
+        ok: false,
+        errorCode: 'PROVIDER_REQUEST_FAILED',
+        error: `${getAdvisorProviderLabel(selected)} returned an unsupported completion state (${finishReason}).`,
+      }
+    }
     const start = text.indexOf('{')
     const end = text.lastIndexOf('}')
     if (start < 0 || end < start) {
@@ -762,6 +830,7 @@ module.exports = {
   computeCustomApiKeyUpdate,
   isFixedPresetProvider,
   isLocalOrPrivateHost,
+  isOfficialDeepSeek,
   normalizeAdvisorProvider,
   normalizeProviderBaseUrl,
   getProviderUrlOrigin,

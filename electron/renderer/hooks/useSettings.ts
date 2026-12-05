@@ -33,6 +33,7 @@ export const ADVISOR_PROVIDER_VALUES = [
   'ollama',
   'lm_studio',
   'openrouter',
+  'deepseek',
   'custom',
 ] as const
 export type AdvisorProvider = (typeof ADVISOR_PROVIDER_VALUES)[number]
@@ -43,6 +44,7 @@ export function normalizeAdvisorProvider(rawValue: unknown): AdvisorProvider {
   const normalized = rawValue.trim().toLowerCase().replace(/[ -]/g, '_')
   if (normalized === 'lmstudio') return 'lm_studio'
   if (normalized === 'open_router') return 'openrouter'
+  if (normalized === 'deep_seek') return 'deepseek'
   if (normalized === 'openai_compatible') return 'custom'
   return (ADVISOR_PROVIDER_VALUES as readonly string[]).includes(normalized)
     ? normalized as AdvisorProvider
@@ -102,6 +104,8 @@ export interface Settings {
   googleApiKeySet: boolean
   openRouterApiKey: string
   openRouterApiKeySet: boolean
+  deepSeekApiKey: string
+  deepSeekApiKeySet: boolean
   customProviderApiKey: string
   customProviderApiKeySet: boolean
   customApiKeyNeedsReentry?: boolean
@@ -183,6 +187,8 @@ export function useSettings(): UseSettingsResult {
         advisorBaseUrl: loaded.advisorBaseUrl || '',
         openRouterApiKey: loaded.openRouterApiKey || '',
         openRouterApiKeySet: !!loaded.openRouterApiKeySet,
+        deepSeekApiKey: loaded.deepSeekApiKey || '',
+        deepSeekApiKeySet: !!loaded.deepSeekApiKeySet,
         customProviderApiKey: loaded.customProviderApiKey || '',
         customProviderApiKeySet: !!loaded.customProviderApiKeySet,
         customApiKeyNeedsReentry: !!loaded.customApiKeyNeedsReentry,
@@ -232,6 +238,10 @@ export function useSettings(): UseSettingsResult {
 
         if (newSettings.openRouterApiKey !== undefined && !newSettings.openRouterApiKey.includes('...')) {
           updated.openRouterApiKeySet = !!newSettings.openRouterApiKey
+        }
+
+        if (newSettings.deepSeekApiKey !== undefined && !newSettings.deepSeekApiKey.includes('...')) {
+          updated.deepSeekApiKeySet = !!newSettings.deepSeekApiKey
         }
 
         if (newSettings.customProviderApiKey !== undefined && !newSettings.customProviderApiKey.includes('...')) {

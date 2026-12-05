@@ -64,6 +64,7 @@ function registerSettingsIpcHandlers({
     if (typeof submitted === 'string' && !submitted.includes('...')) return submitted.trim()
     if (provider === 'gemini') return settings.googleApiKey
     if (provider === 'openrouter') return settings.openRouterApiKey
+    if (provider === 'deepseek') return settings.deepSeekApiKey
     if (['custom', 'ollama', 'lm_studio'].includes(provider)) {
       let targetBaseUrl = ''
       try {

@@ -614,6 +614,7 @@
         "ollama": "OLLAMA",
         "lm_studio": "LM STUDIO",
         "openrouter": "OPENROUTER",
+        "deepseek": "DEEPSEEK",
         "custom": "BENUTZERDEFINIERTER ENDPUNKT"
       },
       "providerHelp": {
@@ -621,6 +622,7 @@
         "ollama": "Führt Advisor und Chronicle über Ollama auf diesem Gerät aus. Öffnen Sie Ollama und laden Sie ein Modell, bevor Sie fortfahren.",
         "lm_studio": "Führt Advisor und Chronicle über LM Studio auf diesem Gerät aus. Öffnen Sie LM Studio und laden Sie ein Modell, bevor Sie fortfahren.",
         "openrouter": "Verwendet Ihr OpenRouter-Konto und ermöglicht Ihnen die Auswahl aus gehosteten Modellen.",
+        "deepseek": "Verwendet Ihren DeepSeek-API-Schlüssel und ermöglicht die Auswahl aus DeepSeek-Modellen.",
         "custom": "Verbindet einen anderen kompatiblen KI-Dienst mit Advisor und Chronicle."
       }
     },
@@ -745,9 +747,12 @@
       "keyRemoved": "Gespeicherter Schlüssel entfernt.",
       "copyDetails": "Supportdetails kopieren",
       "testNotice": "Prüfungen senden eine kleine Testanfrage, die Kontingent verbrauchen kann. Kampagnendaten werden nicht gesendet.",
+      "deepseekKey": "DEEPSEEK-API-SCHLÜSSEL",
+      "getDeepSeekKey": "DeepSeek-API-Schlüssel holen",
       "help": {
         "gemini": "Google-KI in Companion nutzen. In Google AI Studio einen Verbindungsschlüssel erstellen und unten einfügen.",
         "openrouter": "Mit einem OpenRouter-Konto aus vielen Modellen wählen. Im Browser verbinden oder einen vorhandenen Schlüssel eingeben.",
+        "deepseek": "DeepSeek in Companion nutzen. Auf der DeepSeek-Plattform einen API-Schlüssel erstellen und unten einfügen.",
         "ollama": "Ollama öffnen und ein Chatmodell herunterladen. Companion kann es dann auf diesem Computer finden.",
         "lm_studio": "LM Studio öffnen, ein Chatmodell laden und den lokalen Server im Tab „Developer“ starten.",
         "custom": "Einen OpenAI-kompatiblen Dienst nutzen. Die vom Anbieter angegebene Verbindungsadresse eingeben."
@@ -880,7 +885,7 @@
       "stepTitle": "KI einrichten",
       "defaultProvider": "Standardanbieter",
       "title": "Google Gemini-API-Schlüssel (optional)",
-      "description": "Gemini unterstützt standardmäßig Berater und Chronik. Du kannst diesen Schritt überspringen und Ollama, LM Studio oder OpenRouter in den Einstellungen einrichten.",
+      "description": "Gemini unterstützt standardmäßig Berater und Chronik. Du kannst diesen Schritt überspringen und Ollama, LM Studio, OpenRouter oder DeepSeek in den Einstellungen einrichten.",
       "keyLabel": "API-Schlüssel",
       "ready": "Bereit",
       "missing": "Nicht eingegeben",

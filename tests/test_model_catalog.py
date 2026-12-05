@@ -15,6 +15,7 @@ from backend.core.advisor_providers import (
     OpenAICompatibleAdvisorGenerator,
 )
 from stellaris_companion.model_catalog import (
+    MODEL_CATALOG,
     ModelCatalogCache,
     selection_family,
     stable_family_models,
@@ -177,3 +178,29 @@ def test_native_gemini_refreshes_automatic_tiers_and_keeps_explicit_selection():
     generator.generate(system_prompt="System", user_prompt="User", model="gemini-3.5-flash-lite")
     assert calls == ["gemini-4-flash", "gemini-4-flash", "gemini-3.5-flash-lite"]
     assert result.model == "gemini-4-flash-001"
+
+
+def test_deepseek_catalog_contract_and_family_isolation():
+    deepseek = MODEL_CATALOG["deepseek"]
+    assert deepseek["baseUrl"] == "https://api.deepseek.com"
+    assert deepseek["officialBaseUrls"] == [
+        "https://api.deepseek.com",
+        "https://api.deepseek.com/v1",
+        "https://api.deepseek.com/beta",
+    ]
+    assert deepseek["defaultModel"] == "deepseek-flash"
+    assert deepseek["outputLimits"] == {
+        "deepseek-flash": 16384,
+        "deepseek-v4-flash": 16384,
+        "deepseek-v4-pro": 16384,
+        "deepseek-reasoner": 16384,
+        "deepseek-chat": 8192,
+    }
+    for model_id in ("deepseek-flash", "deepseek-v4-flash", "deepseek-v4-pro"):
+        assert deepseek["reasoningEffort"][model_id] == {
+            "advisor": "low",
+            "chronicle": "none",
+            "probe": "none",
+        }
+    with pytest.raises(ValueError):
+        selection_family("stellaris:latest-stable/deepseek-flash", "deepseek")

@@ -7,6 +7,7 @@ const { test, expect, _electron: electron } = require('@playwright/test')
 
 const { createMockChronicleBackend } = require('./helpers/mockBackend')
 const { getElectronLaunchArgs } = require('./helpers/electronLaunch')
+const zhHans = require('../renderer/i18n/locales/zh-Hans/common.json')
 
 const electronDir = path.resolve(__dirname, '..')
 
@@ -520,6 +521,127 @@ test('model discovery exposes the full catalog and preserves saved choices acros
     expect((await page.evaluate(() => window.electronAPI.getSettings())).advisorModel).toBe('anthropic/claude-sonnet-5')
   } finally {
     await app.close()
+    await backend.stop()
+    await fs.rm(profile, { recursive: true, force: true })
+  }
+})
+
+test('configures DeepSeek in Settings, persists across reload, and shows zh-Hans 402 billing errors', async () => {
+  const backend = createMockChronicleBackend()
+  const backendPort = await backend.start()
+  const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'stellaris-deepseek-e2e-'))
+  let app = await launchApp(backendPort, profile)
+
+  const installDeepSeekMock = async (electronApp, initialMode = 'ok') => {
+    await electronApp.evaluate((_electron, mode) => {
+      globalThis.__deepSeekMode = mode
+      globalThis.__deepSeekRequests = []
+      const realFetch = globalThis.fetch
+      globalThis.fetch = async (url, options = {}) => {
+        const href = String(url)
+        if (!href.startsWith('https://api.deepseek.com/')) return realFetch(url, options)
+        const headers = options.headers || {}
+        const auth = typeof headers.get === 'function'
+          ? headers.get('authorization')
+          : headers.Authorization || headers.authorization || ''
+        if (href.endsWith('/models')) {
+          globalThis.__deepSeekRequests.push({ url: href, auth })
+          return Response.json({
+            data: [
+              { id: 'deepseek-flash' },
+              { id: 'deepseek-v4-pro' },
+            ],
+          })
+        }
+        const body = JSON.parse(options.body)
+        globalThis.__deepSeekRequests.push({ url: href, auth, body })
+        if (globalThis.__deepSeekMode === 'billing') {
+          return Response.json(
+            { error: { message: 'Insufficient Balance' } },
+            { status: 402 },
+          )
+        }
+        return Response.json({
+          model: body.model,
+          choices: [{ message: { content: '{"status":"ok"}' }, finish_reason: 'stop' }],
+        })
+      }
+    }, initialMode)
+  }
+
+  try {
+    await installDeepSeekMock(app, 'ok')
+    const page = await app.firstWindow()
+    await page.waitForLoadState('domcontentloaded')
+    await page.getByRole('button', { name: /Config/i }).click()
+    await page.getByRole('button', { name: /Online provider/i }).click()
+
+    const providerSelect = page.getByLabel('PROVIDER')
+    await expect(providerSelect).toHaveValue('openrouter')
+    await providerSelect.selectOption('deepseek')
+    await expect(page.getByRole('link', { name: 'Get DeepSeek API key' })).toHaveAttribute(
+      'href',
+      'https://platform.deepseek.com/api_keys',
+    )
+    await expect(page.getByRole('link', { name: 'Manage usage and billing' })).toHaveAttribute(
+      'href',
+      'https://platform.deepseek.com/top_up',
+    )
+
+    await page.getByLabel('DEEPSEEK API KEY', { exact: true }).fill('sk-deepseek-fixture')
+    await page.getByRole('button', { name: 'Find models', exact: true }).click()
+
+    const modelSelect = page.getByLabel('MODEL', { exact: true })
+    await expect(modelSelect).toHaveValue('deepseek-flash')
+    await page.getByRole('button', { name: 'Check and save', exact: true }).click()
+    await expect(page.getByText('AI setup saved. Connection verified.')).toBeVisible()
+
+    const requests = await app.evaluate(() => globalThis.__deepSeekRequests)
+    const probe = requests.find((req) => req.url.endsWith('/chat/completions'))
+    expect(probe).toBeTruthy()
+    expect(probe.url).toBe('https://api.deepseek.com/chat/completions')
+    expect(probe.auth).toBe('Bearer sk-deepseek-fixture')
+    expect(probe.body.model).toBe('deepseek-flash')
+    expect(probe.body.response_format).toEqual({ type: 'json_object' })
+    expect(probe.body.reasoning_effort).toBe('none')
+    expect(probe.body.max_tokens).toBe(2048)
+
+    const saved = await page.evaluate(() => window.electronAPI.getSettings())
+    expect(saved.advisorProvider).toBe('deepseek')
+    expect(saved.advisorModel).toBe('deepseek-flash')
+    expect(saved.deepSeekApiKeySet).toBe(true)
+    expect(saved.deepSeekApiKey).not.toContain('sk-deepseek-fixture')
+
+    await app.close()
+    app = await launchApp(backendPort, profile)
+    await installDeepSeekMock(app, 'billing')
+    const reloadedPage = await app.firstWindow()
+    await reloadedPage.waitForLoadState('domcontentloaded')
+    await reloadedPage.getByRole('button', { name: /Config/i }).click()
+    await expect(reloadedPage.getByLabel('PROVIDER')).toHaveValue('deepseek')
+    await expect(reloadedPage.getByLabel('MODEL', { exact: true })).toHaveValue('deepseek-flash')
+    const sessionOnlyStorage = await reloadedPage.getByText(/cannot securely save API keys right now/i).isVisible()
+    await expect(reloadedPage.getByLabel('DEEPSEEK API KEY', { exact: true })).toHaveValue(
+      sessionOnlyStorage ? '' : '****...****',
+    )
+
+    await reloadedPage.evaluate(() => window.electronAPI.saveSettings({ language: 'zh-Hans' }))
+    await reloadedPage.reload()
+    await reloadedPage.waitForLoadState('domcontentloaded')
+    await reloadedPage.getByRole('button', { name: new RegExp(zhHans.app.tabs.settings) }).click()
+    await reloadedPage.getByRole('button', { name: new RegExp(zhHans.settings.advisor.providerGroups.gemini) }).click()
+    await reloadedPage.getByRole('button', { name: new RegExp(zhHans.settings.advisor.providerGroups.other) }).click()
+    await expect(reloadedPage.getByLabel(zhHans.settings.advisor.otherProviderLabel)).toHaveValue('deepseek')
+
+    await reloadedPage.getByLabel(zhHans.settings.aiSetup.deepseekKey, { exact: true }).fill('sk-deepseek-billing')
+    await reloadedPage.getByRole('button', { name: zhHans.settings.aiSetup.findModels, exact: true }).click()
+    await expect(reloadedPage.getByLabel(zhHans.settings.advisor.modelLabel, { exact: true })).toHaveValue('deepseek-flash')
+    await reloadedPage.getByRole('button', { name: zhHans.settings.aiSetup.checkSave, exact: true }).click()
+    await expect(reloadedPage.getByRole('alert')).toContainText(
+      zhHans.chat.errors.providerBillingFailed.replace('{{provider}}', 'DeepSeek'),
+    )
+  } finally {
+    await app?.close()
     await backend.stop()
     await fs.rm(profile, { recursive: true, force: true })
   }

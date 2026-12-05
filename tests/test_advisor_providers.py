@@ -62,11 +62,46 @@ def test_provider_config_uses_ollama_preset(monkeypatch):
         ("LM Studio", "lm_studio"),
         ("lmstudio", "lm_studio"),
         ("open-router", "openrouter"),
+        ("DeepSeek", "deepseek"),
+        ("deep-seek", "deepseek"),
+        ("deep_seek", "deepseek"),
+        ("deep seek", "deepseek"),
         ("unknown", "gemini"),
     ],
 )
 def test_normalize_advisor_provider(raw, expected):
     assert normalize_advisor_provider(raw) == expected
+
+
+def test_provider_config_uses_deepseek_preset_and_pins_base_url(monkeypatch):
+    monkeypatch.setenv("STELLARIS_ADVISOR_PROVIDER", "deepseek")
+    monkeypatch.setenv("STELLARIS_ADVISOR_MODEL", "deepseek-flash")
+    monkeypatch.setenv("STELLARIS_ADVISOR_API_KEY", "sk-deepseek-test")
+    monkeypatch.setenv("STELLARIS_ADVISOR_BASE_URL", "https://proxy.example/v1")
+
+    config = AdvisorProviderConfig.from_environment(base_url="http://127.0.0.1:9999/v1")
+
+    assert config.provider == "deepseek"
+    assert config.display_name == "DeepSeek"
+    assert config.base_url == "https://api.deepseek.com"
+    assert config.model == "deepseek-flash"
+    assert config.api_key == "sk-deepseek-test"
+    assert config.is_configured is True
+
+
+def test_deepseek_requires_api_key():
+    config = AdvisorProviderConfig(
+        provider="deepseek",
+        model="deepseek-flash",
+        base_url="https://api.deepseek.com",
+    )
+    assert config.is_configured is False
+    generator = OpenAICompatibleAdvisorGenerator(config=config)
+
+    with pytest.raises(AdvisorProviderError) as exc_info:
+        generator.generate(system_prompt="system", user_prompt="user")
+
+    assert exc_info.value.code == "ADVISOR_PROVIDER_NOT_CONFIGURED"
 
 
 def test_normalize_base_url_removes_endpoint_suffix():
@@ -627,3 +662,241 @@ def test_gemini_default_reports_actionable_errors(error, expected_code):
         generator.generate(system_prompt="system", user_prompt="user")
     assert result.value.code == expected_code
     assert attempts == ["gemini-3.8-flash"]
+
+
+@pytest.mark.parametrize(
+    ("provider", "base_url"),
+    [
+        ("deepseek", "https://api.deepseek.com"),
+        ("custom", "https://api.deepseek.com"),
+        ("custom", "https://api.deepseek.com/v1"),
+        ("custom", "https://api.deepseek.com/beta"),
+    ],
+)
+@pytest.mark.parametrize("model", ["deepseek-flash", "deepseek-v4-flash", "deepseek-v4-pro"])
+def test_official_deepseek_uses_json_object_and_reasoning_effort(provider, base_url, model):
+    requests: list[tuple[httpx.Headers, dict]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        requests.append((request.headers, body))
+        content = '{"status":"CHRONICLE_READY"}' if "response_format" in body else "Build alloys."
+        return httpx.Response(
+            200,
+            json={
+                "model": model,
+                "choices": [{"message": {"content": content}, "finish_reason": "stop"}],
+            },
+        )
+
+    config = AdvisorProviderConfig(
+        provider=provider,
+        model=model,
+        base_url=base_url,
+        api_key="sk-deepseek-secret",
+    )
+    generator = OpenAICompatibleAdvisorGenerator(
+        config=config,
+        client=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+
+    advisor_result = generator.generate(
+        system_prompt="Advisor system",
+        user_prompt="Advisor prompt",
+        purpose="advisor",
+    )
+    chronicle_result = generator.generate(
+        system_prompt="Chronicle system",
+        user_prompt="Chronicle prompt",
+        purpose="chronicle",
+        response_schema=StructuredProbe,
+    )
+
+    assert advisor_result.text == "Build alloys."
+    assert chronicle_result.schema_fallback_used is False
+    assert StructuredProbe.model_validate_json(chronicle_result.text).status == "CHRONICLE_READY"
+    assert len(requests) == 2
+
+    advisor_headers, advisor_body = requests[0]
+    assert advisor_headers.get("Authorization") == "Bearer sk-deepseek-secret"
+    assert advisor_headers.get("X-OpenRouter-Title") is None
+    assert advisor_body["reasoning_effort"] == "low"
+    assert advisor_body["max_tokens"] == 8192
+    assert "max_completion_tokens" not in advisor_body
+    assert "temperature" not in advisor_body
+    assert "response_format" not in advisor_body
+
+    _, chronicle_body = requests[1]
+    assert chronicle_body["reasoning_effort"] == "none"
+    assert chronicle_body["max_tokens"] == 8192
+    assert "max_completion_tokens" not in chronicle_body
+    assert "temperature" not in chronicle_body
+    assert chronicle_body["response_format"] == {"type": "json_object"}
+    assert "provider" not in chronicle_body
+    assert "JSON" in chronicle_body["messages"][1]["content"]
+
+
+def test_official_deepseek_non_thinking_and_legacy_models_keep_temperature():
+    requests: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(json.loads(request.content))
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "Ready."}, "finish_reason": "stop"}]},
+        )
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    flash_gen = OpenAICompatibleAdvisorGenerator(
+        config=AdvisorProviderConfig(
+            provider="deepseek",
+            model="deepseek-flash",
+            base_url="https://api.deepseek.com",
+            api_key="sk-test",
+        ),
+        client=client,
+    )
+    flash_gen.generate(
+        system_prompt="system",
+        user_prompt="user",
+        purpose="chronicle",
+        temperature=0.7,
+    )
+
+    chat_gen = OpenAICompatibleAdvisorGenerator(
+        config=AdvisorProviderConfig(
+            provider="deepseek",
+            model="deepseek-chat",
+            base_url="https://api.deepseek.com",
+            api_key="sk-test",
+        ),
+        client=client,
+    )
+    chat_gen.generate(
+        system_prompt="system", user_prompt="user", purpose="advisor", temperature=0.8
+    )
+
+    assert requests[0]["reasoning_effort"] == "none"
+    assert requests[0]["temperature"] == 0.7
+    assert "reasoning_effort" not in requests[1]
+    assert requests[1]["temperature"] == 0.8
+    assert requests[1]["max_tokens"] == 8192
+
+
+@pytest.mark.parametrize("status_code", [400, 422])
+def test_deepseek_json_object_falls_back_when_rejected(status_code):
+    requests: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(json.loads(request.content))
+        if len(requests) == 1:
+            return httpx.Response(
+                status_code,
+                json={"error": {"message": "response_format is not supported"}},
+            )
+        return httpx.Response(
+            200,
+            json={
+                "model": "deepseek-flash",
+                "choices": [{"message": {"content": '{"status":"ok"}'}, "finish_reason": "stop"}],
+            },
+        )
+
+    generator = OpenAICompatibleAdvisorGenerator(
+        config=AdvisorProviderConfig(
+            provider="deepseek",
+            model="deepseek-flash",
+            base_url="https://api.deepseek.com",
+            api_key="sk-test",
+        ),
+        client=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+
+    result = generator.generate(
+        system_prompt="Return JSON.",
+        user_prompt="Check Chronicle.",
+        purpose="chronicle",
+        response_schema=StructuredProbe,
+    )
+
+    assert result.schema_fallback_used is True
+    assert len(requests) == 2
+    assert requests[0]["response_format"] == {"type": "json_object"}
+    assert "response_format" not in requests[1]
+    assert requests[1]["reasoning_effort"] == "none"
+    assert requests[1]["max_tokens"] == 8192
+
+
+@pytest.mark.parametrize(
+    ("status_code", "expected_code", "expected_attempts"),
+    [
+        (401, "PROVIDER_AUTH_FAILED", 1),
+        (402, "PROVIDER_BILLING_FAILED", 1),
+        (500, "PROVIDER_UNAVAILABLE", 2),
+        (502, "PROVIDER_UNAVAILABLE", 2),
+        (503, "PROVIDER_UNAVAILABLE", 2),
+    ],
+)
+def test_deepseek_http_errors_map_cleanly(status_code, expected_code, expected_attempts):
+    requests: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(json.loads(request.content))
+        return httpx.Response(
+            status_code,
+            json={"error": {"message": "Failure for sk-deepseek-secret"}},
+        )
+
+    generator = OpenAICompatibleAdvisorGenerator(
+        config=AdvisorProviderConfig(
+            provider="deepseek",
+            model="deepseek-flash",
+            base_url="https://api.deepseek.com",
+            api_key="sk-deepseek-secret",
+        ),
+        client=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+
+    with pytest.raises(AdvisorProviderError) as exc_info:
+        generator.generate(
+            system_prompt="Return JSON.",
+            user_prompt="Check Chronicle.",
+            purpose="chronicle",
+            response_schema=StructuredProbe,
+        )
+
+    assert exc_info.value.code == expected_code
+    assert len(requests) == expected_attempts
+    assert "sk-deepseek-secret" not in str(exc_info.value)
+
+
+@pytest.mark.parametrize("finish_reason", ["insufficient_system_resource", "aborted"])
+def test_deepseek_overload_and_aborted_finish_reasons_map_to_unavailable(finish_reason):
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "model": "deepseek-flash",
+                "choices": [{"message": {"content": ""}, "finish_reason": finish_reason}],
+            },
+        )
+
+    generator = OpenAICompatibleAdvisorGenerator(
+        config=AdvisorProviderConfig(
+            provider="deepseek",
+            model="deepseek-flash",
+            base_url="https://api.deepseek.com",
+            api_key="sk-test",
+        ),
+        client=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+
+    with pytest.raises(AdvisorProviderError) as exc_info:
+        generator.generate(
+            system_prompt="Be concise.",
+            user_prompt="Summarize fleet.",
+            purpose="advisor",
+        )
+
+    assert exc_info.value.code == "PROVIDER_UNAVAILABLE"
+    assert exc_info.value.status_code == 503

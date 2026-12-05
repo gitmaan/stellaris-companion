@@ -621,6 +621,7 @@
         "ollama": "OLLAMA",
         "lm_studio": "LM STUDIO",
         "openrouter": "OPENROUTER",
+        "deepseek": "DEEPSEEK",
         "custom": "PUNTO FINAL PERSONALIZADO"
       },
       "providerHelp": {
@@ -628,6 +629,7 @@
         "ollama": "Ejecuta Advisor y Chronicle a través de Ollama en este dispositivo. Abra Ollama y cargue un modelo antes de continuar.",
         "lm_studio": "Ejecuta Advisor y Chronicle a través de LM Studio en este dispositivo. Abra LM Studio y cargue un modelo antes de continuar.",
         "openrouter": "Utiliza su cuenta OpenRouter y le permite elegir entre modelos alojados.",
+        "deepseek": "Utiliza tu clave API de DeepSeek y te permite elegir entre modelos de DeepSeek.",
         "custom": "Conecta otro servicio de IA compatible con Advisor y Chronicle."
       }
     },
@@ -752,9 +754,12 @@
       "keyRemoved": "Clave guardada eliminada.",
       "copyDetails": "Copiar datos de soporte",
       "testNotice": "La comprobación envía una pequeña solicitud que puede consumir tu cuota. No se envían datos de la campaña.",
+      "deepseekKey": "CLAVE API DE DEEPSEEK",
+      "getDeepSeekKey": "Obtener clave API de DeepSeek",
       "help": {
         "gemini": "Usa la IA de Google en Companion. Crea una clave de conexión en Google AI Studio y pégala abajo.",
         "openrouter": "Elige entre muchos modelos con una cuenta de OpenRouter. Conecta en el navegador o introduce una clave existente.",
+        "deepseek": "Usa DeepSeek en Companion. Crea una clave API en la plataforma de DeepSeek y pégala abajo.",
         "ollama": "Abre Ollama y descarga un modelo de chat. Companion podrá encontrarlo en este equipo.",
         "lm_studio": "Abre LM Studio, carga un modelo de chat e inicia el servidor local en la pestaña Developer.",
         "custom": "Usa un servicio compatible con OpenAI. Introduce la dirección de conexión de tu proveedor."
@@ -889,7 +894,7 @@
       "stepTitle": "Configurar IA",
       "defaultProvider": "Proveedor predeterminado",
       "title": "Clave de API de Google Gemini (opcional)",
-      "description": "Gemini se usa por defecto para el asesor y la Crónica. Puedes omitir este paso y configurar Ollama, LM Studio u OpenRouter en Ajustes.",
+      "description": "Gemini se usa por defecto para el asesor y la Crónica. Puedes omitir este paso y configurar Ollama, LM Studio, OpenRouter o DeepSeek en Ajustes.",
       "keyLabel": "Clave de API",
       "ready": "Lista",
       "missing": "Sin introducir",

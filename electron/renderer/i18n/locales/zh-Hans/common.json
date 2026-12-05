@@ -85,12 +85,12 @@
       "providerUnavailable": "无法连接 {{provider}}。请检查网络连接或启动本地 AI 应用。",
       "providerAuthFailed": "{{provider}} 拒绝了配置的 API 密钥。检查密钥并再次尝试连接。",
       "providerModelNotFound": "此 {{provider}} 模型不可用。请检查应用更新，或在 AI 设置中选择其他模型。",
-      "providerRateLimited": "{{provider}} 目前受到速率限制。稍等片刻，或选择其他型号或提供商。",
-      "providerBillingFailed": "{{provider}} 没有用于此请求的可用帐单或积分。检查提供商帐户或选择其他提供商。",
+      "providerRateLimited": "{{provider}} 当前触发了速率限制。请稍等片刻，或选择其他模型或服务商。",
+      "providerBillingFailed": "{{provider}} API 余额不足，请充值后重试。",
       "providerTimeout": "{{provider}} 响应时间过长。本地模型可能仍在加载；再试一次或检查其服务器。",
       "providerContextLimit": "战役上下文窗口无法容纳此战役简报。将提供程序的上下文设置增加到至少 32K，或选择更大的上下文模型。",
       "providerInvalidResponse": "{{provider}} 返回了不完整或无法读取的回复。请重试。",
-      "providerEmptyResponse": "{{provider}} 返回空响应。再试一次或选择其他型号。",
+      "providerEmptyResponse": "{{provider}} 返回了空回复。请重试或选择其他模型。",
       "providerRequestFailed": "{{provider}} 无法回复。请在 AI 设置中检查连接后重试。",
       "advisorInternal": "顾问遇到意外的内部错误。请重试。如果问题持续出现，请报告此消息，以便我们追踪原因。",
       "reference": "参考：{{reference}}",
@@ -170,7 +170,7 @@
     },
     "providerSetup": {
       "title": "需要顾问连接",
-      "description": "{{provider}} 已选择但尚未准备好。打开提供商设置以完成连接并选择型号。"
+      "description": "已选择 {{provider}}，但尚未就绪。请打开服务商设置以完成连接并选择模型。"
     },
     "providers": {
       "custom": "自定义提供商"
@@ -533,7 +533,7 @@
     },
     "advisor": {
       "providerLabel": "人工智能提供商",
-      "providerChoiceLabel": "人工智能应该跑到哪里？",
+      "providerChoiceLabel": "选择 AI 运行方式",
       "localProviderLabel": "本地应用程序",
       "otherProviderLabel": "提供商",
       "providerGroups": {
@@ -545,26 +545,26 @@
         "otherTag": "更多选择"
       },
       "selected": "已选择",
-      "apiKeyLabel": "打开路由器 API 密钥",
+      "apiKeyLabel": "OpenRouter API 密钥",
       "optionalApiKeyLabel": "API 密钥",
       "baseUrlLabel": "服务器 URL",
       "modelLabel": "模型",
-      "modelPlaceholder": "首先查找可用型号",
-      "selectModel": "选择型号",
+      "modelPlaceholder": "请先查找可用模型",
+      "selectModel": "选择模型",
       "searchModels": "搜索模型",
-      "searchPlaceholder": "按型号名称或 ID 过滤",
-      "showAllModels": "显示所有型号",
-      "showRecommendedModels": "推荐演出",
+      "searchPlaceholder": "按模型名称或 ID 过滤",
+      "showAllModels": "显示所有模型",
+      "showRecommendedModels": "显示推荐模型",
       "recommended": "推荐",
       "recommendedSummary": "已验证的起点",
-      "checkConnection": "查找可用型号",
+      "checkConnection": "查找可用模型",
       "checking": "寻找...",
       "connected": "准备就绪",
       "failed": "需要注意",
-      "modelsFound": "就绪 // 找到 {{count}} 模型",
+      "modelsFound": "就绪 // 找到 {{count}} 个模型",
       "connectedNoModels": "已找到连接，但尚无可用模型。",
       "connectionError": "无法检查此提供程序。",
-      "testModel": "检查所选型号",
+      "testModel": "检查所选模型",
       "testingModel": "检查模型...",
       "modelReady": "就绪 // 支持结构化响应",
       "modelReadyPromptJson": "就绪 // 兼容模式",
@@ -614,14 +614,16 @@
         "ollama": "OLLAMA",
         "lm_studio": "LM STUDIO",
         "openrouter": "OPENROUTER",
+        "deepseek": "DEEPSEEK",
         "custom": "自定义端点"
       },
       "providerHelp": {
-        "gemini": "使用 Advisor 和 Chronicle 的最快方法。",
-        "ollama": "通过此设备上的 Ollama 运行 Advisor 和 Chronicle。在继续之前打开 Ollama 并加载模型。",
-        "lm_studio": "通过此设备上的 LM Studio 运行 Advisor 和 Chronicle。在继续之前打开 LM Studio 并加载模型。",
-        "openrouter": "使用您的 OpenRouter 帐户并允许您从托管模型中进行选择。",
-        "custom": "将另一个兼容的 AI 服务连接到 Advisor 和 Chronicle。"
+        "gemini": "使用顾问和编年史的最快方式。",
+        "ollama": "通过此设备上的 Ollama 运行顾问和编年史。继续前请先打开 Ollama 并加载模型。",
+        "lm_studio": "通过此设备上的 LM Studio 运行顾问和编年史。继续前请先打开 LM Studio 并加载模型。",
+        "openrouter": "使用你的 OpenRouter 账户，并从托管模型中选择。",
+        "deepseek": "使用你的 DeepSeek API 密钥，并从 DeepSeek 模型中选择。",
+        "custom": "将其他兼容的 AI 服务连接到顾问和编年史。"
       }
     },
     "geminiQuota": {
@@ -745,9 +747,12 @@
       "keyRemoved": "已移除保存的密钥。",
       "copyDetails": "复制支持信息",
       "testNotice": "检查会发送一个简短测试请求，可能消耗服务额度，不会发送战役数据。",
+      "deepseekKey": "DeepSeek API 密钥",
+      "getDeepSeekKey": "获取 DeepSeek API 密钥",
       "help": {
         "gemini": "在 Companion 中使用 Google AI。在 Google AI Studio 中创建连接密钥，然后粘贴到下方。",
         "openrouter": "使用一个 OpenRouter 账户选择多种模型。通过浏览器连接，或输入已有密钥。",
+        "deepseek": "在 Companion 中使用 DeepSeek。在 DeepSeek 开放平台创建 API 密钥，然后粘贴到下方。",
         "ollama": "打开 Ollama 并下载聊天模型，Companion 随后即可在此电脑上找到它。",
         "lm_studio": "打开 LM Studio，加载聊天模型，并在 Developer 选项卡中启动本地服务器。",
         "custom": "使用兼容 OpenAI 的服务。请输入服务商提供的连接地址。"
@@ -880,7 +885,7 @@
       "stepTitle": "设置 AI",
       "defaultProvider": "默认服务商",
       "title": "Google Gemini API 密钥（可选）",
-      "description": "默认使用 Gemini 提供顾问和编年史功能。你可以跳过此步骤，之后在设置中配置 Ollama、LM Studio 或 OpenRouter。",
+      "description": "默认使用 Gemini 提供顾问和编年史功能。你可以跳过此步骤，之后在设置中配置 DeepSeek、Ollama、LM Studio 或 OpenRouter。",
       "keyLabel": "API 密钥",
       "ready": "已填写",
       "missing": "未填写",
