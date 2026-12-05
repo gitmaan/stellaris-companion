@@ -640,7 +640,14 @@ async function testAdvisorModel({
   const officialDeepSeek = isOfficialDeepSeek(selected, resolvedBaseUrl)
   if (officialDeepSeek) {
     baseBody.max_tokens = 2048
-    const deepseekProbeEffort = modelCatalog.deepseek?.reasoningEffort?.[resolvedModel]?.probe
+    const deepseekCatalog = modelCatalog.deepseek || {}
+    // A model the catalog does not list yet gets the default effort: DeepSeek
+    // otherwise thinks at high effort and can spend the probe's budget on it.
+    const knownDeepSeekModel = Boolean(deepseekCatalog.reasoningEffort?.[resolvedModel])
+      || Object.prototype.hasOwnProperty.call(deepseekCatalog.outputLimits || {}, resolvedModel)
+    const deepseekProbeEffort = knownDeepSeekModel
+      ? deepseekCatalog.reasoningEffort?.[resolvedModel]?.probe
+      : deepseekCatalog.defaultReasoningEffort?.probe
     if (deepseekProbeEffort) {
       baseBody.reasoning_effort = deepseekProbeEffort
     }

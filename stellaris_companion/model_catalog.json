@@ -38,6 +38,7 @@
       "deepseek-v4-flash": { "advisor": "low", "chronicle": "none", "probe": "none" },
       "deepseek-v4-pro": { "advisor": "low", "chronicle": "none", "probe": "none" }
     },
+    "defaultReasoningEffort": { "advisor": "low", "chronicle": "none", "probe": "none" },
     "source": "https://api-docs.deepseek.com/api/create-chat-completion/"
   },
   "openrouterRecommendations": ["gemini-flash-lite", "deepseek-flash", "claude-sonnet"],

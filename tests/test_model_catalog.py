@@ -202,5 +202,10 @@ def test_deepseek_catalog_contract_and_family_isolation():
             "chronicle": "none",
             "probe": "none",
         }
+    assert deepseek["defaultReasoningEffort"] == {
+        "advisor": "low",
+        "chronicle": "none",
+        "probe": "none",
+    }
     with pytest.raises(ValueError):
         selection_family("stellaris:latest-stable/deepseek-flash", "deepseek")

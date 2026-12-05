@@ -621,8 +621,9 @@ test('configures DeepSeek in Settings, persists across reload, and shows zh-Hans
     await expect(reloadedPage.getByLabel('PROVIDER')).toHaveValue('deepseek')
     await expect(reloadedPage.getByLabel('MODEL', { exact: true })).toHaveValue('deepseek-flash')
     const sessionOnlyStorage = await reloadedPage.getByText(/cannot securely save API keys right now/i).isVisible()
+    // The stored key comes back masked: its first and last four characters.
     await expect(reloadedPage.getByLabel('DEEPSEEK API KEY', { exact: true })).toHaveValue(
-      sessionOnlyStorage ? '' : '****...****',
+      sessionOnlyStorage ? '' : 'sk-d...ture',
     )
 
     await reloadedPage.evaluate(() => window.electronAPI.saveSettings({ language: 'zh-Hans' }))

@@ -292,7 +292,14 @@ def _deepseek_reasoning_effort(
     """Effort for a known official DeepSeek model, else None."""
     if not _is_official_deepseek(config):
         return None
-    efforts = MODEL_CATALOG["deepseek"]["reasoningEffort"].get(model) or {}
+    catalog = MODEL_CATALOG["deepseek"]
+    efforts = catalog["reasoningEffort"].get(model)
+    if efforts is None and model not in catalog["outputLimits"]:
+        # A model this catalog does not list yet. DeepSeek thinks at high effort
+        # unless told otherwise, which can spend the whole output allowance on
+        # reasoning. Listed legacy models keep their own behaviour.
+        efforts = catalog.get("defaultReasoningEffort")
+    efforts = efforts or {}
     return efforts.get("chronicle" if purpose == "chronicle" else "advisor")
 
 

@@ -14,6 +14,7 @@ from backend.core.advisor_providers import (
     AdvisorProviderError,
     GeminiAdvisorGenerator,
     OpenAICompatibleAdvisorGenerator,
+    generation_output_limits,
     normalize_advisor_provider,
     normalize_base_url,
 )
@@ -900,3 +901,34 @@ def test_deepseek_overload_and_aborted_finish_reasons_map_to_unavailable(finish_
 
     assert exc_info.value.code == "PROVIDER_UNAVAILABLE"
     assert exc_info.value.status_code == 503
+
+
+def test_official_deepseek_unlisted_model_gets_default_effort_and_allowance():
+    """A DeepSeek model newer than the catalog must not think at the API's high default,
+    which could spend its whole output allowance on reasoning."""
+    requests: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(json.loads(request.content))
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "Ready."}, "finish_reason": "stop"}]},
+        )
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    config = AdvisorProviderConfig(
+        provider="deepseek",
+        model="deepseek-v5-flash",
+        base_url="https://api.deepseek.com",
+        api_key="sk-test",
+    )
+    gen = OpenAICompatibleAdvisorGenerator(config=config, client=client)
+    gen.generate(system_prompt="system", user_prompt="user", purpose="advisor", temperature=0.8)
+    gen.generate(system_prompt="system", user_prompt="user", purpose="chronicle", temperature=0.7)
+
+    assert requests[0]["reasoning_effort"] == "low"
+    assert "temperature" not in requests[0]
+    assert requests[1]["reasoning_effort"] == "none"
+    assert requests[1]["temperature"] == 0.7
+    # Its output allowance is not inferred from the name (see provider-completion.md).
+    assert generation_output_limits(config, "deepseek-v5-flash", "advisor")[1] == 4096

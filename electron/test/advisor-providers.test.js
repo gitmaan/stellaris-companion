@@ -899,6 +899,15 @@ test('official DeepSeek model test uses json_object, probe reasoning_effort, and
   assert.equal(reasoner.capturedBody.max_tokens, 2048)
   assert.equal('reasoning_effort' in reasoner.capturedBody, false)
 
+  // A model newer than the catalog gets the default probe effort, not DeepSeek's high default.
+  const unlisted = await runProbe({
+    provider: 'deepseek',
+    model: 'deepseek-v5-flash',
+  })
+  assert.equal(unlisted.result.ok, true)
+  assert.equal(unlisted.capturedBody.reasoning_effort, 'none')
+  assert.equal(unlisted.capturedBody.max_tokens, 2048)
+
   // Non-official custom proxy stays on standard json_schema and 512 tokens.
   const proxy = await runProbe({
     provider: 'custom',
