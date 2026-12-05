@@ -37,7 +37,11 @@ Not claimed:
   responses and the documentation. `deepseek-chat` and `deepseek-reasoner` no longer
   appear in DeepSeek's documentation.
 
-Still to do: the candidate build on four platforms, then tag the merged main commit.
+- A candidate build of this branch (run 47512278055) passed on four platforms: release
+  validation with the full Playwright suite, the packaged smoke check on each, and the
+  installed-app journeys on Windows.
+
+Still to do: tag the merged main commit as `v1.2.0-beta.2`, then verify the release.
 
 ## Earlier release records
 
