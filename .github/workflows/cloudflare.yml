@@ -1,0 +1,50 @@
+name: Relay CI
+
+# The Discord relay in cloudflare/ is deployed by hand with `wrangler deploy`,
+# separately from the desktop app. This checks it on every change: unit tests,
+# typecheck, and a dry-run build of the Worker bundle (no deploy, no secrets).
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'cloudflare/**'
+      - '.github/workflows/cloudflare.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'cloudflare/**'
+      - '.github/workflows/cloudflare.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  relay:
+    name: Relay checks
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cloudflare
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          # The tests are .ts files run by node --test, which needs Node 22.18+.
+          node-version: 22
+          cache: npm
+          cache-dependency-path: cloudflare/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run tests
+        run: npm test
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build the Worker (dry run)
+        run: npx wrangler deploy --dry-run --outdir "$RUNNER_TEMP/relay-dist"
