@@ -1,0 +1,2 @@
+# Build tools the release installs next to the app. Compiled into constraints.txt.
+pyinstaller

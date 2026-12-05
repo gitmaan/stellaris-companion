@@ -87,10 +87,12 @@ jobs:
         with:
           python-version: '3.11'
           cache: pip
-          cache-dependency-path: pyproject.toml
+          cache-dependency-path: |
+            pyproject.toml
+            requirements/constraints.txt
 
       - name: Install Python dependencies
-        run: python -m pip install --upgrade pip && python -m pip install '.[dev]'
+        run: python -m pip install --upgrade pip && python -m pip install -c requirements/constraints.txt '.[dev]'
 
       - name: Lint Python
         run: |
@@ -185,7 +187,9 @@ jobs:
         with:
           python-version: '3.11'
           cache: 'pip'
-          cache-dependency-path: 'pyproject.toml'
+          cache-dependency-path: |
+            pyproject.toml
+            requirements/constraints.txt
 
       - name: Install Python Dependencies
         shell: bash
@@ -205,11 +209,11 @@ jobs:
             # collects Python's older libssl.3.dylib under the same filename.
             # Avoid reusing a cached wheel built without these static settings.
             OPENSSL_DIR="$(brew --prefix openssl@3)" OPENSSL_STATIC=1 \
-              "$PYTHON_BIN" -m pip install --no-cache-dir .
+              "$PYTHON_BIN" -m pip install --no-cache-dir -c requirements/constraints.txt .
           else
-            "$PYTHON_BIN" -m pip install .
+            "$PYTHON_BIN" -m pip install -c requirements/constraints.txt .
           fi
-          "$PYTHON_BIN" -m pip install pyinstaller
+          "$PYTHON_BIN" -m pip install -c requirements/constraints.txt pyinstaller
           echo "PYTHON_BIN=$PYTHON_BIN" >> "$GITHUB_ENV"
           echo "$VENV_BIN" >> "$GITHUB_PATH"
 

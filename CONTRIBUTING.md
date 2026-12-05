@@ -22,8 +22,8 @@ cd stellaris-companion
 python -m venv venv
 source venv/bin/activate  # On Windows: venv\Scripts\activate
 
-# Install dependencies
-pip install -e .
+# Install dependencies at the versions CI and releases use
+pip install -c requirements/constraints.txt -e ".[dev]"
 
 # Build the Rust parser (required)
 cd stellaris-parser
@@ -34,6 +34,19 @@ cd ..
 cp .env.example .env
 # Edit .env with your GOOGLE_API_KEY
 ```
+
+## Python Dependencies
+
+`requirements/constraints.txt` locks every Python dependency, including PyInstaller and
+the dev tools. CI, the release build and `make install` all install through it, so a
+player gets the versions the tests ran against. It needs [uv](https://docs.astral.sh/uv/).
+
+- After changing dependencies in `pyproject.toml`, run `make lock`. CI fails while the
+  lock is out of date (`make lock-check`).
+- To move to newer versions, run `make lock-upgrade`, then the tests.
+- The weekly **Dependency drift** workflow runs the tests against the newest versions
+  `pyproject.toml` allows, and lists which differ from the lock. When it fails, a coming
+  upgrade breaks something: add a cap in `pyproject.toml` with a comment saying why.
 
 ## Running Tests
 
