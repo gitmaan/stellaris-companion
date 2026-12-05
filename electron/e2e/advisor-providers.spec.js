@@ -629,9 +629,12 @@ test('configures DeepSeek in Settings, persists across reload, and shows zh-Hans
     await reloadedPage.evaluate(() => window.electronAPI.saveSettings({ language: 'zh-Hans' }))
     await reloadedPage.reload()
     await reloadedPage.waitForLoadState('domcontentloaded')
+    // Anchor the provider groups at the start of the name: Gemini's model buttons
+    // ("将 Gemini 首选模型设为 …") also contain the group's name and can be on screen.
+    const startsWith = (text) => new RegExp(`^${text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`)
     await reloadedPage.getByRole('button', { name: new RegExp(zhHans.app.tabs.settings) }).click()
-    await reloadedPage.getByRole('button', { name: new RegExp(zhHans.settings.advisor.providerGroups.gemini) }).click()
-    await reloadedPage.getByRole('button', { name: new RegExp(zhHans.settings.advisor.providerGroups.other) }).click()
+    await reloadedPage.getByRole('button', { name: startsWith(zhHans.settings.advisor.providerGroups.gemini) }).click()
+    await reloadedPage.getByRole('button', { name: startsWith(zhHans.settings.advisor.providerGroups.other) }).click()
     await expect(reloadedPage.getByLabel(zhHans.settings.advisor.otherProviderLabel)).toHaveValue('deepseek')
 
     await reloadedPage.getByLabel(zhHans.settings.aiSetup.deepseekKey, { exact: true }).fill('sk-deepseek-billing')
