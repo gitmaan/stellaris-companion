@@ -1,5 +1,5 @@
-- Steadier start-up: the app finds its Advisor reliably, and an update that fails to install puts the app back as it was.
-- Your campaign history is safer, a save that fails to load can be retried, and saved API keys stay put when you switch AI provider.
-- Sharper reading of your save: Fallen Empires, occupied starbases, claims, espionage, species and Stellaris 4.5.
-- Fewer spoilers: the Advisor no longer names empires or Fallen Empires you haven't met.
-- Thanks to @Rampage-S, whose report of Windows bugs led to the start-up and recovery fixes here.
+- DeepSeek is now a built-in AI choice: paste your DeepSeek API key during setup or in Settings.
+- Clearer messages when your AI provider runs out of credit or is briefly overloaded.
+- The AI setup screens read naturally in Simplified Chinese.
+- The Chronicle can mention empires on your border before first contact, without revealing their names.
+- Thanks to the player who asked for DeepSeek through in-app feedback (#141).

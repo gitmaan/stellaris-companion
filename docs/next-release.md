@@ -1,3 +1,46 @@
+# Beta 1.2.0-beta.2 candidate
+
+The second 1.2 beta. Stable remains 1.1.3.
+
+- #154: DeepSeek as a built-in provider for the Advisor and the Chronicle, asked for in
+  #141. It has its own key, the official address pinned, DeepSeek's JSON mode and
+  reasoning settings, and clear messages for an empty balance (HTTP 402) and an
+  overloaded service. It is listed first in Simplified Chinese onboarding, whose AI
+  setup text was also retranslated. The review added a reasoning effort for DeepSeek
+  models newer than the catalog, which DeepSeek would otherwise run at high effort.
+- #153: the Chronicle's context keeps empires on the player's border before contact,
+  under the placeholder name (#150), and the report journey passes on a local build
+  (#152).
+- #156 fixes a locator in the new DeepSeek journey that matched three buttons on Linux;
+  it stopped the first candidate build (run 47510467959) at release validation.
+- #148 and #149 change CI only: Python dependencies are installed from a lock, and the
+  relay is tested. The lock matches what 1.2.0-beta.1 installed, so no shipped package
+  changes.
+
+The maintainer approved the five lines in `electron/release-notes.md`. The #141 reporter
+wrote through in-app feedback without a GitHub account, so the thanks names the issue.
+
+## Release validation
+
+On main at #154 (`01c1b08`):
+
+- 1180 Python tests, 183 desktop unit tests and the localization checks pass; the
+  renderer typechecks; all 22 local saves pass `scripts/check_local_saves.py --all`.
+- The Playwright journeys for providers, onboarding, ChatGPT and localization pass,
+  including the two DeepSeek journeys.
+- The request shapes were checked against DeepSeek's API documentation: model IDs,
+  `reasoning_effort` values, JSON mode, finish reasons and HTTP 402.
+
+Not claimed:
+
+- DeepSeek was not called with a real key; its behaviour is tested against mocked
+  responses and the documentation. `deepseek-chat` and `deepseek-reasoner` no longer
+  appear in DeepSeek's documentation.
+
+Still to do: the candidate build on four platforms, then tag the merged main commit.
+
+## Earlier release records
+
 # Beta 1.2.0-beta.1 candidate
 
 The first beta after stable 1.1.3. The maintainer chose a minor version: four broad
@@ -63,8 +106,21 @@ On main with #142 to #146 merged together locally:
   first attempt: the packaged smoke check on each, and the installed-app journeys on
   Windows, where the ready line depends on the frozen backend's stdout reaching the app.
 
-Still to do: tag the merged main commit as `v1.2.0-beta.1`, then verify signing and
-notarization, package versions, the beta feeds and the payload checksums.
+## Publication
+
+`v1.2.0-beta.1` was pushed on `fa20c83` (main at #147), and the publishing workflow
+(run 47490482823) passed on all four platforms at the first attempt.
+
+- The release is published as a prerelease; 1.1.3 remains the latest stable.
+- The three `beta*.yml` feeds say 1.2.0-beta.1, and every payload they name matches its
+  feed's checksum and size.
+- Both macOS apps are signed, notarized and stapled, and report version 1.2.0-beta.1.
+- The Python packages it installed are those `requirements/constraints.txt` (#148) now
+  locks, apart from pip itself.
+
+Not checked: the Windows and Linux installers were not run after publication (the
+candidate's installed Windows journeys ran on the same files), and a real update from
+1.1.3 was not checked.
 
 Not claimed:
 
