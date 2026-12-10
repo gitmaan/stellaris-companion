@@ -256,7 +256,9 @@
       "lastPlayed": "最終プレイ · {{date}}",
       "current": "現在",
       "manageCampaigns": "キャンペーンの管理",
-      "storyStyle": "ストーリースタイル"
+      "storyStyle": "ストーリースタイル",
+      "exportHtml": "エクスポート (HTML)",
+      "exportMarkdown": "Markdown"
     },
     "publish": {
       "eyebrow": "共有 // 公開記録",
@@ -314,7 +316,12 @@
       "storyContinues": "物語は続く...",
       "present": "現在",
       "eventsInEra_one": "この時代のイベント {{count}} 件",
-      "eventsInEra_other": "この時代のイベント {{count}} 件"
+      "eventsInEra_other": "この時代のイベント {{count}} 件",
+      "sourceEvents": "記録された元イベント",
+      "sourceEventsPartial": "この章に使用された{{total}}件中{{shown}}件のイベントを表示しています。",
+      "sourceEventsEmpty": "この章に関連付けられた記録イベントはありません。",
+      "sourceEventsReconstructed": "この章の期間に記録されたキャンペーン履歴から再構成されました。",
+      "sourceEventsStale": "この章は読み込み後に変更されました。年代記を更新して最新の元イベントを表示してください。"
     },
     "narrator": {
       "title": "語り手",
@@ -1034,7 +1041,8 @@
       "htmlFile": "HTML文書",
       "historyBackup": "Stellaris Companion履歴のバックアップ",
       "backupHistory": "キャンペーン履歴をバックアップ",
-      "sqliteFile": "SQLiteデータベース"
+      "sqliteFile": "SQLiteデータベース",
+      "markdownFile": "Markdownドキュメント"
     },
     "crash": {
       "title": "Stellaris Companionがクラッシュしました",
@@ -1295,5 +1303,54 @@
     "resetRequired": "この年代記は以前の物語の続きです。文章は保存されています。この時間軸で書くには、キャンペーン管理 → 年代記をリセットを使用してください。",
     "keptSeparate": "この帝国の物語は独立したままです。",
     "link": "以前の物語をつなぐ"
+  },
+  "insights": {
+    "openButton": "キャンペーン概要",
+    "eyebrow": "キャンペーン概要 // テレメトリ",
+    "tabsLabel": "キャンペーン概要のタブ",
+    "tabs": {
+      "catchup": "前回プレイからの変化",
+      "telemetry": "帝国テレメトリ"
+    },
+    "metrics": {
+      "fleetPower": "艦隊戦力",
+      "colonies": "植民地",
+      "energyNet": "エネルギー",
+      "alloysNet": "合金",
+      "research": "研究力",
+      "pops": "人口",
+      "techPower": "技術力",
+      "economyPower": "経済力",
+      "activeWars": "進行中の戦争"
+    },
+    "catchup": {
+      "noHistory": "ゲームをセーブすると、キャンペーン履歴とセッション間の変化を記録できます。",
+      "basis": {
+        "since_previous_session": "前回セッション以降",
+        "previous_session": "前回セッションの振り返り",
+        "within_session": "現在セッションの推移",
+        "single_snapshot": "初回スナップショット",
+        "no_snapshots": "スナップショットなし"
+      },
+      "yearsElapsed": "{{years}}年",
+      "askAdvisor": "アドバイザーに状況報告を頼む",
+      "advisorPrompt": "キャンペーン再開用の簡潔なブリーフィングをお願いします。最近の主な出来事、現在の帝国の強みとリスク、今すぐ取り組むべき優先事項トップ3をまとめてください。",
+      "recentEvents": "最近の主な出来事",
+      "noEventsInSpan": "この期間に記録された重要イベントはまだありません。",
+      "singleSnapshotHelp": "次のオートセーブまで進めると、変化量とイベントを比較できます。",
+      "latestChapter": "最新章 第{{number}}章：{{title}}",
+      "currentEraSummary": "現在の時代"
+    },
+    "telemetry": {
+      "selectMetric": "テレメトリ指標を選択",
+      "snapshotCount_one": "{{count}} スナップショット",
+      "snapshotCount_other": "{{count}} スナップショット",
+      "chartLabel": "{{metric}}の推移",
+      "singlePointHelp": "次のセーブまで進めると、帝国の成長グラフが描かれ始めます。",
+      "noSnapshots": "このキャンペーンのスナップショットはまだありません。",
+      "metricPending": "この指標は次のセーブから記録されます。",
+      "milestones": "キャンペーンの節目",
+      "milestonesTruncated": "全{{total}}件中 {{shown}}件の主要な節目を表示"
+    }
   }
 }

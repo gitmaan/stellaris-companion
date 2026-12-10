@@ -257,7 +257,9 @@
       "current": "Actuel",
       "manageCampaigns": "Gérer les campagnes",
       "storyStyle": "Style d'histoire",
-      "pending_many": "{{count}} chapitres en attente"
+      "pending_many": "{{count}} chapitres en attente",
+      "exportHtml": "Exporter (HTML)",
+      "exportMarkdown": "Markdown"
     },
     "publish": {
       "eyebrow": "Partager // Registre public",
@@ -316,7 +318,12 @@
       "present": "Present",
       "eventsInEra_one": "{{count}} evenement dans cette ere",
       "eventsInEra_other": "{{count}} evenements dans cette ere",
-      "eventsInEra_many": "{{count}} evenements dans cette ere"
+      "eventsInEra_many": "{{count}} evenements dans cette ere",
+      "sourceEvents": "Événements sources enregistrés",
+      "sourceEventsPartial": "Affichage de {{shown}} sur {{total}} événements enregistrés pour ce chapitre.",
+      "sourceEventsEmpty": "Aucun événement source n'est associé à ce chapitre.",
+      "sourceEventsReconstructed": "Reconstitué à partir de l'historique de campagne enregistré pour la période de ce chapitre.",
+      "sourceEventsStale": "Ce chapitre a changé depuis son chargement. Actualisez la Chronique pour voir ses événements sources les plus récents."
     },
     "narrator": {
       "title": "Narrateur",
@@ -1044,7 +1051,8 @@
       "htmlFile": "Document HTML",
       "historyBackup": "Sauvegarde de l’historique Stellaris Companion",
       "backupHistory": "Sauvegarder l’historique des campagnes",
-      "sqliteFile": "Base de données SQLite"
+      "sqliteFile": "Base de données SQLite",
+      "markdownFile": "Document Markdown"
     },
     "crash": {
       "title": "Stellaris Companion a planté",
@@ -1306,5 +1314,55 @@
     "resetRequired": "Cette chronique appartient à une continuation antérieure. Son texte est conservé. Utilisez Gérer les campagnes → Réinitialiser la chronique pour écrire dans cette chronologie.",
     "keptSeparate": "L’histoire de cet empire reste séparée.",
     "link": "Relier une histoire précédente"
+  },
+  "insights": {
+    "openButton": "Briefing de campagne",
+    "eyebrow": "BRIEFING DE CAMPAGNE // TÉLÉMÉTRIE",
+    "tabsLabel": "Sections du briefing de campagne",
+    "tabs": {
+      "catchup": "Depuis votre dernière partie",
+      "telemetry": "Télémétrie impériale"
+    },
+    "metrics": {
+      "fleetPower": "Puissance de flotte",
+      "colonies": "Colonies",
+      "energyNet": "Énergie",
+      "alloysNet": "Alliages",
+      "research": "Recherche",
+      "pops": "Population",
+      "techPower": "Puissance tech",
+      "economyPower": "Puissance éco",
+      "activeWars": "Guerres actives"
+    },
+    "catchup": {
+      "noHistory": "Sauvegardez votre partie pour suivre l'historique et l'évolution entre sessions.",
+      "basis": {
+        "since_previous_session": "Depuis la dernière session",
+        "previous_session": "Résumé de la dernière session",
+        "within_session": "Progression de cette session",
+        "single_snapshot": "Instantané initial",
+        "no_snapshots": "Aucun instantané"
+      },
+      "yearsElapsed": "{{years}} ans",
+      "askAdvisor": "Demander un briefing au Conseiller",
+      "advisorPrompt": "Fais-moi un briefing concis pour reprendre ma campagne : résume les événements récents, les forces et risques actuels de mon empire, et mes 3 priorités immédiates.",
+      "recentEvents": "Événements marquants récents",
+      "noEventsInSpan": "Aucun événement majeur enregistré dans cet intervalle.",
+      "singleSnapshotHelp": "Continuez jusqu'à la prochaine sauvegarde automatique pour comparer les évolutions et événements.",
+      "latestChapter": "Dernier chapitre {{number}} : {{title}}",
+      "currentEraSummary": "Ère actuelle"
+    },
+    "telemetry": {
+      "selectMetric": "Choisir une métrique de télémétrie",
+      "snapshotCount_one": "{{count}} instantané",
+      "snapshotCount_many": "{{count}} instantanés",
+      "snapshotCount_other": "{{count}} instantanés",
+      "chartLabel": "Évolution de {{metric}}",
+      "singlePointHelp": "Continuez jusqu'à votre prochaine sauvegarde pour tracer la trajectoire de votre empire.",
+      "noSnapshots": "Aucun instantané enregistré pour cette campagne.",
+      "metricPending": "Cette métrique commencera à être suivie dès votre prochaine sauvegarde.",
+      "milestones": "Jalons de la campagne",
+      "milestonesTruncated": "Affichage de {{shown}} jalons clés sur {{total}}"
+    }
   }
 }

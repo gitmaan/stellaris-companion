@@ -69,6 +69,12 @@ function App() {
     setActiveTab('settings')
   }
   const [campaignHistoryOpenRequest, setCampaignHistoryOpenRequest] = useState(0)
+  const [pendingAdvisorPrompt, setPendingAdvisorPrompt] = useState<{
+    id: number
+    saveId: string
+    text: string
+    createdAt: number
+  } | null>(null)
   const [uiTheme, setUiTheme] = useState<UiTheme>(DEFAULT_UI_THEME)
   const [chronicleRefreshMode, setChronicleRefreshMode] = useState<ChronicleRefreshMode>(
     DEFAULT_CHRONICLE_REFRESH_MODE,
@@ -268,6 +274,18 @@ function App() {
     setCampaignHistoryOpenRequest(request => request + 1)
   }, [])
 
+  const handleAskAdvisor = useCallback((prompt: string, saveId: string) => {
+    const trimmedSaveId = saveId.trim()
+    if (!trimmedSaveId) return
+    const now = Date.now()
+    setPendingAdvisorPrompt({ id: now, saveId: trimmedSaveId, text: prompt, createdAt: now })
+    setActiveTab('chat')
+  }, [])
+
+  const handlePendingPromptConsumed = useCallback(() => {
+    setPendingAdvisorPrompt(null)
+  }, [])
+
   if (!languageReady || onboardingDone === null) return null
 
   return (
@@ -340,6 +358,8 @@ function App() {
                           <ChatPage
                             isActive={isActive}
                             modelRoutingMode={modelRoutingMode}
+                            pendingPrompt={pendingAdvisorPrompt}
+                            onPendingPromptConsumed={handlePendingPromptConsumed}
                             onOpenSettings={() => openAISetup()}
                             onOpenSaveSettings={() => openAISetup('save-data')}
                             onReportIssue={openReportModal}
@@ -353,6 +373,7 @@ function App() {
                             refreshMode={chronicleRefreshMode}
                             modelRoutingMode={modelRoutingMode}
                             onOpenSettings={() => openAISetup()}
+                            onAskAdvisor={handleAskAdvisor}
                             historyOpenRequest={campaignHistoryOpenRequest}
                           />
                         )}

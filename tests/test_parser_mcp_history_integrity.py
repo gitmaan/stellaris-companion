@@ -535,7 +535,7 @@ def test_schema_v13_to_v14_migration_preserves_existing_snapshots(tmp_path: Path
     db_path = tmp_path / "upgrade_v14.db"
     db = GameDatabase(db_path)
     try:
-        assert db.get_schema_version() == 14
+        assert db.get_schema_version() == 15
         _, snap1, _ = record_snapshot_from_briefing(
             db=db,
             save_path=tmp_path / "autosave.sav",
@@ -559,7 +559,7 @@ def test_schema_v13_to_v14_migration_preserves_existing_snapshots(tmp_path: Path
 
     upgraded = GameDatabase(db_path)
     try:
-        assert upgraded.get_schema_version() == 14
+        assert upgraded.get_schema_version() == 15
         row = upgraded.get_snapshot_row(snap1)
         assert row is not None
         assert row["events_pending"] == 0

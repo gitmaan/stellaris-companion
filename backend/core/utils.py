@@ -222,6 +222,44 @@ def compute_save_hash_from_briefing(briefing: dict[str, Any]) -> str | None:
     if nomad.get("is_nomadic") is True and isinstance(nomad.get("operational_reserves"), dict):
         nomad_stage = nomad["operational_reserves"].get("stage")
 
+    situation = (
+        briefing.get("situation", {}) if isinstance(briefing.get("situation", {}), dict) else {}
+    )
+    key_resources = (
+        economy.get("key_resources", {})
+        if isinstance(economy.get("key_resources", {}), dict)
+        else {}
+    )
+    resources = (
+        economy.get("resources", {}) if isinstance(economy.get("resources", {}), dict) else {}
+    )
+    resources_summary = (
+        resources.get("summary", {}) if isinstance(resources.get("summary", {}), dict) else {}
+    )
+    pop_statistics = (
+        economy.get("pop_statistics", {})
+        if isinstance(economy.get("pop_statistics", {}), dict)
+        else {}
+    )
+    total_pops = colonies.get("total_population")
+    if total_pops is None:
+        total_pops = pop_statistics.get("total_pops")
+    research_total = key_resources.get("research_total")
+    if research_total is None:
+        research_total = resources_summary.get("research_total")
+    telemetry_sig = {
+        k: v
+        for k, v in (
+            ("tech_power", economy.get("tech_power")),
+            ("economy_power", economy.get("economy_power")),
+            ("total_pops", total_pops),
+            ("research_total", research_total),
+            ("trade_net", net_monthly.get("trade")),
+            ("war_count", situation.get("war_count")),
+        )
+        if v is not None
+    }
+
     signature: dict[str, Any] = {
         "date": meta.get("date"),
         "campaign_id": meta.get("campaign_id"),
@@ -246,25 +284,31 @@ def compute_save_hash_from_briefing(briefing: dict[str, Any]) -> str | None:
         signature["history"] = history_sig
     if nomad_stage is not None:
         signature["nomad_stage"] = nomad_stage
+    if telemetry_sig:
+        signature["telemetry"] = telemetry_sig
 
-    has_signal = any(
-        value is not None
-        for value in (
-            signature["date"],
-            signature["campaign_id"],
-            signature["player_id"],
-            signature["empire_name"],
-            signature["military_power"],
-            signature["fleet_count"],
-            signature["military_fleets"],
-            signature["colony_count"],
-            signature["tech_count"],
-            signature["federation"],
-            signature["federation_name"],
-            nomad_stage,
-            *signature["net_monthly"].values(),
+    has_signal = (
+        any(
+            value is not None
+            for value in (
+                signature["date"],
+                signature["campaign_id"],
+                signature["player_id"],
+                signature["empire_name"],
+                signature["military_power"],
+                signature["fleet_count"],
+                signature["military_fleets"],
+                signature["colony_count"],
+                signature["tech_count"],
+                signature["federation"],
+                signature["federation_name"],
+                nomad_stage,
+                *signature["net_monthly"].values(),
+            )
         )
-    ) or bool(history_sig)
+        or bool(history_sig)
+        or bool(telemetry_sig)
+    )
     if not has_signal:
         return None
 

@@ -1,0 +1,203 @@
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const test = require('node:test')
+const { registerBackendIpcHandlers } = require('../main/ipc/backend')
+const { registerExportIpcHandlers } = require('../main/ipc/export')
+
+function createBackendHarness() {
+  const handlers = new Map()
+  const calls = []
+  registerBackendIpcHandlers({
+    ipcMain: {
+      handle(channel, handler) {
+        handlers.set(channel, handler)
+      },
+    },
+    validateSender: () => {},
+    getResolvedLanguage: () => 'fr',
+    callBackendApiEnvelope: async (url, options) => {
+      calls.push({ url, options })
+      return { ok: true, data: {} }
+    },
+  })
+  return {
+    calls,
+    invoke: (channel, ...args) => handlers.get(channel)({}, ...args),
+  }
+}
+
+test('campaign insights and chapter source-events IPC routes validate and encode arguments', async () => {
+  const { calls, invoke } = createBackendHarness()
+  const saveId = 'empire/alpha 1'
+
+  await invoke('backend:campaign-timeline', { save_id: saveId, max_points: 80 })
+  await invoke('backend:campaign-catchup', { save_id: saveId })
+  await invoke('backend:chapter-events', { save_id: saveId, chapter_number: 3, expected_chapter_id: 'chapter_abc' })
+
+  assert.equal(calls[0].url, '/api/playthroughs/empire%2Falpha%201/timeline?max_points=80')
+  assert.equal(calls[1].url, '/api/playthroughs/empire%2Falpha%201/catchup?language=fr')
+  assert.equal(calls[2].url, '/api/playthroughs/empire%2Falpha%201/chronicle/chapters/3/events?language=fr&expected_chapter_id=chapter_abc')
+
+  const badSave = await invoke('backend:campaign-timeline', { save_id: '   ' })
+  assert.equal(badSave.ok, false)
+  assert.equal(badSave.code, 'IPC_HANDLER_ERROR')
+
+  const badPoints = await invoke('backend:campaign-timeline', { save_id: 'save-1', max_points: 1 })
+  assert.equal(badPoints.ok, false)
+  assert.equal(badPoints.code, 'IPC_HANDLER_ERROR')
+
+  const badChapter = await invoke('backend:chapter-events', { save_id: 'save-1', chapter_number: 0 })
+  assert.equal(badChapter.ok, false)
+  assert.equal(badChapter.code, 'IPC_HANDLER_ERROR')
+
+  assert.equal(calls.length, 3)
+})
+
+test('export-chronicle IPC supports both HTML and Markdown formats and preserves backward compatibility', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'stellaris-export-'))
+  try {
+    const handlers = new Map()
+    const dialogCalls = []
+    let nextDialogResult = null
+
+    registerExportIpcHandlers({
+      ipcMain: {
+        handle(channel, handler) {
+          handlers.set(channel, handler)
+        },
+      },
+      validateSender: () => {},
+      dialog: {
+        showSaveDialog: async (_win, opts) => {
+          dialogCalls.push(opts)
+          return nextDialogResult
+        },
+      },
+      getMainWindow: () => ({}),
+      app: {
+        getPath: () => tmpDir,
+      },
+      shell: { showItemInFolder: () => {} },
+      callBackendApiEnvelope: async () => ({ ok: true, data: {} }),
+      translate: (key) => `tr:${key}`,
+    })
+
+    const invoke = (payload) => handlers.get('export-chronicle')({}, payload)
+
+    // 1. Legacy HTML call ({ html, defaultFilename })
+    const htmlDest = path.join(tmpDir, 'out.html')
+    nextDialogResult = { canceled: false, filePath: htmlDest }
+    const htmlRes = await invoke({ html: '<h1>Chronicle</h1>', defaultFilename: 'Chronicle.html' })
+    assert.deepEqual(htmlRes, { success: true, filePath: htmlDest })
+    assert.equal(fs.readFileSync(htmlDest, 'utf8'), '<h1>Chronicle</h1>')
+    assert.deepEqual(dialogCalls[0].filters, [{ name: 'tr:dialogs.htmlFile', extensions: ['html'] }])
+
+    // 2. Markdown export ({ content, defaultFilename, format: 'markdown' })
+    const mdDest = path.join(tmpDir, 'out.md')
+    nextDialogResult = { canceled: false, filePath: mdDest }
+    const mdRes = await invoke({
+      content: '# Chronicle of UNE\n\n## Chapter I\n',
+      defaultFilename: 'Chronicle - UNE.md',
+      format: 'markdown',
+    })
+    assert.deepEqual(mdRes, { success: true, filePath: mdDest })
+    assert.equal(fs.readFileSync(mdDest, 'utf8'), '# Chronicle of UNE\n\n## Chapter I\n')
+    assert.deepEqual(dialogCalls[1].filters, [{ name: 'tr:dialogs.markdownFile', extensions: ['md'] }])
+
+    // 3. Canceled dialog returns null
+    nextDialogResult = { canceled: true }
+    const canceled = await invoke({ content: '# Test', format: 'markdown' })
+    assert.equal(canceled, null)
+
+    // 4. Path traversal and non-string defaultFilename are sanitized safely
+    const safeDest = path.join(tmpDir, 'safe.md')
+    nextDialogResult = { canceled: false, filePath: safeDest }
+    await invoke({
+      content: '# Safe',
+      defaultFilename: '../../outside/evil',
+      format: 'markdown',
+    })
+    assert.equal(dialogCalls[3].defaultPath, path.join(tmpDir, 'evil.md'))
+
+    await invoke({
+      content: '# NonString',
+      defaultFilename: { bad: true },
+      format: 'markdown',
+    })
+    assert.equal(dialogCalls[4].defaultPath, path.join(tmpDir, 'Chronicle.md'))
+
+    // 5. Missing content returns error without opening dialog
+    const missing = await invoke({ format: 'markdown' })
+    assert.equal(missing.success, false)
+    assert.equal(dialogCalls.length, 5)
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  }
+})
+
+test('generateChronicleMarkdown escapes literal metadata, block markers, and multi-line quotes cleanly', () => {
+  const ts = require('../renderer/node_modules/typescript')
+  const romanSrc = fs.readFileSync(path.join(__dirname, '../renderer/lib/roman.ts'), 'utf8')
+  const exportSrc = fs.readFileSync(path.join(__dirname, '../renderer/lib/chronicleExport.ts'), 'utf8')
+
+  const loadTsModule = (source, extraRequire = {}) => {
+    const { outputText } = ts.transpileModule(source, {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+    })
+    const mod = { exports: {} }
+    const fn = new Function('require', 'module', 'exports', outputText)
+    fn((id) => extraRequire[id] || require(id), mod, mod.exports)
+    return mod.exports
+  }
+
+  const romanMod = loadTsModule(romanSrc)
+  const { generateChronicleMarkdown } = loadTsModule(exportSrc, { './roman': romanMod })
+
+  const md = generateChronicleMarkdown(
+    'Sternenbund & <Nova> *Prime*',
+    [
+      {
+        number: 1,
+        title: 'Age of <Stars>\nLine2',
+        start_date: '2200.01.01',
+        end_date: '2220.01.01',
+        epigraph: 'Line one\n\nLine two',
+        narrative: '',
+        summary: 'Summary line\n---',
+        is_finalized: true,
+        context_stale: false,
+        can_regenerate: true,
+        sections: [
+          { type: 'prose', text: '# Forged heading\nRegular prose with <tag>.' },
+          { type: 'quote', text: '"Already quoted"', attribution: 'Admiral <Kira>\nFleet Command' },
+          { type: 'declaration', text: 'First decree\n\nSecond decree' },
+        ],
+      },
+    ],
+    null,
+    {
+      locale: 'en',
+      labels: {
+        title: 'Chronicle of {empire}',
+        chapter: 'Chapter {number}',
+        summary: 'Summary',
+        currentEra: 'The Current Era',
+        storyContinues: 'The story continues…',
+        present: 'Present',
+        events: '{count} events',
+        footer: 'Exported from Stellaris Companion',
+      },
+    },
+  )
+
+  assert.match(md, /# Chronicle of Sternenbund & \\<Nova\\> \\\*Prime\\\*/)
+  assert.match(md, /## Chapter I: Age of \\<Stars\\> Line2/)
+  assert.match(md, /> \*Line one\*\n>\n> \*Line two\*/)
+  assert.match(md, /\\# Forged heading/)
+  assert.match(md, /> "Already quoted"\n> — Admiral \\<Kira\\>\n> Fleet Command/)
+  assert.doesNotMatch(md, /""Already quoted""/)
+  assert.match(md, /> \*\*First decree\*\*\n>\n> \*\*Second decree\*\*/)
+  assert.match(md, /\\---/)
+})

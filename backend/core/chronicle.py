@@ -160,6 +160,16 @@ FIRST_CHAPTER_MIN_EVENTS_MILESTONE = 4
 # Minimum years after era-ending event before finalizing
 MIN_YEARS_AFTER_EVENT = 2
 
+# Minimum years an era must span before a routine era-ending event closes it,
+# preventing rapid back-to-back micro-chapters from brief skirmishes or federation flips.
+MIN_ERA_YEARS_FOR_EVENT_TRIGGER = 5
+
+# Galaxy-defining climaxes can close even a short era once the cooldown elapses.
+SHORT_ERA_OVERRIDE_EVENTS = {
+    "crisis_defeated",
+    "war_in_heaven_started",
+}
+
 # Maximum chapters to finalize per request (prevent timeout)
 MAX_CHAPTERS_PER_REQUEST = 2
 
@@ -311,6 +321,62 @@ def parse_year(date_str: str | None) -> int | None:
         return int(date_str.split(".")[0])
     except (ValueError, IndexError):
         return None
+
+
+def _era_meets_min_length(
+    era_start_date: str | None,
+    event_date: str | None,
+    min_years: int = MIN_ERA_YEARS_FOR_EVENT_TRIGGER,
+) -> bool:
+    """Check whether `event_date` is at least `min_years` full calendar years after `era_start_date`.
+
+    Using full calendar tuples prevents e.g. 2240.12.30 -> 2245.01.01 (4y 1d) from
+    passing a 5-year floor. Routine era-ending events inside the minimum window are
+    intentionally skipped so short skirmishes do not fracture eras; the era then closes
+    on the next qualifying event or the 30-year time threshold.
+    """
+    start_key = game_date_key(era_start_date)
+    event_key = game_date_key(event_date)
+    if start_key is not None and event_key is not None:
+        sy, sm, sd = start_key
+        ey, em, ed = event_key
+        return (ey - sy, em - sm, ed - sd) >= (min_years, 0, 0)
+    start_year = parse_year(era_start_date)
+    event_year = parse_year(event_date)
+    if start_year is None or event_year is None:
+        return False
+    return (event_year - start_year) >= min_years
+
+
+def _event_snapshot_id_in_bounds(
+    event: dict[str, Any] | None,
+    start_snapshot_id: int | None,
+    latest_snapshot_id: int | None,
+) -> int | None:
+    """Extract an event's target snapshot ID when it lies strictly after era start and <= latest."""
+    if not isinstance(event, dict):
+        return None
+    candidate_raw = event.get("to_snapshot_id")
+    if candidate_raw is None:
+        raw_data = event.get("data_json")
+        if isinstance(raw_data, str) and raw_data:
+            try:
+                parsed_data = json.loads(raw_data)
+                if isinstance(parsed_data, dict):
+                    candidate_raw = parsed_data.get("to_snapshot_id")
+            except Exception:
+                candidate_raw = None
+    if candidate_raw is None:
+        return None
+    try:
+        candidate_id = int(candidate_raw)
+    except (TypeError, ValueError):
+        return None
+    if latest_snapshot_id is not None and candidate_id > int(latest_snapshot_id):
+        return None
+    if start_snapshot_id is not None and candidate_id <= int(start_snapshot_id):
+        return None
+    return candidate_id
 
 
 def _parse_iso_datetime(value: Any) -> datetime | None:
@@ -1376,11 +1442,20 @@ class ChronicleGenerator:
             return True, "time_threshold"
 
         for event in events:
-            if event.get("event_type") in ERA_ENDING_EVENTS:
-                event_year = parse_year(event.get("game_date"))
-                if event_year and (current_year - event_year) >= MIN_YEARS_AFTER_EVENT:
-                    self._last_trigger_event = event
-                    return True, event.get("event_type")
+            event_type = event.get("event_type")
+            if event_type in ERA_ENDING_EVENTS:
+                event_date = event.get("game_date")
+                event_year = parse_year(event_date)
+                if event_year is None:
+                    continue
+                if (current_year - event_year) < MIN_YEARS_AFTER_EVENT:
+                    continue
+                if event_type not in SHORT_ERA_OVERRIDE_EVENTS and not _era_meets_min_length(
+                    era_start_date, event_date
+                ):
+                    continue
+                self._last_trigger_event = event
+                return True, event_type
 
         return False, None
 
@@ -1431,21 +1506,41 @@ class ChronicleGenerator:
                 start_year = parse_year(era_start_date) or 2200
                 target_end_date = f"{start_year + CHAPTER_TIME_THRESHOLD}.01.01"
 
-            snap = self.db.get_latest_snapshot_at_or_before(
-                save_id=save_id,
-                game_date=target_end_date,
-                upper_snapshot_id=current_snapshot_id,
+            sim_event_snap_id = (
+                _event_snapshot_id_in_bounds(
+                    trigger_event, era_start_snapshot_id, current_snapshot_id
+                )
+                if trigger != "time_threshold"
+                else None
             )
-            if (
-                isinstance(snap, dict)
-                and snap.get("id") is not None
-                and (era_start_snapshot_id is None or int(snap["id"]) > int(era_start_snapshot_id))
-            ):
-                sim_end_snapshot_id = int(snap["id"])
-                sim_end_date = snap.get("game_date") or target_end_date
+
+            if sim_event_snap_id is not None:
+                sim_end_snapshot_id = sim_event_snap_id
+                snap_row = self.db.get_snapshot_row(sim_event_snap_id)
+                sim_end_date = (
+                    snap_row.get("game_date")
+                    if isinstance(snap_row, dict) and snap_row.get("game_date")
+                    else target_end_date
+                )
             else:
-                sim_end_snapshot_id = current_snapshot_id
-                sim_end_date = current_date or target_end_date
+                snap = self.db.get_latest_snapshot_at_or_before(
+                    save_id=save_id,
+                    game_date=target_end_date,
+                    upper_snapshot_id=current_snapshot_id,
+                )
+                if (
+                    isinstance(snap, dict)
+                    and snap.get("id") is not None
+                    and (
+                        era_start_snapshot_id is None
+                        or int(snap["id"]) > int(era_start_snapshot_id)
+                    )
+                ):
+                    sim_end_snapshot_id = int(snap["id"])
+                    sim_end_date = snap.get("game_date") or target_end_date
+                else:
+                    sim_end_snapshot_id = current_snapshot_id
+                    sim_end_date = current_date or target_end_date
 
             if sim_end_snapshot_id is None or (
                 era_start_snapshot_id is not None
@@ -1540,30 +1635,31 @@ class ChronicleGenerator:
                     to_snapshot_id=latest_snapshot_id,
                 )
                 events = events_between_dates(events, start_date, latest_game_date)
+                latest_year = parse_year(latest_game_date)
                 end_date = start_date
                 for event in events:
-                    if event.get("event_type") == trigger:
-                        chosen_event = event
-                        end_date = event.get("game_date", end_date)
-                        break
+                    if event.get("event_type") != trigger:
+                        continue
+                    if trigger in ERA_ENDING_EVENTS:
+                        ev_date = event.get("game_date")
+                        ev_year = parse_year(ev_date)
+                        if (
+                            ev_year is not None
+                            and latest_year is not None
+                            and (latest_year - ev_year) < MIN_YEARS_AFTER_EVENT
+                        ):
+                            continue
+                        if trigger not in SHORT_ERA_OVERRIDE_EVENTS and not _era_meets_min_length(
+                            start_date, ev_date
+                        ):
+                            continue
+                    chosen_event = event
+                    end_date = event.get("game_date", end_date)
+                    break
 
-            event_snapshot_id: int | None = None
-            if isinstance(chosen_event, dict):
-                raw_data = chosen_event.get("data_json")
-                if isinstance(raw_data, str) and raw_data:
-                    try:
-                        parsed_data = json.loads(raw_data)
-                        if isinstance(parsed_data, dict) and parsed_data.get("to_snapshot_id"):
-                            candidate_id = int(parsed_data["to_snapshot_id"])
-                            if (
-                                latest_snapshot_id is None
-                                or candidate_id <= int(latest_snapshot_id)
-                            ) and (
-                                start_snapshot_id is None or candidate_id > int(start_snapshot_id)
-                            ):
-                                event_snapshot_id = candidate_id
-                    except Exception:
-                        event_snapshot_id = None
+            event_snapshot_id = _event_snapshot_id_in_bounds(
+                chosen_event, start_snapshot_id, latest_snapshot_id
+            )
 
             if event_snapshot_id is not None:
                 end_snapshot_id = event_snapshot_id
@@ -1762,7 +1858,8 @@ Incorporate this guidance while maintaining narrative consistency.
             user_visible_fields=("title", "epigraph", "sections.text", "attribution", "summary"),
         )
 
-        prompt = f"""You are the Royal Chronicler of {empire_name}.
+        chronicler_role = self._get_chronicler_role(identity, empire_name)
+        prompt = f"""{chronicler_role}
 
 === CHRONICLER'S VOICE ===
 {voice}
@@ -1909,7 +2006,8 @@ than a factual claim. When a reason is not present in the event list, leave it u
             user_visible_fields=("sections.text", "attribution"),
         )
 
-        prompt = f"""You are the Royal Chronicler of {empire_name}.
+        chronicler_role = self._get_chronicler_role(identity, empire_name)
+        prompt = f"""{chronicler_role}
 
 === CHRONICLER'S VOICE ===
 {voice}
@@ -2130,7 +2228,8 @@ Do NOT give advice. You are a historian, not an advisor.
         events_text = self._format_events(data["events"])
         state_text = self._summarize_state(briefing)
 
-        return f"""You are the Royal Chronicler of {empire_name}. Your task is to write the official historical chronicle of this empire.
+        chronicler_role = self._get_chronicler_role(identity, empire_name)
+        return f"""{chronicler_role} Your task is to write the official historical chronicle of this empire.
 
 === EMPIRE IDENTITY ===
 Name: {empire_name}
@@ -2169,6 +2268,94 @@ Write a chronicle divided into 4-6 chapters. For each chapter:
 End with "The Story Continues..." about the current situation.
 """
 
+    def _get_chronicler_role(self, identity: dict[str, Any], empire_name: str) -> str:
+        """Select an in-character chronicler framing matching the empire's authority and civics.
+
+        Normalizes both extractor-emitted keys (e.g. ``corporate``, ``machine_servitor``)
+        and raw Stellaris save keys (``auth_corporate``, ``civic_machine_servitor``).
+        """
+        safe_identity = identity if isinstance(identity, dict) else {}
+        name = str(empire_name or safe_identity.get("empire_name") or "Unknown Empire")
+        authority = str(safe_identity.get("authority") or "").strip().lower().removeprefix("auth_")
+        civics = {
+            str(c).strip().lower().removeprefix("civic_")
+            for c in (safe_identity.get("civics") or [])
+            if isinstance(c, str)
+        }
+
+        if safe_identity.get("is_machine") or authority == "machine_intelligence":
+            if "machine_terminator" in civics:
+                return (
+                    f"You are the Central Archive Subprocess of {name}, compiling the "
+                    "systematic historical log of organic eradication and synthetic supremacy."
+                )
+            if "machine_servitor" in civics:
+                return (
+                    f"You are the Custodian Archive of {name}, logging the stewardship and "
+                    "historical preservation of the network and its bio-trophies."
+                )
+            if "machine_assimilator" in civics:
+                return (
+                    f"You are the Assimilation Ledger of {name}, recording the integration "
+                    "of worlds and populations into the collective network."
+                )
+            return (
+                f"You are the Archival Subprocess of {name}, compiling the official "
+                "historical data log of the machine intelligence."
+            )
+
+        if safe_identity.get("is_hive_mind") or authority == "hive_mind":
+            if "hive_devouring_swarm" in civics:
+                return (
+                    f"You are the Collective Memory of {name}, recording the hunger, "
+                    "adaptation, and expansion of the swarm."
+                )
+            return (
+                f"You are the Collective Memory of {name}, recording the shared history "
+                "of the hive mind."
+            )
+
+        if authority == "corporate":
+            return (
+                f"You are the Chief Corporate Historian of {name}, compiling the official "
+                "executive annals and historical ledger of the enterprise."
+            )
+
+        if "fanatic_purifiers" in civics:
+            return (
+                f"You are the High Archivist of {name}, recording the uncompromising "
+                "history of your people's galactic ascendancy."
+            )
+
+        if authority == "democratic":
+            return (
+                f"You are the Chief Archivist of {name}, recording the official civic "
+                "chronicle for the citizens of the republic."
+            )
+
+        if authority == "oligarchic":
+            return (
+                f"You are the State Historian of {name}, compiling the official annals "
+                "for the ruling council and posterity."
+            )
+
+        if authority == "dictatorial":
+            return (
+                f"You are the State Chronicler of {name}, recording the official history "
+                "of the regime and its rulers."
+            )
+
+        if authority == "imperial":
+            return (
+                f"You are the Imperial Chronicler of {name}, recording the official "
+                "dynastic annals of the realm."
+            )
+
+        return (
+            f"You are the Chief Historian of {name}, recording the official chronicle "
+            "of this civilization."
+        )
+
     def _get_voice_for_ethics(self, identity: dict, ethics: str) -> str:
         """Determine narrative voice based on ethics/identity."""
         if identity.get("is_machine"):
@@ -2203,8 +2390,9 @@ End with "The Story Continues..." about the current situation.
         state_text = self._summarize_state(briefing)
 
         language_policy = build_language_policy(language)
+        chronicler_role = self._get_chronicler_role(identity, empire_name)
 
-        return f"""You are the Royal Chronicler of {empire_name}. Write a dramatic "Previously on..." recap.
+        return f"""{chronicler_role} Write a dramatic "Previously on..." recap.
 
 {language_policy}
 

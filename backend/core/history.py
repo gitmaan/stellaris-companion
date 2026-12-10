@@ -124,6 +124,7 @@ def extract_snapshot_metrics(briefing: dict[str, Any]) -> dict[str, Any]:
     military = briefing.get("military", {}) if isinstance(briefing, dict) else {}
     economy = briefing.get("economy", {}) if isinstance(briefing, dict) else {}
     territory = briefing.get("territory", {}) if isinstance(briefing, dict) else {}
+    situation = briefing.get("situation", {}) if isinstance(briefing, dict) else {}
 
     game_date = meta.get("date")
     empire_name = meta.get("empire_name")
@@ -131,9 +132,42 @@ def extract_snapshot_metrics(briefing: dict[str, Any]) -> dict[str, Any]:
     player_id = meta.get("player_id")
 
     net = economy.get("net_monthly", {}) if isinstance(economy.get("net_monthly", {}), dict) else {}
+    key_resources = (
+        economy.get("key_resources", {})
+        if isinstance(economy.get("key_resources", {}), dict)
+        else {}
+    )
+    resources = (
+        economy.get("resources", {}) if isinstance(economy.get("resources", {}), dict) else {}
+    )
+    resources_summary = (
+        resources.get("summary", {}) if isinstance(resources.get("summary", {}), dict) else {}
+    )
+    pop_statistics = (
+        economy.get("pop_statistics", {})
+        if isinstance(economy.get("pop_statistics", {}), dict)
+        else {}
+    )
     colonies = (
         territory.get("colonies", {}) if isinstance(territory.get("colonies", {}), dict) else {}
     )
+
+    wars_count = safe_int(situation.get("war_count")) if isinstance(situation, dict) else None
+    if wars_count is None:
+        mil_wars = military.get("wars") if isinstance(military, dict) else None
+        if isinstance(mil_wars, dict):
+            if mil_wars.get("count") is not None:
+                wars_count = safe_int(mil_wars.get("count"))
+            elif isinstance(mil_wars.get("wars"), list):
+                wars_count = len(mil_wars["wars"])
+
+    total_pops = safe_int(colonies.get("total_population"))
+    if total_pops is None:
+        total_pops = safe_int(pop_statistics.get("total_pops"))
+
+    research_total = safe_float(key_resources.get("research_total"))
+    if research_total is None:
+        research_total = safe_float(resources_summary.get("research_total"))
 
     return {
         "game_date": str(game_date) if game_date is not None else None,
@@ -142,10 +176,14 @@ def extract_snapshot_metrics(briefing: dict[str, Any]) -> dict[str, Any]:
         "player_id": int(player_id) if isinstance(player_id, int) else None,
         "military_power": safe_int(military.get("military_power")),
         "colony_count": safe_int(colonies.get("total_count")),
-        # wars_count is not populated in the compact summary payload yet.
-        "wars_count": None,
+        "wars_count": wars_count,
         "energy_net": safe_float(net.get("energy")),
         "alloys_net": safe_float(net.get("alloys")),
+        "tech_power": safe_int(economy.get("tech_power")),
+        "economy_power": safe_int(economy.get("economy_power")),
+        "total_pops": total_pops,
+        "research_total": research_total,
+        "trade_net": safe_float(net.get("trade")),
     }
 
 
@@ -550,6 +588,11 @@ def record_snapshot_from_briefing(
             )
             register_campaign_source(db, db.get_save_id_for_session(session_id), briefing)
             legacy_save_hash = compute_legacy_snapshot_fingerprint(briefing)
+            wars_count_val = (
+                safe_int(wars.get("count"))
+                if isinstance(wars, dict) and wars.get("count") is not None
+                else metrics.get("wars_count")
+            )
             inserted, snapshot_id = db.insert_snapshot_if_new(
                 session_id=session_id,
                 game_date=metrics.get("game_date"),
@@ -557,11 +600,14 @@ def record_snapshot_from_briefing(
                 legacy_save_hash=legacy_save_hash,
                 military_power=metrics.get("military_power"),
                 colony_count=metrics.get("colony_count"),
-                wars_count=(
-                    wars.get("count") if isinstance(wars, dict) else metrics.get("wars_count")
-                ),
+                wars_count=wars_count_val,
                 energy_net=metrics.get("energy_net"),
                 alloys_net=metrics.get("alloys_net"),
+                tech_power=metrics.get("tech_power"),
+                economy_power=metrics.get("economy_power"),
+                total_pops=metrics.get("total_pops"),
+                research_total=metrics.get("research_total"),
+                trade_net=metrics.get("trade_net"),
                 # Full briefings are stored on the session row (latest) and only kept per-snapshot for the baseline.
                 full_briefing_json=full_json,
                 event_state_json=event_state_json,
@@ -661,6 +707,11 @@ def record_snapshot_from_companion(
         )
         register_campaign_source(db, db.get_save_id_for_session(session_id), briefing_for_storage)
         legacy_save_hash = compute_legacy_snapshot_fingerprint(briefing_for_storage)
+        wars_count_val = (
+            safe_int(wars.get("count"))
+            if isinstance(wars, dict) and wars.get("count") is not None
+            else metrics.get("wars_count")
+        )
         inserted, snapshot_id = db.insert_snapshot_if_new(
             session_id=session_id,
             game_date=metrics.get("game_date"),
@@ -668,9 +719,14 @@ def record_snapshot_from_companion(
             legacy_save_hash=legacy_save_hash,
             military_power=metrics.get("military_power"),
             colony_count=metrics.get("colony_count"),
-            wars_count=(wars.get("count") if isinstance(wars, dict) else metrics.get("wars_count")),
+            wars_count=wars_count_val,
             energy_net=metrics.get("energy_net"),
             alloys_net=metrics.get("alloys_net"),
+            tech_power=metrics.get("tech_power"),
+            economy_power=metrics.get("economy_power"),
+            total_pops=metrics.get("total_pops"),
+            research_total=metrics.get("research_total"),
+            trade_net=metrics.get("trade_net"),
             full_briefing_json=full_json,
             event_state_json=event_state_json,
         )

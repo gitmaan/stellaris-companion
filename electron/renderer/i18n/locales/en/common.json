@@ -426,7 +426,9 @@
       "latest": "Latest",
       "pending_one": "{{count}} chapter pending",
       "pending_other": "{{count}} chapters pending",
-      "generateMore": "Generate more chapters"
+      "generateMore": "Generate more chapters",
+      "exportHtml": "Export HTML",
+      "exportMarkdown": "Markdown"
     },
     "history": {
       "eyebrow": "Archive // Local Records",
@@ -554,7 +556,12 @@
       "storyContinues": "The Story Continues...",
       "present": "Present",
       "eventsInEra_one": "{{count}} event in this era",
-      "eventsInEra_other": "{{count}} events in this era"
+      "eventsInEra_other": "{{count}} events in this era",
+      "sourceEvents": "Recorded source events",
+      "sourceEventsPartial": "Showing {{shown}} of {{total}} recorded events used for this chapter.",
+      "sourceEventsEmpty": "No recorded events were attached to this chapter.",
+      "sourceEventsReconstructed": "Reconstructed from recorded campaign history for this chapter's date range.",
+      "sourceEventsStale": "This chapter changed since it was loaded. Refresh the Chronicle to view its latest source events."
     },
     "narrator": {
       "title": "Narrator",
@@ -1187,7 +1194,8 @@
       "htmlFile": "HTML document",
       "historyBackup": "Stellaris Companion history backup",
       "backupHistory": "Back up campaign history",
-      "sqliteFile": "SQLite database"
+      "sqliteFile": "SQLite database",
+      "markdownFile": "Markdown document"
     },
     "crash": {
       "title": "Stellaris Companion crashed",
@@ -1295,5 +1303,54 @@
     "resetRequired": "This Chronicle belongs to an earlier story continuation. Its prose is preserved. Use Manage campaigns → Reset Chronicle to write on this timeline.",
     "keptSeparate": "This empire's story is kept separate.",
     "link": "Link an earlier story"
+  },
+  "insights": {
+    "openButton": "Campaign Brief",
+    "eyebrow": "CAMPAIGN BRIEF // TELEMETRY",
+    "tabsLabel": "Campaign insights sections",
+    "tabs": {
+      "catchup": "Since You Last Played",
+      "telemetry": "Empire Telemetry"
+    },
+    "metrics": {
+      "fleetPower": "Fleet Power",
+      "colonies": "Colonies",
+      "energyNet": "Energy",
+      "alloysNet": "Alloys",
+      "research": "Research",
+      "pops": "Population",
+      "techPower": "Tech Power",
+      "economyPower": "Economy Power",
+      "activeWars": "Active Wars"
+    },
+    "catchup": {
+      "noHistory": "Save your game to start tracking campaign history and session changes.",
+      "basis": {
+        "since_previous_session": "Since last session",
+        "previous_session": "Last session recap",
+        "within_session": "Current session progress",
+        "single_snapshot": "Initial snapshot",
+        "no_snapshots": "No snapshots"
+      },
+      "yearsElapsed": "{{years}} yrs",
+      "askAdvisor": "Ask Advisor to Brief Me",
+      "advisorPrompt": "Give me a concise return-to-campaign briefing: summarize what happened recently, my empire's current strengths and risks, and my top 3 priorities right now.",
+      "recentEvents": "Recent Notable Events",
+      "noEventsInSpan": "No major events recorded in this interval yet.",
+      "singleSnapshotHelp": "Play forward to your next autosave to compare session deltas and events.",
+      "latestChapter": "Latest Chapter {{number}}: {{title}}",
+      "currentEraSummary": "Current Era"
+    },
+    "telemetry": {
+      "selectMetric": "Select telemetry metric",
+      "snapshotCount_one": "{{count}} snapshot",
+      "snapshotCount_other": "{{count}} snapshots",
+      "chartLabel": "{{metric}} over time",
+      "singlePointHelp": "Play forward to your next save to begin plotting your empire's trajectory.",
+      "noSnapshots": "No snapshots recorded yet for this campaign.",
+      "metricPending": "This metric begins tracking on your next save.",
+      "milestones": "Campaign Milestones",
+      "milestonesTruncated": "Showing {{shown}} key milestones of {{total}}"
+    }
   }
 }

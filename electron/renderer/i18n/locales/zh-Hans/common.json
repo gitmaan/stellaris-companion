@@ -256,7 +256,9 @@
       "lastPlayed": "上次游玩 · {{date}}",
       "current": "当前",
       "manageCampaigns": "管理战役",
-      "storyStyle": "故事风格"
+      "storyStyle": "故事风格",
+      "exportHtml": "导出 HTML",
+      "exportMarkdown": "Markdown"
     },
     "publish": {
       "eyebrow": "分享 // 公共记录",
@@ -314,7 +316,12 @@
       "storyContinues": "故事仍在继续...",
       "present": "现在",
       "eventsInEra_one": "此时代有 {{count}} 个事件",
-      "eventsInEra_other": "此时代有 {{count}} 个事件"
+      "eventsInEra_other": "此时代有 {{count}} 个事件",
+      "sourceEvents": "记录的来源事件",
+      "sourceEventsPartial": "显示本章所使用的 {{total}} 条记录事件中的 {{shown}} 条。",
+      "sourceEventsEmpty": "本章尚未关联记录事件。",
+      "sourceEventsReconstructed": "根据本章日期范围内记录的战役历史重建。",
+      "sourceEventsStale": "本章在加载后已更改。请刷新编年史以查看最新来源事件。"
     },
     "narrator": {
       "title": "叙述者",
@@ -1034,7 +1041,8 @@
       "htmlFile": "HTML 文档",
       "historyBackup": "Stellaris Companion 历史备份",
       "backupHistory": "备份战役历史",
-      "sqliteFile": "SQLite 数据库"
+      "sqliteFile": "SQLite 数据库",
+      "markdownFile": "Markdown 文档"
     },
     "crash": {
       "title": "Stellaris Companion 已崩溃",
@@ -1295,5 +1303,54 @@
     "resetRequired": "这份编年史属于之前的故事延续，原文已保留。请使用“管理战役 → 重置编年史”来撰写当前时间线。",
     "keptSeparate": "此帝国的故事保持独立。",
     "link": "关联之前的故事"
+  },
+  "insights": {
+    "openButton": "战役简报",
+    "eyebrow": "战役简报 // 帝国遥测",
+    "tabsLabel": "战役简报标签页",
+    "tabs": {
+      "catchup": "自上次游玩以来",
+      "telemetry": "帝国遥测"
+    },
+    "metrics": {
+      "fleetPower": "舰队战力",
+      "colonies": "殖民地",
+      "energyNet": "能量币",
+      "alloysNet": "合金",
+      "research": "科研产出",
+      "pops": "人口",
+      "techPower": "科技实力",
+      "economyPower": "经济实力",
+      "activeWars": "进行中的战争"
+    },
+    "catchup": {
+      "noHistory": "保存游戏以开始记录战役历史和会话变化。",
+      "basis": {
+        "since_previous_session": "自上次会话以来",
+        "previous_session": "上次会话回顾",
+        "within_session": "本次会话进展",
+        "single_snapshot": "初始快照",
+        "no_snapshots": "暂无快照"
+      },
+      "yearsElapsed": "{{years}} 年",
+      "askAdvisor": "让顾问为我简报",
+      "advisorPrompt": "请给我一份简明的回归战役简报：总结最近发生了什么、我帝国当前的优势与风险，以及我现在最优先的 3 项事务。",
+      "recentEvents": "近期重要事件",
+      "noEventsInSpan": "该时间段内尚未记录重要事件。",
+      "singleSnapshotHelp": "继续游玩至下一次自动保存，即可对比变化与事件。",
+      "latestChapter": "最新第 {{number}} 章：{{title}}",
+      "currentEraSummary": "当前时代"
+    },
+    "telemetry": {
+      "selectMetric": "选择遥测指标",
+      "snapshotCount_one": "{{count}} 快照",
+      "snapshotCount_other": "{{count}} 快照",
+      "chartLabel": "{{metric}}随时间变化",
+      "singlePointHelp": "继续游玩至下一次保存，即可开始绘制帝国发展曲线。",
+      "noSnapshots": "该战役尚未记录任何快照。",
+      "metricPending": "该指标将从下一次保存开始记录。",
+      "milestones": "战役里程碑",
+      "milestonesTruncated": "显示 {{total}} 个里程碑中的 {{shown}} 个关键里程碑"
+    }
   }
 }

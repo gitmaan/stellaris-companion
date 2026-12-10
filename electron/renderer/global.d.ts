@@ -3,6 +3,9 @@ import type {
   Announcement,
   BackendIpcResponse,
   BackendStatusEvent,
+  CampaignCatchupResponse,
+  CampaignTimelineResponse,
+  ChapterSourceEventsResponse,
   ChatResponse,
   ChatContinuity,
   ChatStreamEvent,
@@ -227,6 +230,13 @@ declare global {
         editChapter: (saveId: string, chapterNumber: number, expectedRevision: string, title: string, narrative: string) => Promise<BackendIpcResponse<ChronicleResponse>>
         undoChapter: (saveId: string, chapterNumber: number, expectedRevision: string) => Promise<BackendIpcResponse<ChronicleResponse>>
         cachedChronicle: (saveId: string) => Promise<BackendIpcResponse<ChronicleResponse>>
+        chapterEvents: (
+          saveId: string,
+          chapterNumber: number,
+          expectedChapterId?: string,
+        ) => Promise<BackendIpcResponse<ChapterSourceEventsResponse>>
+        campaignTimeline: (saveId: string, maxPoints?: number) => Promise<BackendIpcResponse<CampaignTimelineResponse>>
+        campaignCatchup: (saveId: string) => Promise<BackendIpcResponse<CampaignCatchupResponse>>
         setPlaythroughLabel: (saveId: string, displayLabel: string | null) => Promise<BackendIpcResponse<PlaythroughMutationResponse>>
         trashPlaythrough: (saveId: string) => Promise<BackendIpcResponse<PlaythroughMutationResponse>>
         restorePlaythrough: (saveId: string) => Promise<BackendIpcResponse<PlaythroughMutationResponse>>
@@ -342,7 +352,11 @@ declare global {
       getInstallId: () => Promise<string>
       copyToClipboard: (text: string) => Promise<{ success: boolean }>
       openExternal: (url: string) => Promise<{ success: boolean }>
-      exportChronicle: (html: string, defaultFilename: string) => Promise<{ success: boolean; filePath?: string; error?: string } | null>
+      exportChronicle: (
+        content: string,
+        defaultFilename: string,
+        format?: 'html' | 'markdown',
+      ) => Promise<{ success: boolean; filePath?: string; error?: string } | null>
       revealHistoryData: () => Promise<{ success: boolean; path?: string; error?: string }>
       backupHistory: () => Promise<BackendIpcResponse<{ path: string; bytes: number }> | null>
       chroniclePublishing: {
