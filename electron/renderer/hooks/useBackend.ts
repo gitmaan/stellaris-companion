@@ -98,6 +98,12 @@ export interface ChatContinuity {
   request_id: string
 }
 
+export interface ChatStreamEvent {
+  stream_id: string
+  type: 'delta' | 'reset'
+  delta?: string
+}
+
 export interface AdvisorConversation {
   id: string
   save_id: string
@@ -589,6 +595,35 @@ export function useBackend() {
     )
   }, [callApi])
 
+  const chatStream = useCallback(async (
+    streamId: string,
+    message: string,
+    sessionKey?: string,
+    model?: string,
+    modelRoutingMode?: ModelRoutingMode,
+    continuity?: ChatContinuity,
+  ): Promise<UseBackendResult<ChatResponse>> => {
+    return callApi<ChatResponse>(() => {
+      const api = window.electronAPI!.backend
+      if (typeof api.chatStream === 'function') {
+        return api.chatStream(streamId, message, sessionKey, model, modelRoutingMode, continuity)
+      }
+      return api.chat(message, sessionKey, model, modelRoutingMode, continuity)
+    })
+  }, [callApi])
+
+  const cancelChatStream = useCallback(async (
+    streamId?: string,
+  ): Promise<UseBackendResult<{ cancelled: boolean }>> => {
+    return callApi<{ cancelled: boolean }>(() => {
+      const api = window.electronAPI!.backend
+      if (typeof api.cancelChatStream === 'function') {
+        return api.cancelChatStream(streamId)
+      }
+      return Promise.resolve({ ok: true, data: { cancelled: false } })
+    })
+  }, [callApi])
+
   /**
    * Retry Tier-2 save ingestion
    */
@@ -810,6 +845,8 @@ export function useBackend() {
     // Methods
     health,
     chat,
+    chatStream,
+    cancelChatStream,
     retryIngestion,
     restart,
     sessions,
@@ -831,7 +868,7 @@ export function useBackend() {
     endSession,
     getChronicleCustom,
     setChronicleCustom,
-  }), [health, chat, retryIngestion, restart, sessions, playthroughs, cachedChronicle, conversations, story, setStory, createConversation, conversation, editChapter, undoChapter, setPlaythroughLabel, trashPlaythrough, restorePlaythrough, resetChronicle, undoChronicleReset, deletePlaythrough, historyStorage, sessionEvents, recap, chronicle, regenerateChapter, endSession, getChronicleCustom, setChronicleCustom])
+  }), [health, chat, chatStream, cancelChatStream, retryIngestion, restart, sessions, playthroughs, cachedChronicle, conversations, story, setStory, createConversation, conversation, editChapter, undoChapter, setPlaythroughLabel, trashPlaythrough, restorePlaythrough, resetChronicle, undoChronicleReset, deletePlaythrough, historyStorage, sessionEvents, recap, chronicle, regenerateChapter, endSession, getChronicleCustom, setChronicleCustom])
 }
 
 export default useBackend

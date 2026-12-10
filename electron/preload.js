@@ -123,6 +123,20 @@ contextBridge.exposeInMainWorld('electronAPI', {
         model,
         model_routing_mode: modelRoutingMode,
       }),
+    chatStream: (streamId, message, sessionKey, model, modelRoutingMode, continuity = {}) =>
+      ipcRenderer.invoke('backend:chat-stream', {
+        ...continuity,
+        stream_id: streamId,
+        message,
+        session_key: sessionKey,
+        model,
+        model_routing_mode: modelRoutingMode,
+      }),
+    cancelChatStream: (streamId) =>
+      ipcRenderer.invoke('backend:chat-cancel', {
+        stream_id: streamId,
+      }),
+    onChatStream: (callback) => createManagedListener('backend-chat-stream', callback),
     sessions: () => ipcRenderer.invoke('backend:sessions'),
     retryIngestion: () => ipcRenderer.invoke('backend:retry-ingestion'),
     restart: () => ipcRenderer.invoke('backend:restart'),

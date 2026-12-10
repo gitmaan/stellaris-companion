@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import codecs
+import contextlib
 import ipaddress
 import json
 import logging
@@ -9,9 +11,10 @@ import os
 import ssl
 import threading
 import time
+from collections.abc import Callable, Iterator
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 from urllib.parse import urlparse
 
 import httpx
@@ -285,6 +288,15 @@ class AdvisorGenerationResult:
     completion: dict[str, Any] = field(default_factory=dict)
 
 
+@dataclass(frozen=True)
+class AdvisorStreamEvent:
+    """Incremental event emitted during streaming Advisor generation."""
+
+    kind: Literal["delta", "reset", "done"]
+    delta: str = ""
+    result: AdvisorGenerationResult | None = None
+
+
 def _openai_reasoning_effort(config: AdvisorProviderConfig, model: str, purpose: str) -> str | None:
     """Effort for a known official OpenAI reasoning model, else None.
 
@@ -448,6 +460,183 @@ class AdvisorProviderError(RuntimeError):
         self.diagnostics = diagnostics or []
         # Privacy-safe fingerprint of a local cause (see backend.core.error_reference).
         self.reference = reference
+
+
+class AdvisorRequestCancelledError(AdvisorProviderError):
+    """Raised when an in-flight Advisor generation is cancelled by the client."""
+
+    def __init__(self, message: str = "Request cancelled by user"):
+        super().__init__(message, code="REQUEST_CANCELLED", status_code=499)
+
+
+class CancellationToken(threading.Event):
+    """A ``threading.Event`` that synchronously invokes registered abort hooks on ``set()``."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._cb_lock = threading.Lock()
+        self._callbacks: list[Callable[[], None]] = []
+
+    def add_callback(self, callback: Callable[[], None]) -> Callable[[], None]:
+        invoke_now = False
+        with self._cb_lock:
+            if self.is_set():
+                invoke_now = True
+            else:
+                self._callbacks.append(callback)
+        if invoke_now:
+            with contextlib.suppress(Exception):
+                callback()
+
+            def _noop() -> None:
+                return None
+
+            return _noop
+
+        def _remove() -> None:
+            with self._cb_lock:
+                with contextlib.suppress(ValueError):
+                    self._callbacks.remove(callback)
+
+        return _remove
+
+    def set(self) -> None:
+        super().set()
+        with self._cb_lock:
+            callbacks = list(self._callbacks)
+            self._callbacks.clear()
+        for callback in callbacks:
+            with contextlib.suppress(Exception):
+                callback()
+
+
+@contextlib.contextmanager
+def _watch_cancel(
+    cancel_event: threading.Event | None,
+    on_cancel: Callable[[], None],
+) -> Iterator[None]:
+    """Run ``on_cancel`` promptly if ``cancel_event`` fires during a blocking I/O call."""
+    if cancel_event is None:
+        yield
+        return
+    if isinstance(cancel_event, CancellationToken):
+        remove = cancel_event.add_callback(on_cancel)
+        try:
+            yield
+        finally:
+            remove()
+        return
+
+    done = threading.Event()
+
+    def _watcher() -> None:
+        while not done.is_set():
+            if cancel_event.wait(0.05):
+                if not done.is_set():
+                    with contextlib.suppress(Exception):
+                        on_cancel()
+                return
+
+    thread = threading.Thread(target=_watcher, name="advisor-cancel-watch", daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        done.set()
+
+
+def _iter_sse_lines(
+    response: httpx.Response,
+    cancel_event: threading.Event | None,
+) -> Iterator[str]:
+    """Incrementally yield SSE lines split strictly on CR/LF boundaries.
+
+    Unlike ``httpx.Response.iter_lines()`` (which uses ``str.splitlines()``),
+    this never splits JSON payloads on literal U+2028, U+2029, or U+0085.
+    """
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    buf = ""
+    pending_cr = False
+
+    def _drain(final: bool = False) -> Iterator[str]:
+        nonlocal buf, pending_cr
+        if pending_cr:
+            if buf.startswith("\n"):
+                buf = buf[1:]
+            pending_cr = False
+        idx = 0
+        length = len(buf)
+        while idx < length:
+            nl = buf.find("\n", idx)
+            cr = buf.find("\r", idx)
+            if nl == -1 and cr == -1:
+                break
+            if nl != -1 and (cr == -1 or nl < cr):
+                yield buf[idx:nl]
+                idx = nl + 1
+            else:
+                if cr + 1 < length:
+                    yield buf[idx:cr]
+                    idx = cr + 2 if buf[cr + 1] == "\n" else cr + 1
+                elif final:
+                    yield buf[idx:cr]
+                    idx = cr + 1
+                else:
+                    # Wait for the next chunk to see if \r is followed by \n.
+                    yield buf[idx:cr]
+                    idx = cr + 1
+                    pending_cr = True
+                    break
+        buf = buf[idx:]
+        if final and buf:
+            rem = buf
+            buf = ""
+            yield rem
+
+    for raw_bytes in response.iter_bytes():
+        _check_cancelled(cancel_event)
+        if not raw_bytes:
+            continue
+        buf += decoder.decode(raw_bytes, final=False)
+        for line in _drain(final=False):
+            _check_cancelled(cancel_event)
+            yield line
+    buf += decoder.decode(b"", final=True)
+    for line in _drain(final=True):
+        _check_cancelled(cancel_event)
+        yield line
+
+
+def _check_cancelled(cancel_event: threading.Event | None) -> None:
+    if cancel_event is not None and cancel_event.is_set():
+        raise AdvisorRequestCancelledError()
+
+
+def _sleep_or_cancel(seconds: float, cancel_event: threading.Event | None) -> None:
+    if cancel_event is None:
+        time.sleep(seconds)
+        return
+    if cancel_event.wait(seconds):
+        raise AdvisorRequestCancelledError()
+
+
+def stream_from_generator(
+    generator: Any,
+    *,
+    cancel_event: threading.Event | None = None,
+    **kwargs: Any,
+) -> Iterator[AdvisorStreamEvent]:
+    """Yield streaming events from ``generator``, falling back to ``generate()``."""
+    _check_cancelled(cancel_event)
+    stream_fn = getattr(generator, "generate_stream", None)
+    if callable(stream_fn):
+        yield from stream_fn(cancel_event=cancel_event, **kwargs)
+        return
+    result = generator.generate(**kwargs)
+    _check_cancelled(cancel_event)
+    if result.text:
+        yield AdvisorStreamEvent(kind="delta", delta=result.text)
+    yield AdvisorStreamEvent(kind="done", result=result)
 
 
 class AdvisorGenerator(Protocol):
@@ -752,6 +941,308 @@ class GeminiAdvisorGenerator:
             )
 
         return _preserve_partial(partial, last_error, diagnostics)
+
+    def generate_stream(
+        self,
+        *,
+        system_prompt: str,
+        user_prompt: str,
+        model: str | None = None,
+        model_routing_mode: str | None = None,
+        thinking_level: str = "dynamic",
+        temperature: float = 1.0,
+        max_output_tokens: int | None = None,
+        purpose: str = "advisor",
+        response_schema: type[BaseModel] | None = None,
+        schema_name: str | None = None,
+        allow_schema_fallback: bool = True,
+        cancel_event: threading.Event | None = None,
+    ) -> Iterator[AdvisorStreamEvent]:
+        """Stream incremental text deltas from Gemini with quota fallback and cancellation."""
+        _check_cancelled(cancel_event)
+        models_api = getattr(self.client, "models", None)
+        stream_method = getattr(models_api, "generate_content_stream", None)
+        if not callable(stream_method) or response_schema is not None:
+            result = self.generate(
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                model=model,
+                model_routing_mode=model_routing_mode,
+                thinking_level=thinking_level,
+                temperature=temperature,
+                max_output_tokens=max_output_tokens,
+                purpose=purpose,
+                response_schema=response_schema,
+                schema_name=schema_name,
+                allow_schema_fallback=allow_schema_fallback,
+            )
+            _check_cancelled(cancel_event)
+            if result.text:
+                yield AdvisorStreamEvent(kind="delta", delta=result.text)
+            yield AdvisorStreamEvent(kind="done", result=result)
+            return
+
+        del schema_name, allow_schema_fallback
+        requested_limit = max_output_tokens
+        config_kwargs: dict[str, Any] = {
+            "system_instruction": system_prompt,
+            "temperature": temperature,
+            "http_options": types.HttpOptions(retry_options=types.HttpRetryOptions(attempts=1)),
+        }
+        explicit = str(model or "").strip()
+        candidate_models = (
+            [explicit] if explicit else self._default_models(model_routing_mode, purpose)
+        )
+        requested_model = candidate_models[0]
+        route_event = None
+        diagnostics: list[dict[str, Any]] = []
+        candidate_index = 0
+        prompt = user_prompt
+        partial: AdvisorGenerationResult | None = None
+        expand_output = False
+        emitted_any_delta = False
+        last_error = AdvisorProviderError(
+            "Gemini could not complete the response", code="PROVIDER_INVALID_RESPONSE"
+        )
+
+        while len(diagnostics) < GENERATION_MAX_ATTEMPTS and candidate_index < len(
+            candidate_models
+        ):
+            _check_cancelled(cancel_event)
+            candidate_model = candidate_models[candidate_index]
+            fallback_model = (
+                candidate_models[candidate_index + 1]
+                if candidate_index + 1 < len(candidate_models)
+                else None
+            )
+            if is_model_temporarily_unavailable(candidate_model):
+                route_event = get_model_unavailable_event(
+                    requested_model=requested_model,
+                    skipped_model=candidate_model,
+                    final_model=fallback_model or candidate_model,
+                )
+                last_error = AdvisorProviderError(
+                    "The selected Gemini models are cooling down after reaching their quota. "
+                    "Please try again later.",
+                    code="PROVIDER_RATE_LIMITED",
+                )
+                candidate_index += 1
+                continue
+
+            if route_event:
+                route_event.final_model = candidate_model
+                route_event.notice = fallback_notice(
+                    route_event.attempted_model, candidate_model, reason=route_event.reason
+                )
+            output_limit, ceiling = generation_output_limits(
+                self.config, candidate_model, purpose, requested_limit
+            )
+            if expand_output:
+                output_limit = min(output_limit * 2, ceiling)
+            cfg = types.GenerateContentConfig(**config_kwargs, max_output_tokens=output_limit)
+            level = thinking_level
+            if (
+                level == "dynamic"
+                and purpose == "chronicle"
+                and candidate_model.startswith("gemini-3")
+                and "flash-lite" not in candidate_model
+            ):
+                level = "low"
+            if level != "dynamic":
+                cfg.thinking_config = types.ThinkingConfig(thinking_level=level)
+            call: dict[str, Any] = {
+                "requested_model": candidate_model,
+                "output_limit": output_limit,
+                "thinking_level": level,
+                "attempt": len(diagnostics) + 1,
+                "stream": True,
+            }
+            diagnostics.append(call)
+            if emitted_any_delta:
+                yield AdvisorStreamEvent(kind="reset")
+                emitted_any_delta = False
+
+            chunks_text: list[str] = []
+            finish: str | None = None
+            block_reason: str | None = None
+            returned_model: str | None = None
+            usage = None
+            stream_iter = None
+            try:
+                stream_iter = stream_method(model=candidate_model, contents=prompt, config=cfg)
+
+                def _close_gemini_stream(active_stream: Any = stream_iter) -> None:
+                    close_fn = getattr(active_stream, "close", None)
+                    if callable(close_fn):
+                        with contextlib.suppress(Exception):
+                            close_fn()
+
+                with _watch_cancel(cancel_event, _close_gemini_stream):
+                    for chunk in stream_iter:
+                        _check_cancelled(cancel_event)
+                        candidates = getattr(chunk, "candidates", None)
+                        chunk_finish = None
+                        if candidates:
+                            raw_cf = getattr(candidates[0], "finish_reason", None)
+                            raw_cf = getattr(raw_cf, "value", raw_cf)
+                            if isinstance(raw_cf, str) and raw_cf:
+                                chunk_finish = raw_cf
+                                finish = raw_cf
+                        chunk_block = getattr(
+                            getattr(chunk, "prompt_feedback", None), "block_reason", None
+                        )
+                        chunk_block = getattr(chunk_block, "value", chunk_block)
+                        if isinstance(chunk_block, str) and chunk_block:
+                            block_reason = chunk_block
+                        chunk_model = getattr(chunk, "model_version", None)
+                        if isinstance(chunk_model, str) and chunk_model:
+                            returned_model = chunk_model
+                        chunk_usage = getattr(chunk, "usage_metadata", None)
+                        if chunk_usage is not None:
+                            usage = chunk_usage
+                        # Validate safety/block finish states BEFORE forwarding delta text.
+                        if block_reason not in (None, "BLOCK_REASON_UNSPECIFIED") or (
+                            chunk_finish is not None and chunk_finish not in ("STOP", "MAX_TOKENS")
+                        ):
+                            call["finish_reason"] = finish
+                            call["block_reason"] = block_reason
+                            logger.info("Gemini stream generation: %s", json.dumps(call))
+                            raise AdvisorProviderError(
+                                "Gemini stopped without completing the response",
+                                code="PROVIDER_REQUEST_FAILED",
+                                diagnostics=diagnostics,
+                            )
+                        try:
+                            delta = getattr(chunk, "text", None) or ""
+                        except Exception:
+                            delta = ""
+                        if isinstance(delta, str) and delta:
+                            chunks_text.append(delta)
+                            emitted_any_delta = True
+                            yield AdvisorStreamEvent(kind="delta", delta=delta)
+            except AdvisorRequestCancelledError:
+                raise
+            except AdvisorProviderError:
+                raise
+            except Exception as exc:
+                _check_cancelled(cancel_event)
+                code = _gemini_error_code(exc)
+                failure = classify_model_error(exc)
+                can_fallback = (
+                    code == "PROVIDER_RATE_LIMITED"
+                    and failure is not None
+                    and failure.reason in {"quota", "rate_limit", "daily_quota"}
+                )
+                if can_fallback and failure is not None:
+                    mark_model_failure(candidate_model, failure)
+                    route_event = get_model_unavailable_event(
+                        requested_model=requested_model,
+                        skipped_model=candidate_model,
+                        final_model=fallback_model or candidate_model,
+                    )
+                    if route_event:
+                        route_event.error = _redact_sensitive_text(
+                            failure.message, self.config.api_key
+                        )
+                    candidate_index += 1
+                else:
+                    code = "PROVIDER_CONTEXT_LIMIT" if _is_context_limit_error(str(exc)) else code
+                last_error = AdvisorProviderError(
+                    _redact_sensitive_text(exc, self.config.api_key),
+                    code=code,
+                    status_code=400 if code == "PROVIDER_CONTEXT_LIMIT" else 502,
+                )
+                call["error_code"] = code
+                logger.info("Gemini stream generation: %s", json.dumps(call))
+                if can_fallback:
+                    continue
+                break
+            finally:
+                close_stream = getattr(stream_iter, "close", None)
+                if callable(close_stream):
+                    try:
+                        close_stream()
+                    except Exception:
+                        pass
+
+            call["finish_reason"] = finish
+            call["block_reason"] = block_reason
+            call["returned_model"] = returned_model
+            for field_name in (
+                "prompt_token_count",
+                "thoughts_token_count",
+                "candidates_token_count",
+            ):
+                call[field_name] = _token_count(getattr(usage, field_name, None))
+            if call["block_reason"] not in (None, "BLOCK_REASON_UNSPECIFIED") or call[
+                "finish_reason"
+            ] not in (None, "STOP", "MAX_TOKENS"):
+                logger.info("Gemini stream generation: %s", json.dumps(call))
+                raise AdvisorProviderError(
+                    "Gemini stopped without completing the response",
+                    code="PROVIDER_REQUEST_FAILED",
+                    diagnostics=diagnostics,
+                )
+            response_text = "".join(chunks_text)
+            call["returned_text_chars"] = len(response_text)
+            logger.info("Gemini stream generation: %s", json.dumps(call))
+            if call["finish_reason"] is None:
+                last_error = AdvisorProviderError(
+                    "Gemini stream ended unexpectedly before completion",
+                    code="PROVIDER_INVALID_RESPONSE",
+                )
+                prompt = (
+                    user_prompt + "\n\nReturn a concise, complete response in the requested format."
+                )
+                continue
+            if call["finish_reason"] == "MAX_TOKENS":
+                last_error = AdvisorProviderError(
+                    "Gemini reached the response length limit. Please request a shorter response.",
+                    code="PROVIDER_INVALID_RESPONSE",
+                )
+                if response_text.strip() and purpose == "advisor":
+                    partial = AdvisorGenerationResult(
+                        text=response_text,
+                        model=call["returned_model"] or candidate_model,
+                        requested_model=requested_model,
+                        provider=self.config.provider,
+                        routing=route_event_payload(route_event),
+                        completion=_completion_metadata(call, diagnostics, "truncated"),
+                    )
+                expand_output = True
+                prompt = (
+                    user_prompt
+                    + "\n\nReturn a concise, complete response within the requested format."
+                )
+                continue
+            if not response_text.strip():
+                last_error = AdvisorProviderError(
+                    "Gemini returned an empty response", code="PROVIDER_EMPTY_RESPONSE"
+                )
+                prompt = (
+                    user_prompt
+                    + "\n\nReturn a non-empty, complete response in the requested format."
+                )
+                continue
+            result = AdvisorGenerationResult(
+                text=response_text,
+                model=call["returned_model"] or candidate_model,
+                requested_model=requested_model,
+                provider=self.config.provider,
+                routing=route_event_payload(route_event),
+                diagnostics=diagnostics,
+                completion=_completion_metadata(
+                    call, diagnostics, "complete" if finish == "STOP" else "unknown"
+                ),
+            )
+            yield AdvisorStreamEvent(kind="done", result=result)
+            return
+
+        preserved = _preserve_partial(partial, last_error, diagnostics)
+        yield AdvisorStreamEvent(kind="reset")
+        if preserved.text:
+            yield AdvisorStreamEvent(kind="delta", delta=preserved.text)
+        yield AdvisorStreamEvent(kind="done", result=preserved)
 
 
 class OpenAICompatibleAdvisorGenerator:
@@ -1103,6 +1594,583 @@ class OpenAICompatibleAdvisorGenerator:
                 logger.info("%s generation: %s", self.config.provider, json.dumps(call))
         return _preserve_partial(partial, last_error, diagnostics)
 
+    def generate_stream(
+        self,
+        *,
+        system_prompt: str,
+        user_prompt: str,
+        model: str | None = None,
+        model_routing_mode: str | None = None,
+        thinking_level: str = "dynamic",
+        temperature: float = 1.0,
+        max_output_tokens: int | None = None,
+        purpose: str = "advisor",
+        response_schema: type[BaseModel] | None = None,
+        schema_name: str | None = None,
+        allow_schema_fallback: bool = True,
+        cancel_event: threading.Event | None = None,
+    ) -> Iterator[AdvisorStreamEvent]:
+        """Stream SSE deltas from OpenAI-compatible Chat Completions endpoints."""
+        _check_cancelled(cancel_event)
+        if response_schema is not None:
+            result = self.generate(
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                model=model,
+                model_routing_mode=model_routing_mode,
+                thinking_level=thinking_level,
+                temperature=temperature,
+                max_output_tokens=max_output_tokens,
+                purpose=purpose,
+                response_schema=response_schema,
+                schema_name=schema_name,
+                allow_schema_fallback=allow_schema_fallback,
+            )
+            _check_cancelled(cancel_event)
+            if result.text:
+                yield AdvisorStreamEvent(kind="delta", delta=result.text)
+            yield AdvisorStreamEvent(kind="done", result=result)
+            return
+
+        del model_routing_mode, thinking_level, schema_name, allow_schema_fallback
+        if not self.config.is_configured:
+            raise AdvisorProviderError(
+                f"{self.config.display_name} is not fully configured",
+                code="ADVISOR_PROVIDER_NOT_CONFIGURED",
+                status_code=400,
+            )
+
+        requested_model = str(model or self.config.model).strip()
+        resolved_model = self._resolve_model(requested_model)
+        reasoning_effort = _openai_reasoning_effort(self.config, resolved_model, purpose)
+        deepseek_effort = _deepseek_reasoning_effort(self.config, resolved_model, purpose)
+        token_limit_key = "max_completion_tokens" if reasoning_effort else "max_tokens"
+        output_limit, retry_ceiling = generation_output_limits(
+            self.config, resolved_model, purpose, max_output_tokens
+        )
+
+        headers = {"Content-Type": "application/json", "Accept": "text/event-stream"}
+        if self.config.api_key:
+            headers["Authorization"] = f"Bearer {self.config.api_key}"
+        if self.config.provider == ADVISOR_PROVIDER_OPENROUTER:
+            headers["HTTP-Referer"] = "https://github.com/gitmaan/stellaris-companion"
+            headers["X-OpenRouter-Title"] = "Stellaris Companion"
+
+        request_body: dict[str, Any] = {
+            "model": resolved_model,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            token_limit_key: output_limit,
+            "stream": True,
+            # Request usage telemetry across all OpenAI-compatible servers (including
+            # Ollama / LM Studio / Custom) so silent prompt-truncation detection works;
+            # endpoints that reject `stream_options` fall back automatically on HTTP 400.
+            "stream_options": {"include_usage": True},
+        }
+
+        if reasoning_effort:
+            request_body["reasoning_effort"] = reasoning_effort
+        elif deepseek_effort:
+            request_body["reasoning_effort"] = deepseek_effort
+            if deepseek_effort == "none":
+                request_body["temperature"] = temperature
+        else:
+            request_body["temperature"] = temperature
+
+        diagnostics: list[dict[str, Any]] = []
+        partial: AdvisorGenerationResult | None = None
+        emitted_any_delta = False
+        last_error = AdvisorProviderError(
+            "The provider could not complete the response", code="PROVIDER_INVALID_RESPONSE"
+        )
+
+        # Use a per-stream client when we own the transport so cancel_event can
+        # close the TCP socket immediately even before the first response byte.
+        dedicated_client = (
+            httpx.Client(
+                timeout=httpx.Timeout(self.config.timeout_seconds, connect=10.0),
+                follow_redirects=False,
+            )
+            if (cancel_event is not None and self._owns_client)
+            else None
+        )
+        active_client = dedicated_client if dedicated_client is not None else self.client
+
+        def _close_dedicated_client() -> None:
+            if dedicated_client is not None:
+                with contextlib.suppress(Exception):
+                    dedicated_client.close()
+
+        try:
+            with _watch_cancel(cancel_event, _close_dedicated_client):
+                for attempt in range(GENERATION_MAX_ATTEMPTS):
+                    _check_cancelled(cancel_event)
+                    call: dict[str, Any] = {
+                        "attempt": attempt + 1,
+                        "requested_model": requested_model,
+                        "resolved_model": resolved_model,
+                        "output_limit": request_body[token_limit_key],
+                        "stream": True,
+                    }
+                    diagnostics.append(call)
+                    if emitted_any_delta:
+                        yield AdvisorStreamEvent(kind="reset")
+                        emitted_any_delta = False
+
+                    try:
+                        with active_client.stream(
+                            "POST",
+                            f"{self.config.base_url}/chat/completions",
+                            headers=headers,
+                            json=request_body,
+                        ) as response:
+                            with _watch_cancel(cancel_event, response.close):
+                                if not response.is_success:
+                                    response.read()
+                                    last_error = _compatible_http_error(response, self.config)
+                                    call["error_code"] = last_error.code
+                                    err_lower = (response.text or "").lower()
+                                    if (
+                                        attempt + 1 < GENERATION_MAX_ATTEMPTS
+                                        and "stream_options" in request_body
+                                        and response.status_code in (400, 422)
+                                        and "stream_options" in err_lower
+                                    ):
+                                        request_body.pop("stream_options", None)
+                                        continue
+                                    if (
+                                        response.status_code in (400, 422)
+                                        and last_error.code != "PROVIDER_CONTEXT_LIMIT"
+                                        and "stream" in err_lower
+                                        and "stream_options" not in err_lower
+                                    ):
+                                        # Server explicitly rejects streaming; fall back once to
+                                        # standard non-streaming generation.
+                                        fallback_result = self.generate(
+                                            system_prompt=system_prompt,
+                                            user_prompt=user_prompt,
+                                            model=model,
+                                            temperature=temperature,
+                                            max_output_tokens=max_output_tokens,
+                                            purpose=purpose,
+                                        )
+                                        _check_cancelled(cancel_event)
+                                        if fallback_result.text:
+                                            yield AdvisorStreamEvent(
+                                                kind="delta", delta=fallback_result.text
+                                            )
+                                        yield AdvisorStreamEvent(
+                                            kind="done", result=fallback_result
+                                        )
+                                        return
+                                    if (
+                                        attempt + 1 < GENERATION_MAX_ATTEMPTS
+                                        and response.status_code in _TRANSIENT_HTTP_STATUS_CODES
+                                        and last_error.code != "PROVIDER_CONTEXT_LIMIT"
+                                    ):
+                                        call["transient_retry"] = True
+                                        _sleep_or_cancel(
+                                            _TRANSIENT_RETRY_DELAY_SECONDS, cancel_event
+                                        )
+                                        continue
+                                    break
+
+                                content_type = (response.headers.get("content-type") or "").lower()
+                                chunks_text: list[str] = []
+                                finish: str | None = None
+                                refusal_seen = False
+                                saw_done_marker = False
+                                is_json_fallback = False
+                                response_model = resolved_model
+                                usage: dict[str, Any] = {}
+
+                                if "application/json" in content_type:
+                                    is_json_fallback = True
+                                    payload = json.loads(response.read().decode("utf-8"))
+                                    choice = payload["choices"][0]
+                                    if not isinstance(choice, dict) or not isinstance(
+                                        choice.get("message"), dict
+                                    ):
+                                        raise ValueError("Invalid message")
+                                    if choice["message"].get("refusal"):
+                                        refusal_seen = True
+                                    raw_finish = choice.get("finish_reason")
+                                    if raw_finish is not None and not isinstance(raw_finish, str):
+                                        raise ValueError("Invalid finish reason")
+                                    finish = raw_finish
+                                    if payload.get("model"):
+                                        response_model = str(payload["model"])
+                                    if isinstance(payload.get("usage"), dict):
+                                        usage = payload["usage"]
+                                    finish_check = finish.strip().lower() if finish else None
+                                    if refusal_seen or finish_check == "content_filter":
+                                        partial = None
+                                        raise AdvisorProviderError(
+                                            "The provider stopped without completing the response",
+                                            code="PROVIDER_REQUEST_FAILED",
+                                        )
+                                    if finish_check in ("insufficient_system_resource", "aborted"):
+                                        partial = None
+                                        raise AdvisorProviderError(
+                                            f"{self.config.display_name} is temporarily overloaded and could not finish the response. Please try again.",
+                                            code="PROVIDER_UNAVAILABLE",
+                                            status_code=503,
+                                        )
+                                    if finish_check not in (
+                                        None,
+                                        "",
+                                        "stop",
+                                        "end_turn",
+                                        "eos",
+                                        "length",
+                                    ):
+                                        partial = None
+                                        raise AdvisorProviderError(
+                                            "The provider returned an unsupported completion state",
+                                            code="PROVIDER_REQUEST_FAILED",
+                                        )
+                                    text_piece = _content_to_text(choice["message"].get("content"))
+                                    if text_piece:
+                                        chunks_text.append(text_piece)
+                                        emitted_any_delta = True
+                                        yield AdvisorStreamEvent(kind="delta", delta=text_piece)
+                                else:
+                                    data_lines: list[str] = []
+
+                                    def _consume_event(
+                                        raw_lines: list[str],
+                                    ) -> tuple[
+                                        str | None,
+                                        bool,
+                                        str | None,
+                                        str | None,
+                                        dict[str, Any] | None,
+                                        bool,
+                                    ]:
+                                        data_str = "\n".join(raw_lines).strip()
+                                        if not data_str:
+                                            return None, False, None, None, None, False
+                                        if data_str == "[DONE]":
+                                            return None, False, None, None, None, True
+                                        event_obj = json.loads(data_str)
+                                        if not isinstance(event_obj, dict):
+                                            return None, False, None, None, None, False
+                                        if isinstance(event_obj.get("error"), dict):
+                                            err_msg = str(
+                                                event_obj["error"].get("message")
+                                                or "The provider stopped with an error"
+                                            )
+                                            raise AdvisorProviderError(
+                                                _redact_sensitive_text(
+                                                    err_msg, self.config.api_key
+                                                ),
+                                                code="PROVIDER_REQUEST_FAILED",
+                                            )
+                                        ev_model = (
+                                            str(event_obj["model"])
+                                            if isinstance(event_obj.get("model"), str)
+                                            and event_obj["model"]
+                                            else None
+                                        )
+                                        ev_usage = (
+                                            event_obj["usage"]
+                                            if isinstance(event_obj.get("usage"), dict)
+                                            else None
+                                        )
+                                        choices = event_obj.get("choices")
+                                        ev_delta: str | None = None
+                                        ev_refusal = False
+                                        ev_finish: str | None = None
+                                        if isinstance(choices, list) and choices:
+                                            choice0 = choices[0]
+                                            if isinstance(choice0, dict):
+                                                delta_obj = choice0.get("delta")
+                                                if isinstance(delta_obj, dict):
+                                                    if delta_obj.get("refusal"):
+                                                        ev_refusal = True
+                                                    content_part = delta_obj.get("content")
+                                                    if content_part is not None:
+                                                        piece = _delta_content_to_text(content_part)
+                                                        if piece:
+                                                            ev_delta = piece
+                                                raw_fr = choice0.get("finish_reason")
+                                                if isinstance(raw_fr, str) and raw_fr:
+                                                    ev_finish = raw_fr
+                                        return (
+                                            ev_delta,
+                                            ev_refusal,
+                                            ev_finish,
+                                            ev_model,
+                                            ev_usage,
+                                            False,
+                                        )
+
+                                    def _check_frame_terminal(
+                                        ev_refusal: bool, ev_finish: str | None
+                                    ) -> None:
+                                        nonlocal partial
+                                        norm = ev_finish.strip().lower() if ev_finish else None
+                                        if ev_refusal or norm == "content_filter":
+                                            partial = None
+                                            raise AdvisorProviderError(
+                                                "The provider stopped without completing the response",
+                                                code="PROVIDER_REQUEST_FAILED",
+                                            )
+                                        if norm in ("insufficient_system_resource", "aborted"):
+                                            partial = None
+                                            raise AdvisorProviderError(
+                                                f"{self.config.display_name} is temporarily overloaded and could not finish the response. Please try again.",
+                                                code="PROVIDER_UNAVAILABLE",
+                                                status_code=503,
+                                            )
+                                        if norm not in (
+                                            None,
+                                            "",
+                                            "stop",
+                                            "end_turn",
+                                            "eos",
+                                            "length",
+                                        ):
+                                            partial = None
+                                            raise AdvisorProviderError(
+                                                "The provider returned an unsupported completion state",
+                                                code="PROVIDER_REQUEST_FAILED",
+                                            )
+
+                                    for line in _iter_sse_lines(response, cancel_event):
+                                        if line == "":
+                                            if data_lines:
+                                                (
+                                                    ev_delta,
+                                                    ev_refusal,
+                                                    ev_finish,
+                                                    ev_model,
+                                                    ev_usage,
+                                                    is_done,
+                                                ) = _consume_event(data_lines)
+                                                data_lines = []
+                                                if is_done:
+                                                    saw_done_marker = True
+                                                    break
+                                                if ev_model:
+                                                    response_model = ev_model
+                                                if ev_usage:
+                                                    usage = ev_usage
+                                                if ev_refusal:
+                                                    refusal_seen = True
+                                                if ev_finish:
+                                                    finish = ev_finish
+                                                # Check refusal/filter BEFORE forwarding delta text.
+                                                _check_frame_terminal(ev_refusal, ev_finish)
+                                                if ev_delta:
+                                                    chunks_text.append(ev_delta)
+                                                    emitted_any_delta = True
+                                                    yield AdvisorStreamEvent(
+                                                        kind="delta", delta=ev_delta
+                                                    )
+                                            continue
+                                        if line.startswith("data:"):
+                                            data_lines.append(line[5:].lstrip(" "))
+                                    if not saw_done_marker and data_lines:
+                                        (
+                                            ev_delta,
+                                            ev_refusal,
+                                            ev_finish,
+                                            ev_model,
+                                            ev_usage,
+                                            is_done,
+                                        ) = _consume_event(data_lines)
+                                        if is_done:
+                                            saw_done_marker = True
+                                        else:
+                                            if ev_model:
+                                                response_model = ev_model
+                                            if ev_usage:
+                                                usage = ev_usage
+                                            if ev_refusal:
+                                                refusal_seen = True
+                                            if ev_finish:
+                                                finish = ev_finish
+                                            _check_frame_terminal(ev_refusal, ev_finish)
+                                            if ev_delta:
+                                                chunks_text.append(ev_delta)
+                                                emitted_any_delta = True
+                                                yield AdvisorStreamEvent(
+                                                    kind="delta", delta=ev_delta
+                                                )
+
+                        response_text = "".join(chunks_text).strip()
+                        call["finish_reason"] = finish[:64] if finish else None
+                        call["returned_model"] = response_model
+                        call["returned_text_chars"] = len(response_text)
+                        for source, target in (
+                            ("prompt_tokens", "prompt_token_count"),
+                            ("completion_tokens", "candidates_token_count"),
+                        ):
+                            call[target] = _token_count(usage.get(source))
+                        details = usage.get("completion_tokens_details")
+                        details = details if isinstance(details, dict) else {}
+                        call["thoughts_token_count"] = _token_count(details.get("reasoning_tokens"))
+                        prompt_chars = len(system_prompt) + len(
+                            str(request_body["messages"][1].get("content") or "")
+                        )
+                        truncation = _detect_prompt_truncation(
+                            provider=self.config.provider,
+                            display_name=self.config.display_name,
+                            prompt_chars=prompt_chars,
+                            reported_prompt_tokens=call["prompt_token_count"],
+                        )
+                        if truncation is not None:
+                            estimated_tokens, warning_text = truncation
+                            call["prompt_truncation_suspected"] = True
+                            call["estimated_prompt_tokens"] = estimated_tokens
+                            call["prompt_truncation_warning"] = warning_text
+                            logger.warning(
+                                "Possible silent prompt truncation on %s (%s): reported=%s estimated=%s",
+                                self.config.provider,
+                                response_model,
+                                call["prompt_token_count"],
+                                estimated_tokens,
+                            )
+
+                        finish_normalized = finish.strip().lower() if finish else None
+                        if refusal_seen or finish_normalized == "content_filter":
+                            partial = None
+                            raise AdvisorProviderError(
+                                "The provider stopped without completing the response",
+                                code="PROVIDER_REQUEST_FAILED",
+                            )
+                        if finish_normalized in ("insufficient_system_resource", "aborted"):
+                            partial = None
+                            raise AdvisorProviderError(
+                                f"{self.config.display_name} is temporarily overloaded and could not finish the response. Please try again.",
+                                code="PROVIDER_UNAVAILABLE",
+                                status_code=503,
+                            )
+                        if finish_normalized not in (
+                            None,
+                            "",
+                            "stop",
+                            "end_turn",
+                            "eos",
+                            "length",
+                        ):
+                            partial = None
+                            raise AdvisorProviderError(
+                                "The provider returned an unsupported completion state",
+                                code="PROVIDER_REQUEST_FAILED",
+                            )
+                        if (
+                            not is_json_fallback
+                            and finish_normalized is None
+                            and not saw_done_marker
+                        ):
+                            raise AdvisorProviderError(
+                                f"{self.config.display_name} stream ended unexpectedly before completion",
+                                code="PROVIDER_INVALID_RESPONSE",
+                            )
+                        status = (
+                            "truncated"
+                            if finish_normalized == "length"
+                            else "complete"
+                            if finish_normalized in {"stop", "end_turn", "eos"}
+                            else "unknown"
+                        )
+                        result = AdvisorGenerationResult(
+                            text=response_text,
+                            model=response_model,
+                            requested_model=requested_model,
+                            provider=self.config.provider,
+                            schema_fallback_used=False,
+                            diagnostics=diagnostics,
+                            completion=_completion_metadata(call, diagnostics, status),
+                        )
+                        if finish_normalized == "length":
+                            last_error = AdvisorProviderError(
+                                "The provider reached the response length limit. Please request a shorter response.",
+                                code="PROVIDER_INVALID_RESPONSE",
+                            )
+                            if response_text.strip() and purpose == "advisor":
+                                partial = result
+                            request_body[token_limit_key] = min(
+                                request_body[token_limit_key] * 2, retry_ceiling
+                            )
+                            request_body["messages"][1]["content"] = (
+                                user_prompt
+                                + "\n\nReturn a shorter, complete response within the requested format."
+                            )
+                            continue
+                        if not response_text.strip():
+                            raise AdvisorProviderError(
+                                f"{self.config.display_name} returned an empty response",
+                                code="PROVIDER_EMPTY_RESPONSE",
+                            )
+                        yield AdvisorStreamEvent(kind="done", result=result)
+                        return
+                    except AdvisorRequestCancelledError:
+                        raise
+                    except httpx.TimeoutException:
+                        _check_cancelled(cancel_event)
+                        last_error = AdvisorProviderError(
+                            f"{self.config.display_name} timed out while generating a response",
+                            code="PROVIDER_TIMEOUT",
+                            status_code=504,
+                        )
+                        call["error_code"] = last_error.code
+                        break
+                    except (
+                        AdvisorProviderError,
+                        KeyError,
+                        IndexError,
+                        TypeError,
+                        ValueError,
+                    ) as exc:
+                        _check_cancelled(cancel_event)
+                        last_error = (
+                            exc
+                            if isinstance(exc, AdvisorProviderError)
+                            else AdvisorProviderError(
+                                f"{self.config.display_name} returned an invalid response",
+                                code="PROVIDER_INVALID_RESPONSE",
+                            )
+                        )
+                        call["error_code"] = last_error.code
+                        if last_error.code not in {
+                            "PROVIDER_INVALID_RESPONSE",
+                            "PROVIDER_EMPTY_RESPONSE",
+                        }:
+                            break
+                        request_body["messages"][1]["content"] = (
+                            user_prompt + "\n\nReturn a non-empty, complete response."
+                        )
+                    except (httpx.RequestError, RuntimeError):
+                        _check_cancelled(cancel_event)
+                        last_error = AdvisorProviderError(
+                            f"Could not connect to {self.config.display_name}",
+                            code="PROVIDER_UNAVAILABLE",
+                            status_code=503,
+                        )
+                        call["error_code"] = last_error.code
+                        if attempt + 1 < GENERATION_MAX_ATTEMPTS:
+                            call["transient_retry"] = True
+                            _sleep_or_cancel(_TRANSIENT_RETRY_DELAY_SECONDS, cancel_event)
+                            continue
+                        break
+                    finally:
+                        logger.info(
+                            "%s stream generation: %s", self.config.provider, json.dumps(call)
+                        )
+        finally:
+            _close_dedicated_client()
+
+        preserved = _preserve_partial(partial, last_error, diagnostics)
+        yield AdvisorStreamEvent(kind="reset")
+        if preserved.text:
+            yield AdvisorStreamEvent(kind="delta", delta=preserved.text)
+        yield AdvisorStreamEvent(kind="done", result=preserved)
+
 
 class ChatGPTAdvisorGenerator:
     """Use the desktop OAuth owner for Responses inference and completed output."""
@@ -1245,6 +2313,240 @@ class ChatGPTAdvisorGenerator:
             schema_fallback_used=payload.get("schemaFallbackUsed") is True,
             completion=completion_data,
         )
+
+    def generate_stream(
+        self,
+        *,
+        system_prompt: str,
+        user_prompt: str,
+        model: str | None = None,
+        model_routing_mode: str | None = None,
+        thinking_level: str = "dynamic",
+        temperature: float = 1.0,
+        max_output_tokens: int | None = None,
+        purpose: str = "advisor",
+        response_schema: type[BaseModel] | None = None,
+        schema_name: str | None = None,
+        allow_schema_fallback: bool = True,
+        cancel_event: threading.Event | None = None,
+    ) -> Iterator[AdvisorStreamEvent]:
+        """Stream incremental text deltas from the local ChatGPT bridge."""
+        _check_cancelled(cancel_event)
+        if response_schema is not None:
+            result = self.generate(
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                model=model,
+                model_routing_mode=model_routing_mode,
+                thinking_level=thinking_level,
+                temperature=temperature,
+                max_output_tokens=max_output_tokens,
+                purpose=purpose,
+                response_schema=response_schema,
+                schema_name=schema_name,
+                allow_schema_fallback=allow_schema_fallback,
+            )
+            _check_cancelled(cancel_event)
+            if result.text:
+                yield AdvisorStreamEvent(kind="delta", delta=result.text)
+            yield AdvisorStreamEvent(kind="done", result=result)
+            return
+
+        del model_routing_mode, thinking_level, temperature, max_output_tokens
+        del schema_name, allow_schema_fallback
+        if not self.config.is_configured:
+            raise AdvisorProviderError(
+                "Connect ChatGPT in Settings to continue.",
+                code="ADVISOR_PROVIDER_NOT_CONFIGURED",
+                status_code=400,
+            )
+        requested_model = model or self.config.model
+        body: dict[str, Any] = {
+            "instructions": system_prompt,
+            "input": user_prompt,
+            "purpose": purpose,
+        }
+        if model:
+            body["model"] = model
+        allowed_codes = {
+            "CHATGPT_LIMIT",
+            "CHATGPT_RECONNECT",
+            "CHATGPT_PERMISSION",
+            "CHATGPT_INELIGIBLE",
+            "CHATGPT_UNAVAILABLE",
+            "CHATGPT_CANCELLED",
+            "CHATGPT_INVALID_RESPONSE",
+            "CHATGPT_MODEL",
+            "PROVIDER_CONTEXT_LIMIT",
+        }
+        fallback_non_stream = False
+        dedicated_client = (
+            httpx.Client(
+                timeout=httpx.Timeout(self.config.timeout_seconds, connect=10.0),
+                follow_redirects=False,
+            )
+            if (cancel_event is not None and self._owns_client)
+            else None
+        )
+
+        def _close_chatgpt_client() -> None:
+            if dedicated_client is not None:
+                with contextlib.suppress(Exception):
+                    dedicated_client.close()
+
+        try:
+            client = (
+                dedicated_client if dedicated_client is not None else self._get_or_create_client()
+            )
+            with _watch_cancel(cancel_event, _close_chatgpt_client):
+                with client.stream(
+                    "POST",
+                    f"{self.config.base_url}/generate-stream",
+                    json=body,
+                    headers={
+                        "Authorization": f"Bearer {self.config.api_key}",
+                        "Accept": "text/event-stream",
+                    },
+                ) as response:
+                    with _watch_cancel(cancel_event, response.close):
+                        if response.status_code == 404:
+                            fallback_non_stream = True
+                        elif not response.is_success:
+                            raw = response.read()
+                            payload = {}
+                            try:
+                                payload = json.loads(raw.decode("utf-8"))
+                            except Exception:
+                                payload = {}
+                            code = payload.get("code") if isinstance(payload, dict) else None
+                            if code not in allowed_codes:
+                                code = "CHATGPT_UNAVAILABLE"
+                            raise AdvisorProviderError(
+                                "ChatGPT could not complete this request. Please try again or check your connection in Settings.",
+                                code=code,
+                                status_code=response.status_code,
+                            )
+                        else:
+                            event_name = "message"
+                            data_lines: list[str] = []
+                            done_payload: dict[str, Any] | None = None
+
+                            def _dispatch_bridge_event(
+                                ev_type: str, lines_buf: list[str]
+                            ) -> tuple[str | None, bool, dict[str, Any] | None]:
+                                raw_data = "\n".join(lines_buf).strip()
+                                if not raw_data:
+                                    return None, False, None
+                                parsed = json.loads(raw_data)
+                                if not isinstance(parsed, dict):
+                                    return None, False, None
+                                if ev_type == "delta":
+                                    d = parsed.get("delta")
+                                    return (d if isinstance(d, str) and d else None), False, None
+                                if ev_type == "reset":
+                                    return None, True, None
+                                if ev_type == "done":
+                                    return None, False, parsed
+                                if ev_type == "error":
+                                    code = parsed.get("code")
+                                    if code not in allowed_codes:
+                                        code = "CHATGPT_UNAVAILABLE"
+                                    status_val = parsed.get("status")
+                                    status_code = (
+                                        int(status_val)
+                                        if isinstance(status_val, int) and 400 <= status_val <= 599
+                                        else 503
+                                    )
+                                    raise AdvisorProviderError(
+                                        "ChatGPT could not complete this request. Please try again or check your connection in Settings.",
+                                        code=code,
+                                        status_code=status_code,
+                                    )
+                                return None, False, None
+
+                            for line in _iter_sse_lines(response, cancel_event):
+                                if line == "":
+                                    if data_lines:
+                                        delta, is_reset, maybe_done = _dispatch_bridge_event(
+                                            event_name, data_lines
+                                        )
+                                        event_name = "message"
+                                        data_lines = []
+                                        if is_reset:
+                                            yield AdvisorStreamEvent(kind="reset")
+                                        elif delta:
+                                            yield AdvisorStreamEvent(kind="delta", delta=delta)
+                                        elif maybe_done is not None:
+                                            done_payload = maybe_done
+                                            break
+                                    continue
+                                if line.startswith("event:"):
+                                    event_name = line[6:].strip() or "message"
+                                elif line.startswith("data:"):
+                                    data_lines.append(line[5:].lstrip(" "))
+                            if done_payload is None and data_lines:
+                                delta, is_reset, maybe_done = _dispatch_bridge_event(
+                                    event_name, data_lines
+                                )
+                                if is_reset:
+                                    yield AdvisorStreamEvent(kind="reset")
+                                elif delta:
+                                    yield AdvisorStreamEvent(kind="delta", delta=delta)
+                                elif maybe_done is not None:
+                                    done_payload = maybe_done
+
+                            if (
+                                done_payload is None
+                                or not isinstance(done_payload.get("text"), str)
+                                or not done_payload["text"].strip()
+                            ):
+                                raise AdvisorProviderError(
+                                    "ChatGPT did not finish the response. Please try again.",
+                                    code="CHATGPT_INVALID_RESPONSE",
+                                )
+                            result = AdvisorGenerationResult(
+                                text=done_payload["text"],
+                                model=done_payload.get("model") or requested_model,
+                                requested_model=done_payload.get("model") or requested_model,
+                                provider=ADVISOR_PROVIDER_CHATGPT,
+                                schema_fallback_used=done_payload.get("schemaFallbackUsed") is True,
+                                completion={
+                                    "status": "complete",
+                                    "finish_reason": "response.completed",
+                                    "attempts": 2
+                                    if done_payload.get("schemaFallbackUsed") is True
+                                    else 1,
+                                    "recovered": done_payload.get("schemaFallbackUsed") is True,
+                                    "returned_text_chars": len(done_payload["text"]),
+                                },
+                            )
+                            yield AdvisorStreamEvent(kind="done", result=result)
+                            return
+        except AdvisorRequestCancelledError:
+            raise
+        except AdvisorProviderError:
+            raise
+        except (httpx.RequestError, ValueError, OSError, RuntimeError) as exc:
+            _check_cancelled(cancel_event)
+            raise AdvisorProviderError(
+                "ChatGPT is temporarily unavailable. Please try again.",
+                code="CHATGPT_UNAVAILABLE",
+                status_code=503,
+            ) from exc
+        finally:
+            _close_chatgpt_client()
+
+        if fallback_non_stream:
+            result = self.generate(
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                model=model,
+                purpose=purpose,
+            )
+            _check_cancelled(cancel_event)
+            if result.text:
+                yield AdvisorStreamEvent(kind="delta", delta=result.text)
+            yield AdvisorStreamEvent(kind="done", result=result)
 
 
 def create_advisor_generator(
@@ -1453,6 +2755,21 @@ def _content_to_text(content: Any) -> str:
             elif isinstance(item, dict) and isinstance(item.get("text"), str):
                 parts.append(item["text"])
         return "\n".join(part for part in parts if part).strip()
+    return ""
+
+
+def _delta_content_to_text(content: Any) -> str:
+    """Extract incremental streaming delta text without stripping token whitespace."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts: list[str] = []
+        for item in content:
+            if isinstance(item, str):
+                parts.append(item)
+            elif isinstance(item, dict) and isinstance(item.get("text"), str):
+                parts.append(item["text"])
+        return "".join(parts)
     return ""
 
 

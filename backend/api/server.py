@@ -7,6 +7,7 @@ the Python backend. All endpoints require Bearer token authentication.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import hmac
 import json
@@ -15,23 +16,29 @@ import sqlite3
 import threading
 import time
 import uuid
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Annotated, Any, NoReturn
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi import Path as ApiPath
+from fastapi.responses import StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field, field_validator
+from starlette.concurrency import run_in_threadpool
 
 from backend.core.advisor_providers import (
     AdvisorProviderConfig,
     AdvisorProviderError,
+    AdvisorRequestCancelledError,
+    CancellationToken,
     SharedProviderPool,
     normalize_advisor_provider,
 )
 from backend.core.chronicle_store import ChronicleConflict, cached_chronicle_response
 from backend.core.conversation import MAX_CHAT_MESSAGE_CHARS
 from backend.core.database import PlaythroughNotTrashedError
+from backend.core.error_reference import error_reference
 from backend.core.story_continuity import NO_STORY, StoryContinuity, story_prompt
 
 _chronicle_in_flight: set[str] = set()
@@ -1390,6 +1397,525 @@ def create_app() -> FastAPI:
                     # Keep the generated answer visible and honestly report that it is unsaved.
                     pass
             return result
+
+    @app.post("/api/chat/stream", dependencies=[Depends(verify_token)])
+    async def chat_stream(request: Request, body: ChatRequest) -> StreamingResponse:
+        """Streaming Advisor endpoint emitting SSE delta/reset/done/error frames.
+
+        Preserves identical pre-flight checks, per-conversation serialization,
+        story continuity, and idempotency semantics as ``POST /api/chat`` while
+        keeping all blocking locks/SQLite work off the asyncio event loop,
+        actively aborting upstream provider calls on client disconnect, and
+        atomically coordinating cancellation with turn persistence.
+        """
+        from backend.core.language import normalize_language
+
+        def _format_sse(event_name: str, payload: dict[str, Any]) -> str:
+            return f"event: {event_name}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+        def _previous_turn_response(previous: dict[str, Any]) -> dict[str, Any]:
+            return {
+                **{
+                    key: previous.get(key)
+                    for key in (
+                        "save_id",
+                        "conversation_id",
+                        "game_date",
+                        "source_hash",
+                        "snapshot_id",
+                        "story_revision",
+                        "response_time_ms",
+                        "model",
+                        "model_display",
+                        "requested_model",
+                        "requested_model_display",
+                        "model_routing",
+                        "completion",
+                        "provider",
+                    )
+                },
+                "text": previous["answer"],
+                "turn_id": previous["id"],
+                "history_saved": True,
+            }
+
+        def _preflight() -> dict[str, Any]:
+            companion = getattr(request.app.state, "companion", None)
+            ingestion = getattr(request.app.state, "ingestion", None)
+
+            if companion is None:
+                raise HTTPException(
+                    status_code=503,
+                    detail={
+                        "error": "Companion not initialized",
+                        "code": "COMPANION_NOT_INITIALIZED",
+                        "retry_after_ms": 2000,
+                    },
+                )
+
+            if ingestion is not None:
+                health = ingestion.get_health_payload()
+                if not health.get("save_loaded", False):
+                    raise HTTPException(
+                        status_code=503,
+                        detail={
+                            "error": "No save file loaded",
+                            "code": "NO_SAVE_LOADED",
+                            "retry_after_ms": 2000,
+                        },
+                    )
+                if not health.get("precompute_ready", False):
+                    with contextlib.suppress(Exception):
+                        ingestion.request_t2_on_demand(force_if_stalled_seconds=None)
+                    raise HTTPException(
+                        status_code=503,
+                        detail={
+                            "error": "Briefing not ready yet",
+                            "code": "BRIEFING_NOT_READY",
+                            "retry_after_ms": 2000,
+                        },
+                    )
+            else:
+                if not companion.is_loaded:
+                    raise HTTPException(
+                        status_code=503,
+                        detail={
+                            "error": "No save file loaded",
+                            "code": "NO_SAVE_LOADED",
+                            "retry_after_ms": 2000,
+                        },
+                    )
+
+            precompute_status = companion.get_precompute_status()
+            if not precompute_status.get("ready", False):
+                raise HTTPException(
+                    status_code=503,
+                    detail={
+                        "error": "Briefing not ready yet",
+                        "code": "BRIEFING_NOT_READY",
+                        "retry_after_ms": 2000,
+                    },
+                )
+
+            save_id, _ = _resolve_current_save_id(request)
+            if body.save_id and save_id != body.save_id:
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "error": "The active campaign changed",
+                        "code": "CAMPAIGN_CHANGED",
+                    },
+                )
+            conversation_id = (
+                body.conversation_id
+                or uuid.uuid5(
+                    uuid.NAMESPACE_URL,
+                    _scope_chat_session_key(save_id=save_id, client_key=body.session_key),
+                ).hex
+            )
+            request_id = body.request_id or uuid.uuid4().hex
+            db = getattr(request.app.state, "db", None)
+            scoped_session_key = _scope_chat_session_key(
+                save_id=save_id, client_key=conversation_id
+            )
+            output_language = normalize_language(body.language)
+            bounded_message = body.message.strip()[:MAX_CHAT_MESSAGE_CHARS]
+            requested_model = (body.model or "").strip()[:120] or None
+
+            cached_reply: dict[str, Any] | None = None
+            if db is not None and save_id:
+                try:
+                    conversation = db.get_advisor_conversation(save_id, conversation_id)
+                    if body.conversation_id and conversation is None:
+                        raise HTTPException(
+                            status_code=404, detail={"error": "Conversation not found"}
+                        )
+                    if conversation is None:
+                        db.create_advisor_conversation(save_id, conversation_id=conversation_id)
+                    previous = db.get_advisor_turn_by_request(save_id, request_id)
+                    if previous:
+                        if (
+                            previous["conversation_id"] != conversation_id
+                            or previous["question"] != bounded_message
+                        ):
+                            raise HTTPException(
+                                status_code=409,
+                                detail={
+                                    "error": "Request ID already belongs to a different exchange",
+                                    "code": "CHAT_REQUEST_CONFLICT",
+                                },
+                            )
+                        cached_reply = _previous_turn_response(previous)
+                except HTTPException:
+                    raise
+                except (sqlite3.Error, ValueError):
+                    pass
+
+            if cached_reply is None and hasattr(companion, "capture_advisor_source"):
+                try:
+                    preflight_source = companion.capture_advisor_source(save_id=save_id)
+                    if db is not None and save_id:
+                        StoryContinuity(db).capture_advisor_context(
+                            save_id,
+                            source_hash=preflight_source.source_hash,
+                            game_date=preflight_source.game_date,
+                            language=output_language,
+                        )
+                except ChronicleConflict as exc:
+                    raise HTTPException(
+                        409, detail={"code": "STORY_CHANGED", "error": str(exc)}
+                    ) from exc
+                except AdvisorProviderError as exc:
+                    detail: dict[str, Any] = {"error": str(exc), "code": exc.code}
+                    if getattr(exc, "reference", None):
+                        detail["reference"] = exc.reference
+                    raise HTTPException(status_code=exc.status_code, detail=detail) from exc
+
+            return {
+                "companion": companion,
+                "precompute_status": precompute_status,
+                "save_id": save_id,
+                "conversation_id": conversation_id,
+                "request_id": request_id,
+                "db": db,
+                "scoped_session_key": scoped_session_key,
+                "output_language": output_language,
+                "bounded_message": bounded_message,
+                "requested_model": requested_model,
+                "cached_reply": cached_reply,
+            }
+
+        ctx = await run_in_threadpool(_preflight)
+        cached_reply = ctx["cached_reply"]
+        if cached_reply is not None:
+
+            async def _cached_stream() -> AsyncIterator[str]:
+                if cached_reply.get("text"):
+                    yield _format_sse("delta", {"delta": cached_reply["text"]})
+                yield _format_sse("done", cached_reply)
+
+            return StreamingResponse(
+                _cached_stream(),
+                media_type="text/event-stream",
+                headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+            )
+
+        companion = ctx["companion"]
+        precompute_status = ctx["precompute_status"]
+        save_id = ctx["save_id"]
+        conversation_id = ctx["conversation_id"]
+        request_id = ctx["request_id"]
+        db = ctx["db"]
+        scoped_session_key = ctx["scoped_session_key"]
+        output_language = ctx["output_language"]
+        bounded_message = ctx["bounded_message"]
+        requested_model = ctx["requested_model"]
+
+        loop = asyncio.get_running_loop()
+        queue: asyncio.Queue[tuple[str, dict[str, Any]] | None] = asyncio.Queue()
+        cancel_event = CancellationToken()
+        commit_lock = threading.Lock()
+        commit_state = {"committed": False}
+        start_time = time.time()
+
+        def _enqueue(item: tuple[str, dict[str, Any]] | None) -> None:
+            with contextlib.suppress(RuntimeError):
+                loop.call_soon_threadsafe(queue.put_nowait, item)
+
+        def _request_cancel() -> None:
+            with commit_lock:
+                if not commit_state["committed"]:
+                    cancel_event.set()
+
+        def _worker() -> None:
+            try:
+                with (
+                    _advisor_conversation_lock(f"request:{save_id}:{request_id}"),
+                    _advisor_conversation_lock(scoped_session_key),
+                ):
+                    if cancel_event.is_set():
+                        return
+
+                    history_available = False
+                    if db is not None and save_id:
+                        try:
+                            conversation = db.get_advisor_conversation(save_id, conversation_id)
+                            if body.conversation_id and conversation is None:
+                                _enqueue(
+                                    (
+                                        "error",
+                                        {"error": "Conversation not found", "http_status": 404},
+                                    )
+                                )
+                                return
+                            if conversation is None:
+                                db.create_advisor_conversation(
+                                    save_id, conversation_id=conversation_id
+                                )
+                            previous = db.get_advisor_turn_by_request(save_id, request_id)
+                            if previous:
+                                if (
+                                    previous["conversation_id"] != conversation_id
+                                    or previous["question"] != bounded_message
+                                ):
+                                    _enqueue(
+                                        (
+                                            "error",
+                                            {
+                                                "error": "Request ID already belongs to a different exchange",
+                                                "code": "CHAT_REQUEST_CONFLICT",
+                                                "http_status": 409,
+                                            },
+                                        )
+                                    )
+                                    return
+                                reply_payload = _previous_turn_response(previous)
+                                if reply_payload.get("text"):
+                                    _enqueue(("delta", {"delta": reply_payload["text"]}))
+                                _enqueue(("done", reply_payload))
+                                return
+                            history_available = True
+                        except (sqlite3.Error, ValueError):
+                            history_available = False
+
+                    source = None
+                    story_context: dict[str, Any] = {"revision": NO_STORY, "parts": []}
+                    source_snapshot_id = None
+                    restored = None
+                    if hasattr(companion, "capture_advisor_source"):
+                        source = companion.capture_advisor_source(save_id=save_id)
+                        if db is not None and save_id:
+                            story_context, source_snapshot_id = StoryContinuity(
+                                db
+                            ).capture_advisor_context(
+                                save_id,
+                                source_hash=source.source_hash,
+                                game_date=source.game_date,
+                                language=output_language,
+                            )
+                        if history_available and db is not None and save_id:
+                            try:
+                                restored = db.get_advisor_turns(save_id, conversation_id, limit=6)
+                                restored = StoryContinuity(db).filter_restored_turns(
+                                    save_id,
+                                    restored,
+                                    story_context,
+                                    snapshot_id=source_snapshot_id,
+                                )
+                            except (sqlite3.Error, ValueError):
+                                history_available = False
+
+                    if cancel_event.is_set():
+                        return
+
+                    reply = None
+                    if hasattr(companion, "ask_precomputed_stream"):
+                        for ev in companion.ask_precomputed_stream(
+                            question=bounded_message,
+                            session_key=scoped_session_key,
+                            save_id=save_id,
+                            model_name=requested_model,
+                            model_routing_mode=body.model_routing_mode,
+                            language=output_language,
+                            source=source,
+                            history_context=story_prompt(story_context),
+                            restored_turns=restored,
+                            persist_memory=False,
+                            cancel_event=cancel_event,
+                        ):
+                            if cancel_event.is_set():
+                                return
+                            ev_type = ev.get("type")
+                            if ev_type == "delta" and ev.get("delta"):
+                                _enqueue(("delta", {"delta": ev["delta"]}))
+                            elif ev_type == "reset":
+                                _enqueue(("reset", {}))
+                            elif ev_type == "done":
+                                reply = ev.get("reply")
+                        if reply is None:
+                            raise AdvisorProviderError(
+                                "The Advisor did not finish the response",
+                                code="PROVIDER_INVALID_RESPONSE",
+                            )
+                        response_text, call_stats = reply.text, reply.stats
+                        stored_answer = getattr(reply, "answer", None) or response_text
+                    elif hasattr(companion, "ask_precomputed_with_context"):
+                        reply = companion.ask_precomputed_with_context(
+                            question=bounded_message,
+                            session_key=scoped_session_key,
+                            save_id=save_id,
+                            model_name=requested_model,
+                            model_routing_mode=body.model_routing_mode,
+                            language=output_language,
+                            source=source,
+                            history_context=story_prompt(story_context),
+                            restored_turns=restored,
+                            persist_memory=False,
+                        )
+                        if cancel_event.is_set():
+                            return
+                        response_text, call_stats = reply.text, reply.stats
+                        stored_answer = getattr(reply, "answer", None) or response_text
+                        if response_text:
+                            _enqueue(("delta", {"delta": response_text}))
+                    else:
+                        response_text, _ = companion.ask_precomputed(
+                            question=bounded_message,
+                            session_key=scoped_session_key,
+                            save_id=save_id,
+                            model_name=requested_model,
+                            model_routing_mode=body.model_routing_mode,
+                            language=body.language,
+                        )
+                        if cancel_event.is_set():
+                            return
+                        call_stats = companion.get_call_stats()
+                        stored_answer = response_text
+                        if response_text:
+                            _enqueue(("delta", {"delta": response_text}))
+
+                    with commit_lock:
+                        if cancel_event.is_set():
+                            return
+                        if (
+                            db is not None
+                            and save_id
+                            and StoryContinuity(db).context(save_id, language=output_language)[
+                                "revision"
+                            ]
+                            != story_context["revision"]
+                        ):
+                            raise ChronicleConflict(
+                                "The story continuation changed while this reply was prepared. Try again."
+                            )
+
+                        result = {
+                            "text": response_text,
+                            "save_id": source.save_id if source else save_id,
+                            "game_date": source.game_date
+                            if source
+                            else precompute_status.get("game_date"),
+                            "source_hash": source.source_hash if source else None,
+                            "snapshot_id": source_snapshot_id,
+                            "story_revision": story_context["revision"],
+                            "conversation_id": conversation_id,
+                            "turn_id": None,
+                            "history_saved": False,
+                            "response_time_ms": int((time.time() - start_time) * 1000),
+                            "model": call_stats.get("model") or companion.get_advisor_model(),
+                            "model_display": call_stats.get("model_display"),
+                            "requested_model": call_stats.get("requested_model"),
+                            "requested_model_display": call_stats.get("requested_model_display"),
+                            "model_routing": call_stats.get("routing"),
+                            "completion": call_stats.get("completion"),
+                            "provider": call_stats.get("provider")
+                            or getattr(companion, "get_advisor_provider", lambda: "gemini")(),
+                        }
+                        if history_available and db is not None and not call_stats.get("error"):
+                            try:
+                                metadata = {
+                                    key: result[key]
+                                    for key in (
+                                        "response_time_ms",
+                                        "model",
+                                        "model_display",
+                                        "requested_model",
+                                        "requested_model_display",
+                                        "model_routing",
+                                        "completion",
+                                        "provider",
+                                        "story_revision",
+                                    )
+                                }
+                                turn = db.save_advisor_turn(
+                                    save_id=result["save_id"],
+                                    conversation_id=conversation_id,
+                                    request_id=request_id,
+                                    question=bounded_message,
+                                    answer=stored_answer,
+                                    language=output_language,
+                                    game_date=result["game_date"],
+                                    source_hash=result["source_hash"],
+                                    snapshot_id=source_snapshot_id,
+                                    response=metadata,
+                                )
+                                result["turn_id"], result["history_saved"] = turn["id"], True
+                            except (sqlite3.Error, ValueError):
+                                pass
+                        commit_state["committed"] = True
+                    _enqueue(("done", result))
+            except AdvisorRequestCancelledError:
+                return
+            except ChronicleConflict as exc:
+                _enqueue(
+                    (
+                        "error",
+                        {"error": str(exc), "code": "STORY_CHANGED", "http_status": 409},
+                    )
+                )
+            except AdvisorProviderError as exc:
+                err_payload: dict[str, Any] = {
+                    "error": str(exc),
+                    "code": exc.code,
+                    "http_status": exc.status_code,
+                }
+                if getattr(exc, "reference", None):
+                    err_payload["reference"] = exc.reference
+                _enqueue(("error", err_payload))
+            except Exception as exc:
+                ref = error_reference(exc)
+                _enqueue(
+                    (
+                        "error",
+                        {
+                            "error": "The Advisor hit an unexpected internal error. Please try again.",
+                            "code": "ADVISOR_INTERNAL_ERROR",
+                            "http_status": 500,
+                            "reference": ref,
+                        },
+                    )
+                )
+            finally:
+                _enqueue(None)
+
+        async def _event_stream() -> AsyncIterator[str]:
+            worker_thread = threading.Thread(
+                target=_worker, name="advisor-chat-stream", daemon=True
+            )
+            worker_thread.start()
+            completed = False
+            last_keepalive = time.monotonic()
+            try:
+                while True:
+                    try:
+                        item = await asyncio.wait_for(queue.get(), timeout=0.25)
+                    except (asyncio.TimeoutError, TimeoutError):
+                        if await request.is_disconnected():
+                            _request_cancel()
+                            break
+                        now = time.monotonic()
+                        if now - last_keepalive >= 10.0:
+                            last_keepalive = now
+                            yield ": keepalive\n\n"
+                        continue
+                    if item is None:
+                        break
+                    ev_name, payload = item
+                    if ev_name == "done":
+                        completed = True
+                    yield _format_sse(ev_name, payload)
+            except asyncio.CancelledError:
+                _request_cancel()
+                raise
+            finally:
+                if not completed:
+                    _request_cancel()
+
+        return StreamingResponse(
+            _event_stream(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
 
     @app.get("/api/sessions", dependencies=[Depends(verify_token)])
     def get_sessions(request: Request) -> dict[str, Any]:

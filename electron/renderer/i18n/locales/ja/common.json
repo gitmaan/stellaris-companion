@@ -62,7 +62,9 @@
       "advisorInfo": "アドバイザー情報",
       "sending": "送信中",
       "send": "送信",
-      "label": "アドバイザーに質問する"
+      "label": "アドバイザーに質問する",
+      "stop": "停止",
+      "stopGenerating": "応答の生成を停止"
     },
     "message": {
       "latency": "遅延: {{seconds}}s",
@@ -81,7 +83,10 @@
       "tokenUsage": "トークン: 入力 {{input}} · 出力 {{output}}",
       "tokenUsageCached": "トークン: 入力 {{input}} (キャッシュ {{cached}}) · 出力 {{output}}",
       "tokenUsageRecovered": "トークン（最終試行）: 入力 {{input}} · 出力 {{output}}",
-      "tokenUsageCachedRecovered": "トークン（最終試行）: 入力 {{input}}（キャッシュ {{cached}}）· 出力 {{output}}"
+      "tokenUsageCachedRecovered": "トークン（最終試行）: 入力 {{input}}（キャッシュ {{cached}}）· 出力 {{output}}",
+      "streaming": "応答を受信中",
+      "stopped": "応答を停止しました（会話履歴には保存されません）。",
+      "stoppedEmpty": "テキストを受信する前に応答を停止しました。"
     },
     "errors": {
       "briefingNotReady": "アドバイザーはまだセーブデータを分析しています。{{seconds}}秒後にもう一度お試しください。",
@@ -147,7 +152,8 @@
         "上位意識と同期中",
         "情報を同化中",
         "合意を形成中"
-      ]
+      ],
+      "elapsed": "{{seconds}}秒"
     },
     "suggestions": {
       "strategic": [

@@ -62,7 +62,9 @@
       "advisorInfo": "顾问信息",
       "sending": "发送中",
       "send": "发送",
-      "label": "向顾问提问"
+      "label": "向顾问提问",
+      "stop": "停止",
+      "stopGenerating": "停止生成回复"
     },
     "message": {
       "latency": "延迟：{{seconds}}s",
@@ -81,7 +83,10 @@
       "tokenUsage": "Token：输入 {{input}} · 输出 {{output}}",
       "tokenUsageCached": "Token：输入 {{input}}（缓存 {{cached}}）· 输出 {{output}}",
       "tokenUsageRecovered": "Token（最终尝试）：输入 {{input}} · 输出 {{output}}",
-      "tokenUsageCachedRecovered": "Token（最终尝试）：输入 {{input}}（缓存 {{cached}}）· 输出 {{output}}"
+      "tokenUsageCachedRecovered": "Token（最终尝试）：输入 {{input}}（缓存 {{cached}}）· 输出 {{output}}",
+      "streaming": "正在流式输出",
+      "stopped": "回复已停止——未保存到对话历史。",
+      "stoppedEmpty": "在收到任何内容前回复已停止。"
     },
     "errors": {
       "briefingNotReady": "顾问仍在分析你的存档。请在 {{seconds}} 秒后重试。",
@@ -147,7 +152,8 @@
         "正在与主巢同步",
         "正在同化信息",
         "共识正在形成"
-      ]
+      ],
+      "elapsed": "{{seconds}}秒"
     },
     "suggestions": {
       "strategic": [

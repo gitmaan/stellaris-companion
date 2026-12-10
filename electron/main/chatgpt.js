@@ -61,7 +61,7 @@ async function verifyIdentityToken(token, clientId, nonce, keys) {
 
 // Accept SSE frames across arbitrary network chunk boundaries. Never accept a
 // partial stream as completed output, including an error after text deltas.
-async function readResponseStream(response) {
+async function readResponseStream(response, onDelta = null) {
   if (!response.body) throw new ChatGPTError('CHATGPT_INVALID_RESPONSE')
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
@@ -70,7 +70,11 @@ async function readResponseStream(response) {
     const data = raw.split('\n').filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n')
     if (!data || data === '[DONE]') return
     const event = JSON.parse(data)
-    if (event.type === 'response.output_text.delta') text += event.delta || ''
+    if (event.type === 'response.output_text.delta') {
+      const piece = event.delta || ''
+      text += piece
+      if (piece && typeof onDelta === 'function') onDelta(piece)
+    }
     if (event.type === 'error' || event.type === 'response.failed') throw apiError(502, event.error || event.response?.error)
     if (event.type === 'response.incomplete') throw new ChatGPTError('CHATGPT_INVALID_RESPONSE')
     if (event.type === 'response.completed') {
@@ -213,14 +217,18 @@ function createChatGPTService({ store, getSecret, setSecret, openExternal,
     saveAccount({ ...current, model: selected.id, modelName: selected.name })
     return models
   }
-  async function generate({ model, instructions, input, purpose = 'advisor', schema, schemaName = 'chronicle', allowSchemaFallback = true }) {
+  async function generate({ model, instructions, input, purpose = 'advisor', schema, schemaName = 'chronicle', allowSchemaFallback = true }, options = {}) {
+    const { onDelta, signal } = options || {}
+    if (signal?.aborted) throw new ChatGPTError('CHATGPT_CANCELLED', 409)
     const generation = epoch
     const account = await credential(active())
     const models = catalogs.get(account.id) || await listModels()
     model ||= active()?.model
     if (!models.some(item => item.id === model)) throw new ChatGPTError('CHATGPT_MODEL', 400)
-    if (generation !== epoch) throw new ChatGPTError('CHATGPT_CANCELLED', 409)
+    if (generation !== epoch || signal?.aborted) throw new ChatGPTError('CHATGPT_CANCELLED', 409)
     const controller = new AbortController(); requests.add(controller)
+    const onExternalAbort = () => controller.abort()
+    if (signal) signal.addEventListener('abort', onExternalAbort, { once: true })
     const body = { model, instructions, input: [{ role: 'user', content: input }], store: false, stream: true }
     const effort = reasoningEffort(model, purpose)
     if (effort) body.reasoning = { effort }
@@ -234,18 +242,21 @@ function createChatGPTService({ store, getSecret, setSecret, openExternal,
         const data = await response.json().catch(() => ({}))
         // Prompt-based JSON fallback only for an explicit schema incompatibility.
         if (schema && allowSchemaFallback && response.status === 400 && /text|schema|format/.test(data.error?.param || '')) {
-          const result = await generate({ model, instructions, input, purpose })
+          const result = await generate({ model, instructions, input, purpose }, { onDelta, signal })
           return { ...result, schemaFallbackUsed: true }
         }
         throw apiError(response.status, data.error)
       }
-      const result = await readResponseStream(response)
-      if (generation !== epoch) throw new ChatGPTError('CHATGPT_CANCELLED', 409)
+      const result = await readResponseStream(response, onDelta)
+      if (generation !== epoch || signal?.aborted) throw new ChatGPTError('CHATGPT_CANCELLED', 409)
       return { ...result, model: result.model || model, schemaFallbackUsed: false }
     } catch (error) {
       if (error instanceof ChatGPTError) throw error
-      throw new ChatGPTError(controller.signal.aborted ? 'CHATGPT_CANCELLED' : 'CHATGPT_UNAVAILABLE', 503)
-    } finally { requests.delete(controller) }
+      throw new ChatGPTError(controller.signal.aborted || signal?.aborted ? 'CHATGPT_CANCELLED' : 'CHATGPT_UNAVAILABLE', 503)
+    } finally {
+      if (signal) signal.removeEventListener('abort', onExternalAbort)
+      requests.delete(controller)
+    }
   }
   async function check() {
     const generation = epoch

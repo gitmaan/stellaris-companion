@@ -465,7 +465,8 @@ function createMockChronicleBackend(options = {}) {
       }
     }
 
-    if (req.method === 'POST' && url.pathname === '/api/chat') {
+    if (req.method === 'POST' && (url.pathname === '/api/chat' || url.pathname === '/api/chat/stream')) {
+      const isStream = url.pathname === '/api/chat/stream'
       const body = await readJsonBody(req)
       chatRequests.push(body)
       if (options.chatError) {
@@ -482,8 +483,19 @@ function createMockChronicleBackend(options = {}) {
       const source = currentHealthPayload()
       const saveId = body.save_id || source.save_id
       const id = body.conversation_id || randomUUID()
+      let aborted = false
+      if (isStream) {
+        res.on('close', () => {
+          if (!res.writableEnded) aborted = true
+        })
+      }
+      const text = options.onChat ? await options.onChat(body) : (options.chatResponse ?? 'Mock strategic response.')
+      if (isStream && aborted) {
+        if (!res.writableEnded) res.end()
+        return
+      }
       const response = {
-        text: options.onChat ? await options.onChat(body) : (options.chatResponse ?? 'Mock strategic response.'),
+        text,
         game_date: source.game_date,
         response_time_ms: 12,
         model: options.chatModel ?? 'mock-advisor-model',
@@ -497,7 +509,20 @@ function createMockChronicleBackend(options = {}) {
       saved.turns.push({ ...response, id: response.turn_id, request_id: body.request_id, question: body.message, answer: response.text, created_at: Date.now() / 1000, language: resolveLanguage(body.language, body.language) })
       Object.assign(saved, { updated_at: Date.now() / 1000, turn_count: saved.turns.length, last_game_date: response.game_date, title: saved.title || body.message })
       if (!options.historyUnavailable) conversations.set(id, saved)
-      sendJson(res, 200, response)
+      if (isStream) {
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream',
+          'Cache-Control': 'no-cache',
+          'X-Accel-Buffering': 'no',
+        })
+        if (response.text) {
+          res.write(`event: delta\ndata: ${JSON.stringify({ delta: response.text })}\n\n`)
+        }
+        res.write(`event: done\ndata: ${JSON.stringify(response)}\n\n`)
+        res.end()
+      } else {
+        sendJson(res, 200, response)
+      }
       return
     }
 

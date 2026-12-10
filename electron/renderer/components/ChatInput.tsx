@@ -9,6 +9,7 @@ interface ChatInputProps {
   identityKey?: string
   consumedDraft?: { text: string } | null
   onSend: (message: string) => void | Promise<boolean | void>
+  onStop?: () => void
   onOpenAdvisorPanel?: () => void
   disabled?: boolean
   loading?: boolean
@@ -27,7 +28,7 @@ function getViewportAwareMaxHeight() {
 /**
  * ChatInput - Text input with Cinematic HUD design
  */
-function ChatInput({ identityKey, consumedDraft, onSend, onOpenAdvisorPanel, disabled, loading }: ChatInputProps) {
+function ChatInput({ identityKey, consumedDraft, onSend, onStop, onOpenAdvisorPanel, disabled, loading }: ChatInputProps) {
   const { t } = useTranslation()
   const [message, setMessage] = useState('')
   const [maxTextareaHeight, setMaxTextareaHeight] = useState(() => getViewportAwareMaxHeight())
@@ -142,6 +143,17 @@ function ChatInput({ identityKey, consumedDraft, onSend, onOpenAdvisorPanel, dis
           </button>
         </Tooltip>
 
+        {loading && onStop && (
+          <button
+            type="button"
+            onClick={onStop}
+            aria-label={t('chat.input.stopGenerating')}
+            className="relative h-10 px-3 inline-flex items-center justify-center gap-1.5 rounded-sm border border-accent-red/60 bg-accent-red/10 text-accent-red font-display text-xs tracking-wide uppercase transition-colors duration-150 hover:bg-accent-red/20 hover:border-accent-red"
+          >
+            <span aria-hidden="true" className="h-2.5 w-2.5 rounded-[1px] bg-current" />
+            <span>{t('chat.input.stop')}</span>
+          </button>
+        )}
         <button
           type="submit"
           disabled={!canSend}

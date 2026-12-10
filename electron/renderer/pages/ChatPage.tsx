@@ -186,6 +186,7 @@ interface Message {
   retryQuestion?: string
   retryRequest?: { text: string; requestId: string }
   isError?: boolean
+  isStopped?: boolean
   errorReference?: string
   action?: 'settings' | 'usage'
 }
@@ -215,7 +216,7 @@ function truncateForReport(text: string): string {
 function buildRecentTurnsForReport(messages: Message[], assistantIndex: number): Array<{ role: 'user' | 'assistant'; content: string }> {
   return messages
     .slice(0, assistantIndex + 1)
-    .filter((m) => !m.isError)
+    .filter((m) => !m.isError && !m.isStopped)
     .map((m) => ({ role: m.role, content: truncateForReport(m.content) }))
     .slice(-MAX_REPORT_CONTEXT_MESSAGES)
 }
@@ -347,6 +348,12 @@ function ChatPage({
   const [backendConnected, setBackendConnected] = useState<boolean | null>(null)
   const [backendConfigured, setBackendConfigured] = useState(true)
   const sendingRef = useRef(false)
+  const activeStreamIdRef = useRef<string | null>(null)
+  const streamingTextRef = useRef<string>('')
+  const streamRafRef = useRef<number | null>(null)
+  const [streamingText, setStreamingText] = useState('')
+  const [elapsedSeconds, setElapsedSeconds] = useState(0)
+  const canCancelStream = typeof window !== 'undefined' && typeof window.electronAPI?.backend?.cancelChatStream === 'function'
   const [saveLoaded, setSaveLoaded] = useState(false)
   const [precomputeReady, setPrecomputeReady] = useState(false)
   const [ingestionStage, setIngestionStage] = useState<string | null>(null)
@@ -400,8 +407,63 @@ function ChatPage({
     isMountedRef.current = true
     return () => {
       isMountedRef.current = false
+      if (activeStreamIdRef.current) {
+        const streamId = activeStreamIdRef.current
+        activeStreamIdRef.current = null
+        void window.electronAPI?.backend?.cancelChatStream?.(streamId)
+      }
     }
   }, [])
+
+  // Subscribe to incremental Advisor stream events for the active request (rAF-batched)
+  useEffect(() => {
+    const subscribe = window.electronAPI?.backend?.onChatStream
+    if (typeof subscribe !== 'function') return
+    const flushStream = () => {
+      streamRafRef.current = null
+      if (isMountedRef.current) setStreamingText(streamingTextRef.current)
+    }
+    const scheduleFlush = () => {
+      if (streamRafRef.current === null) {
+        streamRafRef.current = window.requestAnimationFrame(flushStream)
+      }
+    }
+    const cleanup = subscribe((event) => {
+      if (!event || !activeStreamIdRef.current || event.stream_id !== activeStreamIdRef.current) return
+      if (event.type === 'reset') {
+        streamingTextRef.current = ''
+        if (streamRafRef.current !== null) {
+          window.cancelAnimationFrame(streamRafRef.current)
+          streamRafRef.current = null
+        }
+        setStreamingText('')
+      } else if (event.type === 'delta' && typeof event.delta === 'string' && event.delta) {
+        streamingTextRef.current += event.delta
+        scheduleFlush()
+      }
+    })
+    return () => {
+      if (streamRafRef.current !== null) {
+        window.cancelAnimationFrame(streamRafRef.current)
+        streamRafRef.current = null
+      }
+      if (typeof cleanup === 'function') cleanup()
+    }
+  }, [])
+
+  // Track elapsed wait/streaming seconds while an Advisor response is in flight
+  useEffect(() => {
+    if (!isLoading) {
+      setElapsedSeconds(0)
+      return
+    }
+    const startedAt = Date.now()
+    setElapsedSeconds(0)
+    const timer = window.setInterval(() => {
+      setElapsedSeconds(Math.floor((Date.now() - startedAt) / 1000))
+    }, 500)
+    return () => window.clearInterval(timer)
+  }, [isLoading])
 
   // Subscribe to backend status to get empire type
   useEffect(() => {
@@ -413,8 +475,15 @@ function ChatPage({
       const campaignId = status?.save_id
       if (campaignId && campaignId !== campaignIdRef.current) {
         if (campaignIdRef.current !== null) {
+          if (activeStreamIdRef.current) {
+            const streamId = activeStreamIdRef.current
+            activeStreamIdRef.current = null
+            void window.electronAPI?.backend?.cancelChatStream?.(streamId)
+          }
           chatGenerationRef.current += 1
           sendingRef.current = false
+          streamingTextRef.current = ''
+          setStreamingText('')
           setMessages([])
           setSessionKey(createSessionKey())
           setIsLoading(false)
@@ -492,11 +561,19 @@ function ChatPage({
   }, [])
 
   const restoreConversation = useCallback(async (saveId: string, id?: string, beforeTurnId?: string) => {
+    if (activeStreamIdRef.current) {
+      const streamId = activeStreamIdRef.current
+      activeStreamIdRef.current = null
+      void backend.cancelChatStream(streamId)
+    }
     const generation = ++chatGenerationRef.current
     historyTargetRef.current = id
     setHistoryLoading(true)
     setHistoryError(false)
     setHistoryOpen(false)
+    sendingRef.current = false
+    streamingTextRef.current = ''
+    setStreamingText('')
     setIsLoading(false)
     try {
       const list = await backend.conversations(saveId)
@@ -547,30 +624,72 @@ function ChatPage({
     return roast ? [...base, roast] : suggestions.slice(0, 4)
   }, [isWelcomeCompact, roastSuggestion, suggestions])
 
+  const handleStop = useCallback(() => {
+    const streamId = activeStreamIdRef.current
+    if (!streamId) return
+    void backend.cancelChatStream(streamId)
+  }, [backend])
+
   const handleSend = useCallback(async (text: string, retry?: { messageId: string; requestId: string }) => {
     if (sendingRef.current || isLoading || historyLoading || viewingEarlier || !precomputeReady || advisorConfigured === false) return false
     sendingRef.current = true
     const generation = chatGenerationRef.current
     const requestId = retry?.requestId ?? crypto.randomUUID()
-    // Add user message
+    const streamId = crypto.randomUUID()
+    activeStreamIdRef.current = streamId
+    streamingTextRef.current = ''
+    if (streamRafRef.current !== null) {
+      window.cancelAnimationFrame(streamRafRef.current)
+      streamRafRef.current = null
+    }
+    setStreamingText('')
+    setHistoryOpen(false)
+    // Add user message; only replace in-place when retrying the latest message so
+    // retrying an older stopped turn never mispairs its answer under a newer prompt.
     const userMessage: Message = {
       id: `user-${Date.now()}`,
       role: 'user',
       content: text,
       timestamp: new Date(),
     }
-    setMessages(prev => retry ? prev.filter(message => message.id !== retry.messageId) : capMessages([...prev, userMessage]))
+    setMessages(prev => {
+      if (retry && prev.length > 0 && prev[prev.length - 1].id === retry.messageId) {
+        return prev.filter(message => message.id !== retry.messageId)
+      }
+      return capMessages([...prev, userMessage])
+    })
     setScrollToBottomSignal(v => v + 1)
     setLoadingMessage(getLoadingMessage(empireType, loadingMessages))
     setIsLoading(true)
 
     try {
-      const result = await backend.chat(text, sessionKey, undefined, modelRoutingMode, { save_id: activeCampaignId ?? undefined, conversation_id: conversationId, request_id: requestId })
+      const result = await backend.chatStream(
+        streamId,
+        text,
+        sessionKey,
+        undefined,
+        modelRoutingMode,
+        { save_id: activeCampaignId ?? undefined, conversation_id: conversationId, request_id: requestId },
+      )
 
       // Only update state if component is still mounted
       if (!isMountedRef.current || generation !== chatGenerationRef.current) return
 
       if (result.error) {
+        if (result.errorCode === 'REQUEST_CANCELLED') {
+          const partialContent = streamingTextRef.current.trim()
+          const stoppedMessage: Message = {
+            id: `stopped-${Date.now()}`,
+            role: 'assistant',
+            content: partialContent,
+            timestamp: new Date(),
+            isStopped: true,
+            // Reuse original requestId so retrying an uncertain race replays idempotently.
+            retryRequest: { text, requestId },
+          }
+          setMessages(prev => capMessages([...prev, stoppedMessage]))
+          return false
+        }
         // Retryable backend state (precompute not ready)
         if (result.errorCode === 'BRIEFING_NOT_READY' && result.retryAfterMs) {
           const retryMessage: Message = {
@@ -658,8 +777,13 @@ function ChatPage({
       setMessages(prev => capMessages([...prev, errorMessage]))
       return false
     } finally {
+      if (activeStreamIdRef.current === streamId) {
+        activeStreamIdRef.current = null
+      }
       if (isMountedRef.current && generation === chatGenerationRef.current) {
         sendingRef.current = false
+        streamingTextRef.current = ''
+        setStreamingText('')
         setIsLoading(false)
       }
     }
@@ -691,8 +815,8 @@ function ChatPage({
     setScrollToBottomSignal(v => v + 1)
   }, [isLoading, historyLoading, activeCampaignId, backend, i18n.language, liveSituation, roastSuggestion, suggestionPools, t])
 
-  const items = useMemo(() => {
-    const base = messages.map((message, idx) => {
+  const messageItems = useMemo(() => {
+    return messages.map((message, idx) => {
       // These actions belong to a message, not a scroll frame. Stable props let
       // ChatMessage's memo boundary skip unchanged rows in the virtual viewport.
       const onRetry = (message.retryRequest || message.retryQuestion) && !isLoading && !historyLoading && !viewingEarlier && advisorConfigured !== false
@@ -736,6 +860,7 @@ function ChatPage({
             modelRouting={message.modelRouting}
             completion={message.completion}
             isError={message.isError}
+            isStopped={message.isStopped}
             actionLabel={
               message.action === 'settings'
                 ? t('chat.errors.openProviderSettings')
@@ -747,9 +872,32 @@ function ChatPage({
         ),
       }
     })
+  }, [messages, isLoading, historyLoading, viewingEarlier, advisorConfigured, handleSend, onOpenSettings, onReportLlmIssue, t])
 
-    if (isLoading) {
-      base.push({
+  const items = useMemo(() => {
+    if (!isLoading) return messageItems
+    if (streamingText) {
+      return [
+        ...messageItems,
+        {
+          key: '__streaming__',
+          render: (ref: (el: HTMLDivElement | null) => void, _animateEntrance: boolean) => (
+            <ChatMessage
+              key="__streaming__"
+              messageId="__streaming__"
+              ref={ref}
+              role="assistant"
+              content={streamingText}
+              isStreaming
+              elapsedSeconds={elapsedSeconds}
+            />
+          ),
+        },
+      ]
+    }
+    return [
+      ...messageItems,
+      {
         key: '__loading__',
         render: (ref: (el: HTMLDivElement | null) => void, _animateEntrance: boolean) => (
           <div key="__loading__" ref={ref} className="max-w-[92%] shrink-0 mb-3 self-start flex items-center gap-3 p-4 text-text-secondary text-sm" role="status">
@@ -759,13 +907,14 @@ function ChatPage({
               <span className="w-2 h-2 rounded-full bg-accent-cyan shadow-glow-dot animate-bounce-dot animate-bounce-dot-3"></span>
             </div>
             <span className="italic animate-pulse-text text-accent-cyan/80">{loadingMessage}</span>
+            {elapsedSeconds > 0 && (
+              <span className="font-mono text-xs text-text-muted">{t('chat.loading.elapsed', { seconds: elapsedSeconds })}</span>
+            )}
           </div>
         ),
-      })
-    }
-
-    return base
-  }, [messages, isLoading, historyLoading, viewingEarlier, advisorConfigured, handleSend, loadingMessage, onOpenSettings, onReportLlmIssue, t])
+      },
+    ]
+  }, [messageItems, isLoading, streamingText, elapsedSeconds, loadingMessage, t])
 
   const handleRetryIngestion = useCallback(async () => {
     if (retryingIngestion) return
@@ -891,7 +1040,7 @@ function ChatPage({
             }} onKeyDown={event => { if (event.key === 'Escape' && !event.nativeEvent.isComposing) { setHistoryOpen(false); event.currentTarget.querySelector<HTMLButtonElement>('[aria-expanded]')?.focus() } }}>
               <button type="button" aria-haspopup="menu" disabled={isLoading || historyLoading} aria-expanded={historyOpen} onClick={() => setHistoryOpen(open => !open)} className="whitespace-nowrap px-3 py-2 font-display text-[10px] uppercase tracking-[0.12em] text-text-secondary hover:text-accent-cyan disabled:opacity-40">{t('continuity.chats')} ▾</button>
               {historyOpen && <div className="absolute right-0 top-full z-30 mt-1 w-72 max-h-64 overflow-y-auto rounded border border-border bg-bg-secondary p-1 shadow-xl" role="menu">
-                {conversations.map(item => <button key={item.id} type="button" role="menuitem" title={item.title} onClick={() => activeCampaignId && void restoreConversation(activeCampaignId, item.id)} className={`block w-full truncate rounded px-3 py-2 text-left text-xs hover:bg-white/5 ${item.id === conversationId ? 'text-accent-cyan' : 'text-text-secondary'}`}>
+                {conversations.map(item => <button key={item.id} type="button" role="menuitem" disabled={isLoading || historyLoading} title={item.title} onClick={() => activeCampaignId && void restoreConversation(activeCampaignId, item.id)} className={`block w-full truncate rounded px-3 py-2 text-left text-xs hover:bg-white/5 disabled:opacity-40 ${item.id === conversationId ? 'text-accent-cyan' : 'text-text-secondary'}`}>
                   {item.title || t('chat.newChat')}<span className="block text-[10px] text-text-muted">{item.last_game_date ?? new Date(item.created_at * 1000).toLocaleDateString()}</span>
                 </button>)}
               </div>}
@@ -1089,6 +1238,7 @@ function ChatPage({
         identityKey={sessionKey}
         consumedDraft={consumedDraft}
         onSend={handleSend}
+        onStop={canCancelStream ? handleStop : undefined}
         loading={isLoading}
         disabled={!backendConnected || !precomputeReady || advisorConfigured === false || historyLoading || viewingEarlier}
         onOpenAdvisorPanel={() => setAdvisorPanelOpen(true)}

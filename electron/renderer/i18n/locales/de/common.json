@@ -62,7 +62,9 @@
       "advisorInfo": "Beraterinfo",
       "sending": "SENDET",
       "send": "SENDEN",
-      "label": "Berater fragen"
+      "label": "Berater fragen",
+      "stop": "Stopp",
+      "stopGenerating": "Antwortgenerierung stoppen"
     },
     "message": {
       "latency": "LATENZ: {{seconds}}s",
@@ -81,7 +83,10 @@
       "tokenUsage": "Tokens: {{input}} Eingabe · {{output}} Ausgabe",
       "tokenUsageCached": "Tokens: {{input}} Eingabe ({{cached}} im Cache) · {{output}} Ausgabe",
       "tokenUsageRecovered": "Tokens (letzter Versuch): {{input}} rein · {{output}} raus",
-      "tokenUsageCachedRecovered": "Tokens (letzter Versuch): {{input}} rein ({{cached}} aus Cache) · {{output}} raus"
+      "tokenUsageCachedRecovered": "Tokens (letzter Versuch): {{input}} rein ({{cached}} aus Cache) · {{output}} raus",
+      "streaming": "Antwort wird gestreamt",
+      "stopped": "Antwort gestoppt — nicht im Gesprächsverlauf gespeichert.",
+      "stoppedEmpty": "Antwort gestoppt, bevor Text empfangen wurde."
     },
     "errors": {
       "briefingNotReady": "Der Berater analysiert deine Speicherdatei noch. Bitte versuche es in {{seconds}} Sekunden erneut.",
@@ -147,7 +152,8 @@
         "Synchronisiere mit dem Ueberbewusstsein",
         "Informationen werden assimiliert",
         "Konsens bildet sich"
-      ]
+      ],
+      "elapsed": "{{seconds}}s"
     },
     "suggestions": {
       "strategic": [

@@ -62,7 +62,9 @@
       "advisorInfo": "Info del asesor",
       "sending": "ENVIANDO",
       "send": "ENVIAR",
-      "label": "Preguntar al asesor"
+      "label": "Preguntar al asesor",
+      "stop": "Detener",
+      "stopGenerating": "Detener generación de respuesta"
     },
     "message": {
       "latency": "LATENCIA: {{seconds}}s",
@@ -81,7 +83,10 @@
       "tokenUsage": "Tokens: {{input}} entrada · {{output}} salida",
       "tokenUsageCached": "Tokens: {{input}} entrada ({{cached}} en caché) · {{output}} salida",
       "tokenUsageRecovered": "Tokens (último intento): {{input}} entrada · {{output}} salida",
-      "tokenUsageCachedRecovered": "Tokens (último intento): {{input}} entrada ({{cached}} en caché) · {{output}} salida"
+      "tokenUsageCachedRecovered": "Tokens (último intento): {{input}} entrada ({{cached}} en caché) · {{output}} salida",
+      "streaming": "Transmitiendo",
+      "stopped": "Respuesta detenida: no se guardó en el historial.",
+      "stoppedEmpty": "Respuesta detenida antes de recibir texto."
     },
     "errors": {
       "briefingNotReady": "El asesor aun esta analizando tu archivo de guardado. Intentalo de nuevo en {{seconds}} segundos.",
@@ -147,7 +152,8 @@
         "Sincronizando con la supermente",
         "Asimilando informacion",
         "Formando consenso"
-      ]
+      ],
+      "elapsed": "{{seconds}}s"
     },
     "suggestions": {
       "strategic": [
