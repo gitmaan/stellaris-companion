@@ -75,6 +75,7 @@ function App() {
     text: string
     createdAt: number
   } | null>(null)
+  const [newChatRequest, setNewChatRequest] = useState(0)
   const [uiTheme, setUiTheme] = useState<UiTheme>(DEFAULT_UI_THEME)
   const [chronicleRefreshMode, setChronicleRefreshMode] = useState<ChronicleRefreshMode>(
     DEFAULT_CHRONICLE_REFRESH_MODE,
@@ -285,6 +286,41 @@ function App() {
   const handlePendingPromptConsumed = useCallback(() => {
     setPendingAdvisorPrompt(null)
   }, [])
+  // In-app keyboard shortcuts for second-monitor navigation:
+  // Cmd/Ctrl+1/2/3 switch tabs (code-aware for AZERTY/international layouts);
+  // Cmd/Ctrl+N starts a new chat on the Advisor tab.
+  useEffect(() => {
+    if (onboardingDone !== true) return
+    const isMac = navigator.platform.toLowerCase().includes('mac')
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229) return
+      if (event.altKey || event.shiftKey) return
+      const primary = isMac ? (event.metaKey && !event.ctrlKey) : (event.ctrlKey && !event.metaKey)
+      if (!primary) return
+      if (modalOpen || transmissionsOpen) return
+      if (document.querySelector('[role="dialog"]')) return
+
+      const key = event.key.toLowerCase()
+      const code = event.code
+      if (code === 'Digit1' || code === 'Numpad1' || key === '1') {
+        event.preventDefault()
+        setActiveTab('chat')
+      } else if (code === 'Digit2' || code === 'Numpad2' || key === '2') {
+        event.preventDefault()
+        setActiveTab('chronicle')
+      } else if (code === 'Digit3' || code === 'Numpad3' || key === '3') {
+        event.preventDefault()
+        setActiveTab('settings')
+      } else if ((code === 'KeyN' || key === 'n') && activeTab === 'chat') {
+        event.preventDefault()
+        if (!event.repeat) {
+          setNewChatRequest((count) => count + 1)
+        }
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [onboardingDone, modalOpen, transmissionsOpen, activeTab])
 
   if (!languageReady || onboardingDone === null) return null
 
@@ -360,6 +396,7 @@ function App() {
                             modelRoutingMode={modelRoutingMode}
                             pendingPrompt={pendingAdvisorPrompt}
                             onPendingPromptConsumed={handlePendingPromptConsumed}
+                            newChatRequest={newChatRequest}
                             onOpenSettings={() => openAISetup()}
                             onOpenSaveSettings={() => openAISetup('save-data')}
                             onReportIssue={openReportModal}
@@ -404,8 +441,9 @@ function App() {
           <AnimatePresence>
             {onboardingDone === false && (
               <OnboardingModal
-                onComplete={openAIApps => {
+                onComplete={(openAIApps, info) => {
                   setOnboardingDone(true)
+                  if (info?.advisorOnly) setChronicleRefreshMode('manual')
                   if (openAIApps) openAISetup('ai-app-connections')
                 }}
                 language={language}

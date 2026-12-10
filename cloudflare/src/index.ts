@@ -36,6 +36,7 @@ import {
   InteractionType,
   getUserId,
   getQuestionFromAskCommand,
+  getPublicFromAskCommand,
   type DiscordInteraction,
 } from './discord.ts'
 
@@ -187,9 +188,10 @@ app.post('/discord/interaction', async (c: Context<{ Bindings: Env }>) => {
     }
 
     // DISC-006: Wire up the full interaction flow
-    // 1. Immediately defer the response (shows "Thinking..." in Discord)
+    // 1. Immediately defer the response (shows "Thinking..." in Discord; private unless public: true)
     // 2. Use waitUntil to asynchronously forward to DO and handle response
-    const deferredResponse = createDeferredResponse(true)
+    const ephemeral = !getPublicFromAskCommand(interaction)
+    const deferredResponse = createDeferredResponse(ephemeral)
 
     // Get the Durable Object for this user
     console.log(`[Worker] Looking up DO for userId: ${userId}`)
@@ -205,6 +207,7 @@ app.post('/discord/interaction', async (c: Context<{ Bindings: Env }>) => {
       guildId: interaction.guild_id,
       channelId: interaction.channel_id,
       appId: c.env.DISCORD_APP_ID,
+      ephemeral,
     }
 
     // Use waitUntil to process the command asynchronously
@@ -235,8 +238,10 @@ async function forwardCommandToDO(
     guildId?: string
     channelId?: string
     appId: string
+    ephemeral?: boolean
   }
 ): Promise<void> {
+  const ephemeral = command.ephemeral !== false
   try {
     // Forward command to DO via HTTP
     const response = await stub.fetch('https://do/forward', {
@@ -250,6 +255,7 @@ async function forwardCommandToDO(
         guildId: command.guildId,
         channelId: command.channelId,
         appId: command.appId,
+        ephemeral,
       }),
     })
 
@@ -262,7 +268,17 @@ async function forwardCommandToDO(
           command.appId,
           command.interactionToken,
           "⚠️ Your Stellaris Companion app isn't connected. Please open the app and check the Discord connection in Settings.",
-          true
+          ephemeral
+        )
+        return
+      }
+
+      if (errorData.error === 'CLIENT_UPDATE_REQUIRED' || response.status === 409) {
+        await editInteractionResponse(
+          command.appId,
+          command.interactionToken,
+          '⚠️ Public `/ask` replies require a newer version of Stellaris Companion to keep your private chat history isolated. Update the desktop app, or run `/ask` without `public: true`.',
+          ephemeral
         )
         return
       }
@@ -272,7 +288,7 @@ async function forwardCommandToDO(
           command.appId,
           command.interactionToken,
           '⏱️ You already have too many questions in progress. Please wait for them to finish before asking another.',
-          true
+          ephemeral
         )
         return
       }
@@ -282,7 +298,7 @@ async function forwardCommandToDO(
         command.appId,
         command.interactionToken,
         '❌ Failed to process your request. Please try again.',
-        true
+        ephemeral
       )
       return
     }
@@ -300,7 +316,7 @@ async function forwardCommandToDO(
         command.appId,
         command.interactionToken,
         '❌ An error occurred while processing your request. Please try again.',
-        true
+        ephemeral
       )
     } catch (notifyErr) {
       console.error(

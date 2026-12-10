@@ -306,6 +306,7 @@ interface ChatPageProps {
   modelRoutingMode?: ModelRoutingMode
   pendingPrompt?: { id: number; saveId: string; text: string; createdAt: number } | null
   onPendingPromptConsumed?: () => void
+  newChatRequest?: number
   onOpenSaveSettings?: () => void
   onOpenSettings?: () => void
   onReportIssue?: () => void
@@ -324,6 +325,7 @@ function ChatPage({
   modelRoutingMode,
   pendingPrompt,
   onPendingPromptConsumed,
+  newChatRequest = 0,
   onOpenSettings,
   onOpenSaveSettings,
   onReportIssue,
@@ -888,6 +890,14 @@ function ChatPage({
     onPendingPromptConsumed,
     handleSend,
   ])
+
+  const lastHandledNewChatRef = useRef(newChatRequest)
+  useEffect(() => {
+    if (newChatRequest === lastHandledNewChatRef.current) return
+    lastHandledNewChatRef.current = newChatRequest
+    if (!isActive) return
+    void handleNewChat()
+  }, [newChatRequest, isActive, handleNewChat])
 
   const messageItems = useMemo(() => {
     return messages.map((message, idx) => {

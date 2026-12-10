@@ -40,6 +40,7 @@ export const InteractionResponseType = {
  * @see https://discord.com/developers/docs/resources/channel#message-object-message-flags
  */
 export const MessageFlags = {
+  SUPPRESS_EMBEDS: 4,
   EPHEMERAL: 64,
 } as const
 
@@ -380,7 +381,8 @@ export async function createFollowUpMessage(
       },
       body: JSON.stringify({
         content,
-        flags: ephemeral ? MessageFlags.EPHEMERAL : undefined,
+        flags: ephemeral ? MessageFlags.EPHEMERAL : MessageFlags.SUPPRESS_EMBEDS,
+        allowed_mentions: { parse: [] },
       }),
     },
     timeoutMs
@@ -421,7 +423,8 @@ export async function editInteractionResponse(
       },
       body: JSON.stringify({
         content,
-        flags: ephemeral ? MessageFlags.EPHEMERAL : undefined,
+        flags: ephemeral ? MessageFlags.EPHEMERAL : MessageFlags.SUPPRESS_EMBEDS,
+        allowed_mentions: { parse: [] },
       }),
     },
     timeoutMs
@@ -539,4 +542,18 @@ export function getQuestionFromAskCommand(
 
   const questionOption = options.find((opt) => opt.name === 'question')
   return typeof questionOption?.value === 'string' ? questionOption.value : undefined
+}
+
+/**
+ * Check whether the optional "public" boolean flag was set to true on /ask.
+ * Defaults to false (ephemeral/private reply) when omitted or non-boolean.
+ */
+export function getPublicFromAskCommand(
+  interaction: DiscordInteraction
+): boolean {
+  const options = interaction.data?.options
+  if (!options) return false
+
+  const publicOption = options.find((opt) => opt.name === 'public')
+  return publicOption?.value === true
 }

@@ -8,7 +8,7 @@ export function OnboardingFrame({ step, title, icon, languageMenu, children, act
   const { t } = useTranslation()
   return <div data-onboarding-frame-step={step} className="h-full">
     <HUDPanel className="h-full bg-bg-secondary border border-accent-cyan/35 shadow-panel-cyan-soft" decoration="brackets" noPadding>
-      <div className="flex h-full flex-col gap-6 p-6">
+      <div className="onboarding-frame-body flex h-full flex-col gap-6 p-6">
         <header className="flex shrink-0 flex-wrap items-start justify-between gap-x-6 gap-y-3">
           <div className="min-w-0 flex-1 space-y-2">
             <p className="font-mono text-xs leading-4 tracking-[0.12em] uppercase text-accent-cyan">{t('onboarding.step', { current: step, total: 3 })}</p>

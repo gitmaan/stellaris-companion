@@ -445,9 +445,25 @@ declare global {
       }
       onDiscordRelayStatus: (callback: (status: DiscordRelayStatus) => void) => () => void
       onDiscordAuthRequired: (callback: (data: { reason: string }) => void) => () => void
-      // Native window visibility
+      // Native window visibility & ergonomics
       getWindowVisible: () => Promise<boolean>
       onWindowVisibilityChanged: (callback: (visible: boolean) => void) => () => void
+      windowControls: {
+        getAlwaysOnTop: () => Promise<boolean>
+        setAlwaysOnTop: (enabled: boolean) => Promise<{ ok: boolean; enabled: boolean }>
+        onAlwaysOnTopChanged: (callback: (enabled: boolean) => void) => () => void
+        getHotkeyStatus: () => Promise<{
+          accelerator: string
+          registered: boolean
+          errorCode: string | null
+        }>
+        setToggleHotkey: (accelerator: string) => Promise<{
+          ok: boolean
+          accelerator: string
+          registered: boolean
+          errorCode: string | null
+        }>
+      }
       // Announcements
       announcements: {
         fetch: (forceRefresh?: boolean) => Promise<Announcement[]>

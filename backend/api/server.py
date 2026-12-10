@@ -123,6 +123,7 @@ class ChatRequest(BaseModel):
     conversation_id: str | None = Field(default=None, min_length=1, max_length=200)
     save_id: str | None = Field(default=None, min_length=1, max_length=200)
     request_id: str | None = Field(default=None, min_length=1, max_length=200)
+    stateless_public: bool = False
 
     @field_validator("message")
     @classmethod
@@ -1198,16 +1199,25 @@ def create_app() -> FastAPI:
                     "retry_after_ms": 2000,
                 },
             )
+        stateless_public = bool(body.stateless_public)
         conversation_id = (
-            body.conversation_id
-            or uuid.uuid5(
-                uuid.NAMESPACE_URL,
-                _scope_chat_session_key(save_id=save_id, client_key=body.session_key),
-            ).hex
+            uuid.uuid4().hex
+            if stateless_public
+            else (
+                body.conversation_id
+                or uuid.uuid5(
+                    uuid.NAMESPACE_URL,
+                    _scope_chat_session_key(save_id=save_id, client_key=body.session_key),
+                ).hex
+            )
         )
         request_id = body.request_id or uuid.uuid4().hex
         db = getattr(request.app.state, "db", None)
-        scoped_session_key = _scope_chat_session_key(save_id=save_id, client_key=conversation_id)
+        scoped_session_key = (
+            f"public:{save_id or 'none'}:{request_id}"
+            if stateless_public
+            else _scope_chat_session_key(save_id=save_id, client_key=conversation_id)
+        )
         from backend.core.language import normalize_language
 
         output_language = normalize_language(body.language)
@@ -1217,7 +1227,7 @@ def create_app() -> FastAPI:
             _advisor_conversation_lock(scoped_session_key),
         ):
             history_available = False
-            if db is not None and save_id:
+            if db is not None and save_id and not stateless_public:
                 try:
                     conversation = db.get_advisor_conversation(save_id, conversation_id)
                     if body.conversation_id and conversation is None:
@@ -1244,6 +1254,7 @@ def create_app() -> FastAPI:
                                 key: previous.get(key)
                                 for key in (
                                     "save_id",
+                                    "empire_name",
                                     "conversation_id",
                                     "game_date",
                                     "source_hash",
@@ -1278,7 +1289,7 @@ def create_app() -> FastAPI:
             try:
                 if hasattr(companion, "ask_precomputed_with_context"):
                     source = companion.capture_advisor_source(save_id=save_id)
-                    if db is not None and save_id:
+                    if db is not None and save_id and not stateless_public:
                         story_context, source_snapshot_id = StoryContinuity(
                             db
                         ).capture_advisor_context(
@@ -1287,8 +1298,8 @@ def create_app() -> FastAPI:
                             game_date=source.game_date,
                             language=output_language,
                         )
-                    restored = None
-                    if history_available:
+                    restored: list[dict[str, Any]] | None = [] if stateless_public else None
+                    if history_available and not stateless_public:
                         try:
                             restored = db.get_advisor_turns(save_id, conversation_id, limit=6)
                             restored = StoryContinuity(db).filter_restored_turns(
@@ -1307,9 +1318,10 @@ def create_app() -> FastAPI:
                         model_routing_mode=body.model_routing_mode,
                         language=output_language,
                         source=source,
-                        history_context=story_prompt(story_context),
+                        history_context="" if stateless_public else story_prompt(story_context),
                         restored_turns=restored,
                         persist_memory=False,
+                        record_conversation=not stateless_public,
                     )
                     response_text, elapsed, call_stats = reply.text, reply.elapsed, reply.stats
                     stored_answer = getattr(reply, "answer", None) or response_text
@@ -1328,6 +1340,7 @@ def create_app() -> FastAPI:
                 if (
                     db is not None
                     and save_id
+                    and not stateless_public
                     and StoryContinuity(db).context(save_id, language=output_language)["revision"]
                     != story_context["revision"]
                 ):
@@ -1347,6 +1360,7 @@ def create_app() -> FastAPI:
             result = {
                 "text": response_text,
                 "save_id": source.save_id if source else save_id,
+                "empire_name": source.empire_name if source else None,
                 "game_date": source.game_date if source else precompute_status.get("game_date"),
                 "source_hash": source.source_hash if source else None,
                 "snapshot_id": source_snapshot_id,
@@ -1369,6 +1383,7 @@ def create_app() -> FastAPI:
                     metadata = {
                         key: result[key]
                         for key in (
+                            "empire_name",
                             "response_time_ms",
                             "model",
                             "model_display",

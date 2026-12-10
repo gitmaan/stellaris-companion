@@ -458,7 +458,8 @@
       "communications": "RELAIS COMMUNICATIONS",
       "updates": "MISES A JOUR LOGICIELLES",
       "diagnostics": "DIAGNOSTIC",
-      "mcpRelay": "RELAIS MCP"
+      "mcpRelay": "RELAIS MCP",
+      "window": "FENÊTRE ET RACCOURCIS"
     },
     "panels": {
       "geminiAccess": "ACCES AU MODELE GEMINI",
@@ -467,7 +468,8 @@
       "discordLink": "LIEN DISCORD",
       "updateChannel": "CANAL DE MISE A JOUR",
       "advisorAccess": "CONFIGURATION DE L'IA",
-      "mcpRelay": "CONNEXIONS DE L'APPLICATION IA"
+      "mcpRelay": "CONNEXIONS DE L'APPLICATION IA",
+      "windowControls": "CONTRÔLES SECOND ÉCRAN"
     },
     "api": {
       "label": "CLE API",
@@ -838,6 +840,24 @@
       "stellarisCyan": "Cyan ionique",
       "tacticaGreen": "Vert tactique",
       "commandAmber": "Ambre de commandement"
+    },
+    "window": {
+      "alwaysOnTop": "TOUJOURS AU PREMIER PLAN",
+      "alwaysOnTopHelp": "Garde Stellaris Companion au-dessus des autres fenêtres pendant que vous jouez.",
+      "pinned": "ÉPINGLÉE",
+      "unpinned": "DÉSACTIVÉ",
+      "globalHotkey": "RACCOURCI GLOBAL AFFICHER / MASQUER",
+      "globalHotkeyHelp": "Raccourci système optionnel pour afficher ou masquer Companion en cours de partie.",
+      "hotkeyOff": "Désactivé",
+      "hotkeyCustom": "Raccourci personnalisé…",
+      "hotkeyCustomLabel": "COMBINAISON (EX. ALT+F9)",
+      "hotkeyActive": "Raccourci actif : {{shortcut}}",
+      "hotkeyModifierRequired": "Incluez Ctrl, Cmd, Alt ou Super afin de ne pas gêner la saisie ni les touches du jeu.",
+      "hotkeyInvalid": "Format de raccourci invalide. Utilisez des modificateurs et une touche, par exemple Ctrl+Shift+S ou Alt+F9.",
+      "hotkeyConflict": "Impossible d’enregistrer ce raccourci. Une autre application l’utilise peut-être déjà.",
+      "inAppShortcuts": "RACCOURCIS DE L’APPLICATION",
+      "inAppShortcutsHelp": "Ctrl/Cmd+1 Conseiller · Ctrl/Cmd+2 Chronique · Ctrl/Cmd+3 Config · Ctrl/Cmd+N Nouvelle discussion · Ctrl/Cmd +/-/0 Taille du texte",
+      "hotkeyReserved": "Ce raccourci entre en conflit avec un raccourci système ou de saisie standard. Choisissez une autre combinaison, comme Ctrl+Shift+S ou Alt+F9."
     }
   },
   "update": {
@@ -1003,7 +1023,10 @@
       "foundCount_many": "{{count}} sauvegardes trouvées",
       "openRouterSignIn": "Se connecter avec OpenRouter",
       "loadingSettings": "Chargement de votre connexion enregistrée…",
-      "settingsLoadError": "Impossible de charger votre connexion enregistrée. Réessayez ou configurez-la plus tard pour conserver vos paramètres actuels."
+      "settingsLoadError": "Impossible de charger votre connexion enregistrée. Réessayez ou configurez-la plus tard pour conserver vos paramètres actuels.",
+      "advisorOnlyTitle": "Conseiller prêt, Chronique limitée",
+      "advisorOnlyHint": "Vous pouvez utiliser ce modèle dès maintenant pour le Conseiller et choisir un modèle à sortie structurée pour la Chronique plus tard dans les Paramètres.",
+      "useForAdvisorOnly": "Utiliser uniquement pour le Conseiller"
     }
   },
   "advisorPanel": {
@@ -1043,7 +1066,8 @@
       "connected": "Connecté",
       "disconnected": "Déconnecté",
       "notConfigured": "Non configuré",
-      "quit": "Quitter"
+      "quit": "Quitter",
+      "alwaysOnTop": "Toujours au premier plan"
     },
     "dialogs": {
       "selectSaveFolder": "Choisir le dossier des sauvegardes Stellaris",
@@ -1364,5 +1388,9 @@
       "milestones": "Jalons de la campagne",
       "milestonesTruncated": "Affichage de {{shown}} jalons clés sur {{total}}"
     }
+  },
+  "window": {
+    "pinAria": "Épingler la fenêtre au premier plan",
+    "unpinAria": "Détacher la fenêtre du premier plan"
   }
 }

@@ -122,6 +122,44 @@ export const HUDStatusBar: React.FC<HUDStatusBarProps> = ({
   })
   const [retrying, setRetrying] = useState(false)
   const [restarting, setRestarting] = useState(false)
+  const [alwaysOnTop, setAlwaysOnTop] = useState(false)
+  const [pinBusy, setPinBusy] = useState(false)
+
+  useEffect(() => {
+    const controls = window.electronAPI?.windowControls
+    if (!controls) return
+    let active = true
+    controls.getAlwaysOnTop().then((enabled) => {
+      if (active) setAlwaysOnTop(Boolean(enabled))
+    }).catch(() => {})
+    const cleanup = controls.onAlwaysOnTopChanged((enabled) => {
+      setAlwaysOnTop(Boolean(enabled))
+    })
+    return () => {
+      active = false
+      if (typeof cleanup === 'function') cleanup()
+    }
+  }, [])
+
+  const handleTogglePin = useCallback(async () => {
+    const controls = window.electronAPI?.windowControls
+    if (!controls || pinBusy) return
+    const next = !alwaysOnTop
+    setPinBusy(true)
+    setAlwaysOnTop(next)
+    try {
+      const result = await controls.setAlwaysOnTop(next)
+      if (result?.ok) {
+        setAlwaysOnTop(Boolean(result.enabled))
+      } else {
+        setAlwaysOnTop(!next)
+      }
+    } catch {
+      setAlwaysOnTop(!next)
+    } finally {
+      setPinBusy(false)
+    }
+  }, [alwaysOnTop, pinBusy])
 
   useEffect(() => {
     if (!window.electronAPI?.onBackendStatus) {
@@ -276,10 +314,39 @@ export const HUDStatusBar: React.FC<HUDStatusBarProps> = ({
             )}
           </div>
         )}
-        <HUDLabel className={`${statusColor} truncate whitespace-nowrap transition-colors duration-150`}>
+        <HUDLabel className={`status-label-text ${statusColor} truncate whitespace-nowrap transition-colors duration-150`}>
           {statusLabel}
         </HUDLabel>
         <div className={`w-1.5 h-1.5 shrink-0 rounded-full ${statusColor.replace('text-', 'bg-')} shadow-glow-sm`} />
+        {window.electronAPI?.windowControls && (
+          <button
+            type="button"
+            onClick={() => void handleTogglePin()}
+            disabled={pinBusy}
+            aria-pressed={alwaysOnTop}
+            aria-label={t(alwaysOnTop ? 'window.unpinAria' : 'window.pinAria')}
+            title={t(alwaysOnTop ? 'window.unpinAria' : 'window.pinAria')}
+            className={`ml-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-sm border transition-colors ${
+              alwaysOnTop
+                ? 'border-accent-cyan/60 bg-accent-cyan/15 text-accent-cyan shadow-glow-sm'
+                : 'border-white/15 bg-black/30 text-text-secondary hover:border-white/35 hover:text-text-primary'
+            } disabled:opacity-50`}
+          >
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 16 16"
+              className="h-3.5 w-3.5"
+              fill={alwaysOnTop ? 'currentColor' : 'none'}
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M5.5 2.5h5l-.75 3.75 2 2v1H4.25v-1l2-2L5.5 2.5Z" />
+              <path d="M8 9.25V14" />
+            </svg>
+          </button>
+        )}
       </div>
     </div>
   )

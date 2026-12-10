@@ -31,8 +31,8 @@ function changesBackendConfiguration(changedSettings = {}) {
   return BACKEND_SETTINGS_KEYS.some(key => changedSettings[key] !== undefined)
 }
 
-function trayCacheKey(locale, status) {
-  return `${locale}:${status}`
+function trayCacheKey(locale, status, details = '') {
+  return details ? `${locale}:${status}:${details}` : `${locale}:${status}`
 }
 
 module.exports = { LANGUAGE_PRESETS, DEFAULT_LANGUAGE, DEFAULT_RESOLVED_LANGUAGE, normalizeLanguage, resolveLanguage, changesBackendConfiguration, trayCacheKey }

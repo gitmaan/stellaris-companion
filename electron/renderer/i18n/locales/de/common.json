@@ -451,7 +451,8 @@
       "communications": "KOMMUNIKATIONSRELAIS",
       "updates": "SOFTWARE-UPDATES",
       "diagnostics": "DIAGNOSE",
-      "mcpRelay": "MCP-RELAIS"
+      "mcpRelay": "MCP-RELAIS",
+      "window": "FENSTER & KURZBEFEHLE"
     },
     "panels": {
       "geminiAccess": "GEMINI-MODELLZUGRIFF",
@@ -460,7 +461,8 @@
       "discordLink": "DISCORD-VERBINDUNG",
       "updateChannel": "UPDATE-KANAL",
       "advisorAccess": "KI-SETUP",
-      "mcpRelay": "KI-APP-VERBINDUNGEN"
+      "mcpRelay": "KI-APP-VERBINDUNGEN",
+      "windowControls": "ZWEITBILDSCHIRM-STEUERUNG"
     },
     "api": {
       "label": "API-SCHLUESSEL",
@@ -831,6 +833,24 @@
       "stellarisCyan": "Ionen-Cyan",
       "tacticaGreen": "Taktik-Grün",
       "commandAmber": "Kommando-Bernstein"
+    },
+    "window": {
+      "alwaysOnTop": "IMMER IM VORDERGRUND",
+      "alwaysOnTopHelp": "Hält Stellaris Companion beim Spielen über anderen Fenstern.",
+      "pinned": "ANGEHEFTET",
+      "unpinned": "AUS",
+      "globalHotkey": "GLOBALES KURZEL (EIN-/AUSBLENDEN)",
+      "globalHotkeyHelp": "Optionales systemweites Tastenkürzel, um Companion aus dem Spiel heraus anzuzeigen oder auszublenden.",
+      "hotkeyOff": "Aus (deaktiviert)",
+      "hotkeyCustom": "Benutzerdefiniertes Kürzel…",
+      "hotkeyCustomLabel": "TASTENKÜRZEL (Z. B. ALT+F9)",
+      "hotkeyActive": "Aktives Kürzel: {{shortcut}}",
+      "hotkeyModifierRequired": "Füge Strg, Cmd, Alt oder Super hinzu, damit das Kürzel weder Tippen noch Spieltasten stört.",
+      "hotkeyInvalid": "Ungültiges Kürzelformat. Nutze Modifikatoren plus eine Taste, z. B. Ctrl+Shift+S oder Alt+F9.",
+      "hotkeyConflict": "Dieses Kürzel konnte nicht registriert werden. Möglicherweise nutzt es bereits eine andere Anwendung.",
+      "inAppShortcuts": "APP-KURZBEFEHLE",
+      "inAppShortcutsHelp": "Strg/Cmd+1 Berater · Strg/Cmd+2 Chronik · Strg/Cmd+3 Einstellungen · Strg/Cmd+N Neuer Chat · Strg/Cmd +/-/0 Textgröße",
+      "hotkeyReserved": "Dieses Kürzel kollidiert mit einem Standard-System- oder Schreibkürzel. Wähle eine andere Kombination wie Strg+Umschalt+S oder Alt+F9."
     }
   },
   "update": {
@@ -993,7 +1013,10 @@
       "cloudDisclosure": "Relevante Kampagnendaten werden bei Anfragen an {{provider}} gesendet.",
       "openRouterSignIn": "Mit OpenRouter anmelden",
       "loadingSettings": "Gespeicherte Verbindung wird geladen…",
-      "settingsLoadError": "Die gespeicherte Verbindung konnte nicht geladen werden. Versuche es erneut oder richte sie später ein, um deine bisherigen Einstellungen zu behalten."
+      "settingsLoadError": "Die gespeicherte Verbindung konnte nicht geladen werden. Versuche es erneut oder richte sie später ein, um deine bisherigen Einstellungen zu behalten.",
+      "advisorOnlyTitle": "Berater bereit, Chronik eingeschränkt",
+      "advisorOnlyHint": "Du kannst dieses Modell jetzt für den Berater-Chat nutzen und später in den Einstellungen ein Modell mit strukturierter Ausgabe für die Chronik wählen.",
+      "useForAdvisorOnly": "Nur für Berater verwenden"
     }
   },
   "advisorPanel": {
@@ -1033,7 +1056,8 @@
       "connected": "Verbunden",
       "disconnected": "Getrennt",
       "notConfigured": "Nicht eingerichtet",
-      "quit": "Beenden"
+      "quit": "Beenden",
+      "alwaysOnTop": "Immer im Vordergrund"
     },
     "dialogs": {
       "selectSaveFolder": "Stellaris-Spielstandordner wählen",
@@ -1352,5 +1376,9 @@
       "milestones": "Meilensteine der Kampagne",
       "milestonesTruncated": "Zeigt {{shown}} wichtige Meilensteine von {{total}}"
     }
+  },
+  "window": {
+    "pinAria": "Fenster im Vordergrund anheften",
+    "unpinAria": "Fenster-Anheftung aufheben"
   }
 }

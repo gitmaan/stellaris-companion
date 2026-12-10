@@ -38,7 +38,7 @@ const errorKeys: Record<string, string> = {
 }
 
 // The controller lives in the wizard, so navigating to saves and back keeps drafts.
-export function useOnboardingAdvisor(onConnected: (provider: AdvisorProvider) => void) {
+export function useOnboardingAdvisor(onConnected: (provider: AdvisorProvider, info?: { advisorOnly?: boolean }) => void) {
   const { t } = useTranslation()
   const { status, accept } = useChatGPT()
   const [view, setView] = useState<View>('choice')
@@ -52,6 +52,12 @@ export function useOnboardingAdvisor(onConnected: (provider: AdvisorProvider) =>
   const [models, setModels] = useState<Model[]>([])
   const [catalogLoaded, setCatalogLoaded] = useState(false)
   const [error, setError] = useState('')
+  const [pendingAdvisorOnly, setPendingAdvisorOnly] = useState<{
+    selected: AdvisorProvider
+    model: string
+    baseUrl: string
+    credentialId?: string
+  } | null>(null)
   const [saving, setSaving] = useState(false)
   const [cancelling, setCancelling] = useState(false)
   const [browserConnecting, setBrowserConnecting] = useState(false)
@@ -85,7 +91,7 @@ export function useOnboardingAdvisor(onConnected: (provider: AdvisorProvider) =>
   }
   function choose(next: AdvisorProvider, nextView: View) {
     request.current++
-    setProvider(next); setView(nextView); setError(''); setModels([]); setCatalogLoaded(false)
+    setProvider(next); setView(nextView); setError(''); setPendingAdvisorOnly(null); setModels([]); setCatalogLoaded(false)
   }
   async function cancel() {
     request.current++
@@ -98,7 +104,7 @@ export function useOnboardingAdvisor(onConnected: (provider: AdvisorProvider) =>
       try { const result = await window.electronAPI?.chatgpt.cancel(); if (result) accept(result) } catch { /* The stale result is also ignored locally. */ }
       finally { setCancelling(false) }
     }
-    setView('choice'); setError('')
+    setView('choice'); setError(''); setPendingAdvisorOnly(null)
   }
   function fail(id: number, message: string) {
     if (id !== request.current) return
@@ -108,12 +114,18 @@ export function useOnboardingAdvisor(onConnected: (provider: AdvisorProvider) =>
     const key = result?.errorCode ? errorKeys[result.errorCode] : undefined
     return key ? t(`chat.errors.${key}`, { provider: providerName(selected) }) : result?.error || t('onboarding.slim.connectionHelp')
   }
-  async function persist(id: number, selected: AdvisorProvider, model: string, baseUrl: string, credentialId?: string) {
+  async function persist(id: number, selected: AdvisorProvider, model: string, baseUrl: string, credentialId?: string, info?: { advisorOnly?: boolean }) {
     if (id !== request.current) return
     setSaving(true)
     try {
       const key = drafts[selected].apiKey.trim()
-      const values: Partial<Settings> & { openRouterCredentialId?: string } = { advisorProvider: selected, advisorModel: model, advisorBaseUrl: baseUrl }
+      const values: Partial<Settings> & { openRouterCredentialId?: string } = {
+        advisorProvider: selected,
+        advisorModel: model,
+        advisorBaseUrl: baseUrl,
+        // Disable automatic background Chronicle generation when opting into a prose-only model.
+        ...(info?.advisorOnly ? { chronicleRefreshMode: 'manual' } : {}),
+      }
       if (key) {
         if (selected === 'gemini') values.googleApiKey = key
         else if (selected === 'openrouter') values.openRouterApiKey = key
@@ -123,14 +135,14 @@ export function useOnboardingAdvisor(onConnected: (provider: AdvisorProvider) =>
       if (selected === 'openrouter' && credentialId) { values.openRouterCredentialId = credentialId; values.openRouterApiKey = '' }
       const result = await window.electronAPI?.saveSettings(values)
       if (!result?.success) throw new Error('save')
-      if (id === request.current) { setView('choice'); connected.current(selected) }
-    } catch { fail(id, t('onboarding.slim.saveError')) }
+      if (id === request.current) { setPendingAdvisorOnly(null); setView('choice'); connected.current(selected, info) }
+    } catch { setPendingAdvisorOnly(null); fail(id, t('onboarding.slim.saveError')) }
     finally { setSaving(false) }
   }
   async function startChatGPT() {
     if (settingsState !== 'ready') return
     const id = ++request.current
-    setProvider('chatgpt'); setView('connecting'); setError(''); returnView.current = 'choice'
+    setProvider('chatgpt'); setView('connecting'); setError(''); setPendingAdvisorOnly(null); returnView.current = 'choice'
     retry.current = () => void startChatGPT()
     try {
       const api = window.electronAPI?.chatgpt
@@ -145,11 +157,32 @@ export function useOnboardingAdvisor(onConnected: (provider: AdvisorProvider) =>
   async function connectModel(id: number, selected: AdvisorProvider, model: string, baseUrl: string, credentialId = drafts[selected].credentialId) {
     const result = await window.electronAPI?.advisorProviders.testModel({ provider: selected, model, baseUrl, apiKey: drafts[selected].apiKey.trim() || undefined, credentialId })
     if (id !== request.current) return
-    if (!result?.ok) { fail(id, providerError(selected, result)); return }
-    if (!result.chronicleReady) { fail(id, t('onboarding.slim.modelLimited')); return }
+    if (!result?.ok) { setPendingAdvisorOnly(null); fail(id, providerError(selected, result)); return }
+    if (!result.chronicleReady) {
+      if (result.advisorReady !== false) {
+        setPendingAdvisorOnly({
+          selected,
+          model: selected === 'gemini' ? '' : model,
+          baseUrl: result.baseUrl || baseUrl,
+          credentialId,
+        })
+      } else {
+        setPendingAdvisorOnly(null)
+      }
+      fail(id, t('onboarding.slim.modelLimited'))
+      return
+    }
+    setPendingAdvisorOnly(null)
     // A provider may report a resolved snapshot or routing ID. Keep the user's
     // requested model/alias; a connection check must not change their selection.
     await persist(id, selected, selected === 'gemini' ? '' : model, result.baseUrl || baseUrl, credentialId)
+  }
+  async function continueAdvisorOnly() {
+    if (!pendingAdvisorOnly || saving) return
+    const { selected, model, baseUrl, credentialId } = pendingAdvisorOnly
+    const id = ++request.current
+    setError('')
+    await persist(id, selected, model, baseUrl, credentialId, { advisorOnly: true })
   }
   async function connect(
     selected = provider,
@@ -163,7 +196,7 @@ export function useOnboardingAdvisor(onConnected: (provider: AdvisorProvider) =>
     if (selected === 'custom' && (!draft.baseUrl.trim() || (!draft.model.trim() && !isOpenAI(draft.baseUrl)))) return
     const id = ++request.current
     returnView.current = origin === 'models' ? providerOrigin(selected) : origin
-    setError(''); setView('connecting')
+    setError(''); setPendingAdvisorOnly(null); setView('connecting')
     retry.current = () => void connect(selected, origin, draft, options)
     try {
       if (!options?.refreshOnly && ((selected === 'custom' && origin === 'custom' && draft.model.trim()) || origin === 'models')) {
@@ -204,14 +237,14 @@ export function useOnboardingAdvisor(onConnected: (provider: AdvisorProvider) =>
     } catch { fail(id, t('onboarding.slim.connectionHelp')) }
     finally { if (id === request.current) { browserPending.current = false; setBrowserConnecting(false) } }
   }
-  return { view, provider, draft: drafts[provider], storedKey: storedKeys[provider], models, catalogLoaded, error, status,
-    saving, cancelling, browserConnecting, settingsState, update, choose, cancel, startChatGPT, connect, connectBrowser,
+  return { view, provider, draft: drafts[provider], storedKey: storedKeys[provider], models, catalogLoaded, error, pendingAdvisorOnly, status,
+    saving, cancelling, browserConnecting, settingsState, update, choose, cancel, startChatGPT, connect, connectBrowser, continueAdvisorOnly,
     retrySettings: () => setSettingsAttempt(current => current + 1),
     retry: () => retry.current(),
-    edit: () => { request.current++; setView(returnView.current); setError('') },
+    edit: () => { request.current++; setView(returnView.current); setError(''); setPendingAdvisorOnly(null) },
     details: () => setView('details'),
     local: () => setView('local'),
-    selectModel: () => { setError(''); setView('models') },
+    selectModel: () => { setError(''); setPendingAdvisorOnly(null); setView('models') },
     restore: () => update('baseUrl', presets[provider as keyof typeof presets] || ''),
     reopen: async () => {
       const id = request.current
@@ -289,8 +322,9 @@ export function OnboardingAdvisorContent({ controller: c, onSkip, onConnectAIApp
     {c.error && <p role="alert" className="text-sm text-accent-red">{c.error}</p>}
   </div>
   if (view === 'error') return <div className="flex flex-1 flex-col items-center justify-center gap-4 py-3 text-center [&_button]:self-center">
-    <OnboardingIcon kind="error" className="h-12 w-12 text-accent-cyan" /><p className="text-xl leading-7">{t('onboarding.slim.connectionError')}</p>
+    <OnboardingIcon kind="error" className="h-12 w-12 text-accent-cyan" /><p className="text-xl leading-7">{t(c.pendingAdvisorOnly ? 'onboarding.slim.advisorOnlyTitle' : 'onboarding.slim.connectionError')}</p>
     <p role="alert" className="max-w-lg break-words text-sm leading-5 text-text-secondary">{c.error}</p>
+    {c.pendingAdvisorOnly && <p className="max-w-lg text-xs leading-5 text-accent-yellow">{t('onboarding.slim.advisorOnlyHint')}</p>}
     {provider !== 'chatgpt' && <button type="button" className={linkClass} onClick={c.edit}>{t('onboarding.slim.editDetails')}</button>}
     {c.models.length > 1 && <button type="button" className={linkClass} onClick={c.selectModel}>{t('onboarding.slim.chooseModel')}</button>}
     <button type="button" className={linkClass} onClick={() => void c.cancel().then(onSkip)}>{t('onboarding.actions.setUpLater')}</button>
@@ -353,6 +387,10 @@ export function OnboardingAdvisorActions({ controller: c, onBack, onSkip }: { co
   const formView = ['gemini', 'openrouter', 'deepseek', 'custom', 'details'].includes(c.view)
   let right: ReactNode
   if (c.settingsState !== 'ready' || c.view === 'choice' || c.view === 'connecting') right = <HUDButton variant="ghost" disabled={busy} onClick={() => void skip()}>{t('onboarding.actions.setUpLater')}</HUDButton>
+  else if (c.view === 'error' && c.pendingAdvisorOnly) right = <div className="ml-auto flex flex-wrap justify-end gap-2">
+    <HUDButton variant="secondary" disabled={busy} onClick={() => void c.continueAdvisorOnly()}>{t('onboarding.slim.useForAdvisorOnly')}</HUDButton>
+    <HUDButton data-onboarding-primary="true" disabled={busy} onClick={() => c.retry()}>{t('chatgpt.tryAgain')}</HUDButton>
+  </div>
   else right = <div className="ml-auto flex flex-wrap justify-end gap-2">
     <HUDButton data-onboarding-primary="true" disabled={busy || disabled} type={formView ? 'submit' : 'button'} form={formView ? 'onboarding-provider-form' : undefined}
       onClick={formView ? undefined : () => c.view === 'error' ? c.retry() : void c.connect()}>

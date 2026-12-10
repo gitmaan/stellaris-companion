@@ -458,7 +458,8 @@
       "communications": "RELE DE COMUNICACOES",
       "updates": "ATUALIZACOES DE SOFTWARE",
       "diagnostics": "DIAGNOSTICO",
-      "mcpRelay": "RELÉ MCP"
+      "mcpRelay": "RELÉ MCP",
+      "window": "JANELA E ATALHOS"
     },
     "panels": {
       "geminiAccess": "ACESSO AO MODELO GEMINI",
@@ -467,7 +468,8 @@
       "discordLink": "LINK DO DISCORD",
       "updateChannel": "CANAL DE ATUALIZACAO",
       "advisorAccess": "CONFIGURAÇÃO DE IA",
-      "mcpRelay": "CONEXÕES DE APLICATIVOS AI"
+      "mcpRelay": "CONEXÕES DE APLICATIVOS AI",
+      "windowControls": "CONTROLES DE SEGUNDO MONITOR"
     },
     "api": {
       "label": "CHAVE API",
@@ -838,6 +840,24 @@
       "stellarisCyan": "Ciano Iônico",
       "tacticaGreen": "Verde Tático",
       "commandAmber": "Âmbar de Comando"
+    },
+    "window": {
+      "alwaysOnTop": "SEMPRE NO TOPO",
+      "alwaysOnTopHelp": "Mantém o Stellaris Companion acima de outras janelas enquanto você joga.",
+      "pinned": "FIXADA",
+      "unpinned": "DESATIVADO",
+      "globalHotkey": "ATALHO GLOBAL MOSTRAR / OCULTAR",
+      "globalHotkeyHelp": "Atalho global opcional para abrir ou ocultar o Companion durante o jogo.",
+      "hotkeyOff": "Desativado",
+      "hotkeyCustom": "Atalho personalizado…",
+      "hotkeyCustomLabel": "COMBINAÇÃO (EX.: ALT+F9)",
+      "hotkeyActive": "Atalho ativo: {{shortcut}}",
+      "hotkeyModifierRequired": "Inclua Ctrl, Cmd, Alt ou Super para não interferir na digitação nem nas teclas do jogo.",
+      "hotkeyInvalid": "Formato de atalho inválido. Use modificadores com uma tecla, como Ctrl+Shift+S ou Alt+F9.",
+      "hotkeyConflict": "Não foi possível registrar este atalho. Outro aplicativo pode já estar usando essa combinação.",
+      "inAppShortcuts": "ATALHOS NO APLICATIVO",
+      "inAppShortcutsHelp": "Ctrl/Cmd+1 Conselheiro · Ctrl/Cmd+2 Crônica · Ctrl/Cmd+3 Config · Ctrl/Cmd+N Novo chat · Ctrl/Cmd +/-/0 Tamanho do texto",
+      "hotkeyReserved": "Este atalho conflita com um atalho padrão do sistema ou de digitação. Escolha outra combinação, como Ctrl+Shift+S ou Alt+F9."
     }
   },
   "update": {
@@ -1003,7 +1023,10 @@
       "foundCount_many": "{{count}} saves encontrados",
       "openRouterSignIn": "Entrar com OpenRouter",
       "loadingSettings": "Carregando sua conexão salva…",
-      "settingsLoadError": "Não foi possível carregar sua conexão salva. Tente novamente ou configure depois para manter suas configurações atuais."
+      "settingsLoadError": "Não foi possível carregar sua conexão salva. Tente novamente ou configure depois para manter suas configurações atuais.",
+      "advisorOnlyTitle": "Conselheiro pronto, Crônica limitada",
+      "advisorOnlyHint": "Você pode continuar usando este modelo para o chat do Conselheiro agora e escolher um modelo com saída estruturada para a Crônica depois nas Configurações.",
+      "useForAdvisorOnly": "Usar apenas no Conselheiro"
     }
   },
   "advisorPanel": {
@@ -1043,7 +1066,8 @@
       "connected": "Conectado",
       "disconnected": "Desconectado",
       "notConfigured": "Não configurado",
-      "quit": "Sair"
+      "quit": "Sair",
+      "alwaysOnTop": "Sempre no topo"
     },
     "dialogs": {
       "selectSaveFolder": "Escolher pasta de arquivos salvos do Stellaris",
@@ -1364,5 +1388,9 @@
       "milestones": "Marcos da campanha",
       "milestonesTruncated": "Mostrando {{shown}} marcos principais de {{total}}"
     }
+  },
+  "window": {
+    "pinAria": "Fixar janela no topo",
+    "unpinAria": "Desafixar janela do topo"
   }
 }

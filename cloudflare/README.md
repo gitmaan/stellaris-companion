@@ -74,6 +74,12 @@ curl -X POST \
         "description": "Your question for the advisor",
         "type": 3,
         "required": true
+      },
+      {
+        "name": "public",
+        "description": "Share the advisor reply with this channel (default: private)",
+        "type": 5,
+        "required": false
       }
     ]
   }'
@@ -234,15 +240,17 @@ Authorization: Bearer <relay-token>
 
 From Cloudflare to Electron:
 ```json
-{ "type": "ask", "interactionToken": "...", "question": "...", "userId": "...", "guildId": "...", "channelId": "..." }
+{ "type": "ask", "interactionToken": "...", "question": "...", "userId": "...", "guildId": "...", "channelId": "...", "timeoutMs": 195000, "ephemeral": true }
 ```
 
 From Electron to Cloudflare:
 ```json
-{ "type": "auth", "userId": "..." }
+{ "type": "auth", "userId": "...", "capabilities": ["public_ask", "relative_timeout"] }
 { "type": "response", "interactionToken": "...", "text": "..." }
 { "type": "disconnect" }
 ```
+
+> **Note**: Re-register the `/ask` slash command when deploying the optional `public` boolean option. When `public: true` is used, Discord shows the deferred response (and any follow-up or error reply for that interaction) publicly in the channel with `allowed_mentions: { parse: [] }` and embeds suppressed.
 
 ## Environment Variables
 

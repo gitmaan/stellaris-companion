@@ -451,7 +451,8 @@
       "communications": "通信中继",
       "updates": "软件更新",
       "diagnostics": "诊断",
-      "mcpRelay": "MCP 继电器"
+      "mcpRelay": "MCP 继电器",
+      "window": "窗口与快捷键"
     },
     "panels": {
       "geminiAccess": "Gemini 模型访问",
@@ -460,7 +461,8 @@
       "discordLink": "Discord 连接",
       "updateChannel": "更新轨道",
       "advisorAccess": "人工智能设置",
-      "mcpRelay": "人工智能应用程序连接"
+      "mcpRelay": "人工智能应用程序连接",
+      "windowControls": "副屏控制"
     },
     "api": {
       "label": "API 密钥",
@@ -831,6 +833,24 @@
       "stellarisCyan": "离子青",
       "tacticaGreen": "战术绿",
       "commandAmber": "指挥琥珀"
+    },
+    "window": {
+      "alwaysOnTop": "窗口置顶",
+      "alwaysOnTopHelp": "游玩时让 Stellaris Companion 保持在其他窗口之上。",
+      "pinned": "已置顶",
+      "unpinned": "关闭",
+      "globalHotkey": "全局显示 / 隐藏快捷键",
+      "globalHotkeyHelp": "可选的系统级快捷键，可在游戏中快速呼出或隐藏 Companion。",
+      "hotkeyOff": "关闭（未启用）",
+      "hotkeyCustom": "自定义快捷键…",
+      "hotkeyCustomLabel": "快捷键组合（例如 ALT+F9）",
+      "hotkeyActive": "当前快捷键：{{shortcut}}",
+      "hotkeyModifierRequired": "请包含 Ctrl、Cmd、Alt 或 Super 键，以免干扰打字或游戏按键。",
+      "hotkeyInvalid": "快捷键格式无效。请使用修饰键加按键，例如 Ctrl+Shift+S 或 Alt+F9。",
+      "hotkeyConflict": "无法注册此快捷键，可能已被其他应用占用。",
+      "inAppShortcuts": "应用内快捷键",
+      "inAppShortcutsHelp": "Ctrl/Cmd+1 顾问 · Ctrl/Cmd+2 编年史 · Ctrl/Cmd+3 配置 · Ctrl/Cmd+N 新对话 · Ctrl/Cmd +/-/0 文字大小",
+      "hotkeyReserved": "此快捷键与系统或输入常用快捷键冲突。请选择其他组合，例如 Ctrl+Shift+S 或 Alt+F9。"
     }
   },
   "update": {
@@ -993,7 +1013,10 @@
       "cloudDisclosure": "提问时，相关的战役信息会发送给 {{provider}}。",
       "openRouterSignIn": "使用 OpenRouter 登录",
       "loadingSettings": "正在加载已保存的连接…",
-      "settingsLoadError": "无法加载已保存的连接。请重试，或选择稍后设置以保留当前设置。"
+      "settingsLoadError": "无法加载已保存的连接。请重试，或选择稍后设置以保留当前设置。",
+      "advisorOnlyTitle": "顾问就绪，编年史受限",
+      "advisorOnlyHint": "你可以先用此模型进行顾问对话，稍后在设置中为编年史选择支持结构化输出的模型。",
+      "useForAdvisorOnly": "仅用于顾问"
     }
   },
   "advisorPanel": {
@@ -1033,7 +1056,8 @@
       "connected": "已连接",
       "disconnected": "未连接",
       "notConfigured": "未配置",
-      "quit": "退出"
+      "quit": "退出",
+      "alwaysOnTop": "窗口置顶"
     },
     "dialogs": {
       "selectSaveFolder": "选择 Stellaris 存档文件夹",
@@ -1352,5 +1376,9 @@
       "milestones": "战役里程碑",
       "milestonesTruncated": "显示 {{total}} 个里程碑中的 {{shown}} 个关键里程碑"
     }
+  },
+  "window": {
+    "pinAria": "置顶窗口",
+    "unpinAria": "取消窗口置顶"
   }
 }

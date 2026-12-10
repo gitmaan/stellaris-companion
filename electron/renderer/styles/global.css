@@ -323,6 +323,53 @@ html, body, #root { height: 100%; overflow: hidden; }
   .settings-header { margin-bottom: 24px; }
   .settings-preferences select { padding-left: 12px; }
 }
+@media (max-width: 560px) {
+  .status-bar {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding-inline: 12px;
+    gap: 8px;
+  }
+  .platform-mac .status-bar {
+    padding-left: 74px;
+    padding-right: 12px;
+  }
+  .status-label-text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+  .app-page { padding-inline: 10px; padding-bottom: 10px; }
+  .hud-nav { padding-inline: 10px; }
+  .hud-nav button {
+    padding-inline: 6px;
+    font-size: 11px;
+    letter-spacing: 0.04em;
+  }
+  .chat-toolbar {
+    height: auto;
+    min-height: 36px;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+}
+@media (max-width: 560px), (max-height: 400px) {
+  .onboarding-frame-body {
+    padding: 16px;
+    gap: 12px;
+    overflow-y: auto;
+  }
+  .onboarding-frame-body [data-onboarding-content] {
+    flex: 1 0 auto;
+    min-height: 140px;
+    overflow-y: visible;
+  }
+}
 
 /* ============================================
    Stellaris UI Components

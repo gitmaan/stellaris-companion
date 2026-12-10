@@ -4,7 +4,16 @@ const http = require('node:http')
 const test = require('node:test')
 
 const { createDiscordOAuth, escapeHtml, timingSafeStringEqual } = require('../main/discord/oauth')
-const { SAFE_DISCORD_ERROR_REPLY, createDiscordRelay } = require('../main/discord/relay')
+const {
+  SAFE_DISCORD_ERROR_REPLY,
+  DISCORD_EXPIRED_BEFORE_PROCESSING_REPLY,
+  DISCORD_ERROR_REPLIES_BY_CODE,
+  RELAY_CLIENT_CAPABILITIES,
+  mapDiscordErrorReply,
+  formatDiscordReply,
+  resolveAskBudget,
+  createDiscordRelay,
+} = require('../main/discord/relay')
 const { registerDiscordIpcHandlers } = require('../main/ipc/discord')
 
 function createMemoryStore(initial = {}) {
@@ -867,4 +876,302 @@ test('Discord OAuth forceRefresh refreshes a token that has not expired yet', as
   assert.equal(forced.accessToken, 'forced-access')
   assert.equal(tokenCalls.length, 1)
   assert.equal(secrets.get('ref'), 'refresh-2')
+})
+
+test('Discord relay recovers via slow steady retry, synchronous token getter on resume, manual retry outage recovery, and replaced race guard', async () => {
+  const createdSockets = []
+  class FakeSocket extends EventEmitter {
+    static OPEN = 1
+    constructor(url, opts) {
+      super()
+      this.url = url
+      this.opts = opts
+      this.readyState = FakeSocket.OPEN
+      this.sent = []
+      createdSockets.push(this)
+    }
+    send(msg) {
+      this.sent.push(JSON.parse(msg))
+    }
+    close() {
+      this.readyState = 3
+    }
+  }
+
+  let failSessionCalls = 0
+  const relay = createDiscordRelay({
+    relayUrl: 'https://relay.example',
+    getMainWindow: () => ({ isDestroyed: () => false, webContents: { send: () => {} } }),
+    callBackendApiOrThrow: async () => ({ text: 'ok' }),
+    // Synchronous getter matching production electron/main/discord/oauth.js
+    getDiscordTokens: () => ({ accessToken: 'tok-1', userId: 'u-1' }),
+    ensureValidTokens: async () => ({ accessToken: 'tok-1', userId: 'u-1' }),
+    WebSocketImpl: FakeSocket,
+    fetchImpl: async () => {
+      if (failSessionCalls > 0) {
+        failSessionCalls -= 1
+        return { ok: false, status: 503, headers: new Headers() }
+      }
+      return { ok: true, json: async () => ({ relay_token: 'relay-tok' }) }
+    },
+    reconnectConfig: {
+      initialDelayMs: 5,
+      maxDelayMs: 10,
+      backoffMultiplier: 2,
+      maxRetries: 1,
+      steadyRetryDelayMs: 30,
+      jitterPercent: 0,
+    },
+  })
+
+  await relay.startDiscordRelayIfConnected()
+  createdSockets[0].emit('open')
+  assert.deepEqual(createdSockets[0].sent[0].capabilities, RELAY_CLIENT_CAPABILITIES)
+
+  // Drop -> fast retry 1 -> drop again -> enters 'error' AND schedules slow steady retry
+  createdSockets[0].emit('close', 1006, 'outage')
+  await new Promise((r) => setTimeout(r, 15))
+  assert.equal(createdSockets.length, 2)
+  createdSockets[1].emit('close', 1006, 'still down')
+  assert.equal(relay.getDiscordRelayConnectionState().state, 'error')
+
+  // Slow steady retry automatically creates socket 3 and recovers when opened
+  await new Promise((r) => setTimeout(r, 50))
+  assert.equal(createdSockets.length, 3)
+  createdSockets[2].emit('open')
+  assert.equal(relay.getDiscordRelayConnectionState().state, 'connected')
+  assert.equal(relay.getDiscordRelayConnectionState().retryCount, 0)
+
+  // System resume works with synchronous getDiscordTokens() and reconnects cleanly
+  const resumed = await relay.handleSystemResume()
+  assert.deepEqual(resumed, { resumed: true })
+  assert.equal(createdSockets.length, 4)
+  createdSockets[3].emit('open')
+
+  // Clicking manual Retry during a transient 503 outage still schedules automatic recovery
+  failSessionCalls = 1
+  const manualRetry = await relay.connectFromStoredTokens()
+  assert.equal(manualRetry.success, false)
+  assert.equal(relay.getDiscordRelayConnectionState().state, 'reconnecting')
+  await new Promise((r) => setTimeout(r, 25))
+  assert.equal(createdSockets.length, 5)
+  createdSockets[4].emit('open')
+
+  // Replaced by another device blocks auto-resume on wake
+  createdSockets[4].emit('message', JSON.stringify({ type: 'replaced' }))
+  await new Promise((r) => setImmediate(r))
+  const afterReplaced = await relay.handleSystemResume()
+  assert.deepEqual(afterReplaced, { resumed: false, reason: 'blocked' })
+  assert.equal(createdSockets.length, 5)
+
+  // In-flight resume aborted if 'replaced' arrives while awaiting /relay/session
+  let releaseDelayedSession = null
+  const delayedSockets = []
+  class DelayedSocket extends EventEmitter {
+    static OPEN = 1
+    constructor(url, opts) {
+      super()
+      this.url = url
+      this.opts = opts
+      this.readyState = DelayedSocket.OPEN
+      this.sent = []
+      delayedSockets.push(this)
+    }
+    send(msg) { this.sent.push(JSON.parse(msg)) }
+    close() { this.readyState = 3 }
+  }
+  let sessionCallIdx = 0
+  const raceRelay = createDiscordRelay({
+    relayUrl: 'https://relay.example',
+    getMainWindow: () => null,
+    callBackendApiOrThrow: async () => ({ text: 'ok' }),
+    getDiscordTokens: () => ({ accessToken: 'tok-race', userId: 'u-race' }),
+    ensureValidTokens: async () => ({ accessToken: 'tok-race', userId: 'u-race' }),
+    WebSocketImpl: DelayedSocket,
+    fetchImpl: async () => {
+      sessionCallIdx += 1
+      if (sessionCallIdx === 2) {
+        await new Promise((resolve) => { releaseDelayedSession = resolve })
+      }
+      return { ok: true, json: async () => ({ relay_token: `relay-${sessionCallIdx}` }) }
+    },
+  })
+  await raceRelay.startDiscordRelayIfConnected()
+  delayedSockets[0].emit('open')
+  const resumePromise = raceRelay.handleSystemResume()
+  await new Promise((r) => setImmediate(r))
+  delayedSockets[0].emit('message', JSON.stringify({ type: 'replaced' }))
+  await new Promise((r) => setImmediate(r))
+  releaseDelayedSession()
+  await resumePromise
+  assert.equal(delayedSockets.length, 1)
+  assert.equal(raceRelay.getDiscordRelayConnectionState().state, 'disconnected')
+
+  // Manual connect re-enables auto-resume, then intentional disconnect blocks it again
+  await relay.connectFromStoredTokens()
+  assert.equal(createdSockets.length, 6)
+  relay.disconnectFromDiscordRelay()
+  const afterDisconnect = await relay.handleSystemResume()
+  assert.deepEqual(afterDisconnect, { resumed: false, reason: 'blocked' })
+  assert.equal(createdSockets.length, 6)
+})
+
+test('Discord relay uses clock-skew-safe relative timeoutMs, isolates public /ask, stamps authoritative empire footer, and maps safe errors', async () => {
+  // Relative timeoutMs works regardless of arbitrary skewed local clock values
+  const skewedNow = 1_900_000_000_000
+  assert.deepEqual(resolveAskBudget(undefined, skewedNow), {
+    expired: false,
+    timeoutMs: 185_000,
+    localDeadlineAt: skewedNow + 190_000,
+  })
+  assert.deepEqual(resolveAskBudget(45_000, skewedNow), {
+    expired: false,
+    timeoutMs: 40_000,
+    localDeadlineAt: skewedNow + 45_000,
+  })
+  assert.deepEqual(resolveAskBudget(4_500, skewedNow), {
+    expired: true,
+    timeoutMs: 0,
+    localDeadlineAt: skewedNow,
+  })
+
+  // Footer strips markdown, mentions (@, <, >), and markdown links ([, ], (, ))
+  assert.equal(
+    formatDiscordReply('Hold the chokepoint.', {
+      empireName: '@everyone [click](https://evil.example) <@&123>\nUnited *Nations*',
+      gameDate: '2285.04.01',
+    }),
+    'Hold the chokepoint.\n\n— *everyone clickhttps://evil.example &123 United Nations · 2285.04.01*',
+  )
+  assert.equal(formatDiscordReply('Hold the chokepoint.', {}), 'Hold the chokepoint.')
+
+  assert.equal(
+    mapDiscordErrorReply(Object.assign(new Error('raw db path'), { code: 'BRIEFING_NOT_READY' })),
+    DISCORD_ERROR_REPLIES_BY_CODE.BRIEFING_NOT_READY,
+  )
+  assert.equal(
+    mapDiscordErrorReply(Object.assign(new Error('aborted'), { name: 'AbortError' })),
+    DISCORD_ERROR_REPLIES_BY_CODE.PROVIDER_TIMEOUT,
+  )
+  assert.equal(
+    mapDiscordErrorReply(new Error('secret internal failure')),
+    SAFE_DISCORD_ERROR_REPLY,
+  )
+
+  const createdSockets = []
+  class FakeSocket extends EventEmitter {
+    static OPEN = 1
+    constructor() {
+      super()
+      this.readyState = FakeSocket.OPEN
+      this.sent = []
+      createdSockets.push(this)
+    }
+    send(msg) { this.sent.push(JSON.parse(msg)) }
+    close() { this.readyState = 3 }
+  }
+
+  let currentNow = skewedNow
+  const backendCalls = []
+  let nextBackendBehavior = async () => ({
+    text: 'Build anchorages.',
+    save_id: 'save-1',
+    empire_name: 'Terran Directorate',
+    game_date: '2285.04.01',
+  })
+
+  const relay = createDiscordRelay({
+    relayUrl: 'https://relay.example',
+    getMainWindow: () => null,
+    callBackendApiOrThrow: async (endpoint, options) => {
+      backendCalls.push({ endpoint, timeoutMs: options.timeoutMs, body: JSON.parse(options.body) })
+      return nextBackendBehavior()
+    },
+    getDiscordTokens: () => ({ accessToken: 'tok-1', userId: 'u-1' }),
+    ensureValidTokens: async () => ({ accessToken: 'tok-1', userId: 'u-1' }),
+    // Empty saveId in health cache must NEVER match a response without empire_name
+    getActiveCampaignMeta: () => ({ empireName: 'Stale Empire', saveId: '', gameDate: '2200.01.01' }),
+    WebSocketImpl: FakeSocket,
+    fetchImpl: async () => ({ ok: true, json: async () => ({ relay_token: 'relay-tok' }) }),
+    now: () => currentNow,
+  })
+
+  await relay.startDiscordRelayIfConnected()
+  const socket = createdSockets[0]
+  socket.emit('open')
+
+  // 1. Relative timeoutMs + authoritative response.empire_name + private session key
+  socket.emit('message', JSON.stringify({
+    type: 'ask',
+    interactionToken: 'tok-ok',
+    question: 'Fleet cap?',
+    userId: 'u-1',
+    guildId: 'g-1',
+    channelId: 'c-1',
+    timeoutMs: 45_000,
+    ephemeral: true,
+  }))
+  await new Promise((r) => setImmediate(r))
+  assert.equal(backendCalls.length, 1)
+  assert.equal(backendCalls[0].timeoutMs, 40_000)
+  assert.equal(backendCalls[0].body.session_key, 'discord:u-1:g-1:c-1')
+  assert.equal(backendCalls[0].body.stateless_public, undefined)
+  const okReply = socket.sent.find((m) => m.interactionToken === 'tok-ok')
+  assert.equal(okReply.text, 'Build anchorages.\n\n— *Terran Directorate · 2285.04.01*')
+
+  // 2. Public /ask isolates session key and sets stateless_public: true; empty cached saveId never stamps Stale Empire
+  nextBackendBehavior = async () => ({
+    text: 'Check alloys.',
+    save_id: 'save-other',
+    game_date: '2310.01.01',
+  })
+  socket.emit('message', JSON.stringify({
+    type: 'ask',
+    interactionToken: 'tok-public',
+    question: 'Alloys?',
+    userId: 'u-1',
+    guildId: 'g-1',
+    channelId: 'c-1',
+    timeoutMs: 30_000,
+    ephemeral: false,
+  }))
+  await new Promise((r) => setImmediate(r))
+  assert.equal(backendCalls[1].body.session_key, 'discord-public:u-1:g-1:c-1')
+  assert.equal(backendCalls[1].body.stateless_public, true)
+  const publicReply = socket.sent.find((m) => m.interactionToken === 'tok-public')
+  assert.equal(publicReply.text, 'Check alloys.\n\n— *2310.01.01*')
+
+  // 3. Exhausted relative timeoutMs skips backend call and sends distinct expired notice
+  const callsBeforeExpired = backendCalls.length
+  socket.emit('message', JSON.stringify({
+    type: 'ask',
+    interactionToken: 'tok-expired',
+    question: 'Too late?',
+    userId: 'u-1',
+    timeoutMs: 2_000,
+  }))
+  await new Promise((r) => setImmediate(r))
+  assert.equal(backendCalls.length, callsBeforeExpired)
+  const expiredReply = socket.sent.find((m) => m.interactionToken === 'tok-expired')
+  assert.equal(expiredReply.text, DISCORD_EXPIRED_BEFORE_PROCESSING_REPLY)
+
+  // 4. Distinct error code maps cleanly without leaking internal text
+  nextBackendBehavior = async () => {
+    const err = new Error('raw internal detail /tmp/save.sav')
+    err.code = 'PROVIDER_RATE_LIMITED'
+    throw err
+  }
+  socket.emit('message', JSON.stringify({
+    type: 'ask',
+    interactionToken: 'tok-rate',
+    question: 'Economy?',
+    userId: 'u-1',
+    timeoutMs: 30_000,
+  }))
+  await new Promise((r) => setImmediate(r))
+  const rateReply = socket.sent.find((m) => m.interactionToken === 'tok-rate')
+  assert.equal(rateReply.text, DISCORD_ERROR_REPLIES_BY_CODE.PROVIDER_RATE_LIMITED)
+  assert.equal(rateReply.text.includes('/tmp/save.sav'), false)
+
+  relay.disconnectFromDiscordRelay()
 })

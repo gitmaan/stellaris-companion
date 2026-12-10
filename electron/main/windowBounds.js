@@ -1,8 +1,8 @@
 const DEFAULT_WINDOW_BOUNDS = {
   width: 1000,
   height: 700,
-  minWidth: 800,
-  minHeight: 600,
+  minWidth: 420,
+  minHeight: 500,
 }
 
 function rectsIntersectWithMargin(rect, area, minOverlapX, minOverlapY) {

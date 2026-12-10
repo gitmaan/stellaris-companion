@@ -157,7 +157,10 @@
       "cloudDisclosure": "Relevant campaign details are sent to {{provider}} when you ask.",
       "openRouterSignIn": "Sign in with OpenRouter",
       "loadingSettings": "Loading your saved connection…",
-      "settingsLoadError": "Could not load your saved connection. Try again, or set up later to keep your current settings."
+      "settingsLoadError": "Could not load your saved connection. Try again, or set up later to keep your current settings.",
+      "advisorOnlyTitle": "Advisor ready, Chronicle limited",
+      "advisorOnlyHint": "You can continue using this model for Advisor chat now, and choose a structured-output model for Chronicle later in Settings.",
+      "useForAdvisorOnly": "Use for Advisor only"
     }
   },
   "status": {
@@ -616,7 +619,8 @@
       "mcpRelay": "MCP RELAY",
       "communications": "COMMUNICATIONS RELAY",
       "updates": "SOFTWARE UPDATES",
-      "diagnostics": "DIAGNOSTICS"
+      "diagnostics": "DIAGNOSTICS",
+      "window": "WINDOW & SHORTCUTS"
     },
     "panels": {
       "advisorAccess": "AI SETUP",
@@ -625,7 +629,8 @@
       "campaignHistory": "CAMPAIGN HISTORY",
       "mcpRelay": "AI APP CONNECTIONS",
       "discordLink": "DISCORD LINK",
-      "updateChannel": "UPDATE TRACK"
+      "updateChannel": "UPDATE TRACK",
+      "windowControls": "SECOND-MONITOR CONTROLS"
     },
     "moreSettings": {
       "title": "MORE SETTINGS",
@@ -996,6 +1001,24 @@
       "stellarisCyan": "Ion Cyan",
       "tacticaGreen": "Tactica Green",
       "commandAmber": "Command Amber"
+    },
+    "window": {
+      "alwaysOnTop": "ALWAYS ON TOP",
+      "alwaysOnTopHelp": "Keep Stellaris Companion above other windows while you play.",
+      "pinned": "PINNED",
+      "unpinned": "OFF",
+      "globalHotkey": "GLOBAL SHOW / HIDE SHORTCUT",
+      "globalHotkeyHelp": "Optional system-wide shortcut to summon or hide Companion from in-game.",
+      "hotkeyOff": "Off (disabled)",
+      "hotkeyCustom": "Custom shortcut…",
+      "hotkeyCustomLabel": "ACCELERATOR (E.G. ALT+F9)",
+      "hotkeyActive": "Active shortcut: {{shortcut}}",
+      "hotkeyModifierRequired": "Include Ctrl, Cmd, Alt, or Super so the shortcut does not interfere with typing or game keys.",
+      "hotkeyInvalid": "Invalid shortcut format. Use modifiers plus a key, such as Ctrl+Shift+S or Alt+F9.",
+      "hotkeyConflict": "Could not register this shortcut. Another application may already be using it.",
+      "inAppShortcuts": "IN-APP SHORTCUTS",
+      "inAppShortcutsHelp": "Ctrl/Cmd+1 Advisor · Ctrl/Cmd+2 Chronicle · Ctrl/Cmd+3 Config · Ctrl/Cmd+N New chat · Ctrl/Cmd +/-/0 Text size",
+      "hotkeyReserved": "This shortcut conflicts with a standard system or typing shortcut. Choose a different combination such as Ctrl+Shift+S or Alt+F9."
     }
   },
   "update": {
@@ -1186,7 +1209,8 @@
       "connected": "Connected",
       "disconnected": "Disconnected",
       "notConfigured": "Not configured",
-      "quit": "Quit"
+      "quit": "Quit",
+      "alwaysOnTop": "Always on Top"
     },
     "dialogs": {
       "selectSaveFolder": "Select Stellaris save folder",
@@ -1352,5 +1376,9 @@
       "milestones": "Campaign Milestones",
       "milestonesTruncated": "Showing {{shown}} key milestones of {{total}}"
     }
+  },
+  "window": {
+    "pinAria": "Pin window on top",
+    "unpinAria": "Unpin window from top"
   }
 }
