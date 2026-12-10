@@ -77,7 +77,11 @@
       "incomplete": "Der Anbieter hat sein Antwortlimit erreicht. Diese Antwort ist unvollständig. Versuche es erneut oder stelle eine enger gefasste Frage.",
       "retryIncomplete": "Antwort erneut anfordern",
       "userHeader": "EINGABE",
-      "assistantHeader": "ANTWORT"
+      "assistantHeader": "ANTWORT",
+      "tokenUsage": "Tokens: {{input}} Eingabe · {{output}} Ausgabe",
+      "tokenUsageCached": "Tokens: {{input}} Eingabe ({{cached}} im Cache) · {{output}} Ausgabe",
+      "tokenUsageRecovered": "Tokens (letzter Versuch): {{input}} rein · {{output}} raus",
+      "tokenUsageCachedRecovered": "Tokens (letzter Versuch): {{input}} rein ({{cached}} aus Cache) · {{output}} raus"
     },
     "errors": {
       "briefingNotReady": "Der Berater analysiert deine Speicherdatei noch. Bitte versuche es in {{seconds}} Sekunden erneut.",
@@ -168,7 +172,24 @@
         "Gib mir eine Rede zur Lage der Galaxie",
         "Was wuerden unsere Rivalen ueber uns sagen?"
       ],
-      "roast": "Roaste mein Reich"
+      "roast": "Roaste mein Reich",
+      "live": {
+        "crisis": "Wie sollten wir der aktiven Krise begegnen?",
+        "khan": "Wie gehen wir am besten mit dem Großen Khan um?",
+        "atWar": "Wie laufen unsere aktiven Kriege und was ist unser nächster Zug?",
+        "deficit": "Was verursacht unser {{resources}}-Defizit und wie beheben wir es?",
+        "nomad": "Wie steht es um unsere Betriebsreserven und die Archenschiff-Logistik?",
+        "subjects": "Sollten wir Vasallenverträge oder Loyalitätsbedingungen neu verhandeln?",
+        "overlord": "Wie verbessern wir unsere Position oder bereiten die Unabhängigkeit von unserem Lehnsherrn vor?"
+      },
+      "resources": {
+        "energy": "Energie",
+        "minerals": "Mineralien",
+        "food": "Nahrung",
+        "consumer_goods": "Konsumgüter",
+        "alloys": "Legierungen",
+        "trade": "Handel"
+      }
     },
     "providerSetup": {
       "title": "Beraterverbindung erforderlich",
@@ -176,6 +197,19 @@
     },
     "providers": {
       "custom": "Benutzerdefinierter Anbieter"
+    },
+    "toolbar": {
+      "activeModelTitle": "Aktives KI-Modell ({{provider}}). Klicken, um KI-Einstellungen zu öffnen."
+    },
+    "knowledge": {
+      "partialBadge": "Nur Patchnotes {{version}}",
+      "partialTooltip": "Die Mechanikregeln für Stellaris {{version}} nutzen nur Patchnotes bis {{loadedThrough}}; ein vollständiger Snapshot liegt noch nicht vor.",
+      "unsupportedBadge": "Neuerer Patch ({{version}})",
+      "unsupportedTooltip": "Stellaris {{version}} ist neuer als die mitgelieferten Mechanik-Regeln. Ratschläge stützen sich auf deinen Spielstand und allgemeines Modellwissen.",
+      "partialThroughBadge": "Regeln bis {{version}}",
+      "partialThroughTooltip": "Mechanikregeln sind bis Stellaris {{loadedThrough}} verifiziert. Dein Spielstand meldet {{version}}; neuere Änderungen stützen sich auf deine Spielstandsdaten.",
+      "unavailableBadge": "Ungeprüfter Patch ({{version}})",
+      "unavailableTooltip": "Kein enthaltenes Mechanikpaket deckt Stellaris {{version}} ab. Ratschläge stützen sich auf deine Spielstandsdaten und allgemeines Modellwissen."
     }
   },
   "chronicle": {

@@ -77,7 +77,11 @@
       "incomplete": "Le fournisseur a atteint sa limite de réponse. Cette réponse est incomplète. Réessayez ou posez une question plus précise.",
       "retryIncomplete": "Réessayer la réponse",
       "userHeader": "ENTRÉE",
-      "assistantHeader": "RÉPONSE"
+      "assistantHeader": "RÉPONSE",
+      "tokenUsage": "Jetons : {{input}} entrée · {{output}} sortie",
+      "tokenUsageCached": "Jetons : {{input}} entrée ({{cached}} en cache) · {{output}} sortie",
+      "tokenUsageRecovered": "Jetons (dernière tentative) : {{input}} entrée · {{output}} sortie",
+      "tokenUsageCachedRecovered": "Jetons (dernière tentative) : {{input}} entrée ({{cached}} en cache) · {{output}} sortie"
     },
     "errors": {
       "briefingNotReady": "Le conseiller analyse encore votre sauvegarde. Reessayez dans {{seconds}} secondes.",
@@ -168,7 +172,24 @@
         "Donne-moi un discours sur l'etat de la galaxie",
         "Que diraient nos rivaux de nous ?"
       ],
-      "roast": "Moque-toi de mon empire"
+      "roast": "Moque-toi de mon empire",
+      "live": {
+        "crisis": "Comment contrer la crise en cours ?",
+        "khan": "Comment gérer le Grand Khan ?",
+        "atWar": "Comment évoluent nos guerres actives et quelle est notre prochaine action ?",
+        "deficit": "Qu’est-ce qui cause notre déficit en {{resources}} et comment le corriger ?",
+        "nomad": "Comment se portent nos réserves opérationnelles et la logistique de nos vaisseaux-arches ?",
+        "subjects": "Devons-nous renégocier certains accords de vassalité ou conditions de loyauté ?",
+        "overlord": "Comment améliorer notre situation ou préparer notre indépendance vis-à-vis de notre suzerain ?"
+      },
+      "resources": {
+        "energy": "Énergie",
+        "minerals": "Minéraux",
+        "food": "Nourriture",
+        "consumer_goods": "Biens de consommation",
+        "alloys": "Alliages",
+        "trade": "Commerce"
+      }
     },
     "providerSetup": {
       "title": "CONNEXION DE CONSEILLER REQUISE",
@@ -176,6 +197,19 @@
     },
     "providers": {
       "custom": "Fournisseur personnalisé"
+    },
+    "toolbar": {
+      "activeModelTitle": "Modèle IA actif ({{provider}}). Cliquez pour ouvrir la configuration IA."
+    },
+    "knowledge": {
+      "partialBadge": "Notes du patch {{version}} uniquement",
+      "partialTooltip": "Les mécaniques de Stellaris {{version}} n'utilisent que les notes de patch jusqu'à {{loadedThrough}} ; un instantané complet n'est pas encore disponible.",
+      "unsupportedBadge": "Patch plus récent ({{version}})",
+      "unsupportedTooltip": "Stellaris {{version}} est plus récent que les règles incluses. Les conseils s’appuient sur votre sauvegarde et les connaissances générales du modèle.",
+      "partialThroughBadge": "Règles jusqu'à {{version}}",
+      "partialThroughTooltip": "Les règles de mécanique sont vérifiées jusqu'à Stellaris {{loadedThrough}}. Votre sauvegarde indique {{version}} ; les changements ultérieurs s'appuient sur les données de votre sauvegarde.",
+      "unavailableBadge": "Patch non vérifié ({{version}})",
+      "unavailableTooltip": "Aucun pack de mécaniques inclus ne couvre Stellaris {{version}}. Les conseils s'appuient sur les données de votre sauvegarde et les connaissances générales du modèle."
     }
   },
   "chronicle": {

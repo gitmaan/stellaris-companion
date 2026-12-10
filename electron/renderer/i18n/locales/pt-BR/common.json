@@ -77,7 +77,11 @@
       "incomplete": "O provedor atingiu o limite de resposta. Esta resposta está incompleta. Tente novamente ou faça uma pergunta mais específica.",
       "retryIncomplete": "Tentar responder novamente",
       "userHeader": "ENTRADA",
-      "assistantHeader": "RESPOSTA"
+      "assistantHeader": "RESPOSTA",
+      "tokenUsage": "Tokens: {{input}} entrada · {{output}} saída",
+      "tokenUsageCached": "Tokens: {{input}} entrada ({{cached}} em cache) · {{output}} saída",
+      "tokenUsageRecovered": "Tokens (tentativa final): {{input}} entrada · {{output}} saída",
+      "tokenUsageCachedRecovered": "Tokens (tentativa final): {{input}} entrada ({{cached}} em cache) · {{output}} saída"
     },
     "errors": {
       "briefingNotReady": "O conselheiro ainda esta analisando seu arquivo de salvamento. Tente novamente em {{seconds}} segundos.",
@@ -168,7 +172,24 @@
         "Faca um discurso sobre o estado da galaxia",
         "O que nossos rivais diriam de nos?"
       ],
-      "roast": "Detone meu imperio"
+      "roast": "Detone meu imperio",
+      "live": {
+        "crisis": "Como devemos enfrentar a crise ativa?",
+        "khan": "Como devemos lidar com o Grande Khan?",
+        "atWar": "Como estão nossas guerras ativas e qual deve ser nosso próximo passo?",
+        "deficit": "O que está causando nosso déficit de {{resources}} e como corrigi-lo?",
+        "nomad": "Como estão nossas reservas operacionais e a logística das naves-arca?",
+        "subjects": "Devemos renegociar algum acordo de vassalo ou termos de lealdade?",
+        "overlord": "Como melhorar nossa posição ou preparar a independência do nosso suserano?"
+      },
+      "resources": {
+        "energy": "Energia",
+        "minerals": "Minerais",
+        "food": "Alimentos",
+        "consumer_goods": "Bens de Consumo",
+        "alloys": "Ligas",
+        "trade": "Comércio"
+      }
     },
     "providerSetup": {
       "title": "CONEXÃO DE CONSULTOR NECESSÁRIA",
@@ -176,6 +197,19 @@
     },
     "providers": {
       "custom": "Provedor personalizado"
+    },
+    "toolbar": {
+      "activeModelTitle": "Modelo de IA ativo ({{provider}}). Clique para abrir a configuração de IA."
+    },
+    "knowledge": {
+      "partialBadge": "Apenas notas do patch {{version}}",
+      "partialTooltip": "As mecânicas de Stellaris {{version}} usam apenas notas de atualização até {{loadedThrough}}; ainda não há snapshot completo disponível.",
+      "unsupportedBadge": "Patch mais recente ({{version}})",
+      "unsupportedTooltip": "Stellaris {{version}} é mais recente do que as regras incluídas. Os conselhos se baseiam no seu save e no conhecimento geral do modelo.",
+      "partialThroughBadge": "Regras até {{version}}",
+      "partialThroughTooltip": "As regras de mecânica são verificadas até Stellaris {{loadedThrough}}. Seu save indica {{version}}; mudanças mais recentes baseiam-se nos dados do seu save.",
+      "unavailableBadge": "Patch não verificado ({{version}})",
+      "unavailableTooltip": "Nenhum pacote de mecânicas incluído cobre Stellaris {{version}}. Os conselhos baseiam-se nos dados do seu save e no conhecimento geral do modelo."
     }
   },
   "chronicle": {

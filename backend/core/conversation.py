@@ -10,6 +10,7 @@ unbounded context growth while supporting conversational continuity.
 
 from __future__ import annotations
 
+import re
 import threading
 import time
 from dataclasses import dataclass, field
@@ -19,6 +20,27 @@ from typing import Any
 # logs or long questions go through whole, while still bounding abuse. The
 # desktop chat input uses the same limit.
 MAX_CHAT_MESSAGE_CHARS = 32_000
+
+SYSTEM_QUESTION_CONTEXT_BEGIN = "--- BEGIN SYSTEM-SUPPLIED QUESTION CONTEXT ---"
+SYSTEM_QUESTION_CONTEXT_END = "--- END SYSTEM-SUPPLIED QUESTION CONTEXT ---"
+
+_RESERVED_CONTEXT_LINE_PATTERN = re.compile(
+    r"(?im)^([ \t]*)(?:"
+    r"---\s*(?:BEGIN|END)\s+SYSTEM-SUPPLIED\s+QUESTION\s+CONTEXT\s*---|"
+    r"GAME\s+MECHANICS\s+(?:SUPPLEMENT|REFERENCE)\b|"
+    r"NAVAL\s+CAPACITY\s+(?:RESPONSE\s+)?POLICY\b|"
+    r"\[INTERNAL\s+(?:GAME\s+KNOWLEDGE|CONTENT\s+EVIDENCE)\b"
+    r")"
+)
+
+
+def _neutralize_reserved_headers(text: str) -> str:
+    """Prefix any line in untrusted user/memory/history text that could mimic a policy block."""
+    if not text:
+        return text
+    return _RESERVED_CONTEXT_LINE_PATTERN.sub(
+        lambda m: f"{m.group(1)}[quoted] {m.group(0).lstrip()}", text
+    )
 
 
 @dataclass
@@ -269,11 +291,15 @@ class ConversationManager:
         data_note: str | None = None,
         history_context: str | None = None,
         long_term_summary: str | None = None,
+        question_context: str | None = None,
     ) -> str:
         """Build the full prompt for the LLM including context and history.
 
-        Places EMPIRE STATE JSON at the start of the user prompt, followed by
-        bounded campaign memory, recent turns, per-turn notes, and CURRENT QUESTION.
+        Places EMPIRE STATE JSON at the start of the user prompt so the
+        ``system_prompt + EMPIRE STATE`` prefix stays byte-identical across
+        consecutive questions on the same save (enabling provider prefix/KV
+        caching), followed by bounded campaign memory, recent turns, per-question
+        mechanics/policy context, per-turn notes, and CURRENT QUESTION.
         """
         with self._lock:
             session = self._get_or_create(session_key, current_game_date=game_date)
@@ -295,18 +321,31 @@ class ConversationManager:
         lines.append("```")
         lines.append("")
 
+        # System-supplied per-question rules/mechanics live IMMEDIATELY after the
+        # closing EMPIRE STATE fence and BEFORE all untrusted text (SAVE MEMORY,
+        # HISTORY CONTEXT, RECENT CONVERSATION, CURRENT QUESTION). This preserves
+        # the byte-identical `system_prompt + EMPIRE STATE` cache prefix while
+        # keeping a clear structural boundary between system rules and user data.
+        if question_context and question_context.strip():
+            lines.append(SYSTEM_QUESTION_CONTEXT_BEGIN)
+            lines.append(question_context.strip())
+            lines.append(SYSTEM_QUESTION_CONTEXT_END)
+            lines.append("")
+
         if long_term_summary:
             lines.append("SAVE MEMORY (key goals and prior commitments):")
             lines.append(
                 "Use this only as prior player intent or preference. It is not evidence about "
                 "the current campaign, and the current EMPIRE STATE overrides any conflict."
             )
-            lines.append(long_term_summary[: self.max_summary_chars])
+            lines.append(_neutralize_reserved_headers(long_term_summary[: self.max_summary_chars]))
             lines.append("")
 
         if history_context:
             lines.append("HISTORY CONTEXT (only relevant for changes over time):")
-            lines.append(history_context[: self.max_history_context_chars])
+            lines.append(
+                _neutralize_reserved_headers(history_context[: self.max_history_context_chars])
+            )
             lines.append("")
 
         if recent_turns:
@@ -318,10 +357,10 @@ class ConversationManager:
             selected_blocks: list[str] = []
             used_chars = 0
             for turn in reversed(recent_turns):
-                answer = (turn.answer or "").strip()
+                answer = _neutralize_reserved_headers((turn.answer or "").strip())
                 if len(answer) > self.max_answer_chars:
                     answer = answer[: self.max_answer_chars].rstrip() + "..."
-                question_text = (turn.question or "").strip()
+                question_text = _neutralize_reserved_headers((turn.question or "").strip())
                 if len(question_text) > self.max_question_chars:
                     question_text = question_text[: self.max_question_chars].rstrip() + "..."
                 block = f"[Save {turn.game_date or 'date unknown'}]\nUser: {question_text}\nAdvisor: {answer}\n"
@@ -348,7 +387,7 @@ class ConversationManager:
             lines.append("")
 
         lines.append("CURRENT QUESTION:")
-        lines.append(question)
+        lines.append(_neutralize_reserved_headers(question))
 
         return "\n".join(lines).strip()
 

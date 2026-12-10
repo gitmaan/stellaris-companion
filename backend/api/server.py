@@ -282,38 +282,91 @@ def _raise_provider_error(error: AdvisorProviderError) -> NoReturn:
 
 
 def _provider_health_fields(companion: Any | None) -> dict[str, Any]:
-    """Report one selected provider for both Advisor and Chronicle."""
+    """Report one selected provider and active model for both Advisor and Chronicle."""
+    from backend.core.advisor_providers import ADVISOR_PROVIDER_GEMINI
+    from backend.core.model_routing import (
+        GEMINI_FLASH_LITE_MODEL,
+        GEMINI_FLASH_MODEL,
+        display_model_name,
+        route_models_for,
+    )
+
     provider: str | None = None
     configured: bool | None = None
+    model: str | None = None
+    routing_mode: str | None = None
 
     if companion is not None:
         provider_getter = getattr(companion, "get_advisor_provider", None)
         configured_getter = getattr(companion, "is_advisor_configured", None)
+        model_getter = getattr(companion, "get_advisor_model", None)
         if callable(provider_getter):
             provider = provider_getter() or provider
         if callable(configured_getter):
             configured = bool(configured_getter())
+        if callable(model_getter):
+            raw_model = model_getter()
+            if isinstance(raw_model, str) and raw_model.strip():
+                model = raw_model.strip()
+        raw_routing = getattr(companion, "model_routing_mode", None)
+        if isinstance(raw_routing, str) and raw_routing.strip():
+            routing_mode = raw_routing.strip()
 
-    if provider is None or configured is None:
+    if provider is None or configured is None or model is None:
         try:
             environment_config = AdvisorProviderConfig.from_environment()
             environment_provider = environment_config.provider
             environment_configured = environment_config.is_configured
+            environment_model = environment_config.model
         except ValueError:
             environment_provider = normalize_advisor_provider(
                 os.environ.get("STELLARIS_ADVISOR_PROVIDER")
             )
             environment_configured = False
+            environment_model = None
         provider = provider or environment_provider
         if configured is None:
             configured = environment_configured
+        if model is None and isinstance(environment_model, str) and environment_model.strip():
+            model = environment_model.strip()
 
-    return {
+    # For Gemini's built-in automatic routing, report the model selected by the
+    # active routing mode (e.g. Flash-Lite in Conserve mode) instead of the
+    # static default.
+    if provider == ADVISOR_PROVIDER_GEMINI and model in (
+        None,
+        "",
+        GEMINI_FLASH_MODEL,
+        GEMINI_FLASH_LITE_MODEL,
+    ):
+        effective_mode = routing_mode or os.environ.get("STELLARIS_MODEL_ROUTING_MODE")
+        routed = route_models_for(mode=effective_mode, purpose="advisor")
+        if routed:
+            model = routed[0]
+
+    fields: dict[str, Any] = {
         "advisor_provider": provider,
         "advisor_configured": configured,
         "chronicle_provider": provider,
         "chronicle_configured": configured,
     }
+    if model:
+        fields["advisor_model"] = model
+        fields["advisor_model_display"] = display_model_name(model)
+    return fields
+
+
+def _companion_ui_telemetry(companion: Any | None) -> dict[str, Any]:
+    if companion is None:
+        return {}
+    getter = getattr(companion, "get_ui_telemetry", None)
+    if not callable(getter):
+        return {}
+    with contextlib.suppress(Exception):
+        data = getter()
+        if isinstance(data, dict):
+            return data
+    return {}
 
 
 def get_auth_token() -> str | None:
@@ -414,10 +467,20 @@ def create_app() -> FastAPI:
         if ingestion is not None:
             payload = ingestion.get_health_payload()
             companion = getattr(request.app.state, "companion", None)
+            # Only surface briefing-derived UI telemetry when the current
+            # campaign's precompute is actually committed and ready; otherwise
+            # switching folders or a failed extraction would expose the old
+            # empire's war status and patch coverage badge.
+            telemetry = (
+                _companion_ui_telemetry(companion)
+                if payload.get("precompute_ready") and payload.get("save_id")
+                else {}
+            )
             result: dict[str, Any] = {
                 "status": "ok",
                 **payload,
                 **_provider_health_fields(companion),
+                **telemetry,
             }
             if instance_nonce:
                 result["instance_nonce"] = instance_nonce
@@ -448,14 +511,16 @@ def create_app() -> FastAPI:
                     snapshot_range = db.get_snapshot_range_for_save(current_save_id)
                     snapshot_count = int((snapshot_range or {}).get("snapshot_count") or 0)
 
+        precompute_ready = bool(precompute_status.get("ready", False))
         result = {
             "status": "ok",
             "save_loaded": True,
             "snapshot_count": snapshot_count,
             "empire_name": companion.metadata.get("name"),
             "game_date": companion.metadata.get("date"),
-            "precompute_ready": precompute_status.get("ready", False),
+            "precompute_ready": precompute_ready,
             **_provider_health_fields(companion),
+            **(_companion_ui_telemetry(companion) if precompute_ready else {}),
         }
         if instance_nonce:
             result["instance_nonce"] = instance_nonce

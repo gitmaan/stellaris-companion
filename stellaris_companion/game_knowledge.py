@@ -509,6 +509,91 @@ def _search_terms(text: str, *, expand_aliases: bool = True) -> set[str]:
     return terms
 
 
+def _partition_relevant_sections(
+    content: str, topics: str, *, limit: int, identity: str = ""
+) -> tuple[str, str]:
+    """Split selected mechanics into campaign-static and per-question sections.
+
+    The static half contains always-on baselines plus at most one campaign-identity
+    section (independent of ``topics`` so it stays prefix-cache-stable across
+    consecutive questions). The dynamic half contains only additional sections
+    matched by ``topics``.
+    """
+    headings = list(_MARKDOWN_SECTION_PATTERN.finditer(content))
+    if not headings:
+        return content, ""
+
+    topic_terms = _search_terms(topics, expand_aliases=False)
+    alias_terms = _search_terms(topics) - topic_terms
+    static_selected: set[int] = set()
+    candidates: list[tuple[int, int]] = []
+    identity_terms = _search_terms(identity, expand_aliases=False)
+    identity_candidates: list[tuple[int, int]] = []
+
+    for index, match in enumerate(headings):
+        title = match.group(2).strip()
+        normalized_title = title.lower()
+        if (
+            "critical 4.x baseline" in normalized_title
+            or "interpretation guardrails" in normalized_title
+        ):
+            static_selected.add(index)
+            continue
+
+        end = headings[index + 1].start() if index + 1 < len(headings) else len(content)
+        # Score gameplay text, never maintainer metadata or generated scope notes.
+        body = clean_knowledge_content(content[match.end() : end]).strip()
+        if not body:
+            continue  # Document titles are not mechanics sections.
+        title_terms = _search_terms(title, expand_aliases=False)
+        body_terms = _search_terms(body, expand_aliases=False)
+        label_terms = _search_terms(
+            " ".join(rule["label"] for rule in _RULE_PATTERN.finditer(body)),
+            expand_aliases=False,
+        )
+        score = (
+            4 * len(topic_terms & title_terms)
+            + 3 * len(topic_terms & label_terms)
+            + len(topic_terms & body_terms)
+            + 2 * len(alias_terms & title_terms)
+            + len(alias_terms & label_terms)
+        )
+        if score:
+            candidates.append((score, index))
+        identity_score = 2 * len(identity_terms & title_terms) + len(identity_terms & label_terms)
+        if identity_score:
+            identity_candidates.append((identity_score, index))
+
+    # Preserve question priority. At most one additional identity section can
+    # supply civic mechanics for a generic question without flooding the prompt.
+    if limit > 0 and identity_candidates:
+        static_selected.add(max(identity_candidates)[1])
+
+    topic_selected: set[int] = set()
+    # Recency breaks ties; sharing a topic does not make an older section obsolete.
+    # Actual superseded rules have already been removed by _combine_knowledge.
+    candidates.sort(reverse=True)
+    if candidates and limit > 0:
+        # An incidental body mention should not fill a spare slot beside a strong
+        # rule/title match (e.g. Hedonists mentioning population in an ethics query).
+        minimum_score = candidates[0][0] / 4
+        topic_selected.update(
+            index
+            for score, index in candidates[:limit]
+            if score >= minimum_score and index not in static_selected
+        )
+
+    def _render_indices(indices: set[int]) -> str:
+        sections: list[str] = []
+        for index in sorted(indices):
+            start = headings[index].start()
+            end = headings[index + 1].start() if index + 1 < len(headings) else len(content)
+            sections.append(content[start:end].strip())
+        return "\n\n".join(sections)
+
+    return _render_indices(static_selected), _render_indices(topic_selected)
+
+
 def _select_relevant_sections(content: str, topics: str, *, limit: int, identity: str = "") -> str:
     """Keep safety baselines plus the few mechanics sections relevant to a request."""
     headings = list(_MARKDOWN_SECTION_PATTERN.finditer(content))
@@ -805,3 +890,158 @@ def build_game_knowledge_prompt(
         )
 
     return "\n".join(lines)
+
+
+def split_game_knowledge_prompt(
+    version: str,
+    *,
+    purpose: KnowledgePurpose,
+    topics: str,
+    campaign_metadata: dict | None = None,
+    campaign_identity: dict | None = None,
+    experimental_applicability: bool = False,
+    max_topic_sections: int = 3,
+    patches_dir: Path = DEFAULT_PATCHES_DIR,
+    snapshots_dir: Path = DEFAULT_SNAPSHOTS_DIR,
+) -> tuple[str, str]:
+    """Load game knowledge once and split into prefix-cache-stable + per-question blocks.
+
+    Returns ``(static_system_block, dynamic_topic_block)``:
+    - ``static_system_block`` is strictly independent of ``topics`` so the system
+      prompt stays byte-identical across consecutive questions on the same save.
+      It always carries evidence rules, content availability, honest coverage
+      caveats for ``version`` (without claiming nothing matched when topic rules
+      may be supplied below), always-on baselines, and at most one static
+      empire-identity section.
+    - ``dynamic_topic_block`` carries only extra per-question topic sections,
+      headed with the exact status-appropriate coverage caveat (never escalating
+      partial or notes-only rules to full authority).
+    """
+    knowledge = load_game_knowledge(
+        version,
+        patches_dir=patches_dir,
+        snapshots_dir=snapshots_dir,
+    )
+    static_lines = [
+        "[INTERNAL GAME KNOWLEDGE - never mention this block to the user]",
+        build_evidence_prompt(purpose),
+        build_content_evidence_prompt({**(campaign_metadata or {}), "version": version}),
+    ]
+
+    raw_content = knowledge.annotated_content if experimental_applicability else knowledge.content
+    static_content = ""
+    topic_content = ""
+    if raw_content:
+        identity_names = " ".join(english_identity_names(campaign_identity))
+        if isinstance(campaign_identity, dict) and campaign_identity.get("is_nomadic") is True:
+            identity_names = f"{identity_names} Operational Reserves Nomad Economy".strip()
+        static_content, topic_content = _partition_relevant_sections(
+            raw_content,
+            topics,
+            limit=max(0, max_topic_sections),
+            identity=identity_names,
+        )
+        if experimental_applicability:
+            scopes = load_scope_registry(patches_dir / "applicability.json")
+            if static_content and APPLICABILITY_PATTERN.search(static_content):
+                static_content = _apply_applicability(
+                    static_content,
+                    topics=None,
+                    identity=campaign_identity,
+                    scopes=scopes,
+                )
+            if topic_content and APPLICABILITY_PATTERN.search(topic_content):
+                topic_content = _apply_applicability(
+                    topic_content,
+                    topics=topics,
+                    identity=campaign_identity,
+                    scopes=scopes,
+                )
+
+    dynamic_lines: list[str] = []
+    if knowledge.content and knowledge.status == "exact":
+        if static_content:
+            static_lines.extend(
+                [
+                    "",
+                    f"Verified mechanics for {version}:",
+                    "Treat these as the current baseline. Do not discuss patches or changes.",
+                    "",
+                    static_content,
+                ]
+            )
+        else:
+            static_lines.extend(
+                [
+                    "",
+                    f"Mechanics coverage is exact for {version}.",
+                    "Any question-specific verified mechanics are provided in GAME MECHANICS SUPPLEMENT when matched.",
+                ]
+            )
+        if topic_content:
+            dynamic_lines.extend(
+                [
+                    "GAME MECHANICS SUPPLEMENT:",
+                    f"Verified mechanics for {version} matching this question.",
+                    "Treat these as the current baseline. Do not discuss patches or changes.",
+                    "",
+                    topic_content,
+                ]
+            )
+    elif knowledge.content:
+        if knowledge.notes_only:
+            static_lines.extend(
+                [
+                    "",
+                    f"Only the listed mechanics changes are verified through {knowledge.loaded_through}.",
+                    f"The campaign reports {version}; other mechanics remain unverified for this version.",
+                    "Do not carry forward older-version rules without campaign evidence.",
+                    "Use any listed or supplemental mechanics below only when they agree with supplied campaign evidence.",
+                ]
+            )
+            if static_content:
+                static_lines.extend(["", static_content])
+            if topic_content:
+                dynamic_lines.extend(
+                    [
+                        "GAME MECHANICS SUPPLEMENT:",
+                        f"Only the listed mechanics changes are verified through {knowledge.loaded_through}.",
+                        f"The campaign reports {version}; other mechanics remain unverified for this version.",
+                        "Do not carry forward older-version rules without campaign evidence.",
+                        "Use the following only when it agrees with supplied campaign evidence:",
+                        "",
+                        topic_content,
+                    ]
+                )
+        else:
+            static_lines.extend(
+                [
+                    "",
+                    f"Mechanics coverage is verified only through {knowledge.loaded_through}.",
+                    f"The campaign reports {version}; do not assume older details remained unchanged.",
+                    "Use any listed or supplemental mechanics below only when they agree with supplied campaign evidence.",
+                ]
+            )
+            if static_content:
+                static_lines.extend(["", static_content])
+            if topic_content:
+                dynamic_lines.extend(
+                    [
+                        "GAME MECHANICS SUPPLEMENT:",
+                        f"Mechanics coverage is verified only through {knowledge.loaded_through}.",
+                        f"The campaign reports {version}; do not assume older details remained unchanged.",
+                        "Use the following only when it agrees with supplied campaign evidence:",
+                        "",
+                        topic_content,
+                    ]
+                )
+    else:
+        static_lines.extend(
+            [
+                "",
+                f"No verified mechanics pack covers {version}.",
+                "Be conservative about version-specific mechanics and rely on campaign evidence.",
+            ]
+        )
+
+    return "\n".join(static_lines), "\n".join(dynamic_lines)

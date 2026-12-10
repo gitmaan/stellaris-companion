@@ -245,6 +245,16 @@ class BriefingMixin:
         pop_statistics = self.get_pop_statistics()
         archaeology = self.get_archaeology(limit=None)
 
+        # Compact strategic enrichments from already-built extractors (best-effort so
+        # partial/mock saves degrade cleanly without breaking briefing generation).
+        budget_breakdown = self._compact_budget_breakdown_for_briefing()
+        market_summary = self._compact_market_for_briefing(
+            player_id=player.get("player_id"),
+            contacted_country_ids=contacted_country_ids,
+        )
+        subjects_summary = self._compact_subjects_for_briefing()
+        espionage_summary = self._compact_espionage_for_briefing(contacted_country_ids)
+
         # Merge ship_classes from fleet_composition into fleet entries
         comp_by_id = {f["fleet_id"]: f["ship_classes"] for f in fleet_composition.get("fleets", [])}
         fleet_list = fleets.get("fleets", [])
@@ -306,6 +316,8 @@ class BriefingMixin:
                     "research_total": resources.get("summary", {}).get("research_total"),
                 },
                 "pop_statistics": pop_statistics,
+                **({"budget_breakdown": budget_breakdown} if budget_breakdown else {}),
+                **({"market": market_summary} if market_summary else {}),
             },
             "territory": {
                 "celestial_bodies_in_territory": player_clean.get("celestial_bodies_in_territory"),
@@ -314,7 +326,11 @@ class BriefingMixin:
                 "claims": claims,
                 "archaeology": arch_sites,
             },
-            "diplomacy": diplomacy,
+            "diplomacy": {
+                **diplomacy,
+                **({"subjects": subjects_summary} if subjects_summary else {}),
+                **({"espionage": espionage_summary} if espionage_summary else {}),
+            },
             "federation_details": federation_details,
             "defense": starbases,
             "leadership": leaders,
@@ -342,6 +358,240 @@ class BriefingMixin:
             "strategic_geography": strategic_geography,
             **({"nomad": nomad} if nomad.get("is_nomadic") else {}),
         }
+
+    def _compact_budget_breakdown_for_briefing(self) -> dict | None:
+        """Build a compact, player-only per-resource budget breakdown (top 4 drivers)."""
+        getter = getattr(self, "get_budget_breakdown", None)
+        if not callable(getter):
+            return None
+        try:
+            raw = getter(top_n_sources=4)
+        except Exception:
+            return None
+        if not isinstance(raw, dict) or raw.get("error"):
+            return None
+        by_res = raw.get("by_resource")
+        if not isinstance(by_res, dict):
+            return None
+        compact_by_res: dict[str, dict] = {}
+        for resource, entry in by_res.items():
+            if not isinstance(entry, dict):
+                continue
+            inc = entry.get("income_total") or 0
+            exp = entry.get("expenses_total") or 0
+            if inc == 0 and exp == 0:
+                continue
+            compact_by_res[str(resource)] = {
+                "income_total": inc,
+                "expenses_total": exp,
+                "net": entry.get("net", 0),
+                "top_income": (entry.get("top_income_sources") or [])[:4],
+                "top_expenses": (entry.get("top_expense_sources") or [])[:4],
+            }
+        return {"by_resource": compact_by_res} if compact_by_res else None
+
+    def _compact_market_for_briefing(
+        self,
+        *,
+        player_id: int | None,
+        contacted_country_ids: set[int] | None,
+    ) -> dict | None:
+        """Build a compact, spoiler-safe market overview for the Advisor briefing."""
+        getter = getattr(self, "get_market", None)
+        if not callable(getter):
+            return None
+        try:
+            raw = getter(top_n=4)
+        except Exception:
+            return None
+        if not isinstance(raw, dict) or raw.get("error"):
+            return None
+
+        has_galactic = bool(raw.get("player_has_galactic_access"))
+        summary: dict = {
+            "enabled": bool(raw.get("enabled")),
+            "player_has_galactic_access": raw.get("player_has_galactic_access"),
+        }
+        host_id = raw.get("galactic_market_host_country_id")
+        host_name = raw.get("galactic_market_host_name")
+        if has_galactic and host_id is not None and host_name:
+            host_visible = (
+                contacted_country_ids is None
+                or host_id == player_id
+                or host_id in contacted_country_ids
+            )
+            if host_visible:
+                summary["galactic_market_host_country_id"] = host_id
+                summary["galactic_market_host_name"] = host_name
+
+        internal = raw.get("internal_market_fluctuations")
+        if isinstance(internal, dict) and internal:
+            summary["internal_market_fluctuations"] = internal
+
+        resources = raw.get("resources")
+        if isinstance(resources, dict):
+            player_trades: dict[str, dict] = {}
+            for res, entry in resources.items():
+                if not isinstance(entry, dict):
+                    continue
+                bought = entry.get("player_bought") or 0
+                sold = entry.get("player_sold") or 0
+                if bought != 0 or sold != 0:
+                    trade_item: dict = {"bought": bought, "sold": sold}
+                    if has_galactic and entry.get("fluctuation") is not None:
+                        trade_item["fluctuation"] = entry["fluctuation"]
+                    player_trades[str(res)] = trade_item
+            if player_trades:
+                summary["player_trades"] = player_trades
+
+        if has_galactic:
+            overpriced = [
+                item
+                for item in (raw.get("top_overpriced") or [])
+                if isinstance(item, dict)
+                and isinstance(item.get("fluctuation"), (int, float))
+                and float(item["fluctuation"]) > 0.01
+                and not (
+                    isinstance(resources, dict)
+                    and isinstance(resources.get(item.get("resource")), dict)
+                    and resources[item["resource"]].get("is_galactic") is False
+                )
+            ][:4]
+            underpriced = [
+                item
+                for item in (raw.get("top_underpriced") or [])
+                if isinstance(item, dict)
+                and isinstance(item.get("fluctuation"), (int, float))
+                and float(item["fluctuation"]) < -0.01
+                and not (
+                    isinstance(resources, dict)
+                    and isinstance(resources.get(item.get("resource")), dict)
+                    and resources[item["resource"]].get("is_galactic") is False
+                )
+            ][:4]
+            if overpriced:
+                summary["top_overpriced"] = overpriced
+            if underpriced:
+                summary["top_underpriced"] = underpriced
+
+        return summary if len(summary) > 2 or summary.get("enabled") else None
+
+    def _compact_subjects_for_briefing(self) -> dict | None:
+        """Build a compact summary of player subject/overlord agreements.
+
+        Preserves the full agreement set (up to ``get_subjects``'s cap of 50)
+        so ``_BriefingBackedExtractor.get_subjects()`` retains every subject ID
+        for Chronicle history diffing; ``model_briefing.py`` bounds the list
+        further for LLM prompt size.
+        """
+        getter = getattr(self, "get_subjects", None)
+        if not callable(getter):
+            return None
+        try:
+            raw = getter(limit=50)
+        except Exception:
+            return None
+        if not isinstance(raw, dict) or not raw.get("count"):
+            return None
+
+        def _trim_agreement(item: dict) -> dict:
+            terms = item.get("terms") if isinstance(item.get("terms"), dict) else {}
+            trimmed: dict = {
+                "owner_id": item.get("owner_id"),
+                "owner_empire_name": item.get("owner_empire_name"),
+                "target_id": item.get("target_id"),
+                "target_empire_name": item.get("target_empire_name"),
+                "preset": item.get("preset"),
+            }
+            if item.get("specialization"):
+                trimmed["specialization"] = item["specialization"]
+                if item.get("specialization_level") is not None:
+                    trimmed["specialization_level"] = item["specialization_level"]
+            if item.get("active_status"):
+                trimmed["active_status"] = item["active_status"]
+            compact_terms = {
+                k: terms[k]
+                for k in (
+                    "resource_terms",
+                    "joins_overlord_wars",
+                    "calls_overlord_to_war",
+                    "subject_expansion_type",
+                    "can_subject_be_integrated",
+                    "can_subject_do_diplomacy",
+                    "can_subject_vote",
+                )
+                if k in terms and terms[k] is not None
+            }
+            if compact_terms:
+                trimmed["terms"] = compact_terms
+            return trimmed
+
+        as_overlord = raw.get("as_overlord") if isinstance(raw.get("as_overlord"), dict) else {}
+        as_subject = raw.get("as_subject") if isinstance(raw.get("as_subject"), dict) else {}
+        return {
+            "count": int(raw.get("count") or 0),
+            "as_overlord": {
+                "count": int(as_overlord.get("count") or 0),
+                "subjects": [
+                    _trim_agreement(e)
+                    for e in (as_overlord.get("subjects") or [])
+                    if isinstance(e, dict)
+                ],
+            },
+            "as_subject": {
+                "count": int(as_subject.get("count") or 0),
+                "overlords": [
+                    _trim_agreement(e)
+                    for e in (as_subject.get("overlords") or [])
+                    if isinstance(e, dict)
+                ],
+            },
+        }
+
+    def _compact_espionage_for_briefing(
+        self, contacted_country_ids: set[int] | None
+    ) -> dict | None:
+        """Build a compact summary of player-owned espionage operations only."""
+        getter = getattr(self, "get_espionage", None)
+        if not callable(getter):
+            return None
+        try:
+            raw = getter(limit=12, include_all=False)
+        except Exception:
+            return None
+        if not isinstance(raw, dict):
+            return None
+        ops = raw.get("operations")
+        if not isinstance(ops, list) or not ops:
+            return None
+        visible_ops: list[dict] = []
+        for op in ops[:12]:
+            if not isinstance(op, dict):
+                continue
+            target_id = op.get("target_country_id")
+            if (
+                contacted_country_ids is not None
+                and target_id is not None
+                and int(target_id) not in contacted_country_ids
+            ):
+                continue
+            compact_op = {
+                k: op[k]
+                for k in (
+                    "operation_id",
+                    "type",
+                    "target_country_id",
+                    "target_empire_name",
+                    "difficulty",
+                    "days_left",
+                )
+                if op.get(k) is not None
+            }
+            if compact_op:
+                visible_ops.append(compact_op)
+        if not visible_ops:
+            return None
+        return {"count": len(visible_ops), "operations": visible_ops}
 
     def _build_situation_from_data(
         self,

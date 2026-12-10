@@ -65,7 +65,7 @@ async function readResponseStream(response) {
   if (!response.body) throw new ChatGPTError('CHATGPT_INVALID_RESPONSE')
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
-  let buffer = '', text = '', completed = false, model = ''
+  let buffer = '', text = '', completed = false, model = '', usage = null
   function frame(raw) {
     const data = raw.split('\n').filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n')
     if (!data || data === '[DONE]') return
@@ -77,6 +77,9 @@ async function readResponseStream(response) {
       if (event.response?.status && event.response.status !== 'completed') throw new ChatGPTError('CHATGPT_INVALID_RESPONSE')
       completed = true
       model = event.response?.model || ''
+      if (event.response?.usage && typeof event.response.usage === 'object') {
+        usage = event.response.usage
+      }
       if (!text) text = (event.response?.output || []).flatMap(item => item.content || [])
         .filter(item => item.type === 'output_text').map(item => item.text || '').join('')
     }
@@ -97,7 +100,7 @@ async function readResponseStream(response) {
     }
     if (buffer.trim()) frame(buffer)
     if (!completed || !text.trim()) throw new ChatGPTError('CHATGPT_INVALID_RESPONSE')
-    return { text: text.trim(), model }
+    return usage ? { text: text.trim(), model, usage } : { text: text.trim(), model }
   } finally {
     await reader.cancel().catch(() => {})
     reader.releaseLock()

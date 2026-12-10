@@ -438,3 +438,86 @@ test('each GPT-6 model gets effort levels it accepts, and Luna is the lower-usag
     assert.equal(await effort('account-model', 'advisor'), undefined)
   } finally { h.service.close() }
 })
+
+test('response.completed forwards usage and cached token counts when reported', async () => {
+  const h = harness({ fetch: request => {
+    if (request.url.endsWith('/responses') && request.body.includes('Status?')) {
+      return stream([
+        { type: 'response.output_text.delta', delta: 'Cached answer' },
+        {
+          type: 'response.completed',
+          response: {
+            status: 'completed',
+            model: 'gpt-6.1-terra',
+            usage: {
+              input_tokens: 14500,
+              output_tokens: 280,
+              input_tokens_details: { cached_tokens: 13200 },
+              output_tokens_details: { reasoning_tokens: 64 },
+            },
+          },
+        },
+      ])
+    }
+  } })
+  try {
+    await h.signIn()
+    const reply = await h.service.generate({ instructions: 'Advisor', input: 'Status?' })
+    assert.equal(reply.text, 'Cached answer')
+    assert.deepEqual(reply.usage, {
+      input_tokens: 14500,
+      output_tokens: 280,
+      input_tokens_details: { cached_tokens: 13200 },
+      output_tokens_details: { reasoning_tokens: 64 },
+    })
+  } finally { h.service.close() }
+})
+
+test('response.completed omits usage when absent and forwards usage after schema fallback', async () => {
+  let schemaAttempts = 0
+  const h = harness({ fetch: request => {
+    if (!request.url.endsWith('/responses')) return null
+    if (request.body.includes('NoUsage?')) {
+      return stream([
+        { type: 'response.output_text.delta', delta: 'Plain answer' },
+        { type: 'response.completed', response: { status: 'completed', model: 'gpt-6.1-terra' } },
+      ])
+    }
+    if (request.body.includes('SchemaFallback?')) {
+      schemaAttempts += 1
+      if (schemaAttempts === 1) {
+        return Response.json({ error: { message: 'unsupported schema', param: 'text.format' } }, { status: 400 })
+      }
+      return stream([
+        { type: 'response.output_text.delta', delta: '{"ok":true}' },
+        {
+          type: 'response.completed',
+          response: {
+            status: 'completed',
+            model: 'gpt-6.1-terra',
+            usage: { input_tokens: 900, output_tokens: 45, input_tokens_details: { cached_tokens: 0 } },
+          },
+        },
+      ])
+    }
+    return null
+  } })
+  try {
+    await h.signIn()
+    const plain = await h.service.generate({ instructions: 'Advisor', input: 'NoUsage?' })
+    assert.equal(plain.text, 'Plain answer')
+    assert.equal(plain.usage, undefined)
+
+    const fallback = await h.service.generate({
+      instructions: 'Chronicle',
+      input: 'SchemaFallback?',
+      schema: { type: 'object', properties: { ok: { type: 'boolean' } }, required: ['ok'] },
+    })
+    assert.equal(fallback.schemaFallbackUsed, true)
+    assert.deepEqual(fallback.usage, {
+      input_tokens: 900,
+      output_tokens: 45,
+      input_tokens_details: { cached_tokens: 0 },
+    })
+  } finally { h.service.close() }
+})

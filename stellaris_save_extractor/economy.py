@@ -586,18 +586,28 @@ class EconomyMixin:
                 "player_sold": int(player_sold[idx]) if idx < len(player_sold) else 0,
             }
 
-        # Rank by fluctuation if available.
+        # Rank by meaningful price deviation on available galactic-market slots.
         sortable = [
-            (k, v.get("fluctuation"))
+            (k, float(v["fluctuation"]))
             for k, v in result["resources"].items()
             if isinstance(v.get("fluctuation"), (int, float))
+            and not isinstance(v.get("fluctuation"), bool)
+            and v.get("is_galactic") is not False
         ]
-        sortable = [(k, float(v)) for k, v in sortable if v is not None]
-        sortable.sort(key=lambda kv: kv[1], reverse=True)
-        result["top_overpriced"] = [{"resource": k, "fluctuation": v} for k, v in sortable[:top_n]]
+        overpriced = sorted(
+            ((k, val) for k, val in sortable if val > 0.01),
+            key=lambda kv: kv[1],
+            reverse=True,
+        )
+        underpriced = sorted(
+            ((k, val) for k, val in sortable if val < -0.01),
+            key=lambda kv: kv[1],
+        )
+        result["top_overpriced"] = [
+            {"resource": k, "fluctuation": v} for k, v in overpriced[:top_n]
+        ]
         result["top_underpriced"] = [
-            {"resource": k, "fluctuation": v}
-            for k, v in sorted(sortable, key=lambda kv: kv[1])[:top_n]
+            {"resource": k, "fluctuation": v} for k, v in underpriced[:top_n]
         ]
 
         return result
@@ -746,24 +756,28 @@ class EconomyMixin:
         income_section = current_month.get("income", {})
         expenses_section = current_month.get("expenses", {})
 
-        # Build income by category
+        # Build income by category across all numeric resources present in the save
         income_by_cat: dict[str, dict[str, float]] = {}
+        extra_resources: set[str] = set()
         if isinstance(income_section, dict):
             for category, resources in income_section.items():
                 if not isinstance(resources, dict):
                     continue
                 amounts: dict[str, float] = {}
                 for res, val in resources.items():
-                    if res not in tracked:
+                    if isinstance(val, bool):
                         continue
                     try:
-                        amounts[res] = float(val)
+                        amount = float(val)
                     except (ValueError, TypeError):
                         continue
+                    amounts[res] = amount
+                    if res not in tracked and amount != 0.0:
+                        extra_resources.add(str(res))
                 if amounts:
                     income_by_cat[category] = amounts
 
-        # Build expenses by category
+        # Build expenses by category across all numeric resources present in the save
         expenses_by_cat: dict[str, dict[str, float]] = {}
         if isinstance(expenses_section, dict):
             for category, resources in expenses_section.items():
@@ -771,20 +785,26 @@ class EconomyMixin:
                     continue
                 amounts: dict[str, float] = {}
                 for res, val in resources.items():
-                    if res not in tracked:
+                    if isinstance(val, bool):
                         continue
                     try:
-                        amounts[res] = float(val)
+                        amount = float(val)
                     except (ValueError, TypeError):
                         continue
+                    amounts[res] = amount
+                    if res not in tracked and amount != 0.0:
+                        extra_resources.add(str(res))
                 if amounts:
                     expenses_by_cat[category] = amounts
 
         result["income_source_count"] = len(income_by_cat)
         result["expense_source_count"] = len(expenses_by_cat)
 
+        all_resources = list(self._BUDGET_TRACKED_RESOURCES) + sorted(extra_resources)
+        result["tracked_resources"] = all_resources
+
         # Build per-resource breakdown
-        for resource in self._BUDGET_TRACKED_RESOURCES:
+        for resource in all_resources:
             income_total = sum(v.get(resource, 0.0) for v in income_by_cat.values())
             expense_total = sum(v.get(resource, 0.0) for v in expenses_by_cat.values())
             net = round(income_total - expense_total, 2)

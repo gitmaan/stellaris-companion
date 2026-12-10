@@ -151,6 +151,27 @@ const ChatMessage = forwardRef<HTMLDivElement, ChatMessageProps>(function ChatMe
     : finalModelDisplay
       ? t('chat.message.modelReadout', { model: finalModelDisplay })
       : null
+  const usage = completion?.usage
+  const recoveredAttempt = Boolean(completion?.recovered)
+  const tokenReadout = useMemo(() => {
+    if (!usage) return null
+    const input = typeof usage.input_tokens === 'number' && usage.input_tokens > 0 ? usage.input_tokens : null
+    const output = typeof usage.output_tokens === 'number' && usage.output_tokens > 0 ? usage.output_tokens : null
+    if (input === null && output === null) return null
+    const fmt = (n: number) => n.toLocaleString(i18n.language)
+    const cached = typeof usage.cached_tokens === 'number' && usage.cached_tokens >= 0 ? usage.cached_tokens : null
+    if (cached !== null) {
+      return t(recoveredAttempt ? 'chat.message.tokenUsageCachedRecovered' : 'chat.message.tokenUsageCached', {
+        input: input !== null ? fmt(input) : '—',
+        cached: fmt(cached),
+        output: output !== null ? fmt(output) : '—',
+      })
+    }
+    return t(recoveredAttempt ? 'chat.message.tokenUsageRecovered' : 'chat.message.tokenUsage', {
+      input: input !== null ? fmt(input) : '—',
+      output: output !== null ? fmt(output) : '—',
+    })
+  }, [usage, recoveredAttempt, i18n.language, t])
 
   return (
     <motion.div
@@ -252,7 +273,7 @@ const ChatMessage = forwardRef<HTMLDivElement, ChatMessageProps>(function ChatMe
                   {t('chat.message.report')}
                 </button>
               )}
-              {(responseTimeMs !== undefined || modelReadout) && (
+              {(responseTimeMs !== undefined || modelReadout || tokenReadout) && (
                 <details className="group/details ml-auto text-right">
                   <summary className="cursor-pointer list-none font-mono text-[10px] uppercase tracking-wide text-text-muted transition-colors hover:text-text-secondary">
                     {t('chat.message.details')}
@@ -269,6 +290,7 @@ const ChatMessage = forwardRef<HTMLDivElement, ChatMessageProps>(function ChatMe
                         {modelReadout}
                       </HUDMicro>
                     )}
+                    {tokenReadout && <HUDMicro>{tokenReadout}</HUDMicro>}
                   </div>
                 </details>
               )}

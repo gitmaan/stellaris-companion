@@ -30,9 +30,10 @@ def test_issue_15_naval_usage_below_cap_is_not_presented_as_full(monkeypatch, tm
     }
     payload = ingest_synthetic_save(monkeypatch, tmp_path, sections)
 
-    _, system_prompt, model_briefing = advisor_request(
+    companion, system_prompt, model_briefing = advisor_request(
         monkeypatch, payload, "Am I at full naval capacity?"
     )
+    user_prompt = companion._advisor_generator.request["user_prompt"]
 
     naval = model_briefing["military"]["naval_capacity"]
     assert naval["used"] == 48
@@ -42,5 +43,5 @@ def test_issue_15_naval_usage_below_cap_is_not_presented_as_full(monkeypatch, tm
     assert "not the empire's naval capacity limit" in naval["_note"]
 
     assert "it is current usage, not the naval cap ceiling" in system_prompt
-    assert "current naval usage is 48; confirmed naval capacity is 125." in system_prompt
-    assert "the empire is below naval cap" in system_prompt
+    assert "current naval usage is 48; confirmed naval capacity is 125." in user_prompt
+    assert "the empire is below naval cap" in user_prompt

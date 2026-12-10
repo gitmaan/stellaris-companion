@@ -77,7 +77,11 @@
       "incomplete": "プロバイダーの応答上限に達したため、回答が途中で終わっています。再試行するか、質問の範囲を絞ってください。",
       "retryIncomplete": "回答を再試行",
       "userHeader": "入力",
-      "assistantHeader": "応答"
+      "assistantHeader": "応答",
+      "tokenUsage": "トークン: 入力 {{input}} · 出力 {{output}}",
+      "tokenUsageCached": "トークン: 入力 {{input}} (キャッシュ {{cached}}) · 出力 {{output}}",
+      "tokenUsageRecovered": "トークン（最終試行）: 入力 {{input}} · 出力 {{output}}",
+      "tokenUsageCachedRecovered": "トークン（最終試行）: 入力 {{input}}（キャッシュ {{cached}}）· 出力 {{output}}"
     },
     "errors": {
       "briefingNotReady": "アドバイザーはまだセーブデータを分析しています。{{seconds}}秒後にもう一度お試しください。",
@@ -168,7 +172,24 @@
         "銀河情勢演説をして",
         "ライバルは我々をどう評しますか?"
       ],
-      "roast": "我が帝国を辛口評価して"
+      "roast": "我が帝国を辛口評価して",
+      "live": {
+        "crisis": "現在発生中の危機にどう対処すべきですか？",
+        "khan": "大ハーンにはどう対応すべきですか？",
+        "atWar": "現在の戦争の状況と次の一手はどうすべきですか？",
+        "deficit": "{{resources}} の赤字の原因と改善策を教えてください。",
+        "nomad": "運用備蓄と方舟船の補給体制は問題ありませんか？",
+        "subjects": "従属国との協定や忠誠条件を見直すべきですか？",
+        "overlord": "宗主国に対する立場を改善するか、独立の準備を進めるにはどうすべきですか？"
+      },
+      "resources": {
+        "energy": "エネルギー",
+        "minerals": "鉱物",
+        "food": "食料",
+        "consumer_goods": "消費財",
+        "alloys": "合金",
+        "trade": "交易"
+      }
     },
     "providerSetup": {
       "title": "アドバイザ接続が必要です",
@@ -176,6 +197,19 @@
     },
     "providers": {
       "custom": "カスタムプロバイダー"
+    },
+    "toolbar": {
+      "activeModelTitle": "使用中のAIモデル ({{provider}})。クリックしてAI設定を開きます。"
+    },
+    "knowledge": {
+      "partialBadge": "パッチ {{version}} ノートのみ",
+      "partialTooltip": "Stellaris {{version}} のメカニクスは {{loadedThrough}} までのパッチノートのみを参照しています。完全なスナップショットはまだ利用できません。",
+      "unsupportedBadge": "新しいパッチ ({{version}})",
+      "unsupportedTooltip": "Stellaris {{version}} は同梱ルールより新しいバージョンです。助言はセーブデータとモデルの一般知識に基づきます。",
+      "partialThroughBadge": "{{version}} まで検証済",
+      "partialThroughTooltip": "メカニクスルールは Stellaris {{loadedThrough}} まで検証済みです。セーブは {{version}} を報告しており、以降の変更はセーブデータに基づきます。",
+      "unavailableBadge": "未検証パッチ ({{version}})",
+      "unavailableTooltip": "同梱のメカニクスパックは Stellaris {{version}} をカバーしていません。助言はセーブデータとモデルの一般知識に基づきます。"
     }
   },
   "chronicle": {

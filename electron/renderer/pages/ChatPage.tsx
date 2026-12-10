@@ -10,7 +10,15 @@ import ChatGPTUsage from '../components/ChatGPTUsage'
 import { manageChatGPTUsage } from '../hooks/useChatGPT'
 import VirtualChatList from '../components/VirtualChatList'
 import AdvisorInfoPanel from '../components/AdvisorInfoPanel'
-import { useBackend, ChatResponse, EmpireType, type AdvisorConversation, type AdvisorTurn } from '../hooks/useBackend'
+import {
+  useBackend,
+  ChatResponse,
+  EmpireType,
+  type AdvisorConversation,
+  type AdvisorTurn,
+  type GameKnowledgeStatus,
+  type LiveSituationSummary,
+} from '../hooks/useBackend'
 import type { ModelRoutingMode } from '../hooks/useSettings'
 import { HUDHeader } from '../components/hud/HUDText'
 import { HUDPanel } from '../components/hud/HUDPanel'
@@ -46,13 +54,106 @@ function pickRandom<T>(arr: T[], count: number): T[] {
   return shuffled.slice(0, count)
 }
 
-// Generate a set of suggestions: 2 strategic, 2 tactical, 1 wildcard
-function generateSuggestions(pools: SuggestionPools, roastSuggestion: string): string[] {
-  const picks = [
+function formatResourceLabel(resource: string, t: TFunction): string {
+  const fallback = resource
+    .replace(/_/g, ' ')
+    .replace(/\b\w/g, ch => ch.toUpperCase())
+  return String(t(`chat.suggestions.resources.${resource}`, { defaultValue: fallback }))
+}
+
+function formatResourceList(resources: string[], language: string): string {
+  if (resources.length <= 1) return resources[0] || ''
+  try {
+    const ListFormatCtor = (Intl as unknown as {
+      ListFormat?: new (
+        locales?: string | string[],
+        options?: { style?: 'long' | 'short' | 'narrow'; type?: 'conjunction' | 'disjunction' | 'unit' },
+      ) => { format: (list: string[]) => string }
+    }).ListFormat
+    if (ListFormatCtor) {
+      return new ListFormatCtor(language || 'en', { style: 'short', type: 'conjunction' }).format(resources)
+    }
+  } catch {
+    // Fall back to comma-separated list if Intl.ListFormat rejects the locale.
+  }
+  return resources.join(', ')
+}
+
+function getRelevantDeficitResources(situation: LiveSituationSummary | null): string[] {
+  if (!situation || !Array.isArray(situation.deficit_resources)) return []
+  const raw = situation.deficit_resources
+  // Nomadic empires rely on Operational Reserves; negative Energy/Minerals flows are normal.
+  const filtered = situation.is_nomadic
+    ? raw.filter(res => res !== 'energy' && res !== 'minerals')
+    : raw
+  return filtered.slice(0, 2)
+}
+
+function getSituationSignature(situation: LiveSituationSummary | null): string {
+  if (!situation) return ''
+  const deficits = getRelevantDeficitResources(situation)
+  const hasAny =
+    Boolean(situation.crisis_active) ||
+    Boolean(situation.khan_active) ||
+    Boolean(situation.at_war) ||
+    deficits.length > 0 ||
+    Boolean(situation.is_nomadic) ||
+    (situation.subject_count || 0) > 0 ||
+    (situation.overlord_count || 0) > 0
+  if (!hasAny) return ''
+  return JSON.stringify([
+    Boolean(situation.crisis_active),
+    Boolean(situation.khan_active),
+    Boolean(situation.at_war),
+    deficits.join(','),
+    Boolean(situation.is_nomadic),
+    (situation.subject_count || 0) > 0,
+    (situation.overlord_count || 0) > 0,
+  ])
+}
+
+// Generate suggestions: prioritize up to 3 live-situation inquiries, fill randomly from pools, roast always last
+function generateSuggestions(
+  pools: SuggestionPools,
+  roastSuggestion: string,
+  liveSituation: LiveSituationSummary | null,
+  t: TFunction,
+  language: string,
+): string[] {
+  const contextual: string[] = []
+  if (liveSituation) {
+    if (liveSituation.crisis_active) {
+      contextual.push(String(t('chat.suggestions.live.crisis')))
+    }
+    if (liveSituation.khan_active) {
+      contextual.push(String(t('chat.suggestions.live.khan')))
+    }
+    if (liveSituation.at_war) {
+      contextual.push(String(t('chat.suggestions.live.atWar')))
+    }
+    const deficits = getRelevantDeficitResources(liveSituation).map(res => formatResourceLabel(res, t))
+    if (deficits.length > 0) {
+      contextual.push(String(t('chat.suggestions.live.deficit', { resources: formatResourceList(deficits, language) })))
+    }
+    if (liveSituation.is_nomadic) {
+      contextual.push(String(t('chat.suggestions.live.nomad')))
+    }
+    if ((liveSituation.subject_count || 0) > 0) {
+      contextual.push(String(t('chat.suggestions.live.subjects')))
+    } else if ((liveSituation.overlord_count || 0) > 0) {
+      contextual.push(String(t('chat.suggestions.live.overlord')))
+    }
+  }
+
+  const livePicks = contextual.slice(0, 3)
+  const remaining = Math.max(0, 5 - livePicks.length)
+  const fallbackPool = [
     ...pickRandom(pools.strategic, 2),
     ...pickRandom(pools.tactical, 2),
     ...pickRandom(pools.wildcards.filter(w => w !== roastSuggestion), 1),
-  ].sort(() => Math.random() - 0.5) // Shuffle the final order
+  ].filter(item => !livePicks.includes(item))
+
+  const picks = [...livePicks, ...pickRandom(fallbackPool, remaining)]
   picks.push(roastSuggestion) // Always last
   return picks
 }
@@ -222,7 +323,7 @@ function ChatPage({
   onReportIngestionIssue,
   onReportLlmIssue,
 }: ChatPageProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const backend = useBackend()
   const { showToast } = useToast()
   const [messages, setMessages] = useState<Message[]>([])
@@ -256,6 +357,10 @@ function ChatPage({
   const [gameDate, setGameDate] = useState<string | null>(null)
   const [advisorConfigured, setAdvisorConfigured] = useState<boolean | null>(null)
   const [advisorProvider, setAdvisorProvider] = useState<string | null>(null)
+  const [advisorModelDisplay, setAdvisorModelDisplay] = useState<string | null>(null)
+  const [liveSituation, setLiveSituation] = useState<LiveSituationSummary | null>(null)
+  const [gameKnowledge, setGameKnowledge] = useState<GameKnowledgeStatus | null>(null)
+  const situationSignatureRef = useRef<string>('')
   const [empireEthics, setEmpireEthics] = useState<string[]>([])
   const [empireCivics, setEmpireCivics] = useState<string[]>([])
   const [empireAuthority, setEmpireAuthority] = useState<string | null>(null)
@@ -279,10 +384,13 @@ function ChatPage({
 
   const roastSuggestion = t('chat.suggestions.roast')
 
+  const situationSignature = getSituationSignature(liveSituation)
+
   useEffect(() => {
     setLoadingMessage(getLoadingMessage(empireType, loadingMessages))
-    setSuggestions(generateSuggestions(suggestionPools, roastSuggestion))
-  }, [empireType, loadingMessages, roastSuggestion, suggestionPools])
+    setSuggestions(generateSuggestions(suggestionPools, roastSuggestion, liveSituation, t, i18n.language))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [empireType, loadingMessages, roastSuggestion, suggestionPools, situationSignature, t, i18n.language])
 
   // Track mounted state to prevent state updates after unmount
   const isMountedRef = useRef(true)
@@ -343,6 +451,31 @@ function ChatPage({
       if (typeof status?.advisor_provider === 'string') {
         setAdvisorProvider(status.advisor_provider)
       }
+      const nextModelDisplay =
+        typeof status?.advisor_model_display === 'string' && status.advisor_model_display.trim()
+          ? status.advisor_model_display.trim()
+          : typeof status?.advisor_model === 'string' && status.advisor_model.trim()
+            ? status.advisor_model.trim()
+            : null
+      setAdvisorModelDisplay(nextModelDisplay)
+      const nextSit = status?.live_situation ?? null
+      const nextSig = getSituationSignature(nextSit)
+      if (nextSig !== situationSignatureRef.current) {
+        situationSignatureRef.current = nextSig
+        setLiveSituation(nextSit)
+      }
+      const nextKnowledge = status?.game_knowledge ?? null
+      setGameKnowledge(prev => {
+        if (
+          prev?.version === nextKnowledge?.version &&
+          prev?.status === nextKnowledge?.status &&
+          prev?.loaded_through === nextKnowledge?.loaded_through &&
+          prev?.notes_only === nextKnowledge?.notes_only
+        ) {
+          return prev
+        }
+        return nextKnowledge
+      })
       const nextEthics = Array.isArray(status?.empire_ethics) ? status.empire_ethics : []
       setEmpireEthics(prev => (arraysEqual(prev, nextEthics) ? prev : nextEthics))
       const nextCivics = Array.isArray(status?.empire_civics) ? status.empire_civics : []
@@ -554,9 +687,9 @@ function ChatPage({
     setViewingEarlier(false)
     setHistoryOpen(false)
     setMessages([])
-    setSuggestions(generateSuggestions(suggestionPools, roastSuggestion))
+    setSuggestions(generateSuggestions(suggestionPools, roastSuggestion, liveSituation, t, i18n.language))
     setScrollToBottomSignal(v => v + 1)
-  }, [isLoading, historyLoading, activeCampaignId, backend, roastSuggestion, suggestionPools])
+  }, [isLoading, historyLoading, activeCampaignId, backend, i18n.language, liveSituation, roastSuggestion, suggestionPools, t])
 
   const items = useMemo(() => {
     const base = messages.map((message, idx) => {
@@ -673,6 +806,36 @@ function ChatPage({
     backendConnected && saveLoaded && precomputeReady && isStaleBriefingError(ingestionStage, ingestionError),
   )
 
+  const knowledgeBadge = useMemo(() => {
+    if (!gameKnowledge || gameKnowledge.status === 'exact') return null
+    const loadedThrough = gameKnowledge.loaded_through || gameKnowledge.version
+    let label: string
+    let tooltip: string
+    if (gameKnowledge.status === 'partial') {
+      if (gameKnowledge.notes_only) {
+        label = t('chat.knowledge.partialBadge', { version: gameKnowledge.version })
+        tooltip = t('chat.knowledge.partialTooltip', { version: gameKnowledge.version, loadedThrough })
+      } else {
+        label = t('chat.knowledge.partialThroughBadge', { version: loadedThrough })
+        tooltip = t('chat.knowledge.partialThroughTooltip', { version: gameKnowledge.version, loadedThrough })
+      }
+    } else if (gameKnowledge.status === 'unsupported_newer') {
+      label = t('chat.knowledge.unsupportedBadge', { version: gameKnowledge.version })
+      tooltip = t('chat.knowledge.unsupportedTooltip', { version: gameKnowledge.version })
+    } else {
+      label = t('chat.knowledge.unavailableBadge', { version: gameKnowledge.version })
+      tooltip = t('chat.knowledge.unavailableTooltip', { version: gameKnowledge.version })
+    }
+    return (
+      <span
+        title={tooltip}
+        className="hidden sm:inline-flex shrink-0 items-center rounded border border-accent-yellow/35 bg-accent-yellow/10 px-2 py-1 font-mono text-[10px] text-accent-yellow/90"
+      >
+        {label}
+      </span>
+    )
+  }, [gameKnowledge, t])
+
   return (
     <div className="chat-column flex flex-col h-full min-h-0 relative w-full max-w-[1000px] mx-auto">
       <StoryContinuityPanel saveId={activeCampaignId} isActive={isActive} />
@@ -691,7 +854,31 @@ function ChatPage({
       />
 
       <div className={`chat-toolbar ${hasEarlierMessages || viewingEarlier ? 'chat-toolbar-with-history' : ''} relative shrink-0 flex h-12 items-center justify-end gap-3 mb-1`}>
-          {advisorProvider === 'chatgpt' && <div className="h-full min-w-0 flex-1 mr-auto"><ChatGPTUsage disabled={isLoading} /></div>}
+          {advisorProvider === 'chatgpt' ? (
+            <div className="h-full min-w-0 flex-1 mr-auto flex items-center gap-2">
+              <div className="h-full min-w-0 flex-1"><ChatGPTUsage disabled={isLoading} /></div>
+              {knowledgeBadge}
+            </div>
+          ) : (advisorProvider && advisorConfigured !== false && (
+            <div className="mr-auto flex min-w-0 items-center gap-2">
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                disabled={!onOpenSettings}
+                title={t('chat.toolbar.activeModelTitle', { provider: getAdvisorProviderName(advisorProvider, t) })}
+                className="inline-flex max-w-[260px] items-center gap-1.5 rounded border border-white/15 bg-bg-secondary/60 px-2.5 py-1 font-mono text-[10px] tracking-wide text-text-secondary transition-colors hover:border-accent-cyan/40 hover:text-accent-cyan disabled:cursor-default disabled:hover:border-white/15 disabled:hover:text-text-secondary"
+              >
+                <span className="shrink-0 uppercase text-accent-cyan/80">{getAdvisorProviderName(advisorProvider, t)}</span>
+                {advisorModelDisplay && (
+                  <>
+                    <span aria-hidden="true" className="text-white/25">·</span>
+                    <span className="truncate">{advisorModelDisplay}</span>
+                  </>
+                )}
+              </button>
+              {knowledgeBadge}
+            </div>
+          ))}
           {(hasEarlierMessages || viewingEarlier) && <div className="chat-history-paging mr-auto flex flex-wrap gap-3 text-xs text-text-secondary">
             {hasEarlierMessages && <button type="button" disabled={isLoading || historyLoading} onClick={() => activeCampaignId && void restoreConversation(activeCampaignId, conversationId, firstTurnId)}>{t('continuity.earlierMessages')}</button>}
             {viewingEarlier && <button type="button" disabled={historyLoading} onClick={() => activeCampaignId && void restoreConversation(activeCampaignId, conversationId)}>{t('continuity.latestMessages')}</button>}
