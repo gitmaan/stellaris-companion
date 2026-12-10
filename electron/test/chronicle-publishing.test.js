@@ -208,7 +208,11 @@ test('aborts stalled response body reads when the real request timeout expires',
     status: 201,
     headers: { get: () => null },
     text: () => new Promise((_resolve, reject) => {
+      // Stands in for the open socket of a real stalled read. The service's timeout timer is
+      // unref'd, so without a ref'd handle Node 22 exits the file before the abort fires.
+      const socket = setInterval(() => {}, 1000)
       init.signal.addEventListener('abort', () => {
+        clearInterval(socket)
         const err = new Error('The operation was aborted')
         err.name = 'AbortError'
         reject(err)
@@ -228,7 +232,9 @@ test('aborts stalled response body reads when the real request timeout expires',
     body: {
       getReader: () => ({
         read: () => new Promise((_resolve, reject) => {
+          const socket = setInterval(() => {}, 1000)
           init.signal.addEventListener('abort', () => {
+            clearInterval(socket)
             readerAborted = true
             const err = new Error('The operation was aborted')
             err.name = 'AbortError'

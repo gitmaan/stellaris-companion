@@ -24,7 +24,11 @@ test('backendClient timeout aborts stalled response.text() body reads', async ()
       ok: true,
       status: 200,
       text: () => new Promise((_resolve, reject) => {
+        // Stands in for the open socket of a real stalled read. The client's timeout timer is
+        // unref'd, so without a ref'd handle Node 22 exits the file before the abort fires.
+        const socket = setInterval(() => {}, 1000)
         options.signal.addEventListener('abort', () => {
+          clearInterval(socket)
           const err = new Error('The operation was aborted')
           err.name = 'AbortError'
           reject(err)
@@ -321,7 +325,9 @@ test('backendClient enforces defaultTimeoutMs unless explicitly disabled', async
     getAuthToken: () => 'tok',
     defaultTimeoutMs: 25,
     fetchImpl: async (_url, options) => new Promise((_resolve, reject) => {
+      const socket = setInterval(() => {}, 1000)
       options.signal.addEventListener('abort', () => {
+        clearInterval(socket)
         const err = new Error('The operation was aborted')
         err.name = 'AbortError'
         reject(err)
