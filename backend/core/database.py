@@ -472,6 +472,12 @@ class GameDatabase:
                 );
                 """,
             ],
+            14: [
+                # Mark snapshots whose diff-event recording failed inside a savepoint so
+                # subsequent ingests can replay event detection without duplicating snapshots.
+                "ALTER TABLE snapshots ADD COLUMN events_pending INTEGER NOT NULL DEFAULT 0;",
+                "CREATE INDEX IF NOT EXISTS idx_snapshots_session_events_pending ON snapshots(session_id, events_pending, id);",
+            ],
         }
 
         current = self.get_schema_version()
@@ -505,6 +511,14 @@ class GameDatabase:
                             str(row["name"])
                             for row in self._conn.execute("PRAGMA table_info(events);").fetchall()
                         }
+                    existing_snapshot_cols: set[str] | None = None
+                    if next_version == 14:
+                        existing_snapshot_cols = {
+                            str(row["name"])
+                            for row in self._conn.execute(
+                                "PRAGMA table_info(snapshots);"
+                            ).fetchall()
+                        }
 
                     for stmt in statements:
                         if (
@@ -512,6 +526,13 @@ class GameDatabase:
                             and existing_event_cols is not None
                             and "ADD COLUMN to_snapshot_id" in stmt
                             and "to_snapshot_id" in existing_event_cols
+                        ):
+                            continue
+                        if (
+                            next_version == 14
+                            and existing_snapshot_cols is not None
+                            and "ADD COLUMN events_pending" in stmt
+                            and "events_pending" in existing_snapshot_cols
                         ):
                             continue
                         self._conn.execute(stmt)
@@ -1206,11 +1227,151 @@ class GameDatabase:
                 """
                 SELECT id, session_id, captured_at, game_date, save_hash,
                        military_power, colony_count, wars_count, energy_net, alloys_net,
-                       full_briefing_json, event_state_json
+                       full_briefing_json, event_state_json, events_pending
                 FROM snapshots
                 WHERE id = ?;
                 """,
                 (int(snapshot_id),),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def set_snapshot_events_pending(self, *, snapshot_id: int, pending: bool | int) -> None:
+        """Set the pending retry counter for a snapshot (0 = resolved, >=1 = failed attempts)."""
+        value = int(pending) if not isinstance(pending, bool) else (1 if pending else 0)
+        with self._lock:
+            self._conn.execute(
+                "UPDATE snapshots SET events_pending = ? WHERE id = ?;",
+                (max(0, value), int(snapshot_id)),
+            )
+
+    def increment_snapshot_events_pending(self, *, snapshot_id: int) -> int:
+        """Increment a snapshot's failed event-recording attempt count and return the new total."""
+        with self._lock:
+            self._conn.execute(
+                "UPDATE snapshots SET events_pending = events_pending + 1 WHERE id = ?;",
+                (int(snapshot_id),),
+            )
+            row = self._conn.execute(
+                "SELECT events_pending FROM snapshots WHERE id = ?;",
+                (int(snapshot_id),),
+            ).fetchone()
+            return int(row["events_pending"]) if row else 0
+
+    def get_pending_event_snapshots(
+        self,
+        *,
+        session_id: str,
+        max_attempts: int | None = None,
+    ) -> list[dict[str, Any]]:
+        """Return snapshots in capture order for one session whose diff-event recording needs retry."""
+        with self._lock:
+            if max_attempts is not None:
+                rows = self._conn.execute(
+                    """
+                    SELECT id, session_id, captured_at, game_date, full_briefing_json,
+                           event_state_json, events_pending
+                    FROM snapshots
+                    WHERE session_id = ? AND events_pending > 0 AND events_pending < ?
+                    ORDER BY id ASC;
+                    """,
+                    (session_id, int(max_attempts)),
+                ).fetchall()
+            else:
+                rows = self._conn.execute(
+                    """
+                    SELECT id, session_id, captured_at, game_date, full_briefing_json,
+                           event_state_json, events_pending
+                    FROM snapshots
+                    WHERE session_id = ? AND events_pending > 0
+                    ORDER BY id ASC;
+                    """,
+                    (session_id,),
+                ).fetchall()
+            return [dict(row) for row in rows]
+
+    def get_pending_event_snapshots_for_save(
+        self,
+        *,
+        save_id: str,
+        max_attempts: int | None = None,
+    ) -> list[dict[str, Any]]:
+        """Return snapshots across all sessions of a campaign whose event recording needs retry."""
+        with self._lock:
+            if max_attempts is not None:
+                rows = self._conn.execute(
+                    """
+                    SELECT sn.id, sn.session_id, sn.captured_at, sn.game_date,
+                           sn.full_briefing_json, sn.event_state_json, sn.events_pending
+                    FROM snapshots sn
+                    JOIN sessions s ON s.id = sn.session_id
+                    WHERE s.save_id = ? AND sn.events_pending > 0 AND sn.events_pending < ?
+                    ORDER BY sn.id ASC;
+                    """,
+                    (save_id, int(max_attempts)),
+                ).fetchall()
+            else:
+                rows = self._conn.execute(
+                    """
+                    SELECT sn.id, sn.session_id, sn.captured_at, sn.game_date,
+                           sn.full_briefing_json, sn.event_state_json, sn.events_pending
+                    FROM snapshots sn
+                    JOIN sessions s ON s.id = sn.session_id
+                    WHERE s.save_id = ? AND sn.events_pending > 0
+                    ORDER BY sn.id ASC;
+                    """,
+                    (save_id,),
+                ).fetchall()
+            return [dict(row) for row in rows]
+
+    def has_pending_events_through(
+        self,
+        *,
+        save_id: str,
+        upper_snapshot_id: int | None = None,
+        max_attempts: int = 5,
+    ) -> bool:
+        """True if any live snapshot on the campaign timeline up to ``upper_snapshot_id`` has pending events."""
+        path, _ = self.get_snapshot_timeline(save_id=save_id, upper_snapshot_id=upper_snapshot_id)
+        live_ids = {snap_id for snap_id, _ in path}
+        if not live_ids:
+            return False
+        pending_rows = self.get_pending_event_snapshots_for_save(
+            save_id=save_id, max_attempts=max_attempts
+        )
+        return any(int(row["id"]) in live_ids for row in pending_rows)
+
+    def get_live_event_watermark(
+        self,
+        *,
+        save_id: str,
+        upper_snapshot_id: int | None = None,
+    ) -> tuple[int, int]:
+        """Return ``(event_count, max_event_id)`` for live campaign events up to ``upper_snapshot_id``."""
+        events = self.get_events_in_snapshot_range(
+            save_id=save_id,
+            from_snapshot_id=None,
+            to_snapshot_id=upper_snapshot_id,
+        )
+        if not events:
+            return (0, 0)
+        return (len(events), max(int(e["id"]) for e in events if e.get("id") is not None))
+
+    def get_live_snapshot_by_id(self, *, save_id: str, snapshot_id: int) -> dict[str, Any] | None:
+        """Return snapshot metadata if it belongs to ``save_id`` and sits on the dated live timeline."""
+        sid = int(snapshot_id)
+        path, _ = self.get_snapshot_timeline(save_id=save_id)
+        live_ids = {snap_id for snap_id, _ in path}
+        if sid not in live_ids:
+            return None
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT sn.id, sn.game_date, sn.captured_at
+                FROM snapshots sn
+                JOIN sessions s ON s.id = sn.session_id
+                WHERE s.save_id = ? AND sn.id = ?;
+                """,
+                (save_id, sid),
             ).fetchone()
             return dict(row) if row else None
 
@@ -1425,21 +1586,44 @@ class GameDatabase:
             ).fetchone()
             return str(row["id"]) if row else None
 
-    def get_recent_events(self, *, session_id: str, limit: int = 20) -> list[dict[str, Any]]:
+    def get_recent_events(
+        self,
+        *,
+        session_id: str,
+        limit: int = 20,
+        event_types: Iterable[str] | None = None,
+    ) -> list[dict[str, Any]]:
         """Most recent events on the session's live timeline (see get_snapshot_timeline)."""
-        lim = max(1, min(int(limit), 200))
+        lim = max(1, min(int(limit), 500))
+        allowed_types: tuple[str, ...] | None = None
+        if event_types is not None:
+            allowed_types = tuple(dict.fromkeys(str(t) for t in event_types if t))
+            if not allowed_types:
+                return []
         _, superseded = self.get_snapshot_timeline(session_id=session_id)
         events: list[dict[str, Any]] = []
         with self._lock:
-            rows = self._conn.execute(
-                """
-                SELECT id, captured_at, game_date, event_type, summary, data_json
-                FROM events
-                WHERE session_id = ?
-                ORDER BY captured_at DESC, id DESC;
-                """,
-                (session_id,),
-            )
+            if allowed_types is not None:
+                placeholders = ",".join("?" for _ in allowed_types)
+                rows = self._conn.execute(
+                    f"""
+                    SELECT id, captured_at, game_date, event_type, summary, data_json
+                    FROM events
+                    WHERE session_id = ? AND event_type IN ({placeholders})
+                    ORDER BY captured_at DESC, id DESC;
+                    """,
+                    (session_id, *allowed_types),
+                )
+            else:
+                rows = self._conn.execute(
+                    """
+                    SELECT id, captured_at, game_date, event_type, summary, data_json
+                    FROM events
+                    WHERE session_id = ?
+                    ORDER BY captured_at DESC, id DESC;
+                    """,
+                    (session_id,),
+                )
             for row in rows:
                 if _on_live_timeline(event := dict(row), superseded):
                     events.append(event)

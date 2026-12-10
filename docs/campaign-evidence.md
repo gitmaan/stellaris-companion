@@ -39,9 +39,12 @@ A save records things by internal ID, and the name on screen is often nothing li
    list of places, shared with the search for saves), reads the language from the player's
    `settings.txt` and the enabled mods from `dlc_load.json`, and reads the game's own
    text files the way the game loads them. That gives the names for the installed
-   version, in the language the player plays in, including their mods. The files are
-   read in about a fifth of a second on first use, nothing is copied or cached on disk,
-   and a change of version, language or mods is picked up within a minute.
+   version, in the language the player plays in, including their mods. Parsed name maps
+   are cached in the local OS user cache directory (invalidated automatically when
+   localisation file timestamps, sizes, language, version, or enabled mods change; set
+   `STELLARIS_GAME_NAMES_CACHE_DIR=""` to disable disk caching). Changes to the installed
+   version, language, or enabled mods are rechecked within a minute, and localisation
+   file fingerprints are verified whenever a name map is loaded.
 2. **The English catalogs shipped with the app**, for a save opened on a machine without
    the game. They cover technologies and empire identity (below); anything else keeps a
    readable form of its ID.

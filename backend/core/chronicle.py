@@ -2382,8 +2382,9 @@ Do NOT give advice. Write as a historian, not an advisor.
                 if not sys_name:
                     continue
                 enemies = c.get("enemy_neighbors", [])
-                if enemies:
-                    choke_parts.append(f"{sys_name} (borders {', '.join(enemies[:2])})")
+                neighbors = enemies or c.get("neutral_neighbors") or c.get("neighbor_empires") or []
+                if neighbors:
+                    choke_parts.append(f"{sys_name} (borders {', '.join(neighbors[:2])})")
                 else:
                     choke_parts.append(sys_name)
             if choke_parts:

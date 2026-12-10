@@ -604,6 +604,9 @@ class SaveExtractorBase:
         if cached is not None:
             return cached
 
+        if not _get_active_session():
+            return {}
+
         galaxy = block(self._extract_sections_if_session(["galaxy"]).get("galaxy"))
         self._galaxy_section_cache = galaxy
         return galaxy

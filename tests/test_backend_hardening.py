@@ -1137,7 +1137,7 @@ def test_database_migration_13_indexes_and_safe_create_backup(tmp_path):
     db_path = tmp_path / "live.db"
     db = GameDatabase(db_path)
     try:
-        assert db.get_schema_version() == 13
+        assert db.get_schema_version() >= 13
         event_cols = {r["name"] for r in db.execute("PRAGMA table_info(events);").fetchall()}
         assert "to_snapshot_id" in event_cols
         indexes = {
@@ -1475,7 +1475,7 @@ def test_malformed_event_json_migration_13_and_range_query(tmp_path):
 
     migrated = GameDatabase(db_path)
     try:
-        assert migrated.get_schema_version() == 13
+        assert migrated.get_schema_version() >= 13
         migrated_rows = migrated.execute(
             "SELECT summary, to_snapshot_id FROM events ORDER BY captured_at ASC;"
         ).fetchall()
