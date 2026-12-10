@@ -1097,12 +1097,12 @@ function ChatPage({
 
       <div className={`chat-toolbar ${hasEarlierMessages || viewingEarlier ? 'chat-toolbar-with-history' : ''} relative shrink-0 flex h-12 items-center justify-end gap-3 mb-1`}>
           {advisorProvider === 'chatgpt' ? (
-            <div className="h-full min-w-0 flex-1 mr-auto flex items-center gap-2">
+            <div className="chat-toolbar-lead min-w-0 mr-auto flex items-center gap-2">
               <div className="h-full min-w-0 flex-1"><ChatGPTUsage disabled={isLoading} /></div>
               {knowledgeBadge}
             </div>
           ) : (advisorProvider && advisorConfigured !== false && (
-            <div className="mr-auto flex min-w-0 items-center gap-2">
+            <div className="chat-toolbar-lead mr-auto flex min-w-0 items-center gap-2">
               <button
                 type="button"
                 onClick={onOpenSettings}
@@ -1127,6 +1127,7 @@ function ChatPage({
           </div>}
           {historyError && <button type="button" disabled={isLoading || historyLoading} className="min-w-0 truncate text-xs text-accent-yellow" title={t('continuity.historyRetry')} onClick={() => activeCampaignId && void restoreConversation(activeCampaignId, historyTargetRef.current ?? conversationId)}>{t('continuity.historyRetry')}</button>}
           {historyLoading && <span className="min-w-0 truncate text-xs text-text-muted" role="status">{t('continuity.restoring')}</span>}
+          <div className="chat-toolbar-actions ml-auto flex shrink-0 items-center">
           {saveLoaded && activeCampaignId && (
             <button
               type="button"
@@ -1149,6 +1150,7 @@ function ChatPage({
             </div>
           )}
           <button type="button" onClick={() => void handleNewChat()} disabled={isLoading || historyLoading} className="shrink-0 whitespace-nowrap px-4 py-2 border border-white/20 font-display text-[10px] tracking-[0.18em] uppercase text-accent-cyan/80 hover:border-accent-cyan/60 hover:bg-accent-cyan/10 disabled:opacity-40">{t('chat.newChat')}</button>
+          </div>
         </div>
 
       {messages.length === 0 ? (
