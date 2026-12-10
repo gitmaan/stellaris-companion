@@ -21,7 +21,9 @@
     "retry": "重试",
     "retrying": "正在重试...",
     "unknownDate": "未知日期",
-    "cancel": "取消"
+    "cancel": "取消",
+    "restartService": "重启服务",
+    "restarting": "正在重启..."
   },
   "status": {
     "ready": "系统在线",
@@ -974,7 +976,8 @@
     "saved": "已为这场战役保存风格。",
     "savedWhenReady": "风格已保存，分析就绪后会应用。",
     "saveError": "无法保存顾问风格。",
-    "loadSaveHelp": "加载存档后即可为这场战役设置顾问风格。"
+    "loadSaveHelp": "加载存档后即可为这场战役设置顾问风格。",
+    "campaignChanged": "保存此风格前当前战役已切换。"
   },
   "native": {
     "tray": {

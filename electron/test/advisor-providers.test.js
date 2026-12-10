@@ -1013,8 +1013,8 @@ test('model test rejects truncated, content-filtered, refused, and reasoning-onl
   assert.equal(toolCalls.ok, false)
   assert.equal(toolCalls.errorCode, 'PROVIDER_REQUEST_FAILED')
 
-  // Null / missing / stop finish_reason continue to pass as before.
-  for (const finish_reason of [null, undefined, 'stop']) {
+  // Null / missing / stop / end_turn / eos finish_reason all classify as complete (matching Python).
+  for (const finish_reason of [null, undefined, 'stop', 'end_turn', 'eos']) {
     const ok = await probeWithChoice({
       message: { content: '{"status":"ok"}' },
       ...(finish_reason !== undefined ? { finish_reason } : {}),

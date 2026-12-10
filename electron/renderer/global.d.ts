@@ -169,7 +169,7 @@ export interface ChroniclePublicationPayload {
 
 export interface ChroniclePublicationSummary {
   saveId: string
-  state: 'unpublished' | 'publishing' | 'published'
+  state: 'unpublished' | 'publishing' | 'published' | 'failed'
   title: string
   publicUrl: string | null
 }
@@ -205,6 +205,7 @@ declare global {
           continuity?: ChatContinuity,
         ) => Promise<BackendIpcResponse<ChatResponse>>
         retryIngestion: () => Promise<BackendIpcResponse<RetryIngestionResponse>>
+        restart: () => Promise<BackendIpcResponse<{ restarted: boolean }>>
         sessions: () => Promise<BackendIpcResponse<SessionsResponse>>
         playthroughs: (includeTrashed?: boolean) => Promise<BackendIpcResponse<PlaythroughsResponse>>
         conversations: (saveId: string) => Promise<BackendIpcResponse<ConversationsResponse>>
@@ -247,7 +248,7 @@ declare global {
         getChronicleCustom: (saveId?: string | null) => Promise<BackendIpcResponse<ChronicleCustomResponse>>
         setChronicleCustom: (customInstructions: string, saveId?: string | null) => Promise<BackendIpcResponse<ChronicleCustomResponse>>
         getSessionAdvisorCustom: () => Promise<BackendIpcResponse<AdvisorCustomResponse>>
-        setSessionAdvisorCustom: (customInstructions: string) => Promise<BackendIpcResponse<AdvisorCustomResponse>>
+        setSessionAdvisorCustom: (customInstructions: string, saveId?: string | null) => Promise<BackendIpcResponse<AdvisorCustomResponse>>
       }
       // Settings
       chatgpt: {

@@ -63,6 +63,28 @@ ADVISOR_PROVIDERS = {
 }
 
 GEMINI_BASE_URL = "https://generativelanguage.googleapis.com"
+DEFAULT_PROVIDER_TIMEOUT_SECONDS = 180.0
+
+
+def gemini_http_options(
+    timeout_seconds: float | None = None,
+    *,
+    include_base_url: bool = True,
+    retry_attempts: int | None = None,
+) -> types.HttpOptions:
+    """Build bounded google-genai HttpOptions with a finite millisecond timeout."""
+    effective_seconds = (
+        DEFAULT_PROVIDER_TIMEOUT_SECONDS if timeout_seconds is None else float(timeout_seconds)
+    )
+    kwargs: dict[str, Any] = {
+        "timeout": max(1000, int(round(effective_seconds * 1000))),
+    }
+    if include_base_url:
+        kwargs["base_url"] = GEMINI_BASE_URL
+    if retry_attempts is not None:
+        kwargs["retry_options"] = types.HttpRetryOptions(attempts=retry_attempts)
+    return types.HttpOptions(**kwargs)
+
 
 PROVIDER_BASE_URLS = {
     ADVISOR_PROVIDER_OLLAMA: "http://127.0.0.1:11434/v1",
@@ -161,7 +183,7 @@ class AdvisorProviderConfig:
     model: str
     base_url: str = ""
     api_key: str = ""
-    timeout_seconds: float = 180.0
+    timeout_seconds: float = DEFAULT_PROVIDER_TIMEOUT_SECONDS
 
     @classmethod
     def from_environment(
@@ -519,7 +541,11 @@ class GeminiAdvisorGenerator:
         config_kwargs: dict[str, Any] = {
             "system_instruction": system_prompt,
             "temperature": temperature,
-            "http_options": types.HttpOptions(retry_options=types.HttpRetryOptions(attempts=1)),
+            "http_options": gemini_http_options(
+                self.config.timeout_seconds,
+                include_base_url=False,
+                retry_attempts=1,
+            ),
         }
         if response_schema is not None:
             config_kwargs.update(
@@ -624,7 +650,13 @@ class GeminiAdvisorGenerator:
                 last_error = AdvisorProviderError(
                     _redact_sensitive_text(exc, self.config.api_key),
                     code=code,
-                    status_code=400 if code == "PROVIDER_CONTEXT_LIMIT" else 502,
+                    status_code=(
+                        400
+                        if code == "PROVIDER_CONTEXT_LIMIT"
+                        else 504
+                        if code == "PROVIDER_TIMEOUT"
+                        else 502
+                    ),
                 )
                 call["error_code"] = code
                 logger.info("Gemini generation: %s", json.dumps(call))
@@ -963,11 +995,17 @@ class OpenAICompatibleAdvisorGenerator:
                     )
                 if finish_normalized in ("insufficient_system_resource", "aborted"):
                     partial = None
-                    raise AdvisorProviderError(
+                    last_error = AdvisorProviderError(
                         f"{self.config.display_name} is temporarily overloaded and could not finish the response. Please try again.",
                         code="PROVIDER_UNAVAILABLE",
                         status_code=503,
                     )
+                    call["error_code"] = last_error.code
+                    if attempt + 1 < GENERATION_MAX_ATTEMPTS:
+                        call["transient_retry"] = True
+                        time.sleep(_TRANSIENT_RETRY_DELAY_SECONDS)
+                        continue
+                    break
                 if finish_normalized not in (None, "", "stop", "end_turn", "eos", "length"):
                     partial = None
                     raise AdvisorProviderError(
@@ -1235,7 +1273,7 @@ class SharedProviderPool:
 
                     gemini_client = genai.Client(
                         api_key=config.api_key,
-                        http_options=types.HttpOptions(base_url=GEMINI_BASE_URL),
+                        http_options=gemini_http_options(config.timeout_seconds),
                     )
             generator = create_advisor_generator(
                 config=config,

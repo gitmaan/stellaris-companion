@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next'
 interface AdvisorInfoPanelProps {
   isOpen: boolean
   onClose: () => void
+  saveId: string | null
   saveLoaded: boolean
   empireName: string | null
   gameDate: string | null
@@ -28,6 +29,7 @@ function displayName(value: string): string {
 export default function AdvisorInfoPanel({
   isOpen,
   onClose,
+  saveId,
   saveLoaded,
   empireName,
   gameDate,
@@ -98,7 +100,7 @@ export default function AdvisorInfoPanel({
     setSaving(true)
     setSaveResult(null)
     try {
-      const res = await window.electronAPI.backend.setSessionAdvisorCustom(customInstructions)
+      const res = await window.electronAPI.backend.setSessionAdvisorCustom(customInstructions, saveId)
       if (res && typeof res === 'object' && 'ok' in res && res.ok) {
         const persisted = !!res.data.persisted
         setCustomInstructions((res.data.custom_instructions || '') as string)
@@ -107,7 +109,10 @@ export default function AdvisorInfoPanel({
           message: persisted ? t('advisorPanel.saved') : t('advisorPanel.savedWhenReady'),
         })
       } else {
-        const message = (res as any)?.error || t('advisorPanel.saveError')
+        const code = (res as { code?: string })?.code
+        const message = code === 'CAMPAIGN_CHANGED'
+          ? t('advisorPanel.campaignChanged')
+          : (res as { error?: string })?.error || t('advisorPanel.saveError')
         setSaveResult({ ok: false, message })
       }
     } catch (e) {

@@ -5,11 +5,13 @@ const test = require('node:test')
 const { createBackendClient } = require('../main/backendClient')
 const {
   createBackendReadyWatcher,
+  createCrashRecoveryScheduler,
   createRestartSerializer,
   parseBackendReadyLine,
   terminateChildProcess,
   validateBackendHealthResponse,
 } = require('../main/backendLifecycle')
+const { registerBackendIpcHandlers } = require('../main/ipc/backend')
 const { createHealthCheckManager } = require('../main/healthcheck')
 const { sanitizeWindowBounds } = require('../main/windowBounds')
 
@@ -33,7 +35,7 @@ test('backendClient timeout aborts stalled response.text() body reads', async ()
 
   await assert.rejects(
     client.callBackendApiOrThrow('/api/health', { timeoutMs: 25 }),
-    (err) => err.name === 'AbortError',
+    (err) => err.name === 'BackendApiError' && err.code === 'BACKEND_TIMEOUT' && err.httpStatus === 504,
   )
 })
 
@@ -310,4 +312,201 @@ test('lifetime backend ready watcher stays attached across slow startup and invo
   })
   assert.deepEqual(readyEvents, [ready])
   assert.equal(child.stdout.listenerCount('data'), 0)
+})
+
+test('backendClient enforces defaultTimeoutMs unless explicitly disabled', async () => {
+  const client = createBackendClient({
+    host: '127.0.0.1',
+    getPort: () => 8742,
+    getAuthToken: () => 'tok',
+    defaultTimeoutMs: 25,
+    fetchImpl: async (_url, options) => new Promise((_resolve, reject) => {
+      options.signal.addEventListener('abort', () => {
+        const err = new Error('The operation was aborted')
+        err.name = 'AbortError'
+        reject(err)
+      })
+    }),
+  })
+
+  await assert.rejects(
+    client.callBackendApiOrThrow('/api/sessions'),
+    (err) => err.name === 'BackendApiError' && err.code === 'BACKEND_TIMEOUT' && err.httpStatus === 504,
+  )
+  const envelope = await client.callBackendApiEnvelope('/api/sessions')
+  assert.equal(envelope.ok, false)
+  assert.equal(envelope.code, 'BACKEND_TIMEOUT')
+  assert.equal(envelope.http_status, 504)
+
+  let receivedSignal = 'unset'
+  const unboundedClient = createBackendClient({
+    host: '127.0.0.1',
+    getPort: () => 8742,
+    getAuthToken: () => 'tok',
+    defaultTimeoutMs: 25,
+    fetchImpl: async (_url, options) => {
+      receivedSignal = options.signal
+      return { ok: true, status: 200, text: async () => '{"ok":true}' }
+    },
+  })
+  const result = await unboundedClient.callBackendApiOrThrow('/api/sessions', { timeoutMs: 0 })
+  assert.deepEqual(result, { ok: true })
+  assert.equal(receivedSignal, undefined)
+})
+
+test('crashRecoveryScheduler restarts with backoff, caps crash loops, and resets after stability', async () => {
+  const events = []
+  let nowMs = 1_000
+  let quitting = false
+  let inFlight = false
+
+  const scheduler = createCrashRecoveryScheduler({
+    restartBackend: async (settings) => {
+      events.push(`restart:${settings.tag}`)
+    },
+    getSettings: async () => ({ tag: 'current' }),
+    isQuitting: () => quitting,
+    isRestartInFlight: () => inFlight,
+    maxAttempts: 2,
+    windowMs: 60_000,
+    backoffDelaysMs: [10, 15],
+    stableResetMs: 25,
+    now: () => nowMs,
+    onScheduled: ({ attempt, delayMs }) => events.push(`scheduled:${attempt}:${delayMs}`),
+    onExhausted: ({ attempts }) => events.push(`exhausted:${attempts}`),
+  })
+
+  // History upgrade failures and quitting never schedule restarts
+  assert.equal(scheduler.handleUnexpectedExit({ reason: 'history_upgrade_failed' }).scheduled, false)
+  quitting = true
+  assert.equal(scheduler.handleUnexpectedExit({ reason: 'crash' }).scheduled, false)
+  quitting = false
+  inFlight = true
+  assert.equal(scheduler.handleUnexpectedExit({ reason: 'crash' }).scheduled, false)
+  inFlight = false
+
+  // First two crashes schedule restarts
+  const first = scheduler.handleUnexpectedExit({ reason: 'crash' })
+  assert.equal(first.scheduled, true)
+  assert.equal(first.delayMs, 10)
+  await new Promise((r) => setTimeout(r, 30))
+  assert.deepEqual(events, ['scheduled:1:10', 'restart:current'])
+
+  nowMs += 5_000
+  const second = scheduler.handleUnexpectedExit({ reason: 'crash' })
+  assert.equal(second.scheduled, true)
+  assert.equal(second.delayMs, 15)
+  await new Promise((r) => setTimeout(r, 35))
+  assert.deepEqual(events, ['scheduled:1:10', 'restart:current', 'scheduled:2:15', 'restart:current'])
+
+  // Third crash within window exhausts budget
+  nowMs += 5_000
+  const third = scheduler.handleUnexpectedExit({ reason: 'crash' })
+  assert.equal(third.scheduled, false)
+  assert.equal(third.exhausted, true)
+  assert.equal(events.at(-1), 'exhausted:2')
+
+  // Staying healthy clears the crash counter
+  scheduler.notifyHealthy()
+  await new Promise((r) => setTimeout(r, 40))
+  assert.equal(scheduler.getRecentCrashCount(), 0)
+
+  const recovered = scheduler.handleUnexpectedExit({ reason: 'crash' })
+  assert.equal(recovered.scheduled, true)
+  scheduler.cancel()
+  assert.equal(scheduler.isPending(), false)
+})
+
+test('backend IPC forwards save_id on advisor custom instructions and invokes manual restart', async () => {
+  const handlers = new Map()
+  const calls = []
+  let restarted = 0
+  registerBackendIpcHandlers({
+    ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) },
+    validateSender: () => {},
+    getResolvedLanguage: () => 'en',
+    callBackendApiEnvelope: async (endpoint, options) => {
+      calls.push({ endpoint, options })
+      return { ok: true, data: {} }
+    },
+    restartBackend: async () => {
+      restarted += 1
+    },
+  })
+
+  await handlers.get('backend:set-session-advisor-custom')({}, {
+    custom_instructions: 'Speak concisely.',
+    save_id: 'save-abc',
+  })
+  assert.equal(calls[0].endpoint, '/api/session-advisor-custom')
+  assert.deepEqual(JSON.parse(calls[0].options.body), {
+    custom_instructions: 'Speak concisely.',
+    save_id: 'save-abc',
+  })
+
+  const restartResult = await handlers.get('backend:restart')({})
+  assert.deepEqual(restartResult, { ok: true, data: { restarted: true } })
+  assert.equal(restarted, 1)
+
+  const failingHandlers = new Map()
+  registerBackendIpcHandlers({
+    ipcMain: { handle: (channel, handler) => failingHandlers.set(channel, handler) },
+    validateSender: () => {},
+    getResolvedLanguage: () => 'en',
+    callBackendApiEnvelope: async () => ({ ok: true, data: {} }),
+    restartBackend: async () => {
+      throw new Error('Python backend failed to become ready')
+    },
+  })
+  const failedRestart = await failingHandlers.get('backend:restart')({})
+  assert.equal(failedRestart.ok, false)
+  assert.match(failedRestart.error, /failed to become ready/)
+})
+
+test('crashRecoveryScheduler retries through startup crashes when wired with real restartSerializer', async () => {
+  const events = []
+  let nowMs = 10_000
+  let startCount = 0
+
+  const serializer = createRestartSerializer({
+    stopBackend: async () => {},
+    startBackend: async () => {
+      startCount += 1
+      events.push(`start:${startCount}`)
+      // Simulate child exiting before readiness while serializer is in flight
+      scheduler.handleUnexpectedExit({ reason: 'crash' })
+      throw new Error('Python backend failed to become ready')
+    },
+    startHealthCheck: () => {},
+    isQuitting: () => false,
+    restartDelayMs: 5,
+  })
+
+  const scheduler = createCrashRecoveryScheduler({
+    restartBackend: (settings) => serializer.restart(settings),
+    getSettings: async () => ({ tag: 'cfg' }),
+    isQuitting: () => false,
+    isRestartInFlight: () => serializer.isInFlight(),
+    maxAttempts: 3,
+    windowMs: 60_000,
+    backoffDelaysMs: [10, 10, 10],
+    now: () => nowMs,
+    onScheduled: ({ attempt }) => events.push(`scheduled:${attempt}`),
+    onExhausted: ({ attempts }) => events.push(`exhausted:${attempts}`),
+  })
+
+  const initial = scheduler.handleUnexpectedExit({ reason: 'crash' })
+  assert.equal(initial.scheduled, true)
+  await new Promise((r) => setTimeout(r, 150))
+
+  assert.equal(startCount, 3)
+  assert.deepEqual(events, [
+    'scheduled:1',
+    'start:1',
+    'scheduled:2',
+    'start:2',
+    'scheduled:3',
+    'start:3',
+    'exhausted:3',
+  ])
 })

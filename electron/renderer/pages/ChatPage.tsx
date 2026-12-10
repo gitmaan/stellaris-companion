@@ -251,6 +251,7 @@ function ChatPage({
   const [ingestionStage, setIngestionStage] = useState<string | null>(null)
   const [ingestionError, setIngestionError] = useState<string | null>(null)
   const [retryingIngestion, setRetryingIngestion] = useState(false)
+  const [restartingBackend, setRestartingBackend] = useState(false)
   const [empireName, setEmpireName] = useState<string | null>(null)
   const [gameDate, setGameDate] = useState<string | null>(null)
   const [advisorConfigured, setAdvisorConfigured] = useState<boolean | null>(null)
@@ -313,6 +314,17 @@ function ChatPage({
         }
         campaignIdRef.current = campaignId
         setActiveCampaignId(campaignId)
+      } else if (!campaignId && campaignIdRef.current !== null && status?.precompute_ready === false && status?.ingestion?.stage === 'error') {
+        // Switching to a different campaign whose Tier-2 load failed invalidated save_id.
+        // Clear the prior campaign's transcript so the failure alert doesn't sit over another empire.
+        chatGenerationRef.current += 1
+        sendingRef.current = false
+        campaignIdRef.current = null
+        setActiveCampaignId(null)
+        setMessages([])
+        setSessionKey(createSessionKey())
+        setIsLoading(false)
+        setAdvisorPanelOpen(false)
       }
       if (status?.empire_type) {
         setEmpireType(status.empire_type)
@@ -638,6 +650,22 @@ function ChatPage({
     }
   }, [backend, retryingIngestion, showToast, t])
 
+  const handleRestartBackend = useCallback(async () => {
+    if (restartingBackend) return
+    setRestartingBackend(true)
+    try {
+      const result = await backend.restart()
+      if (result.error || !result.data?.restarted) {
+        showToast({
+          type: 'error',
+          message: result.error || t('visualQuality.offline'),
+        })
+      }
+    } finally {
+      if (isMountedRef.current) setRestartingBackend(false)
+    }
+  }, [backend, restartingBackend, showToast, t])
+
   const ingestionFailed = Boolean(
     backendConnected && !precomputeReady && (ingestionStage === 'error' || Boolean(ingestionError)),
   )
@@ -649,9 +677,10 @@ function ChatPage({
     <div className="chat-column flex flex-col h-full min-h-0 relative w-full max-w-[1000px] mx-auto">
       <StoryContinuityPanel saveId={activeCampaignId} isActive={isActive} />
       <AdvisorInfoPanel
-        key={campaignIdRef.current}
+        key={activeCampaignId ?? 'no-campaign'}
         isOpen={advisorPanelOpen}
         onClose={() => setAdvisorPanelOpen(false)}
+        saveId={activeCampaignId}
         saveLoaded={saveLoaded && precomputeReady}
         empireName={empireName}
         gameDate={gameDate}
@@ -769,11 +798,21 @@ function ChatPage({
                         {t('chat.errors.openProviderSettings')}
                       </HUDButton>
                     ) : backendConnected === false ? (
-                      onReportIssue && (
-                        <HUDButton type="button" variant="secondary" onClick={onReportIssue}>
-                          {t('common.reportIssue')}
+                      <div className="flex flex-wrap gap-2">
+                        <HUDButton
+                          type="button"
+                          variant="primary"
+                          onClick={() => void handleRestartBackend()}
+                          disabled={restartingBackend}
+                        >
+                          {restartingBackend ? t('common.restarting') : t('common.restartService')}
                         </HUDButton>
-                      )
+                        {onReportIssue && (
+                          <HUDButton type="button" variant="secondary" onClick={onReportIssue}>
+                            {t('common.reportIssue')}
+                          </HUDButton>
+                        )}
+                      </div>
                     ) : (backendConnected && !saveLoaded) ? (
                       <HUDButton type="button" variant="secondary" onClick={onOpenSaveSettings}>
                         {t('visualQuality.saveSettings')}

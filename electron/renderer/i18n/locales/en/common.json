@@ -21,7 +21,9 @@
     "retry": "Retry",
     "retrying": "Retrying...",
     "unknownDate": "Unknown date",
-    "cancel": "Cancel"
+    "cancel": "Cancel",
+    "restartService": "Restart Service",
+    "restarting": "Restarting..."
   },
   "onboarding": {
     "step": "STEP {{current}} / {{total}}",
@@ -338,7 +340,8 @@
     "saved": "Style saved for this campaign.",
     "savedWhenReady": "Style saved and will apply when analysis is ready.",
     "saveError": "The Advisor style could not be saved.",
-    "loadSaveHelp": "Load a save to choose an Advisor style for this campaign."
+    "loadSaveHelp": "Load a save to choose an Advisor style for this campaign.",
+    "campaignChanged": "The active campaign changed before this style was saved."
   },
   "chronicle": {
     "page": {

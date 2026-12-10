@@ -46,7 +46,7 @@ function samplePublication(overrides = {}) {
   }
 }
 
-function createHarness(fetchImpl) {
+function createHarness(fetchImpl, extraOptions = {}) {
   const store = new MemoryStore()
   const secrets = new Map()
   const service = createChroniclePublishingService({
@@ -57,6 +57,7 @@ function createHarness(fetchImpl) {
     isEncryptionAvailable: () => true,
     fetchImpl,
     apiBaseUrl: 'https://example.test/api/chronicles',
+    ...extraOptions,
   })
   return { service, store, secrets }
 }
@@ -173,9 +174,128 @@ test('preserves the idempotency identifier when the first network request fails'
   ))
   const pending = store.get('chroniclePublications')[0]
   assert.match(pending.clientPublicationId, /^[0-9a-f-]{36}$/)
+  assert.equal(pending.state, 'failed')
+  assert.equal(service.listLocal()[0].state, 'failed')
 
   await service.publish(samplePublication())
   assert.equal(requestBodies[0].client_publication_id, requestBodies[1].client_publication_id)
+})
+
+test('rejects chunked responses exceeding the size limit without buffering unboundedly', async () => {
+  const { service } = createHarness(async () => {
+    const oversizedChunk = new Uint8Array(70 * 1024).fill(97)
+    return {
+      ok: true,
+      status: 201,
+      headers: { get: () => null },
+      body: new ReadableStream({
+        start(controller) {
+          controller.enqueue(oversizedChunk)
+          controller.close()
+        },
+      }),
+    }
+  })
+
+  await assert.rejects(service.publish(samplePublication()), (error) => (
+    error instanceof ChroniclePublishingError && error.code === 'invalid_response'
+  ))
+})
+
+test('aborts stalled response body reads when the real request timeout expires', async () => {
+  const { service } = createHarness(async (_url, init) => ({
+    ok: true,
+    status: 201,
+    headers: { get: () => null },
+    text: () => new Promise((_resolve, reject) => {
+      init.signal.addEventListener('abort', () => {
+        const err = new Error('The operation was aborted')
+        err.name = 'AbortError'
+        reject(err)
+      })
+    }),
+  }), { requestTimeoutMs: 25 })
+
+  await assert.rejects(service.publish(samplePublication()), (error) => (
+    error instanceof ChroniclePublishingError && error.code === 'timeout'
+  ))
+
+  let readerAborted = false
+  const { service: streamingService } = createHarness(async (_url, init) => ({
+    ok: true,
+    status: 201,
+    headers: { get: () => null },
+    body: {
+      getReader: () => ({
+        read: () => new Promise((_resolve, reject) => {
+          init.signal.addEventListener('abort', () => {
+            readerAborted = true
+            const err = new Error('The operation was aborted')
+            err.name = 'AbortError'
+            reject(err)
+          })
+        }),
+        cancel: async () => {},
+        releaseLock: () => {},
+      }),
+    },
+  }), { requestTimeoutMs: 25 })
+
+  await assert.rejects(streamingService.publish(samplePublication()), (error) => (
+    error instanceof ChroniclePublishingError && error.code === 'timeout'
+  ))
+  assert.equal(readerAborted, true)
+})
+
+test('malformed 2xx receipt transitions initial publication to failed and late failures never clobber published receipts', async () => {
+  const { service, store } = createHarness(async () => Response.json({}, { status: 201 }))
+  await assert.rejects(service.publish(samplePublication()), (error) => (
+    error instanceof ChroniclePublishingError && error.code === 'invalid_response'
+  ))
+  assert.equal(store.get('chroniclePublications')[0].state, 'failed')
+
+  let releaseFirst
+  let call = 0
+  const { service: raceService } = createHarness(async () => {
+    call += 1
+    if (call === 1) {
+      await new Promise((resolve) => { releaseFirst = resolve })
+      throw new Error('late network error')
+    }
+    return Response.json(receiptResponse(1), { status: 201 })
+  })
+
+  const first = raceService.publish(samplePublication())
+  const second = await raceService.publish(samplePublication())
+  assert.equal(second.revision, 1)
+  releaseFirst()
+  await assert.rejects(first, (error) => (
+    error instanceof ChroniclePublishingError && error.code === 'network_error'
+  ))
+  assert.equal(raceService.listLocal()[0].state, 'published')
+  assert.equal(raceService.listLocal()[0].publicUrl, receiptResponse(1).public_url)
+})
+
+test('oversized Content-Length aborts signal and cancels the body stream', async () => {
+  let signalAborted = false
+  let bodyCancelled = false
+  const { service } = createHarness(async (_url, init) => {
+    init.signal.addEventListener('abort', () => { signalAborted = true })
+    return {
+      ok: true,
+      status: 201,
+      headers: { get: (name) => (name.toLowerCase() === 'content-length' ? String(100 * 1024) : null) },
+      body: {
+        cancel: async () => { bodyCancelled = true },
+      },
+    }
+  })
+
+  await assert.rejects(service.publish(samplePublication()), (error) => (
+    error instanceof ChroniclePublishingError && error.code === 'invalid_response'
+  ))
+  assert.equal(signalAborted, true)
+  assert.equal(bodyCancelled, true)
 })
 
 test('refuses to create a management key without encrypted credential storage', () => {

@@ -27,7 +27,6 @@ if str(PROJECT_ROOT) not in sys.path:
 
 try:
     from google import genai
-    from google.genai import types
 except ModuleNotFoundError as exc:
     if (
         "No module named" in str(exc)
@@ -42,11 +41,11 @@ except ModuleNotFoundError as exc:
 from backend.core.advisor_memory import sanitize_advisor_memory
 from backend.core.advisor_providers import (
     ADVISOR_PROVIDER_GEMINI,
-    GEMINI_BASE_URL,
     AdvisorGenerator,
     AdvisorProviderConfig,
     AdvisorProviderError,
     create_advisor_generator,
+    gemini_http_options,
 )
 from backend.core.conversation import MAX_CHAT_MESSAGE_CHARS, ConversationManager
 from backend.core.error_reference import error_reference, local_failure_cause
@@ -143,7 +142,7 @@ class Companion:
         if self.advisor_provider_config.provider == ADVISOR_PROVIDER_GEMINI and self.api_key:
             self.client = genai.Client(
                 api_key=self.api_key,
-                http_options=types.HttpOptions(base_url=GEMINI_BASE_URL),
+                http_options=gemini_http_options(self.advisor_provider_config.timeout_seconds),
             )
         self._advisor_generator = advisor_generator or create_advisor_generator(
             config=self.advisor_provider_config,

@@ -1,3 +1,5 @@
+const http = require('node:http')
+
 class BackendApiError extends Error {
   constructor(message, { httpStatus, code, retryAfterMs, details } = {}) {
     super(message)
@@ -82,12 +84,58 @@ function extractBackendErrorFields(parsedBody, rawBody) {
   }
 }
 
+const DEFAULT_BACKEND_TIMEOUT_MS = 30_000
+const UNDICI_HEADERS_TIMEOUT_GUARD_MS = 250_000
+
+function requestLoopbackHttp({ host, port, endpoint, method = 'GET', headers = {}, body, signal }) {
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      {
+        host,
+        port,
+        path: endpoint,
+        method,
+        headers,
+        signal,
+      },
+      (res) => {
+        const chunks = []
+        res.on('data', (chunk) => chunks.push(chunk))
+        res.on('end', () => {
+          const rawBody = Buffer.concat(chunks).toString('utf8')
+          const status = res.statusCode || 0
+          resolve({
+            ok: status >= 200 && status < 300,
+            status,
+            text: async () => rawBody,
+          })
+        })
+        res.on('error', reject)
+      },
+    )
+    // Let our explicit AbortController enforce the configured deadline rather than
+    // Node/Undici's 300s default headers timeout on long LLM/Chronicle calls.
+    req.setTimeout(0)
+    req.on('error', reject)
+    if (body !== undefined && body !== null) {
+      req.write(typeof body === 'string' || Buffer.isBuffer(body) ? body : String(body))
+    }
+    req.end()
+  })
+}
+
 /**
  * Creates a backend client bound to the current backend port/token.
  *
  * This keeps the "IPC envelope" logic centralized as the single source of truth.
  */
-function createBackendClient({ host, getPort, getAuthToken, fetchImpl = globalThis.fetch }) {
+function createBackendClient({
+  host,
+  getPort,
+  getAuthToken,
+  fetchImpl = globalThis.fetch,
+  defaultTimeoutMs = DEFAULT_BACKEND_TIMEOUT_MS,
+}) {
   if (!host) throw new Error('createBackendClient: host is required')
   if (typeof getPort !== 'function') throw new Error('createBackendClient: getPort() is required')
   if (typeof getAuthToken !== 'function') throw new Error('createBackendClient: getAuthToken() is required')
@@ -106,16 +154,19 @@ function createBackendClient({ host, getPort, getAuthToken, fetchImpl = globalTh
     const url = `http://${host}:${port}${endpoint}`
 
     const { timeoutMs, ...restOptions } = options
-    const controller = timeoutMs ? new AbortController() : null
-    const timer = timeoutMs
+    const effectiveTimeoutMs = timeoutMs === undefined ? defaultTimeoutMs : timeoutMs
+    const hasTimeout = Number.isFinite(effectiveTimeoutMs) && effectiveTimeoutMs > 0
+    const controller = hasTimeout ? new AbortController() : null
+    const timer = hasTimeout
       ? setTimeout(() => {
         try {
           controller.abort()
         } catch {
           // ignore
         }
-      }, timeoutMs)
+      }, effectiveTimeoutMs)
       : null
+    timer?.unref?.()
 
     const fetchOptions = {
       ...restOptions,
@@ -130,7 +181,20 @@ function createBackendClient({ host, getPort, getAuthToken, fetchImpl = globalTh
     let response
     let rawBody = ''
     try {
-      response = await fetchImpl(url, fetchOptions)
+      const useLoopbackHttp = fetchImpl === globalThis.fetch
+        && hasTimeout
+        && effectiveTimeoutMs > UNDICI_HEADERS_TIMEOUT_GUARD_MS
+      response = useLoopbackHttp
+        ? await requestLoopbackHttp({
+          host,
+          port,
+          endpoint,
+          method: restOptions.method || 'GET',
+          headers: fetchOptions.headers,
+          body: restOptions.body,
+          signal: fetchOptions.signal,
+        })
+        : await fetchImpl(url, fetchOptions)
       try {
         rawBody = await response.text()
       } catch (bodyError) {
@@ -139,6 +203,14 @@ function createBackendClient({ host, getPort, getAuthToken, fetchImpl = globalTh
         }
         rawBody = ''
       }
+    } catch (error) {
+      if (controller?.signal?.aborted) {
+        throw new BackendApiError('The local backend timed out before responding.', {
+          code: 'BACKEND_TIMEOUT',
+          httpStatus: 504,
+        })
+      }
+      throw error
     } finally {
       if (timer) clearTimeout(timer)
     }

@@ -18,7 +18,8 @@ Environment Variables:
     STELLARIS_ADVISOR_API_KEY: API key for DeepSeek, OpenRouter, or a custom provider
     STELLARIS_API_TOKEN: Bearer token for API authentication (required)
     STELLARIS_DB_PATH: Path to SQLite history DB (optional)
-    STELLARIS_SAVE_PATH: Path to a specific save file to load (optional)
+    STELLARIS_SAVE_PATH: Path to a specific save file to load (optional explicit override)
+    STELLARIS_LAST_SAVE_PATH: Resume hint from last session; yields to newer saves (optional)
     STELLARIS_SAVE_DIR: Path to a Stellaris "save games" directory to search/watch (optional)
 
 The server listens on 127.0.0.1:8742 by default (localhost only for security).
@@ -365,13 +366,35 @@ def _normalize_input_path(raw_path: str) -> Path | None:
         return None
 
 
+def _pick_newer_existing_save(discovered: Path | None, hint: Path | None) -> Path | None:
+    """Choose the newer readable save between a discovered file and a resume hint."""
+    discovered_mtime: int | None = None
+    if discovered is not None:
+        try:
+            discovered_mtime = discovered.stat().st_mtime_ns
+        except OSError:
+            discovered = None
+
+    hint_mtime: int | None = None
+    if hint is not None:
+        try:
+            hint_mtime = hint.stat().st_mtime_ns
+        except OSError:
+            hint = None
+
+    if discovered is not None and hint is not None:
+        assert discovered_mtime is not None and hint_mtime is not None
+        return hint if hint_mtime >= discovered_mtime else discovered
+    return discovered or hint
+
+
 def resolve_save_inputs(args: argparse.Namespace) -> tuple[Path | None, list[Path] | None]:
     """Resolve initial save file and watch paths from args/env.
 
     Precedence:
       1) CLI --save-path (file)
-      2) STELLARIS_SAVE_PATH (file or directory)
-      3) STELLARIS_SAVE_DIR (directory to search/watch)
+      2) STELLARIS_SAVE_PATH (explicit file or directory override)
+      3) Newest save across STELLARIS_SAVE_DIR and optional STELLARIS_LAST_SAVE_PATH resume hint
       4) platform defaults (Python-side)
     """
     from stellaris_companion.save_loader import find_most_recent_save_in_directory
@@ -384,10 +407,12 @@ def resolve_save_inputs(args: argparse.Namespace) -> tuple[Path | None, list[Pat
         logger.warning("Ignoring --save-path (not a readable file): %s", args.save_path)
 
     env_save_path = os.environ.get("STELLARIS_SAVE_PATH")
+    env_last_save_path = os.environ.get("STELLARIS_LAST_SAVE_PATH")
     env_save_dir = os.environ.get("STELLARIS_SAVE_DIR")
 
     save_dir: Path | None = None
     save_file: Path | None = None
+    resume_hint_file: Path | None = None
 
     if env_save_path:
         p = _normalize_input_path(env_save_path)
@@ -401,6 +426,18 @@ def resolve_save_inputs(args: argparse.Namespace) -> tuple[Path | None, list[Pat
         except OSError:
             logger.warning("Ignoring STELLARIS_SAVE_PATH (invalid): %s", env_save_path)
 
+    if not save_file and env_last_save_path:
+        p = _normalize_input_path(env_last_save_path)
+        try:
+            if p and p.exists() and p.is_file():
+                resume_hint_file = p
+            else:
+                logger.debug(
+                    "Ignoring STELLARIS_LAST_SAVE_PATH (not found): %s", env_last_save_path
+                )
+        except OSError:
+            logger.debug("Ignoring STELLARIS_LAST_SAVE_PATH (invalid): %s", env_last_save_path)
+
     if not save_dir and env_save_dir:
         p = _normalize_input_path(env_save_dir)
         try:
@@ -413,11 +450,26 @@ def resolve_save_inputs(args: argparse.Namespace) -> tuple[Path | None, list[Pat
 
     watch_paths = [save_dir] if save_dir else None
 
-    # If we have a directory but no explicit file, pick the latest within that directory.
-    if save_dir and not save_file:
-        save_file = find_most_recent_save_in_directory(save_dir)
+    # If we have no explicit file override, always discover the newest save in the
+    # configured directory (or platform defaults) so saves created while Companion was
+    # closed are loaded immediately, using STELLARIS_LAST_SAVE_PATH only as a tie-breaker
+    # or fallback when no configured directory overrides it.
+    if not save_file:
+        if save_dir is not None:
+            newest_in_dir = find_most_recent_save_in_directory(save_dir)
+            hint_in_dir = None
+            if resume_hint_file is not None:
+                try:
+                    if resume_hint_file.is_relative_to(save_dir):
+                        hint_in_dir = resume_hint_file
+                except ValueError:
+                    hint_in_dir = None
+            save_file = _pick_newer_existing_save(newest_in_dir, hint_in_dir)
+        elif resume_hint_file is not None:
+            newest_default = find_initial_save()
+            save_file = _pick_newer_existing_save(newest_default, resume_hint_file)
         if save_file:
-            logger.info(f"Found save file in configured directory: {save_file.name}")
+            logger.info(f"Found initial save file: {save_file.name}")
 
     return save_file, watch_paths
 

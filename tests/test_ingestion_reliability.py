@@ -149,3 +149,144 @@ def test_an_empire_with_no_origin_read_has_none_for_the_panel(campaign_state):
 
     assert health["empire_ethics"] == [] and health["empire_civics"] == []
     assert "empire_authority" not in health and "empire_origin" not in health
+
+
+def test_advisor_custom_instructions_reject_stale_save_id(campaign_state):
+    db, companion, manager, ingest, client = campaign_state
+    headers = {"Authorization": "Bearer test-token"}
+    a_id = ingest("A")
+    b_id = ingest("B")
+    assert a_id != b_id
+
+    response = client.post(
+        "/api/session-advisor-custom",
+        headers=headers,
+        json={"custom_instructions": "STALE_A_STYLE", "save_id": a_id},
+    )
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "CAMPAIGN_CHANGED"
+    assert companion.custom_instructions is None
+    assert db.get_session_advisor_custom(session_id=db.get_active_session_id(b_id)) is None
+
+    ok_response = client.post(
+        "/api/session-advisor-custom",
+        headers=headers,
+        json={"custom_instructions": "FRESH_B_STYLE", "save_id": b_id},
+    )
+    assert ok_response.status_code == 200
+    assert ok_response.json()["persisted"] is True
+    assert companion.custom_instructions == "FRESH_B_STYLE"
+
+
+def test_resolve_current_save_id_does_not_fabricate_t0_fallback_while_loading(campaign_state):
+    _, _, manager, ingest, client = campaign_state
+    headers = {"Authorization": "Bearer test-token"}
+    a_id = ingest("A")
+
+    # Simulate switching to a different campaign whose Tier-0 ran but Tier-2 hasn't committed yet.
+    with manager._lock:
+        manager._status.save_loaded = True
+        manager._status.save_id = None
+        manager._status.t2_ready = False
+        manager._status.t2_meta = {}
+        manager._status.t0_meta = {"name": "New Empire", "date": "2200.01.01"}
+
+    playthroughs = client.get("/api/playthroughs", headers=headers).json()
+    assert playthroughs["current_save_id"] is None
+    assert all(not item["is_current"] for item in playthroughs["playthroughs"])
+    assert any(item["save_id"] == a_id for item in playthroughs["playthroughs"])
+
+    custom = client.get("/api/chronicle-custom-instructions", headers=headers).json()
+    assert custom["persisted"] is False
+
+
+def test_resolve_save_inputs_prefers_newer_save_over_last_save_hint(tmp_path, monkeypatch):
+    import argparse
+    import os
+
+    from backend.electron_main import resolve_save_inputs
+
+    save_dir = tmp_path / "saves"
+    older = save_dir / "empire_a" / "autosave_old.sav"
+    newer = save_dir / "empire_b" / "autosave_new.sav"
+    older.parent.mkdir(parents=True)
+    newer.parent.mkdir(parents=True)
+    older.write_bytes(b"old")
+    newer.write_bytes(b"new")
+    os.utime(older, (1_000, 1_000))
+    os.utime(newer, (2_000, 2_000))
+
+    monkeypatch.delenv("STELLARIS_SAVE_PATH", raising=False)
+    monkeypatch.setenv("STELLARIS_SAVE_DIR", str(save_dir))
+    monkeypatch.setenv("STELLARIS_LAST_SAVE_PATH", str(older))
+
+    args = argparse.Namespace(save_path=None)
+    resolved, watch_paths = resolve_save_inputs(args)
+    assert resolved == newer.resolve()
+    assert watch_paths == [save_dir.resolve()]
+
+    # Explicit STELLARIS_SAVE_PATH still overrides newest-save lookup.
+    monkeypatch.setenv("STELLARIS_SAVE_PATH", str(older))
+    explicit_resolved, _ = resolve_save_inputs(args)
+    assert explicit_resolved == older.resolve()
+
+    # Switching STELLARIS_SAVE_DIR ignores a stale hint outside the newly configured folder.
+    other_dir = tmp_path / "other_saves"
+    other_save = other_dir / "autosave.sav"
+    other_dir.mkdir()
+    other_save.write_bytes(b"other")
+    os.utime(other_save, (500, 500))
+    monkeypatch.delenv("STELLARIS_SAVE_PATH", raising=False)
+    monkeypatch.setenv("STELLARIS_SAVE_DIR", str(other_dir))
+    monkeypatch.setenv("STELLARIS_LAST_SAVE_PATH", str(newer))
+    switched_resolved, _ = resolve_save_inputs(args)
+    assert switched_resolved == other_save.resolve()
+
+    # With no STELLARIS_SAVE_DIR, compare platform defaults against STELLARIS_LAST_SAVE_PATH.
+    monkeypatch.delenv("STELLARIS_SAVE_DIR", raising=False)
+    monkeypatch.setenv("STELLARIS_LAST_SAVE_PATH", str(older))
+    with patch("backend.electron_main.find_initial_save", return_value=newer):
+        default_resolved, default_watch = resolve_save_inputs(args)
+    assert default_resolved == newer
+    assert default_watch is None
+
+    # If the newly discovered file vanishes before stat(), fall back to the existing resume hint.
+    vanished = save_dir / "empire_b" / "vanished.sav"
+    monkeypatch.setenv("STELLARIS_SAVE_DIR", str(save_dir))
+    monkeypatch.setenv("STELLARIS_LAST_SAVE_PATH", str(older))
+    with patch(
+        "stellaris_companion.save_loader.find_most_recent_save_in_directory",
+        return_value=vanished,
+    ):
+        fallback_resolved, _ = resolve_save_inputs(args)
+    assert fallback_resolved == older.resolve()
+
+
+def test_trash_delete_and_unscoped_chat_guard_loading_campaigns(campaign_state):
+    db, companion, manager, ingest, client = campaign_state
+    headers = {"Authorization": "Bearer test-token"}
+    a_id = ingest("A")
+
+    # Simulate campaign switch in progress (save_id cleared, Tier 2 pending)
+    with manager._lock:
+        manager._status.save_loaded = True
+        manager._status.save_id = None
+        manager._status.t2_ready = False
+        manager._status.t2_meta = {}
+        manager._status.pending_save_path = "/tmp/loading.sav"
+        manager._status.stage = "precomputing_t2"
+
+    trash_res = client.post(f"/api/playthroughs/{a_id}/trash", headers=headers)
+    assert trash_res.status_code == 409
+
+    # Even if an unscoped /api/chat raced past health while save_id was cleared, block it.
+    with patch.object(
+        manager, "get_health_payload", return_value={"save_loaded": True, "precompute_ready": True}
+    ):
+        chat_res = client.post(
+            "/api/chat",
+            headers=headers,
+            json={"message": "Status report?"},
+        )
+    assert chat_res.status_code == 503
+    assert chat_res.json()["detail"]["code"] == "BRIEFING_NOT_READY"

@@ -728,7 +728,8 @@ async function testAdvisorModel({
         error: `${getAdvisorProviderLabel(selected)} returned an incomplete model test response (${finishReason}).`,
       }
     }
-    if (finishReason && finishReason !== 'stop') {
+    const completeFinishReasons = new Set(['stop', 'end_turn', 'eos'])
+    if (finishReason && !completeFinishReasons.has(finishReason)) {
       return {
         ok: false,
         errorCode: 'PROVIDER_REQUEST_FAILED',
