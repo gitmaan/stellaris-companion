@@ -10,6 +10,13 @@ GitHub Release body. The in-app update modal displays these as "What's New".
 - Keep each bullet to one sentence; avoid internal-only wording and PR numbers.
 - For a release with no user-facing change, include one stability/maintenance bullet.
 
+## Maintainer saves
+
+Never record anything about the maintainer's own saves in the repository, commits,
+PRs or issues: no counts, game versions, campaigns, contents or check results. Run
+`scripts/check_local_saves.py` before a release, but report its result only to the
+maintainer.
+
 ## Reproduction saves
 
 For issue or PR investigations, use `python scripts/fetch_report_saves.py --issue N`

@@ -1,5 +1,5 @@
-- DeepSeek is now a built-in AI choice: paste your DeepSeek API key during setup or in Settings.
-- Clearer messages when your AI provider runs out of credit or is briefly overloaded.
-- The AI setup screens read naturally in Simplified Chinese.
-- The Chronicle can mention empires on your border before first contact, without revealing their names.
-- Thanks to the player who asked for DeepSeek through in-app feedback (#141).
+- Advisor replies now stream in as they're written, and Stop actually stops them right away.
+- Been away for a while? The new Campaign Brief catches you up on what happened and charts how your empire has grown.
+- Curious where a Chronicle chapter came from? You can now see the events behind it, and export the whole Chronicle to Markdown.
+- Playing with the companion open beside the game is smoother: pin the window on top, pick a show/hide shortcut, and jump between tabs with Ctrl/Cmd+1–3.
+- If the app's background service stops, it now restarts on its own, and campaign history no longer loses events.
