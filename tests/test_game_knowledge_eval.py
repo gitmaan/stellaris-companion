@@ -92,9 +92,9 @@ def test_evaluation_only_enables_applicability_when_explicitly_requested(monkeyp
     )
     result = evaluation.run_case(args, "test", case)
     assert result.provider_error is None
-    assert "track Energy and Minerals one-to-one" in result.assembled_system_prompt
+    assert "track Energy and Minerals one-to-one" in result.assembled_user_prompt
     assert (
-        "Scope: Nomadic systems and interactions" in result.assembled_system_prompt
+        "Scope: Nomadic systems and interactions" in result.assembled_user_prompt
     ) is experimental
 
 
@@ -143,9 +143,10 @@ def test_provider_eval_uses_selected_suite_and_question_topics(
     assert "EMPIRE IDENTITY:" in captured["system_prompt"]
     assert result.assembled_system_prompt == captured["system_prompt"]
     assert result.assembled_user_prompt == captured["user_prompt"]
-    assert expected in captured["system_prompt"]
-    assert excluded not in captured["system_prompt"]
-    assert "Psionics & the Shroud" not in captured["system_prompt"]
+    assert expected in captured["user_prompt"]
+    assert excluded not in captured["user_prompt"]
+    assert "Psionics & the Shroud" not in captured["user_prompt"]
+    assert expected not in captured["system_prompt"]
 
 
 def test_cygnus_chronicle_eval_keeps_evidence_boundaries(monkeypatch):

@@ -549,6 +549,48 @@ def _strip_model_spoilers(briefing: dict[str, Any]) -> None:
                         )
                     ]
 
+            if contacts_known:
+                espionage = diplomacy.get("espionage")
+                if isinstance(espionage, dict) and isinstance(espionage.get("operations"), list):
+                    espionage["operations"] = [
+                        op
+                        for op in espionage["operations"]
+                        if not (
+                            isinstance(op, dict)
+                            and op.get("target_country_id") is not None
+                            and str(op["target_country_id"]) not in visible_country_ids
+                        )
+                    ]
+                    espionage["count"] = len(espionage["operations"])
+
+        # Bound model-facing subject agreement details while preserving the full
+        # count (complete briefings keep up to 50 for Chronicle history diffing).
+        subjects = diplomacy.get("subjects")
+        if isinstance(subjects, dict):
+            as_overlord = subjects.get("as_overlord")
+            if isinstance(as_overlord, dict) and isinstance(as_overlord.get("subjects"), list):
+                as_overlord["subjects"] = as_overlord["subjects"][:15]
+            as_subject = subjects.get("as_subject")
+            if isinstance(as_subject, dict) and isinstance(as_subject.get("overlords"), list):
+                as_subject["overlords"] = as_subject["overlords"][:5]
+
+    economy = briefing.get("economy")
+    if isinstance(economy, dict):
+        market = economy.get("market")
+        if isinstance(market, dict):
+            host_id = market.get("galactic_market_host_country_id")
+            meta_dict = briefing.get("meta") if isinstance(briefing.get("meta"), dict) else {}
+            player_id = meta_dict.get("player_id")
+            is_player_host = player_id is not None and str(host_id) == str(player_id)
+            if not market.get("player_has_galactic_access") or (
+                contacts_known
+                and host_id is not None
+                and not is_player_host
+                and str(host_id) not in visible_country_ids
+            ):
+                market.pop("galactic_market_host_country_id", None)
+                market.pop("galactic_market_host_name", None)
+
     if isinstance(species, dict) and filtered_any_uncontacted:
         known = species.get("known_empire_species")
         if isinstance(known, list):

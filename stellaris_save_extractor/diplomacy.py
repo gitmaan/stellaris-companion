@@ -683,6 +683,7 @@ class DiplomacyMixin:
             return result
 
         player_id = result["player_id"]
+        country_names = self._get_country_names_map()
         overlord_entries: list[dict] = []
         subject_entries: list[dict] = []
 
@@ -806,7 +807,9 @@ class DiplomacyMixin:
             entry = {
                 "agreement_id": str(agreement_id),
                 "owner_id": owner_id,
+                "owner_empire_name": country_names.get(owner_id, f"Empire {owner_id}"),
                 "target_id": target_id,
+                "target_empire_name": country_names.get(target_id, f"Empire {target_id}"),
                 "active_status": (active_status if isinstance(active_status, str) else None),
                 "date_added": date_added if isinstance(date_added, str) else None,
                 "date_changed": date_changed if isinstance(date_changed, str) else None,

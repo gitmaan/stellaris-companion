@@ -388,15 +388,18 @@ def _detect_prompt_truncation(
 def _completion_metadata(
     call: dict[str, Any], diagnostics: list[dict[str, Any]], status: str
 ) -> dict[str, Any]:
+    usage_payload: dict[str, int | None] = {
+        "input_tokens": call.get("prompt_token_count"),
+        "output_tokens": call.get("candidates_token_count"),
+        "reasoning_tokens": call.get("thoughts_token_count"),
+    }
+    if call.get("cached_token_count") is not None:
+        usage_payload["cached_tokens"] = call.get("cached_token_count")
     metadata: dict[str, Any] = {
         "status": status,
         "finish_reason": call.get("finish_reason"),
         "output_limit": call.get("output_limit"),
-        "usage": {
-            "input_tokens": call.get("prompt_token_count"),
-            "output_tokens": call.get("candidates_token_count"),
-            "reasoning_tokens": call.get("thoughts_token_count"),
-        },
+        "usage": usage_payload,
         "attempts": len(diagnostics),
         "recovered": len(diagnostics) > 1 and status == "complete",
         "returned_text_chars": call.get("returned_text_chars"),
@@ -681,6 +684,9 @@ class GeminiAdvisorGenerator:
             ):
                 value = getattr(usage, field_name, None)
                 call[field_name] = _token_count(value)
+            call["cached_token_count"] = _token_count(
+                getattr(usage, "cached_content_token_count", None)
+            )
             # A blocked response must not be surfaced, even after a usable partial.
             if call["block_reason"] not in (None, "BLOCK_REASON_UNSPECIFIED") or call[
                 "finish_reason"
@@ -965,6 +971,12 @@ class OpenAICompatibleAdvisorGenerator:
                 details = usage.get("completion_tokens_details")
                 details = details if isinstance(details, dict) else {}
                 call["thoughts_token_count"] = _token_count(details.get("reasoning_tokens"))
+                prompt_details = usage.get("prompt_tokens_details")
+                prompt_details = prompt_details if isinstance(prompt_details, dict) else {}
+                cached_raw = prompt_details.get("cached_tokens")
+                if cached_raw is None:
+                    cached_raw = usage.get("prompt_cache_hit_tokens")
+                call["cached_token_count"] = _token_count(cached_raw)
                 prompt_chars = len(system_prompt) + len(
                     str(request_body["messages"][1].get("content") or "")
                 )
@@ -1203,21 +1215,35 @@ class ChatGPTAdvisorGenerator:
                 "ChatGPT did not finish the response. Please try again.",
                 code="CHATGPT_INVALID_RESPONSE",
             )
+        raw_usage = payload.get("usage")
+        completion_data: dict[str, Any] = {
+            "status": "complete",
+            "finish_reason": "response.completed",
+            "attempts": 2 if payload.get("schemaFallbackUsed") is True else 1,
+            "recovered": payload.get("schemaFallbackUsed") is True,
+            "returned_text_chars": len(payload["text"]),
+        }
+        if isinstance(raw_usage, dict):
+            input_details = raw_usage.get("input_tokens_details")
+            input_details = input_details if isinstance(input_details, dict) else {}
+            output_details = raw_usage.get("output_tokens_details")
+            output_details = output_details if isinstance(output_details, dict) else {}
+            usage_payload: dict[str, Any] = {
+                "input_tokens": _token_count(raw_usage.get("input_tokens")),
+                "output_tokens": _token_count(raw_usage.get("output_tokens")),
+                "reasoning_tokens": _token_count(output_details.get("reasoning_tokens")),
+            }
+            cached_tokens = _token_count(input_details.get("cached_tokens"))
+            if cached_tokens is not None:
+                usage_payload["cached_tokens"] = cached_tokens
+            completion_data["usage"] = usage_payload
         return AdvisorGenerationResult(
             text=payload["text"],
             model=payload.get("model") or requested_model,
             requested_model=payload.get("model") or requested_model,
             provider=ADVISOR_PROVIDER_CHATGPT,
             schema_fallback_used=payload.get("schemaFallbackUsed") is True,
-            # The bridge returns text only after a response.completed event.
-            # It does not expose usage/output limits; leave those unreported.
-            completion={
-                "status": "complete",
-                "finish_reason": "response.completed",
-                "attempts": 2 if payload.get("schemaFallbackUsed") is True else 1,
-                "recovered": payload.get("schemaFallbackUsed") is True,
-                "returned_text_chars": len(payload["text"]),
-            },
+            completion=completion_data,
         )
 
 

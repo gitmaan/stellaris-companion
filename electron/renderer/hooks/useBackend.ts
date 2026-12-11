@@ -27,6 +27,27 @@ export type BackendIpcResponse<T> =
 
 export type EmpireType = 'machine' | 'hive_mind' | 'standard'
 
+export interface LiveSituationSummary {
+  game_phase?: string | null
+  year?: number | null
+  at_war?: boolean
+  war_count?: number
+  deficit_resources?: string[]
+  crisis_active?: boolean
+  crisis_type?: string | null
+  khan_active?: boolean
+  subject_count?: number
+  overlord_count?: number
+  is_nomadic?: boolean
+}
+
+export interface GameKnowledgeStatus {
+  version: string
+  status: 'exact' | 'partial' | 'unsupported_newer' | 'unavailable'
+  loaded_through?: string | null
+  notes_only?: boolean
+}
+
 export interface HealthResponse {
   status: string
   save_loaded: boolean
@@ -37,8 +58,12 @@ export interface HealthResponse {
   snapshot_count?: number | null
   advisor_provider?: string | null
   advisor_configured?: boolean
+  advisor_model?: string | null
+  advisor_model_display?: string | null
   chronicle_provider?: string | null
   chronicle_configured?: boolean
+  live_situation?: LiveSituationSummary | null
+  game_knowledge?: GameKnowledgeStatus | null
   empire_type?: EmpireType
   empire_ethics?: string[]
   empire_civics?: string[]
@@ -121,7 +146,12 @@ export interface GenerationCompletion {
   status: 'complete' | 'truncated' | 'unknown'
   finish_reason: string | null
   output_limit?: number | null
-  usage?: { input_tokens: number | null; output_tokens: number | null; reasoning_tokens: number | null }
+  usage?: {
+    input_tokens: number | null
+    output_tokens: number | null
+    reasoning_tokens: number | null
+    cached_tokens?: number | null
+  }
   attempts: number
   recovered: boolean
   returned_text_chars?: number

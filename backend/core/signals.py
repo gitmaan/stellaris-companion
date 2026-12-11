@@ -663,7 +663,11 @@ def _extract_subjects_signals(extractor: SaveExtractor) -> dict[str, Any]:
                 except (ValueError, TypeError):
                     continue
                 overlord_ids.append(cid)
-                target_name = entry.get("target_name") or entry.get("empire_name")
+                target_name = (
+                    entry.get("target_empire_name")
+                    or entry.get("target_name")
+                    or entry.get("empire_name")
+                )
                 if isinstance(target_name, str) and target_name.strip():
                     empire_names[cid] = target_name.strip()
                 preset = entry.get("preset")
@@ -691,7 +695,11 @@ def _extract_subjects_signals(extractor: SaveExtractor) -> dict[str, Any]:
                 except (ValueError, TypeError):
                     continue
                 subject_ids.append(cid)
-                owner_name = entry.get("owner_name") or entry.get("empire_name")
+                owner_name = (
+                    entry.get("owner_empire_name")
+                    or entry.get("owner_name")
+                    or entry.get("empire_name")
+                )
                 if isinstance(owner_name, str) and owner_name.strip():
                     empire_names[cid] = owner_name.strip()
                 preset = entry.get("preset")

@@ -77,7 +77,11 @@
       "incomplete": "模型已达到回复长度限制，此回答尚未完成。请重试，或缩小提问范围。",
       "retryIncomplete": "重新生成回答",
       "userHeader": "输入",
-      "assistantHeader": "回复"
+      "assistantHeader": "回复",
+      "tokenUsage": "Token：输入 {{input}} · 输出 {{output}}",
+      "tokenUsageCached": "Token：输入 {{input}}（缓存 {{cached}}）· 输出 {{output}}",
+      "tokenUsageRecovered": "Token（最终尝试）：输入 {{input}} · 输出 {{output}}",
+      "tokenUsageCachedRecovered": "Token（最终尝试）：输入 {{input}}（缓存 {{cached}}）· 输出 {{output}}"
     },
     "errors": {
       "briefingNotReady": "顾问仍在分析你的存档。请在 {{seconds}} 秒后重试。",
@@ -168,7 +172,24 @@
         "给我一份银河局势演说",
         "我们的对手会怎么评价我们？"
       ],
-      "roast": "吐槽我的帝国"
+      "roast": "吐槽我的帝国",
+      "live": {
+        "crisis": "我们该如何应对当前爆发的危机？",
+        "khan": "我们该如何应对大可汗？",
+        "atWar": "当前战局如何，下一步该如何行动？",
+        "deficit": "是什么导致了我们的{{resources}}赤字，该如何解决？",
+        "nomad": "我们的行动储备和方舟后勤状况如何？",
+        "subjects": "我们是否需要重新谈判附庸协议或忠诚度条款？",
+        "overlord": "如何提升自身地位或为脱离宗主国独立做准备？"
+      },
+      "resources": {
+        "energy": "能量币",
+        "minerals": "矿物",
+        "food": "食物",
+        "consumer_goods": "消费品",
+        "alloys": "合金",
+        "trade": "贸易"
+      }
     },
     "providerSetup": {
       "title": "需要顾问连接",
@@ -176,6 +197,19 @@
     },
     "providers": {
       "custom": "自定义提供商"
+    },
+    "toolbar": {
+      "activeModelTitle": "当前 AI 模型（{{provider}}）。点击打开 AI 设置。"
+    },
+    "knowledge": {
+      "partialBadge": "仅包含 {{version}} 更新日志",
+      "partialTooltip": "Stellaris {{version}} 的机制仅包含截至 {{loadedThrough}} 的更新日志；完整快照尚未就绪。",
+      "unsupportedBadge": "较新版本（{{version}}）",
+      "unsupportedTooltip": "Stellaris {{version}} 高于内置机制规则版本。建议将基于你的存档数据与模型通用知识。",
+      "partialThroughBadge": "规则截至 {{version}}",
+      "partialThroughTooltip": "机制规则已验证至 Stellaris {{loadedThrough}}。当前存档版本为 {{version}}，更新的改动将依据存档数据判断。",
+      "unavailableBadge": "未验证版本 ({{version}})",
+      "unavailableTooltip": "内置机制包未覆盖 Stellaris {{version}}。建议将依据存档数据与模型通用知识生成。"
     }
   },
   "chronicle": {

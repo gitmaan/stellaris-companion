@@ -212,7 +212,11 @@
       "incomplete": "The provider reached its response limit. This answer is incomplete. Retry, or ask a narrower question.",
       "retryIncomplete": "Retry response",
       "userHeader": "CMD_INPUT",
-      "assistantHeader": "SYS_RESPONSE"
+      "assistantHeader": "SYS_RESPONSE",
+      "tokenUsage": "Tokens: {{input}} in · {{output}} out",
+      "tokenUsageCached": "Tokens: {{input}} in ({{cached}} cached) · {{output}} out",
+      "tokenUsageRecovered": "Tokens (final attempt): {{input}} in · {{output}} out",
+      "tokenUsageCachedRecovered": "Tokens (final attempt): {{input}} in ({{cached}} cached) · {{output}} out"
     },
     "errors": {
       "briefingNotReady": "The advisor is still analyzing your save file. Please try again in {{seconds}} seconds.",
@@ -307,10 +311,40 @@
         "Give me a state of the galaxy address",
         "What would our rivals say about us?"
       ],
-      "roast": "Roast my empire"
+      "roast": "Roast my empire",
+      "live": {
+        "crisis": "How should we counter the active crisis?",
+        "khan": "How should we handle the Great Khan?",
+        "atWar": "How are our active wars going and what is our next move?",
+        "deficit": "What is driving our {{resources}} deficit and how do we fix it?",
+        "nomad": "How are our operational reserves and arkship logistics holding up?",
+        "subjects": "Should we renegotiate any subject agreements or loyalty terms?",
+        "overlord": "How can we improve our standing or prepare for independence from our overlord?"
+      },
+      "resources": {
+        "energy": "Energy",
+        "minerals": "Minerals",
+        "food": "Food",
+        "consumer_goods": "Consumer Goods",
+        "alloys": "Alloys",
+        "trade": "Trade"
+      }
     },
     "providers": {
       "custom": "Custom provider"
+    },
+    "toolbar": {
+      "activeModelTitle": "Active AI model ({{provider}}). Click to open AI setup."
+    },
+    "knowledge": {
+      "partialBadge": "Patch {{version}} notes only",
+      "partialTooltip": "Mechanics for Stellaris {{version}} use release notes through {{loadedThrough}}; full snapshot coverage is not yet available.",
+      "unsupportedBadge": "Newer patch ({{version}})",
+      "unsupportedTooltip": "Stellaris {{version}} is newer than bundled mechanics rules. Advice relies on your save data and general model knowledge.",
+      "partialThroughBadge": "Rules through {{version}}",
+      "partialThroughTooltip": "Mechanics rules are verified through Stellaris {{loadedThrough}}. Your save reports {{version}}; newer changes rely on your save data.",
+      "unavailableBadge": "Unverified patch ({{version}})",
+      "unavailableTooltip": "No bundled mechanics pack covers Stellaris {{version}}. Advice relies on your save data and general model knowledge."
     }
   },
   "advisorPanel": {
