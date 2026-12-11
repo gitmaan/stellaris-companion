@@ -2381,9 +2381,13 @@ class ChatGPTAdvisorGenerator:
         }
         fallback_non_stream = False
         dedicated_client = (
+            # Same as the pooled client: the bridge is on loopback, so never send
+            # it (or its token) through a proxy from the environment.
             httpx.Client(
                 timeout=httpx.Timeout(self.config.timeout_seconds, connect=10.0),
                 follow_redirects=False,
+                trust_env=False,
+                verify=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT),
             )
             if (cancel_event is not None and self._owns_client)
             else None

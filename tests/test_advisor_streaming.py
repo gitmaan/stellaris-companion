@@ -619,6 +619,42 @@ def test_chatgpt_stream_handles_unicode_line_separators_and_active_cancel() -> N
     assert events[-1].kind == "done" and events[-1].result.text == unicode_delta
 
 
+def test_chatgpt_stream_never_sends_the_bridge_through_an_environment_proxy(monkeypatch) -> None:
+    from backend.core import advisor_providers
+    from backend.core.advisor_providers import CancellationToken
+
+    sse = 'event: done\ndata: {"text":"Ok","model":"gpt-6.1-terra","schemaFallbackUsed":false}\n\n'
+    created: list[dict] = []
+    real_client = httpx.Client
+
+    def client(**kwargs):
+        created.append(kwargs)
+        return real_client(
+            **{k: v for k, v in kwargs.items() if k != "verify"},
+            transport=httpx.MockTransport(
+                lambda _req: httpx.Response(
+                    200, headers={"content-type": "text/event-stream"}, content=sse.encode()
+                )
+            ),
+        )
+
+    monkeypatch.setenv("ALL_PROXY", "http://proxy.invalid:3128")
+    monkeypatch.setattr(advisor_providers.httpx, "Client", client)
+    cg = ChatGPTAdvisorGenerator(
+        config=AdvisorProviderConfig(
+            provider=ADVISOR_PROVIDER_CHATGPT,
+            model="gpt-6.1-terra",
+            base_url="http://127.0.0.1:41234",
+            api_key="tok",
+        )
+    )
+    events = list(
+        cg.generate_stream(system_prompt="Sys", user_prompt="Usr", cancel_event=CancellationToken())
+    )
+    assert events[-1].kind == "done"
+    assert created and all(kwargs.get("trust_env") is False for kwargs in created)
+
+
 def test_api_chat_stream_maps_preflight_errors_and_serializes_overlapping_turns(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
