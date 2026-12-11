@@ -191,13 +191,17 @@ Main interfaces:
 
 ## Perspective & Spoilers
 
-Currently, the companion runs in a **Strategic Perspective**. Most outputs are
-player-centric (your empire, your economy, your wars, and your known contacts),
-but some systems use galaxy-wide signals for stronger analysis. In practice,
-this can occasionally surface information earlier than normal in-game discovery.
+The AI is told what your empire knows. Before a briefing reaches the Advisor or
+the Chronicle, the companion removes the empires you haven't met: their names,
+relations, treaties, species and the espionage aimed at them, and the Galactic
+Market host if it is one of them. Fallen Empires stay hidden until you meet them,
+and leviathan rewards and the galaxy-wide species summary are left out. Empires on
+your border are included before first contact, since you can see their borders on
+the map, but under a placeholder instead of their name.
 
-A stricter **Immersive Perspective** with fog-of-war-aware filtering is planned
-as a future exploration area.
+Some galaxy-wide context is kept, such as the state of an endgame crisis, so the AI
+can occasionally mention something before you would notice it in the game. The
+filtering covers what the AI receives; it cannot stop a model from guessing.
 
 ## Rust Parser (`stellaris-parser`)
 
