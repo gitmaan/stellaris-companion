@@ -1,11 +1,62 @@
 from __future__ import annotations
 
+import contextlib
+
 # Rust bridge for Clausewitz parsing (required for session mode)
 from stellaris_companion.rust_bridge import ParserError, _get_active_session
+
+_DEFAULT_MID_GAME_YEAR = 2300
+_DEFAULT_END_GAME_YEAR = 2400
+
+
+def _compute_game_phase(
+    year: int,
+    *,
+    mid_game_year: int = _DEFAULT_MID_GAME_YEAR,
+    end_game_year: int = _DEFAULT_END_GAME_YEAR,
+) -> str:
+    """Classify the campaign year relative to the galaxy's mid/end-game thresholds."""
+    mid = mid_game_year if mid_game_year >= 2200 else _DEFAULT_MID_GAME_YEAR
+    end = end_game_year if end_game_year >= mid else max(mid, _DEFAULT_END_GAME_YEAR)
+
+    if year >= end:
+        return "endgame"
+    if year >= mid:
+        mid_span = end - mid
+        mid_halfway = mid + max(1, mid_span // 2)
+        return "mid_late" if year < mid_halfway else "late"
+
+    early_span = mid - 2200
+    early_cutoff = 2200 + max(1, int(early_span * 0.3))
+    return "early" if year < early_cutoff else "mid_early"
 
 
 class BriefingMixin:
     """Domain methods extracted from the original SaveExtractor."""
+
+    def _get_galaxy_phase_years(self) -> tuple[int, int]:
+        """Return ``(mid_game_year, end_game_year)`` from the save's galaxy settings.
+
+        Reuses the extractor's ``_galaxy_section_cache`` via ``_get_galaxy_section_cached()``
+        and never memoizes defaults when no Rust session is active or extraction fails.
+        """
+        mid_year = _DEFAULT_MID_GAME_YEAR
+        end_year = _DEFAULT_END_GAME_YEAR
+        get_galaxy_fn = getattr(self, "_get_galaxy_section_cached", None)
+        if callable(get_galaxy_fn):
+            with contextlib.suppress(Exception):
+                galaxy = get_galaxy_fn()
+                if isinstance(galaxy, dict):
+                    raw_mid = galaxy.get("mid_game_start")
+                    raw_end = galaxy.get("end_game_start")
+                    with contextlib.suppress(TypeError, ValueError):
+                        if raw_mid is not None:
+                            mid_year = 2200 + int(raw_mid)
+                    with contextlib.suppress(TypeError, ValueError):
+                        if raw_end is not None:
+                            end_year = 2200 + int(raw_end)
+
+        return mid_year, end_year
 
     def search(self, query: str, max_results: int = 5, context_chars: int = 500) -> dict:
         """Search the full gamestate for specific text.
@@ -320,21 +371,18 @@ class BriefingMixin:
 
         # Get game date and calculate year
         date_str = meta.get("date", "2200.01.01")
+        mid_game_year, end_game_year = self._get_galaxy_phase_years()
         try:
             year = int(date_str.split(".")[0])
             result["year"] = year
-
-            # Determine game phase
-            if year < 2230:
-                result["game_phase"] = "early"
-            elif year < 2300:
-                result["game_phase"] = "mid_early"
-            elif year < 2350:
-                result["game_phase"] = "mid_late"
-            elif year < 2400:
-                result["game_phase"] = "late"
-            else:
-                result["game_phase"] = "endgame"
+            result["game_phase"] = _compute_game_phase(
+                year,
+                mid_game_year=mid_game_year,
+                end_game_year=end_game_year,
+            )
+            if (mid_game_year, end_game_year) != (_DEFAULT_MID_GAME_YEAR, _DEFAULT_END_GAME_YEAR):
+                result["mid_game_year"] = mid_game_year
+                result["end_game_year"] = end_game_year
         except (ValueError, IndexError):
             pass
 
@@ -408,21 +456,18 @@ class BriefingMixin:
         # Get game date and calculate year
         meta = self.get_metadata()
         date_str = meta.get("date", "2200.01.01")
+        mid_game_year, end_game_year = self._get_galaxy_phase_years()
         try:
             year = int(date_str.split(".")[0])
             result["year"] = year
-
-            # Determine game phase
-            if year < 2230:
-                result["game_phase"] = "early"
-            elif year < 2300:
-                result["game_phase"] = "mid_early"
-            elif year < 2350:
-                result["game_phase"] = "mid_late"
-            elif year < 2400:
-                result["game_phase"] = "late"
-            else:
-                result["game_phase"] = "endgame"
+            result["game_phase"] = _compute_game_phase(
+                year,
+                mid_game_year=mid_game_year,
+                end_game_year=end_game_year,
+            )
+            if (mid_game_year, end_game_year) != (_DEFAULT_MID_GAME_YEAR, _DEFAULT_END_GAME_YEAR):
+                result["mid_game_year"] = mid_game_year
+                result["end_game_year"] = end_game_year
         except (ValueError, IndexError):
             pass
 

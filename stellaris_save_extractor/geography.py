@@ -112,9 +112,16 @@ class GeographyMixin:
         Returns:
             Dict with:
             - border_neighbors: list of {empire_name, empire_id, direction,
-              shared_border_systems, is_friendly, has_contact}
+              shared_border_systems, is_friendly, has_contact, relationship}
+              where ``relationship`` is one of ``"friendly"``, ``"neutral"``,
+              ``"hostile"``, or ``"uncontacted"``
             - chokepoints: list of {system_name, system_id, friendly_connections,
-              neighbor_empires, enemy_neighbors?, allied_neighbors?}
+              neighbor_empires, enemy_neighbors?, hostile_neighbors?,
+              neutral_neighbors?, allied_neighbors?} where ``enemy_neighbors``
+              contains hostile and uncontacted borders, ``hostile_neighbors``
+              contains confirmed hostile borders only, ``neutral_neighbors``
+              contains contacted non-hostile/non-friendly borders, and
+              ``allied_neighbors`` contains friendly borders
             - empire_centroid: {x, y} or None
             - total_player_systems: int
 
@@ -189,14 +196,28 @@ class GeographyMixin:
         if centroid_x is not None:
             result["empire_centroid"] = {"x": round(centroid_x, 1), "y": round(centroid_y, 1)}
 
-        # Determine contacted empires (spoiler gate) and allied/subject empires
-        # (so allies and vassals are never labeled as enemy_neighbors).
+        # Determine contacted empires (spoiler gate), allied/subject empires,
+        # and actively hostile empires (wars, mutual/incoming rivalries, hostile stance).
         contacted_ids = self._get_contacted_country_ids()
         friendly_ids = self._get_friendly_empire_ids(player_id)
+        war_opponent_ids, rival_hostile_ids = self._get_hostile_empire_ids(player_id)
+        hostile_ids = war_opponent_ids | rival_hostile_ids
         precontact_names: dict[int, str] | None = None
 
         def is_contacted(empire_id: int) -> bool:
             return contacted_ids is None or empire_id in contacted_ids
+
+        def classify_relationship(empire_id: int) -> str:
+            # Active war overrides prior agreements (e.g. a rebellious subject).
+            if empire_id in war_opponent_ids:
+                return "hostile" if is_contacted(empire_id) else "uncontacted"
+            if empire_id in friendly_ids:
+                return "friendly"
+            if not is_contacted(empire_id):
+                return "uncontacted"
+            if empire_id in hostile_ids:
+                return "hostile"
+            return "neutral"
 
         def display_name(empire_id: int) -> str:
             # Uncontacted empires keep the game's pre-contact placeholder name so
@@ -226,24 +247,25 @@ class GeographyMixin:
                 direction = self._compute_empire_direction(
                     empire_id, owner_map, coords, centroid_x, centroid_y
                 )
+            relationship = classify_relationship(empire_id)
             border_neighbors.append(
                 {
                     "empire_name": empire_name,
                     "empire_id": empire_id,
                     "direction": direction,
                     "shared_border_systems": shared_count,
-                    "is_friendly": empire_id in friendly_ids,
+                    "is_friendly": relationship == "friendly",
                     "has_contact": is_contacted(empire_id),
+                    "relationship": relationship,
                 }
             )
 
         result["border_neighbors"] = border_neighbors[:15]
 
         # Chokepoints: border entry point analysis.
-        # For each border empire, find which player systems they border.
-        # Only non-allied/non-subject empires are labeled in `enemy_neighbors`
-        # (allies, defensive pact partners, federation members, and subjects/overlords
-        # are tracked in `border_neighbors` / `allied_neighbors` instead).
+        # Classify neighboring empires by diplomatic relationship so contacted
+        # neutral neighbors are never labeled as enemies, while hostile and
+        # uncontacted borders remain surfaced in `enemy_neighbors`.
         player_set = set(player_systems)
 
         # empire_id -> set of player system IDs bordering that empire
@@ -256,19 +278,34 @@ class GeographyMixin:
                 border_entry_points.setdefault(neighbor_owner, set()).add(sys_id)
 
         chokepoint_enemies: dict[str, list[str]] = {}
+        chokepoint_hostiles: dict[str, list[str]] = {}
+        chokepoint_neutrals: dict[str, list[str]] = {}
         chokepoint_allies: dict[str, list[str]] = {}
         for empire_id, entry_systems in border_entry_points.items():
             if len(entry_systems) > 2:
                 continue
             empire_name = display_name(empire_id)
-            target_map = chokepoint_allies if empire_id in friendly_ids else chokepoint_enemies
+            relationship = classify_relationship(empire_id)
             for sys_id in entry_systems:
-                target_map.setdefault(sys_id, []).append(empire_name)
+                if relationship == "friendly":
+                    chokepoint_allies.setdefault(sys_id, []).append(empire_name)
+                elif relationship == "neutral":
+                    chokepoint_neutrals.setdefault(sys_id, []).append(empire_name)
+                elif relationship == "hostile":
+                    chokepoint_enemies.setdefault(sys_id, []).append(empire_name)
+                    chokepoint_hostiles.setdefault(sys_id, []).append(empire_name)
+                else:
+                    # Uncontacted border: unknown threat until communications are established.
+                    chokepoint_enemies.setdefault(sys_id, []).append(empire_name)
 
-        chokepoint_sys_ids = set(chokepoint_enemies) | set(chokepoint_allies)
+        chokepoint_sys_ids = (
+            set(chokepoint_enemies) | set(chokepoint_neutrals) | set(chokepoint_allies)
+        )
         chokepoints: list[dict[str, Any]] = []
         for sys_id in chokepoint_sys_ids:
             enemy_names = chokepoint_enemies.get(sys_id, [])
+            hostile_names = chokepoint_hostiles.get(sys_id, [])
+            neutral_names = chokepoint_neutrals.get(sys_id, [])
             ally_names = chokepoint_allies.get(sys_id, [])
             name = self._resolve_system_name(int(sys_id))
             friendly_connections = sum(1 for n in adjacency.get(sys_id, []) if n in player_set)
@@ -276,17 +313,27 @@ class GeographyMixin:
                 "system_name": name or f"System #{sys_id}",
                 "system_id": int(sys_id),
                 "friendly_connections": friendly_connections,
-                "neighbor_empires": [*enemy_names, *ally_names],
+                "neighbor_empires": [*enemy_names, *neutral_names, *ally_names],
             }
             if enemy_names:
                 entry["enemy_neighbors"] = enemy_names
+            if hostile_names:
+                entry["hostile_neighbors"] = hostile_names
+            if neutral_names:
+                entry["neutral_neighbors"] = neutral_names
             if ally_names:
                 entry["allied_neighbors"] = ally_names
             chokepoints.append(entry)
 
-        # Prioritize chokepoints facing non-allied neighbors, then fewest friendly connections
+        # Prioritize chokepoints facing hostile/uncontacted neighbors, then neutral,
+        # then fewest friendly connections.
         chokepoints.sort(
-            key=lambda c: (not c.get("enemy_neighbors"), c["friendly_connections"], c["system_id"])
+            key=lambda c: (
+                not c.get("enemy_neighbors"),
+                not c.get("neutral_neighbors"),
+                c["friendly_connections"],
+                c["system_id"],
+            )
         )
         result["chokepoints"] = chokepoints[:10]
 
@@ -369,6 +416,77 @@ class GeographyMixin:
                             friendly.add(owner_id)
 
         return friendly
+
+    def _get_hostile_empire_ids(self, player_id: int) -> tuple[set[int], set[int]]:
+        """Return ``(war_opponents, rivals_or_hostile)`` country ID sets.
+
+        Checks active wars (war opponents always override prior subject/treaty links),
+        player-declared rivalries/hostile flags, and incoming rivalries declared by
+        other countries against the player.
+        """
+        war_opponents: set[int] = set()
+        rivals_or_hostile: set[int] = set()
+        player_str = str(player_id)
+
+        player_country = self._get_player_country_entry(player_id)
+        if isinstance(player_country, dict):
+            rm = player_country.get("relations_manager")
+            if isinstance(rm, dict):
+                for rel in repeated(rm.get("relation")):
+                    if not isinstance(rel, dict) or str(rel.get("owner")) != player_str:
+                        continue
+                    if is_yes(rel.get("is_rival")) or is_yes(rel.get("hostile")):
+                        with contextlib.suppress(KeyError, ValueError, TypeError):
+                            rivals_or_hostile.add(int(rel["country"]))
+
+        # Incoming rivalries: another empire rivaling the player is also hostile.
+        for cid_raw, cdata in self._get_countries_cached().items():
+            if not isinstance(cdata, dict) or str(cid_raw) == player_str:
+                continue
+            rm = cdata.get("relations_manager")
+            if not isinstance(rm, dict):
+                continue
+            for rel in repeated(rm.get("relation")):
+                if not isinstance(rel, dict) or str(rel.get("country")) != player_str:
+                    continue
+                if is_yes(rel.get("is_rival")) or is_yes(rel.get("hostile")):
+                    with contextlib.suppress(ValueError, TypeError):
+                        rivals_or_hostile.add(int(cid_raw))
+                    break
+
+        # Active war opponents from the war section when a Rust session is active.
+        iter_fn = getattr(self, "_iter_section_if_session", None)
+        if callable(iter_fn):
+            try:
+                for _, war in iter_fn("war"):
+                    if not isinstance(war, dict):
+                        continue
+                    attackers: set[str] = set()
+                    defenders: set[str] = set()
+                    for side_key, bucket in (("attackers", attackers), ("defenders", defenders)):
+                        raw_side = war.get(side_key, [])
+                        if not isinstance(raw_side, list):
+                            raw_side = [raw_side] if raw_side else []
+                        for participant in raw_side:
+                            if (
+                                isinstance(participant, dict)
+                                and participant.get("country") is not None
+                            ):
+                                bucket.add(str(participant["country"]))
+                    if player_str in attackers:
+                        for cid in defenders:
+                            with contextlib.suppress(ValueError, TypeError):
+                                war_opponents.add(int(cid))
+                    elif player_str in defenders:
+                        for cid in attackers:
+                            with contextlib.suppress(ValueError, TypeError):
+                                war_opponents.add(int(cid))
+            except Exception as exc:
+                logger.warning("Failed to scan active wars for hostile borders: %s", exc)
+
+        war_opponents.discard(player_id)
+        rivals_or_hostile.discard(player_id)
+        return war_opponents, rivals_or_hostile
 
     def _resolve_system_name(self, system_id: int) -> str | None:
         """Resolve galactic_object ID to a display name."""

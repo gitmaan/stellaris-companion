@@ -1559,8 +1559,8 @@ def _extract_geography_signals(extractor: SaveExtractor) -> dict[str, Any]:
 
     Returns:
         Dict with:
-        - border_neighbors: list of {empire_name, empire_id, direction, shared_border_systems}
-        - chokepoints: list of {system_name, system_id, friendly_connections, enemy_neighbors}
+        - border_neighbors: list of {empire_name, empire_id, direction, shared_border_systems, is_friendly, has_contact, relationship}
+        - chokepoints: list of {system_name, system_id, friendly_connections, neighbor_empires, enemy_neighbors?, hostile_neighbors?, neutral_neighbors?, allied_neighbors?}
         - empire_centroid: {x, y} or None
         - total_player_systems: int
     """

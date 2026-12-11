@@ -10,9 +10,9 @@ coverage when a new game version has not yet been fully audited.
 2. The shared resolver selects an exact snapshot, a compatible snapshot and overlays, or a
    notes-only pack for an audited breaking release line.
 3. The Advisor selects sections using headings, rule labels, and rule text, plus at
-   most one additional section matching verified empire identity. In-app Chronicle uses
-   its supplied briefing for topic selection; consumers without a topic query retain the
-   full resolved pack. Applicability filtering is experimental and disabled in app defaults.
+   most one additional section matching verified empire identity. In-app Chronicle and
+   other consumers without a topic query (`topics=None`) retain the full resolved pack.
+   Applicability filtering is experimental and disabled in app defaults.
    When explicitly enabled for evaluation, it prunes specialised rules after selecting
    sections, without filling the freed slots. Explicit comparisons and hypothetical builds
    retain conditional references. MCP Advisor Briefing returns the same Advisor prompt and

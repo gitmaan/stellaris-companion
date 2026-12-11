@@ -59,6 +59,7 @@ where = ["."]
 # Explicit discovery avoids setuptools errors on repos with multiple top-level dirs.
 include = [
     "backend*",
+    "patches*",
     "stellaris_companion*",
     "stellaris_save_extractor*",
 ]
@@ -68,7 +69,7 @@ exclude = [
     "dist*",
     "docs*",
     "electron*",
-    "patches*",
+    "patches.audits*",
     "scripts*",
     "tests*",
     "workers*",
@@ -76,6 +77,8 @@ exclude = [
 
 [tool.setuptools.package-data]
 stellaris_companion = ["model_catalog.json", "identity_catalog.json", "technology_catalog.json"]
+patches = ["*.md", "*.json"]
+"patches.snapshots" = ["*.md"]
 
 # =============================================================================
 # Ruff - Fast Python linter and formatter

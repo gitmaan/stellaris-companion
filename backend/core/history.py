@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import inspect
+import json
 import logging
 from collections.abc import Callable
 from pathlib import Path
@@ -375,7 +376,7 @@ def _record_events_in_savepoint(
     session_id: str,
     snapshot_id: int,
     current_briefing: dict[str, Any],
-) -> None:
+) -> bool:
     """Record diff events inside a SAVEPOINT so event failures never lose the snapshot."""
     db.execute("SAVEPOINT record_events;")
     try:
@@ -384,6 +385,7 @@ def _record_events_in_savepoint(
             snapshot_id=snapshot_id,
             current_briefing=current_briefing,
         )
+        return True
     except Exception as exc:
         logger.warning(
             "Failed to record events for snapshot %s (preserving snapshot): %s",
@@ -391,8 +393,98 @@ def _record_events_in_savepoint(
             exc,
         )
         db.execute("ROLLBACK TO SAVEPOINT record_events;")
+        return False
     finally:
         db.execute("RELEASE SAVEPOINT record_events;")
+
+
+MAX_EVENT_RETRY_ATTEMPTS = 5
+MAX_PENDING_RETRIES_PER_INGEST = 8
+
+
+def _retry_pending_events_for_save(
+    db: GameDatabase,
+    *,
+    save_id: str,
+    exclude_snapshot_id: int | None = None,
+) -> set[str]:
+    """Replay diff-event detection for pending snapshots across all sessions of a campaign.
+
+    Returns the set of session IDs that still have an unresolved retryable predecessor,
+    so callers defer recording events for newer snapshots in those sessions rather than
+    diffing past an unrecovered snapshot (which could miss ``carry_unread_history`` state).
+    """
+    pending_rows = db.get_pending_event_snapshots_for_save(
+        save_id=save_id, max_attempts=MAX_EVENT_RETRY_ATTEMPTS
+    )
+    if not pending_rows:
+        return set()
+
+    _, superseded = db.get_snapshot_timeline(save_id=save_id)
+    blocked_sessions: set[str] = set()
+    attempts_this_ingest = 0
+
+    for row in pending_rows:
+        pending_id = int(row["id"])
+        pending_session_id = str(row["session_id"])
+        if exclude_snapshot_id is not None and pending_id == int(exclude_snapshot_id):
+            continue
+        if pending_id in superseded:
+            # Abandoned future branch after loading an older save: no longer needs events.
+            db.set_snapshot_events_pending(snapshot_id=pending_id, pending=0)
+            continue
+        if pending_session_id in blocked_sessions:
+            continue
+        if attempts_this_ingest >= MAX_PENDING_RETRIES_PER_INGEST:
+            blocked_sessions.add(pending_session_id)
+            continue
+
+        raw_state = row.get("event_state_json") or row.get("full_briefing_json")
+        if not isinstance(raw_state, str) or not raw_state:
+            logger.warning(
+                "Clearing events_pending on snapshot %s: missing stored state JSON",
+                pending_id,
+            )
+            db.set_snapshot_events_pending(snapshot_id=pending_id, pending=0)
+            continue
+        try:
+            pending_briefing = json.loads(raw_state)
+        except Exception as exc:
+            logger.warning(
+                "Clearing events_pending on snapshot %s: corrupt state JSON (%s)",
+                pending_id,
+                exc,
+            )
+            db.set_snapshot_events_pending(snapshot_id=pending_id, pending=0)
+            continue
+        if not isinstance(pending_briefing, dict):
+            logger.warning(
+                "Clearing events_pending on snapshot %s: stored state is not an object",
+                pending_id,
+            )
+            db.set_snapshot_events_pending(snapshot_id=pending_id, pending=0)
+            continue
+
+        attempts_this_ingest += 1
+        if _record_events_in_savepoint(
+            db,
+            session_id=pending_session_id,
+            snapshot_id=pending_id,
+            current_briefing=pending_briefing,
+        ):
+            db.set_snapshot_events_pending(snapshot_id=pending_id, pending=0)
+        else:
+            new_attempts = db.increment_snapshot_events_pending(snapshot_id=pending_id)
+            if new_attempts < MAX_EVENT_RETRY_ATTEMPTS:
+                blocked_sessions.add(pending_session_id)
+            else:
+                logger.warning(
+                    "Snapshot %s exhausted %s event-recording attempts; giving up on retries",
+                    pending_id,
+                    MAX_EVENT_RETRY_ATTEMPTS,
+                )
+
+    return blocked_sessions
 
 
 def record_snapshot_from_briefing(
@@ -482,13 +574,24 @@ def record_snapshot_from_briefing(
                 latest_briefing_json=full_json,
                 last_game_date=metrics.get("game_date"),
             )
+            canonical_save_id = db.get_save_id_for_session(session_id) or save_id
+            blocked_sessions = _retry_pending_events_for_save(
+                db,
+                save_id=canonical_save_id,
+                exclude_snapshot_id=snapshot_id if inserted else None,
+            )
             if inserted and snapshot_id is not None:
-                _record_events_in_savepoint(
+                if session_id in blocked_sessions:
+                    # Wait for the earlier pending snapshot in this session to recover first
+                    # so unread-history carry-forward stays intact.
+                    db.set_snapshot_events_pending(snapshot_id=snapshot_id, pending=1)
+                elif not _record_events_in_savepoint(
                     db,
                     session_id=session_id,
                     snapshot_id=snapshot_id,
                     current_briefing=briefing,
-                )
+                ):
+                    db.set_snapshot_events_pending(snapshot_id=snapshot_id, pending=1)
             if is_superseded is not None and is_superseded():
                 raise _SupersededCommit()
     except _SupersededCommit:
@@ -576,13 +679,20 @@ def record_snapshot_from_companion(
             latest_briefing_json=full_json,
             last_game_date=metrics.get("game_date"),
         )
+        canonical_save_id = db.get_save_id_for_session(session_id) or save_id
+        blocked_sessions = _retry_pending_events_for_save(
+            db,
+            save_id=canonical_save_id,
+            exclude_snapshot_id=snapshot_id if inserted else None,
+        )
         if inserted and snapshot_id is not None:
-            _record_events_in_savepoint(
+            if session_id in blocked_sessions or not _record_events_in_savepoint(
                 db,
                 session_id=session_id,
                 snapshot_id=snapshot_id,
                 current_briefing=briefing_for_storage,
-            )
+            ):
+                db.set_snapshot_events_pending(snapshot_id=snapshot_id, pending=1)
 
     if inserted and snapshot_id is not None:
         with contextlib.suppress(Exception):

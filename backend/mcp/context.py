@@ -17,6 +17,7 @@ from backend.core.chronicle_store import (
     ChronicleConflict,
     cached_chronicle_response,
     events_between_dates,
+    game_date_key,
     load_chapters_data,
 )
 from backend.core.chronicle_store import (
@@ -207,6 +208,8 @@ class StellarisMcpContext:
         self._owns_db = db is None
         self.db = db if db is not None else GameDatabase(db_path=db_path)
         self.language = normalize_language(language)
+        self._last_source_boundaries: dict[tuple[str, str], tuple[int, str | None]] = {}
+        self._source_watermarks: dict[tuple[str, str, int], tuple[int, int]] = {}
 
     def close(self) -> None:
         if self._owns_db:
@@ -388,10 +391,12 @@ class StellarisMcpContext:
         lim = _clamp_int(limit, default=DEFAULT_EVENT_LIMIT, minimum=1, maximum=MAX_EVENT_LIMIT)
         with self.db.transaction(immediate=False):
             session = self._require_current_session()
-            rows = self.db.get_recent_events(session_id=str(session["id"]), limit=lim)
+            rows = self.db.get_recent_events(
+                session_id=str(session["id"]),
+                limit=lim,
+                event_types=NOTABLE_EVENT_TYPES if notable_only else None,
+            )
             campaign = self._build_campaign_payload(session)
-        if notable_only:
-            rows = [row for row in rows if row.get("event_type") in NOTABLE_EVENT_TYPES]
         events = [_event_payload(row) for row in rows]
         return {
             "campaign": campaign,
@@ -481,6 +486,20 @@ class StellarisMcpContext:
                 raise McpContextError("Current session has no save_id.")
 
             snapshot_range = self.db.get_snapshot_range_for_save(save_id)
+            live_path, _ = self.db.get_snapshot_timeline(save_id=save_id)
+            live_end_snapshot_id = (
+                live_path[-1][0] if live_path else snapshot_range.get("last_snapshot_id")
+            )
+            live_end_row = (
+                self.db.get_snapshot_row(int(live_end_snapshot_id))
+                if live_end_snapshot_id is not None
+                else None
+            )
+            live_end_game_date = (
+                live_end_row.get("game_date")
+                if isinstance(live_end_row, dict)
+                else snapshot_range.get("last_game_date")
+            )
             session_briefing = self._load_briefing(str(session["id"]))
             campaign = self._build_campaign_payload(
                 session, snapshot_range=snapshot_range, briefing=session_briefing
@@ -527,12 +546,24 @@ class StellarisMcpContext:
                 }
             elif normalized_scope == "latest_session":
                 events = list(
-                    reversed(self.db.get_recent_events(session_id=str(session["id"]), limit=lim))
+                    reversed(
+                        self.db.get_recent_events(session_id=str(session["id"]), limit=lim + 1)
+                    )
                 )
-                event_range = {"scope": "latest_session"}
+                event_range = {
+                    "scope": "latest_session",
+                    "end_snapshot_id": live_end_snapshot_id,
+                    "end_date": live_end_game_date,
+                }
             elif normalized_scope == "full_summary":
                 events = self.db.get_events_in_snapshot_range(save_id=save_id)
-                event_range = {"scope": "full_summary"}
+                event_range = {
+                    "scope": "full_summary",
+                    "start_snapshot_id": snapshot_range.get("first_snapshot_id"),
+                    "start_date": snapshot_range.get("first_game_date"),
+                    "end_snapshot_id": live_end_snapshot_id,
+                    "end_date": live_end_game_date,
+                }
             else:
                 start_snapshot_id = self._current_era_start_snapshot_id(chapters_data)
                 events = self.db.get_events_in_snapshot_range(
@@ -544,6 +575,8 @@ class StellarisMcpContext:
                     "scope": "current_era",
                     "start_snapshot_id": start_snapshot_id,
                     "start_date": chapters_data.get("current_era_start_date"),
+                    "end_snapshot_id": live_end_snapshot_id,
+                    "end_date": live_end_game_date,
                 }
 
             truncated = len(events) > lim
@@ -557,6 +590,7 @@ class StellarisMcpContext:
                 story_revision=story_ctx["revision"],
             )
             chronicle_custom = self.db.get_chronicle_custom_instructions(save_id)
+            source_has_pending = False
             if event_range.get("scope") == "chapter" and chapter is not None:
                 source = chapter.get("source_bundle") or {}
                 raw_chapter_briefing = source.get(
@@ -569,12 +603,45 @@ class StellarisMcpContext:
             else:
                 briefing = session_briefing
                 story_text = story_prompt(story_ctx)
+                source_end_id = _safe_int(live_end_snapshot_id)
+                if source_end_id is not None:
+                    source_has_pending = self.db.has_pending_events_through(
+                        save_id=save_id, upper_snapshot_id=source_end_id
+                    )
+                    watermark = self.db.get_live_event_watermark(
+                        save_id=save_id, upper_snapshot_id=source_end_id
+                    )
+                    boundary_key = (save_id, chronicle_revision)
+                    if (
+                        boundary_key not in self._last_source_boundaries
+                        and len(self._last_source_boundaries) >= 64
+                    ):
+                        self._last_source_boundaries.pop(next(iter(self._last_source_boundaries)))
+                    self._last_source_boundaries[boundary_key] = (
+                        source_end_id,
+                        live_end_game_date,
+                    )
+                    wm_key = (save_id, chronicle_revision, source_end_id)
+                    if (
+                        wm_key not in self._source_watermarks
+                        and len(self._source_watermarks) >= 128
+                    ):
+                        self._source_watermarks.pop(next(iter(self._source_watermarks)))
+                    self._source_watermarks[wm_key] = watermark
 
+        source_boundary = {
+            "snapshot_id": event_range.get("end_snapshot_id"),
+            "game_date": event_range.get("end_date"),
+            "events_pending": source_has_pending
+            if event_range.get("scope") != "chapter"
+            else False,
+        }
         return {
             "campaign": campaign,
             "campaign_ref": _campaign_ref(save_id),
             "chronicle_revision": chronicle_revision,
             "story_context": story_text,
+            "source_boundary": source_boundary,
             "event_range": event_range,
             "events": [_event_payload(row) for row in events],
             "truncated": truncated,
@@ -586,6 +653,36 @@ class StellarisMcpContext:
             "write_back_enabled": True,
         }
 
+    def _validate_boundary_events_stable(
+        self,
+        *,
+        save_id: str,
+        expected_revision: str,
+        end_snapshot_id: int | None,
+    ) -> None:
+        """Reject writes whose snapshot boundary has unresolved or newly recovered events."""
+        if end_snapshot_id is None:
+            return
+        if self.db.has_pending_events_through(
+            save_id=save_id, upper_snapshot_id=int(end_snapshot_id)
+        ):
+            raise McpContextError(
+                "History events are still recovering for this snapshot range. Wait for the next "
+                "save sync and read Chronicle source material again before saving."
+            )
+        recorded_wm = self._source_watermarks.get(
+            (save_id, expected_revision, int(end_snapshot_id))
+        )
+        if recorded_wm is not None:
+            current_wm = self.db.get_live_event_watermark(
+                save_id=save_id, upper_snapshot_id=int(end_snapshot_id)
+            )
+            if current_wm != recorded_wm:
+                raise McpContextError(
+                    "New history events were recovered for this snapshot range after Chronicle "
+                    "source material was read. Read Chronicle source material again before saving."
+                )
+
     def save_chronicle_current_era(
         self,
         *,
@@ -595,6 +692,7 @@ class StellarisMcpContext:
         title: str | None = None,
         start_date: str | None = None,
         events_covered: int | None = None,
+        end_snapshot_id: int | None = None,
     ) -> dict[str, Any]:
         """Persist externally written current-era Chronicle prose to the local cache."""
         cleaned_narrative = str(narrative or "").strip()
@@ -633,12 +731,65 @@ class StellarisMcpContext:
             era_start_snapshot_id = chapters_data.get("current_era_start_snapshot_id")
             if era_start_snapshot_id is None:
                 era_start_snapshot_id = snapshot_range.get("first_snapshot_id")
+            elif (
+                self.db.get_live_snapshot_by_id(
+                    save_id=save_id, snapshot_id=int(era_start_snapshot_id)
+                )
+                is None
+            ):
+                raise McpContextError(
+                    "The Chronicle's current era start snapshot is no longer on the live campaign "
+                    "timeline (a save rewind occurred). Reconcile or reset the Chronicle before saving."
+                )
 
-            latest_snapshot_id = snapshot_range.get("last_snapshot_id")
+            latest_snapshot_id: int | None
+            pinned_game_date: str | None = snapshot_range.get("last_game_date")
+            if end_snapshot_id is not None:
+                live_end = self.db.get_live_snapshot_by_id(
+                    save_id=save_id, snapshot_id=int(end_snapshot_id)
+                )
+                if live_end is None:
+                    raise McpContextError(
+                        f"Snapshot {end_snapshot_id} is not on the live campaign timeline "
+                        "(the save may have been rewound or replaced). Read Chronicle source "
+                        "material again before saving."
+                    )
+                latest_snapshot_id = int(live_end["id"])
+                pinned_game_date = live_end.get("game_date")
+            else:
+                latest_snapshot_id = snapshot_range.get("last_snapshot_id")
+                recorded_boundary = self._last_source_boundaries.get((save_id, expected_revision))
+                if recorded_boundary is not None:
+                    recorded_snap_id, recorded_date = recorded_boundary
+                    live_recorded = self.db.get_live_snapshot_by_id(
+                        save_id=save_id, snapshot_id=recorded_snap_id
+                    )
+                    if live_recorded is None:
+                        raise McpContextError(
+                            "The campaign timeline changed or rewound after Chronicle source material "
+                            "was read. Read Chronicle source material again before saving."
+                        )
+                    latest_snapshot_id = int(live_recorded["id"])
+                    pinned_game_date = live_recorded.get("game_date") or recorded_date
+
+            if (
+                era_start_snapshot_id is not None
+                and latest_snapshot_id is not None
+                and int(latest_snapshot_id) < int(era_start_snapshot_id)
+            ):
+                raise McpContextError(
+                    "Current-era end_snapshot_id cannot precede the era start snapshot on the live timeline."
+                )
+            self._validate_boundary_events_stable(
+                save_id=save_id,
+                expected_revision=expected_revision,
+                end_snapshot_id=latest_snapshot_id,
+            )
+
             era_events = self.db.get_events_in_snapshot_range(
                 save_id=save_id,
                 from_snapshot_id=era_start_snapshot_id,
-                to_snapshot_id=None,
+                to_snapshot_id=latest_snapshot_id,
             )
             resolved_events_covered = (
                 int(events_covered)
@@ -709,6 +860,10 @@ class StellarisMcpContext:
             "narrative_chars": len(cleaned_narrative),
             "saved_at": generated_at,
             "current_era": _current_era_payload(current_era),
+            "source_boundary": {
+                "snapshot_id": latest_snapshot_id,
+                "game_date": pinned_game_date,
+            },
             "app_visibility": (
                 "The Chronicle page will show this cached current-era draft after it refreshes."
             ),
@@ -884,28 +1039,171 @@ class StellarisMcpContext:
                 or session.get("first_game_date")
                 or "2200.01.01"
             )
-            resolved_end_date = (
-                end_date
-                or session.get("last_game_date")
-                or session.get("last_game_date_computed")
-                or snapshot_range.get("last_game_date")
-                or resolved_start_date
+            resolved_start_snapshot_id: int | None
+            inferred_cursor_exists = bool(
+                (
+                    isinstance(previous_chapter, dict)
+                    and previous_chapter.get("end_snapshot_id") is not None
+                )
+                or chapters_data.get("current_era_start_snapshot_id") is not None
             )
-            resolved_start_snapshot_id = (
-                start_snapshot_id
-                if start_snapshot_id is not None
-                else (
+            if start_snapshot_id is not None:
+                live_start = self.db.get_live_snapshot_by_id(
+                    save_id=save_id, snapshot_id=int(start_snapshot_id)
+                )
+                if live_start is None:
+                    raise McpContextError(
+                        f"Snapshot {start_snapshot_id} is not on the live campaign timeline. "
+                        "Read Chronicle source material again before creating a chapter."
+                    )
+                resolved_start_snapshot_id = int(live_start["id"])
+            else:
+                resolved_start_snapshot_id = (
                     previous_chapter.get("end_snapshot_id")
                     if isinstance(previous_chapter, dict)
                     else chapters_data.get("current_era_start_snapshot_id")
                 )
-            )
+                if resolved_start_snapshot_id is not None:
+                    if (
+                        self.db.get_live_snapshot_by_id(
+                            save_id=save_id, snapshot_id=int(resolved_start_snapshot_id)
+                        )
+                        is None
+                    ):
+                        raise McpContextError(
+                            "The previous chapter or era start snapshot is no longer on the live "
+                            "campaign timeline (a save rewind occurred). Reconcile or reset the "
+                            "Chronicle before creating a new chapter."
+                        )
             if resolved_start_snapshot_id is None:
                 resolved_start_snapshot_id = snapshot_range.get("first_snapshot_id")
-            resolved_end_snapshot_id = (
-                end_snapshot_id
-                if end_snapshot_id is not None
-                else snapshot_range.get("last_snapshot_id")
+
+            recorded_boundary = self._last_source_boundaries.get((save_id, expected_revision))
+            latest_live_date = snapshot_range.get("last_game_date")
+            latest_live_key = game_date_key(latest_live_date)
+            resolved_end_snapshot_id: int | None
+            if end_snapshot_id is not None:
+                live_end = self.db.get_live_snapshot_by_id(
+                    save_id=save_id, snapshot_id=int(end_snapshot_id)
+                )
+                if live_end is None:
+                    raise McpContextError(
+                        f"Snapshot {end_snapshot_id} is not on the live campaign timeline "
+                        "(the save may have been rewound or replaced). Read Chronicle source "
+                        "material again before creating a chapter."
+                    )
+                resolved_end_snapshot_id = int(live_end["id"])
+                snap_date = live_end.get("game_date")
+                if end_date:
+                    requested_key = game_date_key(str(end_date))
+                    snap_key = game_date_key(snap_date)
+                    if (
+                        requested_key is not None
+                        and snap_key is not None
+                        and requested_key != snap_key
+                    ):
+                        raise McpContextError(
+                            f"Chapter end_date ({end_date}) does not match end_snapshot_id "
+                            f"{resolved_end_snapshot_id} ({snap_date})."
+                        )
+                    resolved_end_date = end_date
+                else:
+                    resolved_end_date = snap_date or resolved_start_date
+            elif end_date:
+                resolved_end_date = end_date
+                requested_key = game_date_key(str(end_date))
+                if (
+                    requested_key is not None
+                    and latest_live_key is not None
+                    and requested_key > latest_live_key
+                ):
+                    raise McpContextError(
+                        f"Chapter end_date ({end_date}) exceeds the latest live snapshot "
+                        f"({latest_live_date})."
+                    )
+                upper_bound_id: int | None = None
+                if recorded_boundary is not None:
+                    recorded_snap_id, recorded_date = recorded_boundary
+                    live_recorded = self.db.get_live_snapshot_by_id(
+                        save_id=save_id, snapshot_id=recorded_snap_id
+                    )
+                    if live_recorded is None:
+                        raise McpContextError(
+                            "The campaign timeline changed or rewound after Chronicle source "
+                            "material was read. Read Chronicle source material again before "
+                            "creating a chapter."
+                        )
+                    rec_key = game_date_key(live_recorded.get("game_date") or recorded_date)
+                    if (
+                        requested_key is not None
+                        and rec_key is not None
+                        and requested_key <= rec_key
+                    ):
+                        upper_bound_id = int(live_recorded["id"])
+
+                matched_snap = self.db.get_latest_snapshot_at_or_before(
+                    save_id=save_id,
+                    game_date=str(end_date),
+                    upper_snapshot_id=upper_bound_id,
+                )
+                if matched_snap is not None:
+                    resolved_end_snapshot_id = int(matched_snap["id"])
+                elif requested_key is not None:
+                    if inferred_cursor_exists:
+                        raise McpContextError(
+                            f"Chapter end_date ({end_date}) precedes all recorded snapshots "
+                            "and cannot advance an existing Chronicle era cursor."
+                        )
+                    # Valid end_date earlier than all recorded snapshots on an initial chapter:
+                    # leave end_snapshot_id unset so newer snapshots remain uncovered.
+                    resolved_end_snapshot_id = None
+                else:
+                    resolved_end_snapshot_id = snapshot_range.get("last_snapshot_id")
+            elif recorded_boundary is not None:
+                recorded_snap_id, recorded_date = recorded_boundary
+                live_recorded = self.db.get_live_snapshot_by_id(
+                    save_id=save_id, snapshot_id=recorded_snap_id
+                )
+                if live_recorded is None:
+                    raise McpContextError(
+                        "The campaign timeline changed or rewound after Chronicle source material "
+                        "was read. Read Chronicle source material again before creating a chapter."
+                    )
+                resolved_end_snapshot_id = int(live_recorded["id"])
+                resolved_end_date = (
+                    live_recorded.get("game_date") or recorded_date or resolved_start_date
+                )
+            else:
+                resolved_end_snapshot_id = snapshot_range.get("last_snapshot_id")
+                resolved_end_date = (
+                    session.get("last_game_date")
+                    or session.get("last_game_date_computed")
+                    or snapshot_range.get("last_game_date")
+                    or resolved_start_date
+                )
+
+            start_date_key = game_date_key(str(resolved_start_date))
+            end_date_key = game_date_key(str(resolved_end_date))
+            if (
+                start_date_key is not None
+                and end_date_key is not None
+                and end_date_key < start_date_key
+            ):
+                raise McpContextError(
+                    f"Chapter end_date ({resolved_end_date}) cannot precede start_date ({resolved_start_date})."
+                )
+            if (
+                resolved_start_snapshot_id is not None
+                and resolved_end_snapshot_id is not None
+                and int(resolved_end_snapshot_id) < int(resolved_start_snapshot_id)
+            ):
+                raise McpContextError(
+                    "Chapter end_snapshot_id cannot precede start_snapshot_id on the live timeline."
+                )
+            self._validate_boundary_events_stable(
+                save_id=save_id,
+                expected_revision=expected_revision,
+                end_snapshot_id=resolved_end_snapshot_id,
             )
 
             updated_at = datetime.now(timezone.utc).isoformat()
@@ -967,6 +1265,10 @@ class StellarisMcpContext:
             ),
             "saved_item": _chronicle_item_payload("chapter", chapter),
             "chapter": _chapter_payload(chapter),
+            "source_boundary": {
+                "snapshot_id": resolved_end_snapshot_id,
+                "game_date": str(resolved_end_date),
+            },
             "narrative_chars": len(cleaned_narrative),
             "saved_at": updated_at,
             "app_visibility": ("The Chronicle page will show this new chapter after it refreshes."),

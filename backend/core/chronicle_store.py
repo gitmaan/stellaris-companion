@@ -195,7 +195,9 @@ def compact_chronicle_context(briefing: dict[str, Any]) -> dict[str, Any]:
                 fields(v, ("empire_name", "direction")) for v in visible_borders[:5]
             ],
             "chokepoints": [
-                fields(v, ("system_name", "enemy_neighbors"))
+                fields(
+                    v, ("system_name", "enemy_neighbors", "neutral_neighbors", "neighbor_empires")
+                )
                 for v in (geography.get("chokepoints") or [])[:3]
             ],
         },

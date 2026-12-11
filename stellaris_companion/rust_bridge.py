@@ -597,7 +597,8 @@ class RustSession:
         Note:
             - Boolean values in Stellaris saves are stored as "yes"/"no" strings
             - Numeric values are compared as strings
-            - This searches the entire parsed tree, not just top-level keys
+            - This searches the entire parsed tree, including root assignments,
+              repeated keys, and scalar list elements under the matching key
         """
         self._send({"op": "contains_kv", "pairs": pairs})
         response = self._recv()

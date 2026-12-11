@@ -267,6 +267,14 @@ def _chronicle_source_output_schema() -> dict[str, Any]:
             "campaign": _campaign_ref_schema(),
             "campaign_ref": {"type": "string"},
             "chronicle_revision": {"type": "string"},
+            "source_boundary": {
+                "type": "object",
+                "properties": {
+                    "snapshot_id": {"type": ["integer", "null"]},
+                    "game_date": {"type": ["string", "null"]},
+                },
+                "additionalProperties": True,
+            },
             "event_range": {"type": "object", "additionalProperties": True},
             "events": {"type": "array", "items": _event_schema()},
             "truncated": {"type": "boolean"},
@@ -567,6 +575,15 @@ def build_tool_definitions() -> list[dict[str, Any]]:
                         "minimum": 0,
                         "description": "Optional number of source events covered by the draft.",
                     },
+                    "end_snapshot_id": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": (
+                            "Optional snapshot_id from get_chronicle_source_material's "
+                            "source_boundary so concurrent autosaves or overlapping drafts "
+                            "do not shift the saved current-era boundary."
+                        ),
+                    },
                 },
                 "required": ["campaign_ref", "expected_revision", "narrative"],
                 "additionalProperties": False,
@@ -611,7 +628,9 @@ def build_tool_definitions() -> list[dict[str, Any]]:
             "description": (
                 "Use only after the user explicitly asks to save a newly written "
                 "Chronicle chapter back to Stellaris Companion. Do not call this while "
-                "the user is still drafting or revising in chat."
+                "the user is still drafting or revising in chat. Pass end_snapshot_id "
+                "and end_date from get_chronicle_source_material's source_boundary so "
+                "autosaves captured while drafting are not swallowed into the chapter."
             ),
             "icons": [SERVER_ICON],
             "inputSchema": {
@@ -941,6 +960,7 @@ class StellarisMcpServer:
 
     def _save_chronicle_current_era(self, args: dict[str, Any]) -> dict[str, Any]:
         events_covered = args.get("events_covered")
+        end_snapshot_id = args.get("end_snapshot_id")
         return self.context.save_chronicle_current_era(
             campaign_ref=str(args.get("campaign_ref") or ""),
             expected_revision=str(args.get("expected_revision") or ""),
@@ -949,6 +969,9 @@ class StellarisMcpServer:
             start_date=str(args.get("start_date") or "") or None,
             events_covered=_int_arg(events_covered, default=-1)
             if events_covered is not None
+            else None,
+            end_snapshot_id=_int_arg(end_snapshot_id, default=0)
+            if end_snapshot_id is not None
             else None,
         )
 

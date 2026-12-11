@@ -54,7 +54,7 @@ npm -C electron/renderer install
 
 To use your ChatGPT plan, choose **Continue with ChatGPT** during onboarding, or choose
 **Config → Chat in Companion → ChatGPT**. Finish signing in with OpenAI in your browser;
-the app chooses GPT-5.6 Terra when available, checks the connection, and saves it automatically.
+the app chooses GPT-6.1 Terra when available, checks the connection, and saves it automatically.
 The connection powers both Advisor and Chronicle. No API key is needed.
 
 Change the **ChatGPT model** directly beneath the Advisor input, in Chronicle, or in
