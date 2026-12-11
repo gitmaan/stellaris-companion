@@ -1,6 +1,6 @@
 # Stable 1.2.0 candidate
 
-Promote 1.2.0-beta.4 to stable, with two fixes from the pre-release review, so stable
+Promote 1.2.0-beta.4 to stable, with three fixes from the pre-release reviews, so stable
 users on 1.1.3 receive all four 1.2 betas at once (#142 to #165) plus:
 
 - #167: a donated save is refused unless every entry of its player list has a name
@@ -9,6 +9,11 @@ users on 1.1.3 receive all four 1.2 betas at once (#142 to #165) plus:
   donation interrupted by closing the app is offered for retry.
 - #168: a backend restart after a settings change or a failed update quit that fails
   before the backend is ready is retried by crash recovery, which had skipped it.
+- #169: the streamed ChatGPT request no longer reads proxies from the environment. With
+  `HTTP_PROXY`, `ALL_PROXY` or a Windows system proxy set, the request to the local
+  bridge, with its token, went to the proxy and the Advisor failed; 1.1.3's
+  non-streaming request already ignored them. The German shortcut hints name keys the
+  shortcut field accepts (`Ctrl+Shift+S`, not `Strg+Umschalt+S`).
 
 The rest is the beta.4 code with the version and the release notes changed. Each 1.2 beta was downloaded 9 to 17 times against about 590 for 1.1.3,
 so the maintainer chose to ship without a longer beta period and to rely on the checks
@@ -30,10 +35,27 @@ new release.
 
 Two independent reviews of `v1.1.3..release/1.2.0` were requested. The first found the
 donation and restart problems fixed in #167 and #168, and two release-note lines that
-claimed too much. Not fixed in this release: after Stop on a streamed Gemini reply, the
-worker can keep the conversation locked until Gemini finishes, because the SDK's
-generator cannot be closed while it waits for a chunk, so a follow-up question in the
-same conversation waits. No data is lost.
+claimed too much; the second found the proxy and German problems fixed in #169.
+
+Not fixed in this release; none loses data or blocks ordinary use:
+
+- After Stop on a streamed Gemini reply, the worker can keep the conversation locked
+  until Gemini finishes, because the SDK's generator cannot be closed while it waits
+  for a chunk, so a follow-up question in the same conversation waits.
+- If an update's quit starts and then fails, the recovered app restarts the backend
+  and the Discord relay but not the tray, the global shortcut, the ChatGPT bridge or
+  announcement polling, and a later quit skips its cleanup.
+- Streamed replies record no cached-token count, and streamed ChatGPT replies no
+  usage, so the reply footer lacks them.
+- The desktop applies no overall or idle timeout to a streamed reply, and the
+  non-streaming fallback for a custom server that rejects streaming ignores Stop.
+- A streamed DeepSeek reply is not retried once on overload, as a non-streamed one is,
+  and an error an OpenAI-compatible service sends inside the stream is reported as a
+  generic failure.
+- A backend that cannot be started at all (for example, blocked by antivirus) is
+  waited on for the full health-check timeout.
+- A few strings are not localized: the custom provider's name in onboarding, the
+  `/m` rate suffix in Campaign Insights, and the history-upgrade failure dialog.
 
 ## Release validation
 
