@@ -1,5 +1,5 @@
-- Advisor answers now appear as they are written, and Stop ends a reply at once.
-- New Campaign Brief: catch up on what changed since you last played and chart your empire's growth over time.
-- Each Chronicle chapter can show the recorded events it was written from, and the Chronicle exports to Markdown.
-- Easier to play beside the game: keep the window on top, set a show/hide shortcut, and switch tabs with Ctrl/Cmd+1–3.
-- The app restarts its background service by itself if it stops, and campaign history no longer drops events that failed to record.
+- Advisor replies now stream in as they're written, and Stop actually stops them right away.
+- Been away for a while? The new Campaign Brief catches you up on what happened and charts how your empire has grown.
+- Curious where a Chronicle chapter came from? You can now see the events behind it, and export the whole Chronicle to Markdown.
+- Playing with the companion open beside the game is smoother: pin the window on top, pick a show/hide shortcut, and jump between tabs with Ctrl/Cmd+1–3.
+- If the app's background service stops, it now restarts on its own, and campaign history no longer loses events.

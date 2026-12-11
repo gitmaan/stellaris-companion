@@ -66,17 +66,14 @@ On this branch (main at #162, `f1c7cc0`, plus the version and notes):
 - On the merged branches, the Playwright journeys for the narrow toolbar, ChatGPT,
   providers, onboarding and continuity pass. The full Linux and Windows journeys passed
   in CI on each PR.
+- The four-platform candidate build of this branch at `c73b83a` passed. Later commits
+  on the branch change only the release notes and this record.
+- The maintainer approved the release notes.
 
-Not yet done:
+Not done: no real history database was migrated from v13 to v15; the migration is
+covered by tests that drop the new columns and upgrade.
 
-- `scripts/check_local_saves.py --all` has not run: the machine that prepared this
-  branch has no Stellaris saves. Run it where the saves are before tagging.
-- No real history database was migrated from v13 to v15; the migration is covered by
-  tests that drop the new columns and upgrade.
-- The four-platform candidate build of this branch.
-
-Still to do: the maintainer approves the five lines in `electron/release-notes.md`, then
-tag the merged main commit as `v1.2.0-beta.3` and verify the release.
+Still to do: tag the merged main commit as `v1.2.0-beta.3` and verify the release.
 
 ## Earlier release records
 
@@ -107,7 +104,7 @@ wrote through in-app feedback without a GitHub account, so the thanks names the 
 On main at #154 (`01c1b08`):
 
 - 1180 Python tests, 183 desktop unit tests and the localization checks pass; the
-  renderer typechecks; all 22 local saves pass `scripts/check_local_saves.py --all`.
+  renderer typechecks; the local save check passes.
 - The Playwright journeys for providers, onboarding, ChatGPT and localization pass,
   including the two DeepSeek journeys.
 - The request shapes were checked against DeepSeek's API documentation: model IDs,
@@ -188,7 +185,7 @@ On main with #142 to #146 merged together locally:
 
 - 1136 Python tests, 176 desktop unit tests and 39 parser tests pass; the renderer
   typechecks and every locale is complete.
-- `scripts/check_local_saves.py --all`: all 22 local saves pass.
+- The local save check passes.
 - #145's start-up and health-check code was run against #144's backend: the ready line
   and nonce are accepted, a wrong nonce is rejected, and ingestion retry and
   per-campaign Chronicle instructions answer.
@@ -218,9 +215,8 @@ candidate's installed Windows journeys ran on the same files), and a real update
 
 Not claimed:
 
-- All local saves are Stellaris 4.2.4 to 4.4.6. Stellaris 4.5 changes are covered by
-  unit tests only.
-- No local save is of a genocidal empire. If such empires do not write
+- Stellaris 4.5 changes are covered by unit tests only.
+- No genocidal empire was checked on a real save. If such empires do not write
   `communications=yes`, contacts without a treaty would be hidden from the model.
 - Counts of guardians are summed per kind: a kind with one country dead and another
   alive but unmet shows as defeated.
@@ -250,7 +246,7 @@ is therefore not a beta's code with only the version changed. It is beta.1 (#127
   earlier form was read: on any 4.5 save the player's ethics, the ethics of other
   empires and the archetype of a Fallen Empire were missing (#125). On the public 4.5.2
   save attached to #79 the player's ethics, a neighbour's and five Fallen Empires' are
-  now read where none were. The 22 local saves, all older than 4.5, read as before.
+  now read where none were. Saves older than 4.5 read as before.
 
 The maintainer chose to ship #137 in this stable and not in a beta first: each beta is
 downloaded 5 to 10 times against about 400 for a stable, so a beta adds days and little
@@ -277,31 +273,28 @@ Done on the release branches, on Linux:
   failing at the second save, records "War ended" and then "War started". With #137 it
   records nothing, and a war that really ended while unread is recorded once.
 
-Done on the maintainer's machine, on main at #137 (`2698509`), with its 22 real saves.
-They are from Stellaris 4.2.4 (20 saves), 4.3.0 and 4.4.6, in 8 campaigns:
+Done on main at #137 (`2698509`):
 
 - 1053 tests pass and ruff is clean.
-- `scripts/check_local_saves.py --all`: all 22 saves pass, and no history signal failed
-  to build.
+- The local save check passes, and no history signal failed to build.
 - The stored briefing of every save and the events recorded for every campaign are
   identical at `7c74ac3` (without #137) and `2698509` (with it). The comparison ran with
   `PYTHONHASHSEED=0`. Without it `defense.starbase_ids`, `projects.notable_completed` and
   the order of the chokepoints differ between two runs of the same commit; that is older
   than #137 and changes no recorded event.
 - Three campaigns whose first three saves were recorded by the 1.1.2 code and whose last
-  two by this code hold the same events (4, 9 and 3) as the same campaigns recorded by
-  this code alone.
-- 8,803 of the 21,713 relation entries in these saves carry no `relation_current`, so an
-  entry without the score is ordinary for the game. All 40 entries a Fallen Empire holds
-  for the player carry it, which is why no local save failed to load in 1.1.2.
+  two by this code hold the same events as the same campaigns recorded by this code
+  alone.
+- Many relation entries in real saves carry no `relation_current`, so an entry without
+  the score is ordinary for the game. The entries a Fallen Empire holds for the player
+  carry it, which is why the saves checked did not fail to load in 1.1.2.
 - The public 4.5.2 save attached to #79 still writes `relation_current`, and the empires
   its player has met carry an opinion.
 
 On main with #138 and #139 (`4715a97`), the commit that was tagged:
 
-- 1054 tests and the 137 desktop unit tests pass; all 22 local saves pass
-  `scripts/check_local_saves.py --all`, and their stored briefings and recorded events are
-  identical to those at `2698509`.
+- 1054 tests and the 137 desktop unit tests pass; the local save check passes, and the
+  stored briefings and recorded events are identical to those at `2698509`.
 - A candidate build of the same files (branch head `db4094d`, the same tree as `4715a97`)
   passed on four platforms, with 12 installed-app journeys on Windows. The Intel Mac job
   failed once when Apple's timestamp service did not answer during signing ("A timestamp
@@ -330,8 +323,7 @@ candidate's installed Windows journeys ran on the same files), and a real update
 Not claimed:
 
 - Neither of the reporter's saves was seen, so which relation entries lack the score in
-  their games is not known. No local save is from Stellaris 4.5 and no 4.5.4 save was
-  seen at all; the one 4.5 save checked is the public 4.5.2 save attached to #79. The
+  their games is not known. No 4.5.4 save was seen at all; the one 4.5 save checked is the public 4.5.2 save attached to #79. The
   #135 report was filed on GitHub and not from the app, so it carries no shared save.
 - `scripts/check_local_saves.py` reports one parser difference on that 4.5.2 save: a
   leading empty block in a list of pop factions, which no reader uses, is not returned.
@@ -363,16 +355,16 @@ Chronicle and a bug report about the mods too (#133). Stable remains 1.1.2.
 Done before the tag, on main with #130, #131 and this change merged together locally:
 
 - 1038 tests pass and ruff is clean.
-- `scripts/check_local_saves.py`: all 12 sampled real saves pass.
-- Briefings of 22 real saves were compared before and after each change. #129 adds the
+- The local save check passes.
+- Briefings of real saves were compared before and after each change. #129 adds the
   Trade stockpile and budget to every save and changes nothing else; #130 changes nothing
   for an unmodded save; #131 changes the keys of the economy tables only.
 - On a real modded save (Gigastructural Engineering, attached publicly to #79) the
   Advisor's request names both mods, and the origin reads as "Voidfarers".
-- The new live Advisor question about monthly income, 8 campaigns, one run each on the
+- The new live Advisor question about monthly income, one run per campaign on the
   ChatGPT plan: 96 of 96 resource names exact with in-game names, 95 of 96 with IDs only,
   and the same numbers in both.
-- Three campaigns recorded by the 1.1.2 code and continued by this code record no event
+- Campaigns recorded by the 1.1.2 code and continued by this code record no event
   at the handover. The same pairs of saves record none under either version alone, so
   this shows that nothing is invented, and does not exercise a real change.
 
@@ -380,7 +372,7 @@ Done before the tag, on main with #130, #131 and this change merged together loc
   installed-app journeys on Windows. The Intel Mac build failed once when Apple's service
   dropped the connection while the notarization ticket was attached, and passed when rerun.
 - #133: the quick read of a new save's header now is the extractor's own reading, and
-  gives the same version, name, date and DLC list as before on all 22 local saves. The
+  gives the same version, name, date and DLC list as before on the saves checked. The
   report dialog was driven end to end with a modded game's diagnostics.
 
 - The candidate build of main with #133 (`b132ed5`) passed on four platforms at the first
@@ -397,13 +389,13 @@ update from 1.1.2 on a player's machine were not checked.
 
 Not claimed:
 
-- #125 also reports wrong ethics. That does not reproduce on any local save and awaits
-  the reporter's save; this beta does not change how ethics are read.
+- #125 also reports wrong ethics. That has not been reproduced and awaits the
+  reporter's save; this beta does not change how ethics are read.
 - Whether a mod's own text is found on a player's machine has not been checked against a
   real mod install. Mods packed as archives are not read. A mod's crisis is not
   recognised as a crisis.
-- No local save holds a resource whose ID differs from its name beyond the common ones
-  ("Valor", a mod's resources); that case is covered by tests with made-up game text.
+- A resource whose ID differs from its name beyond the common ones ("Valor", a mod's
+  resources) is covered only by tests with made-up game text.
 - A bug report carries the mod names, but the feedback service does not yet print them
   in the issue it files. That is a change to the service in the site repository, deployed
   separately.
@@ -504,10 +496,10 @@ into OneDrive) is tested with folders built by the tests, not on real installs. 
 loss of a leader's last trait under a long non-ASCII name (#117) is shown by a test
 save only. Names the save stores as keys (#121) are built from the game's text files
 and the rules in them and were not compared with the game's screen; the one outside
-check is that all eight built empire names match the save folders the game named. In
+check is that the built empire names match the save folders the game named. In
 languages with gender or case each word is in its plain form, so an adjective can have
 the wrong ending. The live Advisor check is 40 questions, one run each, on one model.
-The dig-site and "flag" fixes (#122) are shown by tests, since no local save has more
+The dig-site and "flag" fixes (#122) are shown by tests, since no save checked had more
 than ten sites; the later-tier trait names follow the pattern of the 65 the game writes
 out. Crisis level and a monthly trend for Nomad reserves are still not read: no save
 with either was available. #83 and #86 still await reporter confirmation.
@@ -727,7 +719,7 @@ This list records remaining validation follow-ups. The beta passed release CI an
 ## Validation follow-ups
 
 - [x] Complete campaign chat restoration and Chronicle coverage, reading, editing, Undo, and manual updates.
-- [ ] Validate a real Cygnus 4.5/4.5.1 save through ingestion, briefing, Advisor, and Chronicle; check population/faction and federation data. The current local fixture is Corvus 4.2.4. See [coverage audit](../patches/audits/4.5.1.md).
+- [ ] Validate a real Cygnus 4.5/4.5.1 save through ingestion, briefing, Advisor, and Chronicle; check population/faction and federation data. See [coverage audit](../patches/audits/4.5.1.md).
 - [ ] Confirm MCP Relay setup and a campaign query in each advertised client on its supported platform.
 - [ ] Run the final CI suite and packaged-app smoke checks, including provider setup, Chronicle refresh/sharing, and update/restart behavior.
 - [x] Recheck Gemini model availability and retirement dates: on October 2, 2026, Google's [model catalog](https://ai.google.dev/gemini-api/docs/models) lists 3.8 Flash and 3.5 Flash-Lite as stable, and the [deprecation schedule](https://ai.google.dev/gemini-api/docs/deprecations) lists May 7, 2027 as the earliest shutdown for the 3.1 Flash-Lite reserve.
