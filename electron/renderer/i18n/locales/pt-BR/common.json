@@ -257,7 +257,9 @@
       "current": "Atual",
       "manageCampaigns": "Gerenciar campanhas",
       "storyStyle": "Estilo da história",
-      "pending_many": "{{count}} capitulos pendentes"
+      "pending_many": "{{count}} capitulos pendentes",
+      "exportHtml": "Exportar HTML",
+      "exportMarkdown": "Markdown"
     },
     "publish": {
       "eyebrow": "Compartilhar // Registro publico",
@@ -316,7 +318,12 @@
       "present": "Presente",
       "eventsInEra_one": "{{count}} evento nesta era",
       "eventsInEra_other": "{{count}} eventos nesta era",
-      "eventsInEra_many": "{{count}} eventos nesta era"
+      "eventsInEra_many": "{{count}} eventos nesta era",
+      "sourceEvents": "Eventos de origem registrados",
+      "sourceEventsPartial": "Mostrando {{shown}} de {{total}} eventos registrados usados neste capítulo.",
+      "sourceEventsEmpty": "Nenhum evento registrado foi anexado a este capítulo.",
+      "sourceEventsReconstructed": "Reconstruído a partir do histórico de campanha registrado para o período deste capítulo.",
+      "sourceEventsStale": "Este capítulo foi alterado desde que foi carregado. Atualize a Crônica para ver os eventos de origem mais recentes."
     },
     "narrator": {
       "title": "Narrador",
@@ -1044,7 +1051,8 @@
       "htmlFile": "Documento HTML",
       "historyBackup": "Backup do histórico do Stellaris Companion",
       "backupHistory": "Fazer backup do histórico de campanhas",
-      "sqliteFile": "Banco de dados SQLite"
+      "sqliteFile": "Banco de dados SQLite",
+      "markdownFile": "Documento Markdown"
     },
     "crash": {
       "title": "O Stellaris Companion falhou",
@@ -1306,5 +1314,55 @@
     "resetRequired": "Esta crônica pertence a uma continuação anterior. Seu texto está preservado. Use Gerenciar campanhas → Redefinir crônica para escrever nesta linha do tempo.",
     "keptSeparate": "A história deste império está separada.",
     "link": "Vincular uma história anterior"
+  },
+  "insights": {
+    "openButton": "Resumo da campanha",
+    "eyebrow": "RESUMO DA CAMPANHA // TELEMETRIA",
+    "tabsLabel": "Seções do resumo da campanha",
+    "tabs": {
+      "catchup": "Desde a última sessão",
+      "telemetry": "Telemetria do império"
+    },
+    "metrics": {
+      "fleetPower": "Poder da frota",
+      "colonies": "Colônias",
+      "energyNet": "Energia",
+      "alloysNet": "Ligas",
+      "research": "Pesquisa",
+      "pops": "População",
+      "techPower": "Poder tecnológico",
+      "economyPower": "Poder econômico",
+      "activeWars": "Guerras ativas"
+    },
+    "catchup": {
+      "noHistory": "Salve sua partida para acompanhar o histórico da campanha e as mudanças entre sessões.",
+      "basis": {
+        "since_previous_session": "Desde a última sessão",
+        "previous_session": "Resumo da última sessão",
+        "within_session": "Progresso desta sessão",
+        "single_snapshot": "Instantâneo inicial",
+        "no_snapshots": "Sem instantâneos"
+      },
+      "yearsElapsed": "{{years}} anos",
+      "askAdvisor": "Pedir resumo ao Conselheiro",
+      "advisorPrompt": "Me dê um resumo direto para retomar minha campanha: o que aconteceu recentemente, os pontos fortes e riscos atuais do meu império e minhas 3 principais prioridades agora.",
+      "recentEvents": "Eventos notáveis recentes",
+      "noEventsInSpan": "Nenhum evento importante registrado neste intervalo ainda.",
+      "singleSnapshotHelp": "Continue até o próximo salvamento automático para comparar variações e eventos.",
+      "latestChapter": "Último capítulo {{number}}: {{title}}",
+      "currentEraSummary": "Era atual"
+    },
+    "telemetry": {
+      "selectMetric": "Selecionar métrica de telemetria",
+      "snapshotCount_one": "{{count}} instantâneo",
+      "snapshotCount_many": "{{count}} instantâneos",
+      "snapshotCount_other": "{{count}} instantâneos",
+      "chartLabel": "{{metric}} ao longo do tempo",
+      "singlePointHelp": "Continue até o próximo salvamento para começar a traçar a trajetória do império.",
+      "noSnapshots": "Ainda não há instantâneos registrados para esta campanha.",
+      "metricPending": "Esta métrica começará a ser acompanhada no seu próximo salvamento.",
+      "milestones": "Marcos da campanha",
+      "milestonesTruncated": "Mostrando {{shown}} marcos principais de {{total}}"
+    }
   }
 }

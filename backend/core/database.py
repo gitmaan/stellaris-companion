@@ -25,8 +25,10 @@ from backend.core.chronicle_store import (
     ChronicleConflict,
     assemble_chronicle,
     chronicle_revision,
+    events_between_dates,
     game_date_key,
     load_chapters_data,
+    source_events,
 )
 from backend.core.events import carry_unread_history, compute_events
 from backend.core.json_utils import json_dumps
@@ -34,6 +36,202 @@ from backend.core.json_utils import json_dumps
 DEFAULT_DB_FILENAME = "stellaris_history.db"
 ENV_DB_PATH = "STELLARIS_DB_PATH"
 PRE_CAMPAIGN_HISTORY_SCHEMA_VERSION = 10
+
+_TELEMETRY_METRIC_FIELDS = (
+    "military_power",
+    "colony_count",
+    "wars_count",
+    "energy_net",
+    "alloys_net",
+    "tech_power",
+    "economy_power",
+    "total_pops",
+    "research_total",
+    "trade_net",
+)
+
+_TIMELINE_MILESTONE_TIERS: dict[str, int] = {
+    # Tier 1: galaxy-defining crises & endgame upheavals
+    "crisis_defeated": 1,
+    "crisis_started": 1,
+    "war_in_heaven_started": 1,
+    "fallen_empire_awakened": 1,
+    "great_khan_spawned": 1,
+    "great_khan_died": 1,
+    # Tier 2: major wars, federations & exploration milestones
+    "war_ended": 2,
+    "war_started": 2,
+    "federation_joined": 2,
+    "federation_left": 2,
+    "lgate_opened": 2,
+    "precursor_homeworld_discovered": 2,
+    # Tier 3: megastructures, ascension & galactic council
+    "megastructure_construction_completed": 3,
+    "megastructure_restored": 3,
+    "ascension_perk_selected": 3,
+    "galactic_community_council_joined": 3,
+}
+
+_TIMELINE_MILESTONE_EVENT_TYPES = frozenset(_TIMELINE_MILESTONE_TIERS.keys())
+
+_CATCHUP_NOTABLE_EVENT_TYPES = _TIMELINE_MILESTONE_EVENT_TYPES | frozenset(
+    {
+        "alliance_formed",
+        "alliance_ended",
+        "crisis_level_increased",
+        "megastructure_ruined",
+        "ruler_changed",
+        "first_contact",
+        "galactic_community_joined",
+        "galactic_community_left",
+        "tradition_tree_completed",
+        "subject_gained",
+        "subject_lost",
+        "became_subject",
+        "freed_from_subject",
+        "new_border_contact",
+        "colony_count_change",
+        "military_power_change",
+    }
+)
+
+_CATCHUP_SESSION_GAP_SECONDS = 30 * 60
+_CHAPTER_SOURCE_EVENTS_MAX = 250
+
+
+def _select_ranked_milestones(
+    milestones: list[dict[str, Any]], max_items: int = 40
+) -> tuple[list[dict[str, Any]], bool]:
+    """Keep the highest-importance milestones up to `max_items`, preserving chronological order."""
+    if len(milestones) <= max_items:
+        return list(milestones), False
+    indexed = list(enumerate(milestones))
+    by_tier: dict[int, list[tuple[int, dict[str, Any]]]] = {1: [], 2: [], 3: []}
+    for idx, item in indexed:
+        tier = _TIMELINE_MILESTONE_TIERS.get(str(item.get("event_type") or ""), 3)
+        by_tier.setdefault(tier, []).append((idx, item))
+
+    selected: list[tuple[int, dict[str, Any]]] = []
+    remaining = max_items
+    for tier in sorted(by_tier.keys()):
+        bucket = by_tier[tier]
+        if not bucket or remaining <= 0:
+            continue
+        if len(bucket) <= remaining:
+            selected.extend(bucket)
+            remaining -= len(bucket)
+        else:
+            selected.extend(_downsample_preserving_endpoints(bucket, remaining))
+            remaining = 0
+            break
+    selected.sort(key=lambda pair: pair[0])
+    return [item for _, item in selected], True
+
+
+def _select_chapter_events_prioritized(
+    events: list[dict[str, Any]], max_items: int = _CHAPTER_SOURCE_EVENTS_MAX
+) -> list[dict[str, Any]]:
+    """Select up to `max_items` events, prioritizing notable events before routine ones."""
+    if len(events) <= max_items:
+        return list(events)
+    notable_indices = [
+        idx for idx, ev in enumerate(events) if ev.get("event_type") in _CATCHUP_NOTABLE_EVENT_TYPES
+    ]
+    if len(notable_indices) >= max_items:
+        chosen = _downsample_preserving_endpoints(notable_indices, max_items)
+        return [events[i] for i in chosen]
+    notable_set = set(notable_indices)
+    routine_indices = [idx for idx in range(len(events)) if idx not in notable_set]
+    remaining = max_items - len(notable_indices)
+    chosen_routine = _downsample_preserving_endpoints(routine_indices, remaining)
+    combined = sorted([*notable_indices, *chosen_routine])
+    return [events[i] for i in combined]
+
+
+def _live_timeline_rows(
+    rows: Iterable[Any],
+) -> tuple[list[dict[str, Any]], set[int], set[int]]:
+    """Return live dated rows, live snapshot IDs, and superseded dated snapshot IDs.
+
+    In addition to dropping strictly later dates on rewind, when a reload rewinds back
+    to an earlier date that already has same-date captures on the abandoned branch,
+    same-date captures after a matching `save_hash` (or mismatched same-date branch
+    captures) are also superseded so abandoned same-day events cannot leak.
+    """
+    all_rows = [dict(row) for row in rows]
+    path: list[tuple[dict[str, Any], tuple[int, int, int]]] = []
+    for row in all_rows:
+        key = game_date_key(row.get("game_date"))
+        if key is None:
+            continue
+        popped_later = False
+        while path and path[-1][1] > key:
+            path.pop()
+            popped_later = True
+        if popped_later and path and path[-1][1] == key:
+            row_hash = row.get("save_hash")
+            same_day_start = len(path) - 1
+            while same_day_start > 0 and path[same_day_start - 1][1] == key:
+                same_day_start -= 1
+            if row_hash:
+                match_idx: int | None = None
+                for idx in range(same_day_start, len(path)):
+                    if path[idx][0].get("save_hash") == row_hash:
+                        match_idx = idx
+                        break
+                if match_idx is not None:
+                    del path[match_idx + 1 :]
+                else:
+                    del path[same_day_start:]
+            else:
+                del path[same_day_start:]
+        path.append((row, key))
+
+    live_rows = [item[0] for item in path]
+    live_ids = {int(row["id"]) for row in live_rows}
+    superseded = {
+        int(row["id"])
+        for row in all_rows
+        if int(row["id"]) not in live_ids and game_date_key(row.get("game_date")) is not None
+    }
+    return live_rows, live_ids, superseded
+
+
+def _downsample_preserving_endpoints(items: list[Any], max_items: int) -> list[Any]:
+    """Return at most `max_items` items evenly spaced, always keeping first and last."""
+    n = len(items)
+    if n <= max_items:
+        return list(items)
+    if max_items <= 2:
+        return [items[0], items[-1]]
+    indices: list[int] = []
+    seen: set[int] = set()
+    for i in range(max_items):
+        idx = round(i * (n - 1) / (max_items - 1))
+        if idx not in seen:
+            seen.add(idx)
+            indices.append(idx)
+    if indices[-1] != n - 1:
+        indices[-1] = n - 1
+    return [items[idx] for idx in indices]
+
+
+def _game_years_elapsed(from_date: str | None, to_date: str | None) -> float | None:
+    start = game_date_key(from_date)
+    end = game_date_key(to_date)
+    if start is None or end is None:
+        return None
+    years = (end[0] - start[0]) + (end[1] - start[1]) / 12.0 + (end[2] - start[2]) / 365.0
+    return max(0.0, round(years, 1))
+
+
+def _excerpt_text(text: Any, max_chars: int = 240) -> str:
+    if not isinstance(text, str):
+        return ""
+    cleaned = " ".join(text.split())
+    if len(cleaned) <= max_chars:
+        return cleaned
+    return cleaned[: max_chars - 1].rstrip() + "…"
 
 
 class PlaythroughNotTrashedError(RuntimeError):
@@ -69,13 +267,17 @@ def _live_timeline(rows: Iterable[Any]) -> list[tuple[int, tuple[int, int, int]]
 
 
 def _event_snapshot_ids(event: dict[str, Any]) -> set[int]:
+    ids: set[int] = set()
+    # Always honor the typed SQLite column even if data_json is malformed.
+    if event.get("to_snapshot_id") is not None:
+        with contextlib.suppress(TypeError, ValueError):
+            ids.add(int(event["to_snapshot_id"]))
     try:
         data = json.loads(event.get("data_json") or "{}")
     except (TypeError, ValueError):
-        return set()
+        return ids
     if not isinstance(data, dict):
-        return set()
-    ids = set()
+        return ids
     for key in ("from_snapshot_id", "to_snapshot_id"):
         with contextlib.suppress(KeyError, TypeError, ValueError):
             ids.add(int(data[key]))
@@ -113,6 +315,14 @@ class GameDatabase:
         self._conn.row_factory = sqlite3.Row
         self._configure_connection()
         self.init_schema()
+        # Capture the highest snapshot ID already present when this DB handle opens
+        # so the first new snapshot recorded after a normal app restart establishes
+        # a catch-up session checkpoint without breaking open-session reuse.
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT COALESCE(MAX(id), 0) AS max_id FROM snapshots;"
+            ).fetchone()
+            self._startup_max_snapshot_id = int(row["max_id"]) if row else 0
 
     def close(self) -> None:
         with self._lock:
@@ -478,6 +688,17 @@ class GameDatabase:
                 "ALTER TABLE snapshots ADD COLUMN events_pending INTEGER NOT NULL DEFAULT 0;",
                 "CREATE INDEX IF NOT EXISTS idx_snapshots_session_events_pending ON snapshots(session_id, events_pending, id);",
             ],
+            15: [
+                # Additive empire telemetry columns on snapshots for timeline charts
+                # and deterministic session catch-up summaries, plus a persisted
+                # restart checkpoint on sessions so Catch-Up survives app restarts.
+                "ALTER TABLE snapshots ADD COLUMN tech_power INTEGER;",
+                "ALTER TABLE snapshots ADD COLUMN economy_power INTEGER;",
+                "ALTER TABLE snapshots ADD COLUMN total_pops INTEGER;",
+                "ALTER TABLE snapshots ADD COLUMN research_total REAL;",
+                "ALTER TABLE snapshots ADD COLUMN trade_net REAL;",
+                "ALTER TABLE sessions ADD COLUMN previous_session_snapshot_id INTEGER;",
+            ],
         }
 
         current = self.get_schema_version()
@@ -512,12 +733,17 @@ class GameDatabase:
                             for row in self._conn.execute("PRAGMA table_info(events);").fetchall()
                         }
                     existing_snapshot_cols: set[str] | None = None
-                    if next_version == 14:
+                    existing_session_cols: set[str] | None = None
+                    if next_version in (14, 15):
                         existing_snapshot_cols = {
                             str(row["name"])
                             for row in self._conn.execute(
                                 "PRAGMA table_info(snapshots);"
                             ).fetchall()
+                        }
+                        existing_session_cols = {
+                            str(row["name"])
+                            for row in self._conn.execute("PRAGMA table_info(sessions);").fetchall()
                         }
 
                     for stmt in statements:
@@ -528,13 +754,20 @@ class GameDatabase:
                             and "to_snapshot_id" in existing_event_cols
                         ):
                             continue
-                        if (
-                            next_version == 14
-                            and existing_snapshot_cols is not None
-                            and "ADD COLUMN events_pending" in stmt
-                            and "events_pending" in existing_snapshot_cols
-                        ):
-                            continue
+                        if next_version in (14, 15) and "ADD COLUMN " in stmt:
+                            col_name = stmt.split("ADD COLUMN ", 1)[1].split()[0].strip()
+                            if (
+                                "ALTER TABLE snapshots " in stmt
+                                and existing_snapshot_cols is not None
+                                and col_name in existing_snapshot_cols
+                            ):
+                                continue
+                            if (
+                                "ALTER TABLE sessions " in stmt
+                                and existing_session_cols is not None
+                                and col_name in existing_session_cols
+                            ):
+                                continue
                         self._conn.execute(stmt)
                     if next_version == 12:
                         from backend.core.story_continuity import backfill_campaign_sources
@@ -897,8 +1130,18 @@ class GameDatabase:
         alloys_net: float | None,
         full_briefing_json: str | None,
         event_state_json: str | None,
+        tech_power: int | None = None,
+        economy_power: int | None = None,
+        total_pops: int | None = None,
+        research_total: float | None = None,
+        trade_net: float | None = None,
     ) -> int:
         with self._lock:
+            prev_row = self._conn.execute(
+                "SELECT id FROM snapshots WHERE session_id = ? ORDER BY id DESC LIMIT 1;",
+                (session_id,),
+            ).fetchone()
+            prev_latest_id = int(prev_row["id"]) if prev_row else None
             cur = self._conn.execute(
                 """
                 INSERT INTO snapshots (
@@ -910,10 +1153,15 @@ class GameDatabase:
                     wars_count,
                     energy_net,
                     alloys_net,
+                    tech_power,
+                    economy_power,
+                    total_pops,
+                    research_total,
+                    trade_net,
                     full_briefing_json,
                     event_state_json
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
                 """,
                 (
                     session_id,
@@ -924,11 +1172,73 @@ class GameDatabase:
                     wars_count,
                     energy_net,
                     alloys_net,
+                    tech_power,
+                    economy_power,
+                    total_pops,
+                    research_total,
+                    trade_net,
                     full_briefing_json,
                     event_state_json,
                 ),
             )
-            return int(cur.lastrowid)
+            new_id = int(cur.lastrowid)
+            if (
+                prev_latest_id is not None
+                and self._startup_max_snapshot_id > 0
+                and prev_latest_id <= self._startup_max_snapshot_id
+            ):
+                self._conn.execute(
+                    "UPDATE sessions SET previous_session_snapshot_id = ? WHERE id = ?;",
+                    (prev_latest_id, session_id),
+                )
+            return new_id
+
+    def _backfill_snapshot_telemetry(
+        self,
+        *,
+        snapshot_id: int,
+        wars_count: int | None,
+        tech_power: int | None,
+        economy_power: int | None,
+        total_pops: int | None,
+        research_total: float | None,
+        trade_net: float | None,
+    ) -> None:
+        if all(
+            v is None
+            for v in (
+                wars_count,
+                tech_power,
+                economy_power,
+                total_pops,
+                research_total,
+                trade_net,
+            )
+        ):
+            return
+        with self._lock:
+            self._conn.execute(
+                """
+                UPDATE snapshots
+                SET
+                    wars_count = COALESCE(wars_count, ?),
+                    tech_power = COALESCE(tech_power, ?),
+                    economy_power = COALESCE(economy_power, ?),
+                    total_pops = COALESCE(total_pops, ?),
+                    research_total = COALESCE(research_total, ?),
+                    trade_net = COALESCE(trade_net, ?)
+                WHERE id = ?;
+                """,
+                (
+                    wars_count,
+                    tech_power,
+                    economy_power,
+                    total_pops,
+                    research_total,
+                    trade_net,
+                    int(snapshot_id),
+                ),
+            )
 
     def insert_snapshot_if_new(
         self,
@@ -944,6 +1254,11 @@ class GameDatabase:
         alloys_net: float | None,
         full_briefing_json: str | None,
         event_state_json: str | None,
+        tech_power: int | None = None,
+        economy_power: int | None = None,
+        total_pops: int | None = None,
+        research_total: float | None = None,
+        trade_net: float | None = None,
     ) -> tuple[bool, int | None]:
         latest = self.get_latest_snapshot_identity(session_id)
         if latest:
@@ -957,12 +1272,32 @@ class GameDatabase:
                     and (not game_date or latest_date == game_date)
                 )
             ):
+                # Reprocessing a matching pre-v14 row backfills newly tracked NULL
+                # telemetry columns without creating a duplicate historical snapshot.
+                self._backfill_snapshot_telemetry(
+                    snapshot_id=int(latest["id"]),
+                    wars_count=wars_count,
+                    tech_power=tech_power,
+                    economy_power=economy_power,
+                    total_pops=total_pops,
+                    research_total=research_total,
+                    trade_net=trade_net,
+                )
                 # Keep session recency metadata moving forward even when
                 # dedupe drops a duplicate snapshot row.
                 if game_date:
                     self.update_session(session_id=session_id, last_game_date=game_date)
                 return False, None
             if (save_hash is None) and game_date and latest_date == game_date:
+                self._backfill_snapshot_telemetry(
+                    snapshot_id=int(latest["id"]),
+                    wars_count=wars_count,
+                    tech_power=tech_power,
+                    economy_power=economy_power,
+                    total_pops=total_pops,
+                    research_total=research_total,
+                    trade_net=trade_net,
+                )
                 self.update_session(session_id=session_id, last_game_date=game_date)
                 return False, None
 
@@ -992,6 +1327,11 @@ class GameDatabase:
             wars_count=wars_count,
             energy_net=energy_net,
             alloys_net=alloys_net,
+            tech_power=tech_power,
+            economy_power=economy_power,
+            total_pops=total_pops,
+            research_total=research_total,
+            trade_net=trade_net,
             full_briefing_json=baseline_full,
             event_state_json=event_state_json,
         )
@@ -1227,6 +1567,7 @@ class GameDatabase:
                 """
                 SELECT id, session_id, captured_at, game_date, save_hash,
                        military_power, colony_count, wars_count, energy_net, alloys_net,
+                       tech_power, economy_power, total_pops, research_total, trade_net,
                        full_briefing_json, event_state_json, events_pending
                 FROM snapshots
                 WHERE id = ?;
@@ -1607,7 +1948,7 @@ class GameDatabase:
                 placeholders = ",".join("?" for _ in allowed_types)
                 rows = self._conn.execute(
                     f"""
-                    SELECT id, captured_at, game_date, event_type, summary, data_json
+                    SELECT id, captured_at, game_date, event_type, summary, data_json, to_snapshot_id
                     FROM events
                     WHERE session_id = ? AND event_type IN ({placeholders})
                     ORDER BY captured_at DESC, id DESC;
@@ -1617,7 +1958,7 @@ class GameDatabase:
             else:
                 rows = self._conn.execute(
                     """
-                    SELECT id, captured_at, game_date, event_type, summary, data_json
+                    SELECT id, captured_at, game_date, event_type, summary, data_json, to_snapshot_id
                     FROM events
                     WHERE session_id = ?
                     ORDER BY captured_at DESC, id DESC;
@@ -1665,7 +2006,9 @@ class GameDatabase:
         with self._lock:
             rows = self._conn.execute(
                 """
-                SELECT id, captured_at, game_date, military_power, colony_count, wars_count, energy_net, alloys_net
+                SELECT id, captured_at, game_date, military_power, colony_count, wars_count,
+                       energy_net, alloys_net, tech_power, economy_power, total_pops,
+                       research_total, trade_net
                 FROM snapshots
                 WHERE session_id = ?
                 ORDER BY captured_at DESC, id DESC
@@ -2384,7 +2727,7 @@ class GameDatabase:
         with self._lock:
             rows = self._conn.execute(
                 """
-                SELECT id, captured_at, game_date, event_type, summary, data_json
+                SELECT id, captured_at, game_date, event_type, summary, data_json, to_snapshot_id
                 FROM events
                 WHERE session_id = ?
                 ORDER BY game_date ASC, captured_at ASC, id ASC;
@@ -2759,7 +3102,7 @@ class GameDatabase:
         with self._lock:
             rows = self._conn.execute(
                 """
-                SELECT e.id, e.captured_at, e.game_date, e.event_type, e.summary, e.data_json
+                SELECT e.id, e.captured_at, e.game_date, e.event_type, e.summary, e.data_json, e.to_snapshot_id
                 FROM events e
                 JOIN sessions s ON e.session_id = s.id
                 WHERE s.save_id = ?
@@ -2899,7 +3242,7 @@ class GameDatabase:
                     params.extend([int(to_snapshot_id), int(to_snapshot_id)])
 
             query = f"""
-                SELECT e.id, e.captured_at, e.game_date, e.event_type, e.summary, e.data_json
+                SELECT e.id, e.captured_at, e.game_date, e.event_type, e.summary, e.data_json, e.to_snapshot_id
                 FROM events e
                 JOIN sessions s ON e.session_id = s.id
                 WHERE {" AND ".join(conditions)}
@@ -2949,6 +3292,602 @@ class GameDatabase:
                 (save_id,),
             ).fetchall()
             return [dict(r) for r in rows]
+
+    def get_campaign_timeline(self, *, save_id: str, max_points: int = 120) -> dict[str, Any]:
+        """Return live-timeline telemetry series and milestone markers for one campaign.
+
+        Superseded snapshots and events from rolled-back save branches (including
+        same-date reloads onto an earlier branch) are excluded so loading an older
+        save never introduces backwards zig-zags or abandoned events.
+        """
+        max_pts = max(2, min(int(max_points), 500))
+        with self._lock:
+            exists = self._conn.execute(
+                "SELECT 1 FROM sessions WHERE save_id = ? LIMIT 1;",
+                (save_id,),
+            ).fetchone()
+            if not exists:
+                raise KeyError(f"Playthrough not found: {save_id}")
+
+            raw_rows = self._conn.execute(
+                """
+                SELECT sn.id, sn.session_id, sn.captured_at, sn.game_date, sn.save_hash,
+                       sn.military_power, sn.colony_count, sn.wars_count,
+                       sn.energy_net, sn.alloys_net, sn.tech_power,
+                       sn.economy_power, sn.total_pops, sn.research_total, sn.trade_net
+                FROM snapshots sn
+                JOIN sessions s ON s.id = sn.session_id
+                WHERE s.save_id = ?
+                ORDER BY sn.id ASC;
+                """,
+                (save_id,),
+            ).fetchall()
+
+            live_rows, _, superseded = _live_timeline_rows(raw_rows)
+
+            # Collapse consecutive snapshots on the exact same parsed calendar date
+            # (keeping the latest) so formatting variants like 2240.1.1 and 2240.01.01
+            # produce a single point and X positions strictly advance.
+            deduped_rows: list[dict[str, Any]] = []
+            for row in live_rows:
+                row_key = game_date_key(row.get("game_date"))
+                if (
+                    deduped_rows
+                    and row_key is not None
+                    and game_date_key(deduped_rows[-1].get("game_date")) == row_key
+                ):
+                    deduped_rows[-1] = row
+                else:
+                    deduped_rows.append(row)
+
+            sampled_rows = _downsample_preserving_endpoints(deduped_rows, max_pts)
+            points = [
+                {
+                    "snapshot_id": int(row["id"]),
+                    "game_date": row["game_date"],
+                    "captured_at": row["captured_at"],
+                    **{field: row.get(field) for field in _TELEMETRY_METRIC_FIELDS},
+                }
+                for row in sampled_rows
+            ]
+
+            milestones: list[dict[str, Any]] = []
+            total_milestones = 0
+            milestones_truncated = False
+            if live_rows:
+                first_key = game_date_key(live_rows[0]["game_date"])
+                last_key = game_date_key(live_rows[-1]["game_date"])
+                placeholders = ",".join("?" for _ in _TIMELINE_MILESTONE_EVENT_TYPES)
+                event_rows = self._conn.execute(
+                    f"""
+                    SELECT e.id, e.game_date, e.event_type, e.summary, e.data_json, e.to_snapshot_id
+                    FROM events e
+                    JOIN sessions s ON s.id = e.session_id
+                    WHERE s.save_id = ?
+                      AND e.event_type IN ({placeholders})
+                    ORDER BY e.captured_at ASC, e.id ASC;
+                    """,
+                    (save_id, *sorted(_TIMELINE_MILESTONE_EVENT_TYPES)),
+                ).fetchall()
+                seen_milestones: set[tuple[Any, Any, Any]] = set()
+                sortable_milestones: list[tuple[tuple[int, int, int], int, dict[str, Any]]] = []
+                for row in event_rows:
+                    ev = dict(row)
+                    if not _on_live_timeline(ev, superseded):
+                        continue
+                    ev_key = game_date_key(ev.get("game_date"))
+                    if ev_key is None:
+                        continue
+                    if (first_key is not None and ev_key < first_key) or (
+                        last_key is not None and ev_key > last_key
+                    ):
+                        continue
+                    dedupe_key = (ev_key, ev.get("event_type"), ev.get("summary"))
+                    if dedupe_key in seen_milestones:
+                        continue
+                    seen_milestones.add(dedupe_key)
+                    sortable_milestones.append(
+                        (
+                            ev_key,
+                            int(ev["id"]),
+                            {
+                                "id": int(ev["id"]),
+                                "game_date": ev.get("game_date"),
+                                "event_type": ev.get("event_type"),
+                                "summary": str(ev.get("summary") or "")[:240],
+                            },
+                        )
+                    )
+                sortable_milestones.sort(key=lambda item: (item[0], item[1]))
+                ordered_milestones = [item[2] for item in sortable_milestones]
+                total_milestones = len(ordered_milestones)
+                milestones, milestones_truncated = _select_ranked_milestones(
+                    ordered_milestones, max_items=40
+                )
+
+        return {
+            "save_id": save_id,
+            "total_snapshots": len(live_rows),
+            "point_count": len(points),
+            "downsampled": len(points) < len(deduped_rows),
+            "first_date": live_rows[0]["game_date"] if live_rows else None,
+            "last_date": live_rows[-1]["game_date"] if live_rows else None,
+            "points": points,
+            "milestones": milestones,
+            "total_milestones": total_milestones,
+            "milestones_truncated": milestones_truncated,
+        }
+
+    def get_campaign_catchup(self, *, save_id: str, language: str = "en") -> dict[str, Any]:
+        """Return a deterministic, zero-LLM 'Since You Last Played' campaign brief."""
+        with self._lock:
+            sessions = self._conn.execute(
+                """
+                SELECT id, empire_name, started_at, ended_at, last_game_date,
+                       previous_session_snapshot_id
+                FROM sessions
+                WHERE save_id = ?
+                ORDER BY started_at ASC, id ASC;
+                """,
+                (save_id,),
+            ).fetchall()
+            if not sessions:
+                raise KeyError(f"Playthrough not found: {save_id}")
+
+            session_checkpoints = {
+                str(s["id"]): int(s["previous_session_snapshot_id"])
+                for s in sessions
+                if s["previous_session_snapshot_id"] is not None
+            }
+
+            meta_row = self._conn.execute(
+                "SELECT display_label FROM playthrough_metadata WHERE save_id = ? LIMIT 1;",
+                (save_id,),
+            ).fetchone()
+            display_label = (
+                str(meta_row["display_label"]).strip()
+                if meta_row and meta_row["display_label"]
+                else None
+            )
+            empire_name = display_label or next(
+                (str(s["empire_name"]) for s in reversed(sessions) if s["empire_name"]),
+                "Unknown Empire",
+            )
+
+            raw_rows = self._conn.execute(
+                """
+                SELECT sn.id, sn.session_id, sn.captured_at, sn.game_date, sn.save_hash,
+                       sn.military_power, sn.colony_count, sn.wars_count,
+                       sn.energy_net, sn.alloys_net, sn.tech_power,
+                       sn.economy_power, sn.total_pops, sn.research_total, sn.trade_net
+                FROM snapshots sn
+                JOIN sessions s ON s.id = sn.session_id
+                WHERE s.save_id = ?
+                ORDER BY sn.id ASC;
+                """,
+                (save_id,),
+            ).fetchall()
+
+            live_rows, live_ids, superseded = _live_timeline_rows(raw_rows)
+            latest_raw_row = dict(raw_rows[-1]) if raw_rows else None
+            latest_dated_row = live_rows[-1] if live_rows else None
+            latest_snapshot_undated = bool(
+                latest_raw_row is not None
+                and game_date_key(latest_raw_row.get("game_date")) is None
+                and (
+                    latest_dated_row is None
+                    or int(latest_raw_row["id"]) > int(latest_dated_row["id"])
+                )
+            )
+            effective_date_key = (
+                game_date_key(latest_dated_row["game_date"])
+                if latest_dated_row is not None
+                else None
+            )
+
+            # Only include cached Chronicle prose whose snapshot anchors and coverage
+            # belong to the live branch (never abandoned-future prose after a rewind).
+            latest_chapter: dict[str, Any] | None = None
+            current_era_excerpt: str | None = None
+            cached_chronicle = self.get_cached_chronicle_for_save(save_id, language=language)
+            if cached_chronicle and live_ids:
+                with contextlib.suppress(ValueError, TypeError, AttributeError):
+                    ch_data = load_chapters_data(cached_chronicle)
+                    if not ch_data.get("reset_tombstone"):
+                        raw_chapters = [
+                            ch for ch in ch_data.get("chapters", []) if isinstance(ch, dict)
+                        ]
+                        any_chapter_superseded = False
+                        live_chapters: list[tuple[int, dict[str, Any]]] = []
+                        for idx, ch in enumerate(raw_chapters, start=1):
+                            end_snap = ch.get("end_snapshot_id")
+                            if end_snap is not None:
+                                try:
+                                    end_snap_id = int(end_snap)
+                                except (TypeError, ValueError):
+                                    continue
+                                if end_snap_id not in live_ids:
+                                    any_chapter_superseded = True
+                                    continue
+                            ch_cov_key = game_date_key(
+                                ch.get("coverage_date") or ch.get("end_date")
+                            )
+                            if (
+                                ch_cov_key is not None
+                                and effective_date_key is not None
+                                and ch_cov_key > effective_date_key
+                            ):
+                                any_chapter_superseded = True
+                                continue
+                            live_chapters.append((int(ch.get("number") or idx), ch))
+
+                        if live_chapters:
+                            ch_num, last_ch = live_chapters[-1]
+                            latest_chapter = {
+                                "number": ch_num,
+                                "title": str(last_ch.get("title") or ""),
+                                "start_date": last_ch.get("start_date"),
+                                "end_date": last_ch.get("end_date"),
+                                "summary": str(last_ch.get("summary") or "").strip(),
+                                "excerpt": _excerpt_text(last_ch.get("narrative")),
+                            }
+
+                        era_cache = ch_data.get("current_era_cache")
+                        era = era_cache.get("current_era") if isinstance(era_cache, dict) else None
+                        if isinstance(era, dict) and era.get("narrative"):
+                            era_valid = not any_chapter_superseded
+                            era_start_snap = ch_data.get("current_era_start_snapshot_id")
+                            if era_valid and era_start_snap is not None:
+                                try:
+                                    era_valid = int(era_start_snap) in live_ids
+                                except (TypeError, ValueError):
+                                    era_valid = False
+                            era_bundle = era.get("source_bundle")
+                            if (
+                                era_valid
+                                and isinstance(era_bundle, dict)
+                                and era_bundle.get("end_snapshot_id") is not None
+                            ):
+                                try:
+                                    era_valid = int(era_bundle["end_snapshot_id"]) in live_ids
+                                except (TypeError, ValueError):
+                                    era_valid = False
+                            era_cov_key = game_date_key(
+                                era.get("coverage_date")
+                                or (
+                                    era_cache.get("coverage_date")
+                                    if isinstance(era_cache, dict)
+                                    else None
+                                )
+                                or ch_data.get("coverage_date")
+                            )
+                            if (
+                                era_valid
+                                and era_cov_key is not None
+                                and effective_date_key is not None
+                                and era_cov_key > effective_date_key
+                            ):
+                                era_valid = False
+                            if era_valid:
+                                current_era_excerpt = _excerpt_text(era.get("narrative"))
+
+            if not live_rows and latest_raw_row is None:
+                return {
+                    "save_id": save_id,
+                    "empire_name": empire_name,
+                    "has_history": False,
+                    "comparison_basis": "no_snapshots",
+                    "session_count": len(sessions),
+                    "snapshot_count": 0,
+                    "latest_snapshot_undated": False,
+                    "from_date": None,
+                    "to_date": None,
+                    "years_elapsed": None,
+                    "current": None,
+                    "previous": None,
+                    "deltas": None,
+                    "recent_events": [],
+                    "latest_chapter": latest_chapter,
+                    "current_era_excerpt": current_era_excerpt,
+                }
+
+            baseline_row: dict[str, Any] | None = None
+            comparison_basis = "single_snapshot"
+
+            if latest_snapshot_undated and latest_raw_row is not None:
+                current_row = latest_raw_row
+                current_key = None
+                if latest_dated_row is not None:
+                    baseline_row = latest_dated_row
+                    comparison_basis = "within_session"
+                elif len(raw_rows) >= 2:
+                    baseline_row = dict(raw_rows[-2])
+                    comparison_basis = "within_session"
+            else:
+                current_row = live_rows[-1]
+                current_key = game_date_key(current_row["game_date"])
+                prev_session_rows = [
+                    r for r in live_rows[:-1] if r["session_id"] != current_row["session_id"]
+                ]
+
+                if prev_session_rows:
+                    last_prev = prev_session_rows[-1]
+                    last_prev_key = game_date_key(last_prev["game_date"])
+                    if (
+                        last_prev_key is not None
+                        and current_key is not None
+                        and last_prev_key < current_key
+                    ):
+                        baseline_row = last_prev
+                        comparison_basis = "since_previous_session"
+                    else:
+                        # Player just reopened on the same date as the previous session:
+                        # summarize the previous play session's arc instead of all-zero deltas.
+                        prev_sid = last_prev["session_id"]
+                        prev_sid_rows = [
+                            r for r in prev_session_rows if r["session_id"] == prev_sid
+                        ]
+                        first_prev_key = game_date_key(prev_sid_rows[0]["game_date"])
+                        if (
+                            first_prev_key is not None
+                            and current_key is not None
+                            and first_prev_key < current_key
+                        ):
+                            baseline_row = prev_sid_rows[0]
+                        else:
+                            earlier = [
+                                r
+                                for r in live_rows[:-1]
+                                if (rk := game_date_key(r["game_date"])) is not None
+                                and current_key is not None
+                                and rk < current_key
+                            ]
+                            baseline_row = earlier[-1] if earlier else prev_sid_rows[0]
+                        comparison_basis = "previous_session"
+                elif len(live_rows) >= 2:
+                    # Desktop ingestion reuses an open session across restarts. Check the
+                    # persisted restart checkpoint and wall-clock play breaks so returning
+                    # players see their recent session delta instead of 2200 -> present.
+                    live_index_by_id = {int(r["id"]): idx for idx, r in enumerate(live_rows)}
+                    checkpoint_idx: int | None = None
+                    ckpt_id = session_checkpoints.get(str(current_row["session_id"]))
+                    if ckpt_id is not None and ckpt_id in live_index_by_id:
+                        idx = live_index_by_id[ckpt_id]
+                        if idx < len(live_rows) - 1:
+                            checkpoint_idx = idx
+
+                    gap_idx: int | None = None
+                    for i in range(len(live_rows) - 1, 0, -1):
+                        curr_ts = live_rows[i].get("captured_at")
+                        prev_ts = live_rows[i - 1].get("captured_at")
+                        if (
+                            isinstance(curr_ts, (int, float))
+                            and isinstance(prev_ts, (int, float))
+                            and (curr_ts - prev_ts) >= _CATCHUP_SESSION_GAP_SECONDS
+                        ):
+                            gap_idx = i - 1
+                            break
+
+                    boundary_idx: int | None = None
+                    if checkpoint_idx is not None and gap_idx is not None:
+                        boundary_idx = max(checkpoint_idx, gap_idx)
+                    elif checkpoint_idx is not None:
+                        boundary_idx = checkpoint_idx
+                    elif gap_idx is not None:
+                        boundary_idx = gap_idx
+
+                    if boundary_idx is not None:
+                        boundary_row = live_rows[boundary_idx]
+                        boundary_key = game_date_key(boundary_row["game_date"])
+                        if (
+                            boundary_key is not None
+                            and current_key is not None
+                            and boundary_key < current_key
+                        ):
+                            baseline_row = boundary_row
+                            comparison_basis = "since_previous_session"
+                        else:
+                            # Same-date reload after restart/break: recap the burst ending at boundary.
+                            burst_start = 0
+                            for i in range(boundary_idx, 0, -1):
+                                curr_ts = live_rows[i].get("captured_at")
+                                prev_ts = live_rows[i - 1].get("captured_at")
+                                if (
+                                    isinstance(curr_ts, (int, float))
+                                    and isinstance(prev_ts, (int, float))
+                                    and (curr_ts - prev_ts) >= _CATCHUP_SESSION_GAP_SECONDS
+                                ):
+                                    burst_start = i
+                                    break
+                            burst_key = game_date_key(live_rows[burst_start]["game_date"])
+                            if (
+                                burst_key is not None
+                                and current_key is not None
+                                and burst_key < current_key
+                            ):
+                                baseline_row = live_rows[burst_start]
+                            else:
+                                earlier = [
+                                    r
+                                    for r in live_rows[:boundary_idx]
+                                    if (rk := game_date_key(r["game_date"])) is not None
+                                    and current_key is not None
+                                    and rk < current_key
+                                ]
+                                baseline_row = earlier[-1] if earlier else live_rows[0]
+                            comparison_basis = "previous_session"
+                    else:
+                        baseline_row = live_rows[0]
+                        comparison_basis = "within_session"
+
+            current_metrics = {field: current_row.get(field) for field in _TELEMETRY_METRIC_FIELDS}
+            previous_metrics = (
+                {field: baseline_row.get(field) for field in _TELEMETRY_METRIC_FIELDS}
+                if baseline_row is not None
+                else None
+            )
+            deltas: dict[str, int | float | None] | None = None
+            if previous_metrics is not None:
+                deltas = {}
+                for field in _TELEMETRY_METRIC_FIELDS:
+                    curr_val = current_metrics.get(field)
+                    prev_val = previous_metrics.get(field)
+                    if curr_val is None or prev_val is None:
+                        deltas[field] = None
+                    elif isinstance(curr_val, int) and isinstance(prev_val, int):
+                        deltas[field] = curr_val - prev_val
+                    else:
+                        deltas[field] = round(float(curr_val) - float(prev_val), 2)
+
+            from_date = baseline_row["game_date"] if baseline_row is not None else None
+            to_date = current_row["game_date"]
+            years_elapsed = _game_years_elapsed(from_date, to_date)
+
+            # Gather live-timeline events in the comparison window.
+            recent_events: list[dict[str, Any]] = []
+            if baseline_row is not None:
+                window_events = self._get_events_in_snapshot_id_range(
+                    save_id=save_id,
+                    from_snapshot_id=int(baseline_row["id"]),
+                    to_snapshot_id=int(current_row["id"]),
+                )
+                filtered_window = [ev for ev in window_events if _on_live_timeline(ev, superseded)]
+                if game_date_key(to_date) is not None:
+                    filtered_window = events_between_dates(filtered_window, from_date, to_date)
+                notable = [
+                    ev
+                    for ev in filtered_window
+                    if ev.get("event_type") in _CATCHUP_NOTABLE_EVENT_TYPES
+                ]
+                chosen_pool = notable if notable else filtered_window
+                deduped_events: list[dict[str, Any]] = []
+                seen_ev: set[tuple[Any, Any, Any]] = set()
+                for ev in chosen_pool:
+                    key = (
+                        game_date_key(ev.get("game_date")) or ev.get("game_date"),
+                        ev.get("event_type"),
+                        ev.get("summary"),
+                    )
+                    if key in seen_ev:
+                        continue
+                    seen_ev.add(key)
+                    deduped_events.append(
+                        {
+                            "id": int(ev["id"]),
+                            "game_date": ev.get("game_date"),
+                            "event_type": ev.get("event_type"),
+                            "summary": str(ev.get("summary") or "")[:240],
+                        }
+                    )
+                recent_events = deduped_events[-12:]
+
+        return {
+            "save_id": save_id,
+            "empire_name": empire_name,
+            "has_history": baseline_row is not None,
+            "comparison_basis": comparison_basis,
+            "session_count": len(sessions),
+            "snapshot_count": len(live_rows),
+            "latest_snapshot_undated": latest_snapshot_undated,
+            "from_date": from_date,
+            "to_date": to_date,
+            "years_elapsed": years_elapsed,
+            "current": current_metrics,
+            "previous": previous_metrics,
+            "deltas": deltas,
+            "recent_events": recent_events,
+            "latest_chapter": latest_chapter,
+            "current_era_excerpt": current_era_excerpt,
+        }
+
+    def get_chapter_source_events(
+        self,
+        *,
+        save_id: str,
+        chapter_number: int,
+        language: str = "en",
+        expected_chapter_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Return bounded recorded source events for one Chronicle chapter on demand."""
+        if self.get_playthrough(save_id, language=language) is None:
+            raise KeyError(f"Playthrough not found: {save_id}")
+        cached = self.get_cached_chronicle_for_save(save_id, language=language)
+        if not cached:
+            raise KeyError("Chronicle not found")
+        data = load_chapters_data(cached)
+        if data.get("reset_tombstone"):
+            raise KeyError("Chronicle not found")
+
+        # Match the reader's 1-based positional numbering fallback for legacy chapters
+        # without an explicit `number` field.
+        chapter: dict[str, Any] | None = None
+        for idx, ch in enumerate(data.get("chapters", []), start=1):
+            if not isinstance(ch, dict):
+                continue
+            resolved_num = ch.get("number")
+            if resolved_num is None:
+                resolved_num = idx
+            if resolved_num == chapter_number:
+                chapter = ch
+                break
+        if chapter is None:
+            raise KeyError("Chapter not found")
+
+        chapter_id = str(chapter.get("id") or "")
+        if expected_chapter_id and chapter_id and expected_chapter_id != chapter_id:
+            raise ChronicleConflict(
+                "This chapter changed since it was opened. Refresh the Chronicle to view its latest source events."
+            )
+
+        bundle = chapter.get("source_bundle")
+        if isinstance(bundle, dict) and isinstance(bundle.get("events"), list):
+            raw_bundle_events = [item for item in bundle["events"] if isinstance(item, dict)]
+            capped = raw_bundle_events[:_CHAPTER_SOURCE_EVENTS_MAX]
+            normalized = source_events(capped)
+            source = "recorded_bundle"
+            raw_total = bundle.get("source_event_count")
+            if (
+                isinstance(raw_total, int)
+                and not isinstance(raw_total, bool)
+                and raw_total >= len(normalized)
+            ):
+                total_event_count = raw_total
+            else:
+                total_event_count = len(raw_bundle_events)
+            partial_coverage = bool(bundle.get("partial_coverage")) or (
+                len(raw_bundle_events) > _CHAPTER_SOURCE_EVENTS_MAX
+            )
+        else:
+            raw_events = self.get_events_in_snapshot_range(
+                save_id=save_id,
+                from_snapshot_id=chapter.get("start_snapshot_id"),
+                to_snapshot_id=chapter.get("end_snapshot_id"),
+            )
+            dated_events = events_between_dates(
+                raw_events,
+                chapter.get("start_date"),
+                chapter.get("end_date"),
+            )
+            total_event_count = len(dated_events)
+            partial_coverage = total_event_count > _CHAPTER_SOURCE_EVENTS_MAX
+            selected_events = _select_chapter_events_prioritized(
+                dated_events, max_items=_CHAPTER_SOURCE_EVENTS_MAX
+            )
+            normalized = source_events(selected_events)
+            source = "history_range"
+
+        return {
+            "save_id": save_id,
+            "chapter_number": chapter_number,
+            "chapter_id": chapter_id or None,
+            "title": str(chapter.get("title") or f"Chapter {chapter_number}"),
+            "start_date": chapter.get("start_date"),
+            "end_date": chapter.get("end_date"),
+            "source": source,
+            "total_event_count": total_event_count,
+            "partial_coverage": partial_coverage,
+            "events": normalized,
+        }
 
     def commit_legacy_chronicle(
         self,

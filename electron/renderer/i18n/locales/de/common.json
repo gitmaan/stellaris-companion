@@ -256,7 +256,9 @@
       "lastPlayed": "Zuletzt gespielt · {{date}}",
       "current": "Aktuell",
       "manageCampaigns": "Kampagnen verwalten",
-      "storyStyle": "Story-Stil"
+      "storyStyle": "Story-Stil",
+      "exportHtml": "Exportieren (HTML)",
+      "exportMarkdown": "Markdown"
     },
     "publish": {
       "eyebrow": "Teilen // Oeffentliche Akte",
@@ -314,7 +316,12 @@
       "storyContinues": "Die Geschichte geht weiter...",
       "present": "Gegenwart",
       "eventsInEra_one": "{{count}} Ereignis in dieser Aera",
-      "eventsInEra_other": "{{count}} Ereignisse in dieser Aera"
+      "eventsInEra_other": "{{count}} Ereignisse in dieser Aera",
+      "sourceEvents": "Aufgezeichnete Quellereignisse",
+      "sourceEventsPartial": "Zeigt {{shown}} von {{total}} aufgezeichneten Ereignissen für dieses Kapitel.",
+      "sourceEventsEmpty": "Für dieses Kapitel sind keine Quellereignisse hinterlegt.",
+      "sourceEventsReconstructed": "Aus dem aufgezeichneten Kampagnenverlauf für diesen Kapitelzeitraum rekonstruiert.",
+      "sourceEventsStale": "Dieses Kapitel wurde seit dem Laden geändert. Aktualisiere die Chronik, um die neuesten Quellereignisse zu sehen."
     },
     "narrator": {
       "title": "Erzaehler",
@@ -1034,7 +1041,8 @@
       "htmlFile": "HTML-Dokument",
       "historyBackup": "Stellaris Companion-Verlaufssicherung",
       "backupHistory": "Kampagnenverlauf sichern",
-      "sqliteFile": "SQLite-Datenbank"
+      "sqliteFile": "SQLite-Datenbank",
+      "markdownFile": "Markdown-Dokument"
     },
     "crash": {
       "title": "Stellaris Companion ist abgestürzt",
@@ -1295,5 +1303,54 @@
     "resetRequired": "Diese Chronik gehört zu einer früheren Fortsetzung. Ihr Text bleibt erhalten. Wähle Kampagnen verwalten → Chronik zurücksetzen, um in diesem Zeitverlauf weiterzuschreiben.",
     "keptSeparate": "Die Geschichte dieses Imperiums bleibt getrennt.",
     "link": "Frühere Geschichte verknüpfen"
+  },
+  "insights": {
+    "openButton": "Kampagnenbericht",
+    "eyebrow": "KAMPAGNENBERICHT // TELEMETRIE",
+    "tabsLabel": "Bereiche der Kampagnenübersicht",
+    "tabs": {
+      "catchup": "Seit deiner letzten Sitzung",
+      "telemetry": "Reichstelemetrie"
+    },
+    "metrics": {
+      "fleetPower": "Flottenstärke",
+      "colonies": "Kolonien",
+      "energyNet": "Energie",
+      "alloysNet": "Legierungen",
+      "research": "Forschung",
+      "pops": "Bevölkerung",
+      "techPower": "Technologiemacht",
+      "economyPower": "Wirtschaftsmacht",
+      "activeWars": "Aktive Kriege"
+    },
+    "catchup": {
+      "noHistory": "Speichere dein Spiel, um Kampagnenverlauf und Sitzungsänderungen zu erfassen.",
+      "basis": {
+        "since_previous_session": "Seit der letzten Sitzung",
+        "previous_session": "Rückblick auf die letzte Sitzung",
+        "within_session": "Fortschritt dieser Sitzung",
+        "single_snapshot": "Erster Schnappschuss",
+        "no_snapshots": "Keine Schnappschüsse"
+      },
+      "yearsElapsed": "{{years}} J.",
+      "askAdvisor": "Berater um Briefing bitten",
+      "advisorPrompt": "Gib mir ein kurzes Wiedereinstiegs-Briefing: Fasse die jüngsten Ereignisse, die aktuellen Stärken und Risiken meines Reichs sowie meine 3 wichtigsten Prioritäten zusammen.",
+      "recentEvents": "Aktuelle wichtige Ereignisse",
+      "noEventsInSpan": "In diesem Zeitraum wurden noch keine wichtigen Ereignisse aufgezeichnet.",
+      "singleSnapshotHelp": "Spiele bis zum nächsten Autosave weiter, um Veränderungen und Ereignisse zu vergleichen.",
+      "latestChapter": "Aktuelles Kapitel {{number}}: {{title}}",
+      "currentEraSummary": "Aktuelle Ära"
+    },
+    "telemetry": {
+      "selectMetric": "Telemetriewert wählen",
+      "snapshotCount_one": "{{count}} Schnappschuss",
+      "snapshotCount_other": "{{count}} Schnappschüsse",
+      "chartLabel": "{{metric}} im Zeitverlauf",
+      "singlePointHelp": "Spiele bis zum nächsten Speicherstand weiter, um den Verlauf deines Reichs darzustellen.",
+      "noSnapshots": "Für diese Kampagne wurden noch keine Schnappschüsse erfasst.",
+      "metricPending": "Dieser Wert wird ab deinem nächsten Speicherstand aufgezeichnet.",
+      "milestones": "Meilensteine der Kampagne",
+      "milestonesTruncated": "Zeigt {{shown}} wichtige Meilensteine von {{total}}"
+    }
   }
 }

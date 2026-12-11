@@ -284,6 +284,10 @@ html, body, #root { height: 100%; overflow: hidden; }
 
 /* Scale the chrome down in short or narrow windows; reading text keeps its size. */
 .chat-toolbar .chatgpt-usage { height: 100%; }
+/* Campaign Brief, Chats and New Chat wrap together, so a crowded toolbar gives the provider strip (ChatGPT usage or active model) its own row. */
+.chat-toolbar-actions { gap: inherit; }
+.chat-toolbar:has(.chat-toolbar-lead) { height: auto; min-height: 48px; flex-wrap: wrap; }
+.chat-toolbar-lead { flex: 1 1 18rem; height: 48px; }
 .chat-toolbar.chat-toolbar-with-history { height: auto; min-height: 48px; flex-wrap: wrap; padding-top: 4px; }
 .chat-history-paging { order: 1; flex-basis: 100%; padding-bottom: 4px; }
 /* Keep the original title hierarchy and generous controls at compact sizes. */
@@ -308,6 +312,8 @@ html, body, #root { height: 100%; overflow: hidden; }
   .hud-corner { width: 80px; height: 80px; }
   .platform-mac .hud-corner-top { top: 44px; }
   .chat-toolbar { height: 40px; gap: 8px; }
+  .chat-toolbar:has(.chat-toolbar-lead) { min-height: 40px; }
+  .chat-toolbar-lead { height: 40px; }
   .chat-welcome { padding-top: 8px; padding-bottom: 12px; }
   .chat-welcome-content { gap: 12px; }
   .chat-welcome header > * + * { margin-top: 8px; }

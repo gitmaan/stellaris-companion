@@ -2003,6 +2003,79 @@ def create_app() -> FastAPI:
         cached = db.get_cached_chronicle_for_save(save_id, language=output_language)
         return _cached_chronicle_response(cached)
 
+    @app.get(
+        "/api/playthroughs/{save_id}/chronicle/chapters/{chapter_number}/events",
+        dependencies=[Depends(verify_token)],
+    )
+    def get_chronicle_chapter_events(
+        request: Request,
+        save_id: str,
+        chapter_number: Annotated[int, ApiPath(ge=1)],
+        language: str = "en",
+        expected_chapter_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Read bounded recorded source events for one finalized Chronicle chapter on demand."""
+        db = getattr(request.app.state, "db", None)
+        if db is None:
+            raise HTTPException(status_code=503, detail={"error": "Database not initialized"})
+        from backend.core.language import normalize_language
+
+        output_language = normalize_language(language)
+        try:
+            return db.get_chapter_source_events(
+                save_id=save_id,
+                chapter_number=chapter_number,
+                language=output_language,
+                expected_chapter_id=(expected_chapter_id or "").strip() or None,
+            )
+        except ChronicleConflict as exc:
+            _raise_chronicle_value_error(exc)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail={"error": str(exc.args[0])}) from exc
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400, detail={"error": "Stored chapter data could not be read"}
+            ) from exc
+
+    @app.get(
+        "/api/playthroughs/{save_id}/timeline",
+        dependencies=[Depends(verify_token)],
+    )
+    def get_playthrough_timeline(
+        request: Request,
+        save_id: str,
+        max_points: Annotated[int, Query(ge=2, le=500)] = 120,
+    ) -> dict[str, Any]:
+        """Return live-timeline empire telemetry series and milestones for one campaign."""
+        db = getattr(request.app.state, "db", None)
+        if db is None:
+            raise HTTPException(status_code=503, detail={"error": "Database not initialized"})
+        try:
+            return db.get_campaign_timeline(save_id=save_id, max_points=max_points)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail={"error": str(exc.args[0])}) from exc
+
+    @app.get(
+        "/api/playthroughs/{save_id}/catchup",
+        dependencies=[Depends(verify_token)],
+    )
+    def get_playthrough_catchup(
+        request: Request,
+        save_id: str,
+        language: str = "en",
+    ) -> dict[str, Any]:
+        """Return a deterministic, zero-LLM 'Since You Last Played' brief for one campaign."""
+        db = getattr(request.app.state, "db", None)
+        if db is None:
+            raise HTTPException(status_code=503, detail={"error": "Database not initialized"})
+        from backend.core.language import normalize_language
+
+        output_language = normalize_language(language)
+        try:
+            return db.get_campaign_catchup(save_id=save_id, language=output_language)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail={"error": str(exc.args[0])}) from exc
+
     def mutate_chronicle_chapter(
         request: Request,
         save_id: str,

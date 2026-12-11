@@ -38,6 +38,7 @@ interface ChronicleChapterListProps {
   onSelectSave: (saveId: string) => void
   chapters: ChronicleChapter[]
   currentEra: CurrentEra | null
+  hasLegacyChronicle?: boolean
   selectedChapter: number | null
   onSelectChapter: (chapterNumber: number | null) => void
   pendingChapters: number
@@ -46,9 +47,11 @@ interface ChronicleChapterListProps {
   regeneratingChapter: number | null
   onRefresh: () => void
   onManageCampaigns?: () => void
+  onOpenInsights?: () => void
   onOpenNarratorPanel?: () => void
   onPublish?: () => void
   onExport?: () => void
+  onExportMarkdown?: () => void
   compact?: boolean
   onToggleCollapse?: () => void
 }
@@ -62,6 +65,7 @@ function ChronicleChapterList({
   onSelectSave,
   chapters,
   currentEra,
+  hasLegacyChronicle = false,
   selectedChapter,
   onSelectChapter,
   pendingChapters,
@@ -70,9 +74,11 @@ function ChronicleChapterList({
   regeneratingChapter,
   onRefresh,
   onManageCampaigns,
+  onOpenInsights,
   onOpenNarratorPanel,
   onPublish,
   onExport,
+  onExportMarkdown,
   compact = false,
   onToggleCollapse,
 }: ChronicleChapterListProps) {
@@ -258,8 +264,21 @@ function ChronicleChapterList({
       </nav>
 
       {/* Story tools */}
-      {(onOpenNarratorPanel || onPublish || onExport) && (
+      {(onOpenInsights || onOpenNarratorPanel || onPublish || onExport || onExportMarkdown) && (
         <div className="space-y-2 border-t border-border/70 px-4 py-3">
+          {onOpenInsights && selectedSave && (
+            <button
+              type="button"
+              onClick={onOpenInsights}
+              className="flex w-full items-center gap-2 rounded border border-accent-cyan/35 bg-accent-cyan/5 px-3 py-2 text-accent-cyan transition-colors hover:border-accent-cyan/60 hover:bg-accent-cyan/10"
+            >
+              <svg className="h-4 w-4 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M2 12.5h12" />
+                <path d="M3.5 9.5l3-3 2.5 2 3.5-4" />
+              </svg>
+              <span className="text-xs uppercase tracking-wider">{t('insights.openButton')}</span>
+            </button>
+          )}
           {onOpenNarratorPanel && (
           <button
             type="button"
@@ -270,13 +289,13 @@ function ChronicleChapterList({
               <span className="text-xs uppercase tracking-wider">{t('chronicle.sidebar.storyStyle')}</span>
           </button>
           )}
-          {(chapters.length > 0 || currentEra) && (onPublish || onExport) && (
-            <div className="grid grid-cols-2 gap-2">
-              {onPublish && (
+          {(chapters.length > 0 || currentEra || hasLegacyChronicle) && (onPublish || onExport || onExportMarkdown) && (
+            <div className="space-y-2">
+              {onPublish && (chapters.length > 0 || currentEra) && (
                 <button
                   type="button"
                   onClick={onPublish}
-                  className="flex items-center justify-center gap-2 rounded border border-accent-teal/40 bg-accent-teal/10 px-2 py-2 text-accent-teal transition-colors hover:border-accent-teal/70 hover:bg-accent-teal/15"
+                  className="flex w-full items-center justify-center gap-2 rounded border border-accent-teal/40 bg-accent-teal/10 px-2 py-2 text-accent-teal transition-colors hover:border-accent-teal/70 hover:bg-accent-teal/15"
                 >
                   <svg className="h-4 w-4" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
                     <path d="M8 11V3m0 0L5 6m3-3l3 3" />
@@ -285,18 +304,35 @@ function ChronicleChapterList({
                   <span className="text-[10px] uppercase tracking-wider">{t('chronicle.sidebar.publish')}</span>
                 </button>
               )}
-              {onExport && (
-                <button
-                  type="button"
-                  onClick={onExport}
-                  className="flex items-center justify-center gap-2 rounded border border-border px-2 py-2 text-text-secondary transition-colors hover:border-accent-cyan/45 hover:text-accent-cyan"
-                >
-                  <svg className="h-4 w-4" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M8 2v8m0 0l-3-3m3 3l3-3" />
-                    <path d="M2 11v2a1 1 0 001 1h10a1 1 0 001-1v-2" />
-                  </svg>
-                  <span className="text-[10px] uppercase tracking-wider">{t('chronicle.sidebar.export')}</span>
-                </button>
+              {(onExport || onExportMarkdown) && (
+                <div className="grid grid-cols-2 gap-2">
+                  {onExport && (
+                    <button
+                      type="button"
+                      onClick={onExport}
+                      className="flex items-center justify-center gap-1.5 rounded border border-border px-2 py-2 text-text-secondary transition-colors hover:border-accent-cyan/45 hover:text-accent-cyan"
+                    >
+                      <svg className="h-3.5 w-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M8 2v8m0 0l-3-3m3 3l3-3" />
+                        <path d="M2 11v2a1 1 0 001 1h10a1 1 0 001-1v-2" />
+                      </svg>
+                      <span className="text-[10px] uppercase tracking-wider">{t('chronicle.sidebar.exportHtml')}</span>
+                    </button>
+                  )}
+                  {onExportMarkdown && (
+                    <button
+                      type="button"
+                      onClick={onExportMarkdown}
+                      className="flex items-center justify-center gap-1.5 rounded border border-border px-2 py-2 text-text-secondary transition-colors hover:border-accent-cyan/45 hover:text-accent-cyan"
+                    >
+                      <svg className="h-3.5 w-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M8 2v8m0 0l-3-3m3 3l3-3" />
+                        <path d="M2 11v2a1 1 0 001 1h10a1 1 0 001-1v-2" />
+                      </svg>
+                      <span className="text-[10px] uppercase tracking-wider">{t('chronicle.sidebar.exportMarkdown')}</span>
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           )}

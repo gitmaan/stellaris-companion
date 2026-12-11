@@ -13,7 +13,7 @@ import ChronicleContent from '../components/ChronicleContent'
 import ChronicleInfoPanel from '../components/ChronicleInfoPanel'
 import ChroniclePublishDialog from '../components/ChroniclePublishDialog'
 import { useBackend, ChronicleResponse, type Playthrough } from '../hooks/useBackend'
-import { generateChronicleHtml } from '../lib/chronicleExport'
+import { generateChronicleHtml, generateChronicleMarkdown } from '../lib/chronicleExport'
 import { normalizeResolvedLanguage } from '../hooks/useSettings'
 import { useToast } from '../components/Toast'
 import {
@@ -25,6 +25,7 @@ import { HUDMicro } from '../components/hud/HUDText'
 import { HUDButton } from '../components/hud/HUDButton'
 
 const CampaignHistoryDialog = lazy(() => import('../components/CampaignHistoryDialog'))
+const CampaignInsightsModal = lazy(() => import('../components/CampaignInsightsModal'))
 
 interface SaveInfo {
   save_id: string
@@ -178,6 +179,7 @@ interface ChroniclePageProps {
   refreshMode?: ChronicleRefreshMode
   modelRoutingMode?: ModelRoutingMode
   onOpenSettings?: () => void
+  onAskAdvisor?: (prompt: string, saveId: string) => void
   historyOpenRequest?: number
 }
 
@@ -186,6 +188,7 @@ function ChroniclePage({
   refreshMode = DEFAULT_CHRONICLE_REFRESH_MODE,
   modelRoutingMode,
   onOpenSettings,
+  onAskAdvisor,
   historyOpenRequest = 0,
 }: ChroniclePageProps) {
   const { t, i18n } = useTranslation()
@@ -259,6 +262,7 @@ function ChroniclePage({
   const [narratorPanelOpen, setNarratorPanelOpen] = useState(false)
   const [publishDialogOpen, setPublishDialogOpen] = useState(false)
   const [historyDialogOpen, setHistoryDialogOpen] = useState(false)
+  const [insightsOpen, setInsightsOpen] = useState(false)
 
   useEffect(() => {
     if (historyOpenRequest > 0) setHistoryDialogOpen(true)
@@ -1160,11 +1164,29 @@ function ChroniclePage({
     ? normalizeResolvedLanguage(chronicle.language)
     : normalizeResolvedLanguage(i18n.resolvedLanguage || i18n.language)
 
+  const buildExportLabels = useCallback((exportLocale: string) => {
+    const translate = i18n.getFixedT(exportLocale)
+    const eraEventsCount = chronicle?.current_era?.events_covered ?? 0
+    return {
+      translate,
+      labels: {
+        title: translate('chronicle.exportHtml.title', { empire: '{empire}' }),
+        chapter: translate('chronicle.exportHtml.chapter'),
+        summary: translate('chronicle.exportHtml.summary'),
+        currentEra: translate('chronicle.exportHtml.currentEra'),
+        storyContinues: translate('chronicle.exportHtml.storyContinues'),
+        present: translate('chronicle.exportHtml.present'),
+        events: translate('chronicle.exportHtml.events', { count: eraEventsCount }).replace(String(eraEventsCount), '{count}'),
+        footer: translate('chronicle.exportHtml.footer'),
+      },
+    }
+  }, [chronicle?.current_era?.events_covered, i18n])
+
   // Export chronicle as standalone HTML
   const handleExport = useCallback(async () => {
     if (!chronicle) return
     const exportLocale = chronicleLanguage
-    const translate = i18n.getFixedT(exportLocale)
+    const { translate, labels } = buildExportLabels(exportLocale)
     const activeTheme = document.documentElement.getAttribute('data-theme')
     const html = generateChronicleHtml(
       empireName,
@@ -1174,27 +1196,49 @@ function ChroniclePage({
         locale: exportLocale,
         theme: activeTheme || undefined,
         legacyChronicle: chronicle.chronicle,
-        labels: {
-          title: translate('chronicle.exportHtml.title', { empire: '{empire}' }),
-          chapter: translate('chronicle.exportHtml.chapter'),
-          summary: translate('chronicle.exportHtml.summary'),
-          currentEra: translate('chronicle.exportHtml.currentEra'),
-          storyContinues: translate('chronicle.exportHtml.storyContinues'),
-          present: translate('chronicle.exportHtml.present'),
-          events: translate('chronicle.exportHtml.events', { count: chronicle.current_era?.events_covered ?? 0 }).replace(String(chronicle.current_era?.events_covered ?? 0), '{count}'),
-          footer: translate('chronicle.exportHtml.footer'),
-        },
+        labels,
       },
     )
     const filename = `${translate('chronicle.exportHtml.filename')} - ${empireName.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')}.html`
     try {
-      const result = await window.electronAPI?.exportChronicle(html, filename)
+      const result = await window.electronAPI?.exportChronicle(html, filename, 'html')
       if (result?.success === false) showToast({ type: 'error', message: t('chronicle.exportHtml.failure', { detail: result.error || '' }) })
       else if (result?.success) showToast({ type: 'success', message: t('chronicle.exportHtml.success') })
     } catch (error) {
       showToast({ type: 'error', message: t('chronicle.exportHtml.failure', { detail: error instanceof Error ? error.message : String(error) }) })
     }
-  }, [chronicle, chronicleLanguage, empireName, i18n, showToast, t])
+  }, [buildExportLabels, chronicle, chronicleLanguage, empireName, showToast, t])
+
+  // Export chronicle as portable Markdown (.md)
+  const handleExportMarkdown = useCallback(async () => {
+    if (!chronicle) return
+    const exportLocale = chronicleLanguage
+    const { translate, labels } = buildExportLabels(exportLocale)
+    const markdown = generateChronicleMarkdown(
+      empireName,
+      chronicle.chapters,
+      chronicle.current_era,
+      {
+        locale: exportLocale,
+        legacyChronicle: chronicle.chronicle,
+        labels,
+      },
+    )
+    const filename = `${translate('chronicle.exportHtml.filename')} - ${empireName.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')}.md`
+    try {
+      const result = await window.electronAPI?.exportChronicle(markdown, filename, 'markdown')
+      if (result?.success === false) showToast({ type: 'error', message: t('chronicle.exportHtml.failure', { detail: result.error || '' }) })
+      else if (result?.success) showToast({ type: 'success', message: t('chronicle.exportHtml.success') })
+    } catch (error) {
+      showToast({ type: 'error', message: t('chronicle.exportHtml.failure', { detail: error instanceof Error ? error.message : String(error) }) })
+    }
+  }, [buildExportLabels, chronicle, chronicleLanguage, empireName, showToast, t])
+
+  const handleLoadChapterEvents = useCallback(async (chapterNumber: number, chapterId?: string) => {
+    if (!selectedSaveId) return { data: null, error: t('chronicle.page.noSession') }
+    const result = await backend.chapterEvents(selectedSaveId, chapterNumber, chapterId)
+    return { data: result.data, error: result.error, errorCode: result.errorCode }
+  }, [backend, selectedSaveId, t])
 
   const chapterNavigation = (
     <ChronicleChapterList
@@ -1204,6 +1248,7 @@ function ChroniclePage({
           onSelectSave={saveId => { handleSelectSave(saveId); setChapterDrawerOpen(false) }}
           chapters={chronicle?.chapters || []}
           currentEra={chronicle?.current_era || null}
+          hasLegacyChronicle={Boolean(chronicle?.chronicle?.trim())}
           selectedChapter={selectedChapter}
           onSelectChapter={chapter => { handleSelectChapter(chapter); setChapterDrawerOpen(false) }}
           pendingChapters={chronicle?.pending_chapters || 0}
@@ -1212,9 +1257,11 @@ function ChroniclePage({
           regeneratingChapter={regeneratingChapter}
           onRefresh={handleRefresh}
           onManageCampaigns={() => setHistoryDialogOpen(true)}
+          onOpenInsights={selectedSaveId ? () => { setInsightsOpen(true); setChapterDrawerOpen(false) } : undefined}
           onOpenNarratorPanel={() => setNarratorPanelOpen(true)}
           onPublish={() => setPublishDialogOpen(true)}
           onExport={handleExport}
+          onExportMarkdown={handleExportMarkdown}
           onToggleCollapse={compactReader ? () => setChapterDrawerOpen(false) : undefined}
         />
   )
@@ -1325,11 +1372,13 @@ function ChroniclePage({
               </div>
             ) : chronicle ? (
               <ChronicleContent
+                saveId={selectedSaveId}
                 revision={chronicle.chronicle_revision}
                 coverageDate={chronicle.coverage_date}
                 mutationBusy={mutationBusy || loading}
                 onEdit={(number, revision, title, narrative) => changeChapter(number, revision, { title, narrative })}
                 onUndo={(number, revision) => void changeChapter(number, revision)}
+                onLoadChapterEvents={handleLoadChapterEvents}
                 empireName={empireName}
                 chapters={chronicle.chapters}
                 currentEra={chronicle.current_era}
@@ -1376,6 +1425,18 @@ function ChroniclePage({
             onClose={() => setHistoryDialogOpen(false)}
             playthroughs={playthroughs}
             onChanged={handleHistoryChanged}
+          />
+        </Suspense>
+      )}
+      {insightsOpen && selectedSaveId && (
+        <Suspense fallback={null}>
+          <CampaignInsightsModal
+            isOpen
+            onClose={() => setInsightsOpen(false)}
+            saveId={selectedSaveId}
+            empireName={empireName}
+            isCurrentCampaign={Boolean(selectedPlaythrough?.is_current)}
+            onAskAdvisor={onAskAdvisor ? (prompt) => onAskAdvisor(prompt, selectedSaveId) : undefined}
           />
         </Suspense>
       )}

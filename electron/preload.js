@@ -90,7 +90,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getInstallId: () => ipcRenderer.invoke('get-install-id'),
   copyToClipboard: (text) => ipcRenderer.invoke('copy-to-clipboard', { text }),
   openExternal: (url) => ipcRenderer.invoke('open-external', { url }),
-  exportChronicle: (html, defaultFilename) => ipcRenderer.invoke('export-chronicle', { html, defaultFilename }),
+  exportChronicle: (content, defaultFilename, format = 'html') =>
+    ipcRenderer.invoke('export-chronicle', { content, defaultFilename, format }),
   revealHistoryData: () => ipcRenderer.invoke('history:reveal-data'),
   backupHistory: () => ipcRenderer.invoke('history:backup'),
   chroniclePublishing: {
@@ -157,6 +158,18 @@ contextBridge.exposeInMainWorld('electronAPI', {
       save_id: saveId, chapter_number: chapterNumber, expected_revision: expectedRevision,
     }),
     cachedChronicle: (saveId) => ipcRenderer.invoke('backend:cached-chronicle', {
+      save_id: saveId,
+    }),
+    chapterEvents: (saveId, chapterNumber, expectedChapterId) => ipcRenderer.invoke('backend:chapter-events', {
+      save_id: saveId,
+      chapter_number: chapterNumber,
+      ...(expectedChapterId ? { expected_chapter_id: expectedChapterId } : {}),
+    }),
+    campaignTimeline: (saveId, maxPoints) => ipcRenderer.invoke('backend:campaign-timeline', {
+      save_id: saveId,
+      max_points: maxPoints,
+    }),
+    campaignCatchup: (saveId) => ipcRenderer.invoke('backend:campaign-catchup', {
       save_id: saveId,
     }),
     setPlaythroughLabel: (saveId, displayLabel) => ipcRenderer.invoke('backend:set-playthrough-label', {

@@ -173,6 +173,169 @@ ${legacyHtml}
 </html>`
 }
 
+/**
+ * Generate a clean, portable Markdown file for a chronicle export.
+ * Suitable for Obsidian, Reddit, Discord, GitHub, and plain-text archives.
+ */
+export function generateChronicleMarkdown(
+  empireName: string,
+  chapters: ChronicleChapter[],
+  currentEra: CurrentEra | null,
+  options: ChronicleExportOptions,
+): string {
+  const safeEmpire = escapeMarkdownInline(collapseSingleLine(empireName))
+  const title = collapseSingleLine(options.labels.title).replace('{empire}', safeEmpire)
+  const blocks: string[] = [`# ${title}`]
+
+  for (const chapter of chapters) {
+    const chapterNum = options.locale === 'en'
+      ? toRoman(chapter.number)
+      : new Intl.NumberFormat(options.locale).format(chapter.number)
+    const chapterLabel = collapseSingleLine(options.labels.chapter).replace('{number}', chapterNum)
+    const cleanedTitle = escapeMarkdownInline(collapseSingleLine(cleanTitle(chapter.title)))
+    const chapterLines: string[] = [
+      `## ${chapterLabel}: ${cleanedTitle}`,
+      `*${escapeMarkdownInline(collapseSingleLine(chapter.start_date))} – ${escapeMarkdownInline(collapseSingleLine(chapter.end_date))}*`,
+    ]
+
+    if (chapter.sections?.length) {
+      chapterLines.push(renderMarkdownSections(chapter.sections, chapter.epigraph))
+    } else if (chapter.narrative?.trim()) {
+      chapterLines.push(escapeMarkdownProseBlock(chapter.narrative))
+    }
+
+    if (chapter.summary?.trim()) {
+      chapterLines.push(
+        `### ${escapeMarkdownInline(collapseSingleLine(options.labels.summary))}\n\n${escapeMarkdownProseBlock(chapter.summary)}`,
+      )
+    }
+
+    blocks.push(chapterLines.filter(Boolean).join('\n\n'))
+  }
+
+  if (currentEra) {
+    const eraLines: string[] = [
+      `## ${collapseSingleLine(options.labels.currentEra)} — ${collapseSingleLine(options.labels.storyContinues)}`,
+      `*${escapeMarkdownInline(collapseSingleLine(currentEra.start_date))} – ${escapeMarkdownInline(collapseSingleLine(currentEra.coverage_date || options.labels.present))}*`,
+    ]
+
+    if (currentEra.sections?.length) {
+      eraLines.push(renderMarkdownSections(currentEra.sections))
+    } else if (currentEra.narrative?.trim()) {
+      eraLines.push(escapeMarkdownProseBlock(currentEra.narrative))
+    }
+
+    const eventsText = collapseSingleLine(options.labels.events).replace(
+      '{count}',
+      new Intl.NumberFormat(options.locale).format(currentEra.events_covered),
+    )
+    eraLines.push(`*${escapeMarkdownInline(eventsText)}*`)
+    blocks.push(eraLines.filter(Boolean).join('\n\n'))
+  }
+
+  if (chapters.length === 0 && !currentEra && options.legacyChronicle?.trim()) {
+    blocks.push(escapeMarkdownProseBlock(options.legacyChronicle))
+  }
+
+  blocks.push(`---\n\n*${escapeMarkdownInline(collapseSingleLine(options.labels.footer))}*`)
+  return blocks.join('\n\n') + '\n'
+}
+
+function collapseSingleLine(text: string | null | undefined): string {
+  return String(text ?? '').replace(/\s*\r?\n+\s*/g, ' ').trim()
+}
+
+function escapeMarkdownInline(text: string): string {
+  return text.replace(/([\\*_`~<>[\]])/g, '\\$1')
+}
+
+function escapeMarkdownProseBlock(text: string): string {
+  return text
+    .trim()
+    .split(/\r?\n/)
+    .map(rawLine => {
+      // Neutralize line-leading block constructs (headings, blockquotes, setext underlines,
+      // horizontal rules, list markers, fenced code blocks) while preserving inline prose.
+      let line = rawLine.replace(/([<>])/g, '\\$1')
+      if (/^\s*(#{1,6}\s|>|[-*+]\s|\d+\.\s|```|~~~|={3,}\s*$|-{3,}\s*$)/.test(line)) {
+        line = line.replace(/^(\s*)(#{1,6}|>|[-*+]|\d+\.|```|~~~|={3,}|-{3,})/, '$1\\$2')
+      }
+      return line
+    })
+    .join('\n')
+}
+
+function formatBlockquote(text: string): string {
+  return text
+    .trim()
+    .split(/\r?\n/)
+    .map(line => (line.trim() ? `> ${line}` : '>'))
+    .join('\n')
+}
+
+function formatStyledBlockquote(text: string, marker: '*' | '**'): string {
+  return text
+    .trim()
+    .split(/\r?\n/)
+    .map(rawLine => {
+      const trimmed = rawLine.trim()
+      if (!trimmed) return '>'
+      return `> ${marker}${escapeMarkdownInline(trimmed)}${marker}`
+    })
+    .join('\n')
+}
+
+function isAlreadyQuoted(text: string): boolean {
+  const trimmed = text.trim()
+  return (
+    (trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2)
+    || (trimmed.startsWith('“') && trimmed.endsWith('”') && trimmed.length >= 2)
+    || (trimmed.startsWith('«') && trimmed.endsWith('»') && trimmed.length >= 2)
+    || (trimmed.startsWith('「') && trimmed.endsWith('」') && trimmed.length >= 2)
+  )
+}
+
+function renderMarkdownSections(sections: NarrativeSection[], epigraph?: string): string {
+  const parts: string[] = []
+  if (epigraph?.trim()) {
+    parts.push(formatStyledBlockquote(epigraph, '*'))
+  }
+
+  for (const section of sections) {
+    const text = (section.text || '').trim()
+    if (!text) continue
+    switch (section.type) {
+      case 'prose':
+        parts.push(escapeMarkdownProseBlock(text))
+        break
+      case 'quote': {
+        const body = escapeMarkdownProseBlock(text)
+        const wrapped = isAlreadyQuoted(text) ? body : `"${body}"`
+        const quoted = formatBlockquote(wrapped)
+        let attributionBlock = ''
+        if (section.attribution?.trim()) {
+          const attrLines = section.attribution
+            .trim()
+            .split(/\r?\n/)
+            .map(line => escapeMarkdownInline(line.trim()))
+            .filter(Boolean)
+          if (attrLines.length > 0) {
+            attributionBlock = `\n> — ${attrLines[0]}`
+              + (attrLines.length > 1 ? `\n${attrLines.slice(1).map(l => `> ${l}`).join('\n')}` : '')
+          }
+        }
+        parts.push(`${quoted}${attributionBlock}`)
+        break
+      }
+      case 'declaration':
+        parts.push(formatStyledBlockquote(text, '**'))
+        break
+    }
+  }
+
+  return parts.join('\n\n')
+}
+
 // ---------------------------------------------------------------------------
 // CSS
 // ---------------------------------------------------------------------------

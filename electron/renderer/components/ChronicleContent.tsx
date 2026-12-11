@@ -1,15 +1,25 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ChronicleChapter, CurrentEra, NarrativeSection } from '../hooks/useBackend'
+import {
+  ChronicleChapter,
+  CurrentEra,
+  NarrativeSection,
+  type ChapterSourceEventsResponse,
+} from '../hooks/useBackend'
 import { toRoman } from '../lib/roman'
 import Tooltip from './Tooltip'
 
 interface ChronicleContentProps {
+  saveId?: string | null
   revision?: string
   coverageDate?: string | null
   mutationBusy?: boolean
   onEdit?: (chapterNumber: number, revision: string, title: string, narrative: string) => Promise<boolean>
   onUndo?: (chapterNumber: number, revision: string) => void
+  onLoadChapterEvents?: (
+    chapterNumber: number,
+    chapterId?: string,
+  ) => Promise<{ data: ChapterSourceEventsResponse | null; error: string | null; errorCode?: string | null }>
   empireName: string
   chapters: ChronicleChapter[]
   currentEra: CurrentEra | null
@@ -26,7 +36,7 @@ interface ChronicleContentProps {
  * Renders all chapters in sequence with current era at the bottom
  */
 function ChronicleContent({
-  revision, coverageDate, mutationBusy, onEdit, onUndo,
+  saveId, revision, coverageDate, mutationBusy, onEdit, onUndo, onLoadChapterEvents,
   empireName,
   chapters,
   currentEra,
@@ -63,10 +73,12 @@ function ChronicleContent({
         <ChapterBlock
           key={chapter.number}
           chapter={chapter}
+          saveId={saveId}
           revision={revision}
           mutationBusy={mutationBusy}
           onEdit={onEdit}
           onUndo={onUndo}
+          onLoadChapterEvents={onLoadChapterEvents}
           onRegenerate={onRegenerate}
           confirmingRegen={confirmingRegen}
           onCancelRegen={onCancelRegen}
@@ -99,7 +111,7 @@ function ChronicleHeading({ empireName, coverageDate }: {
  * Single chapter block with its own memoized narrative
  */
 function ChapterBlock({
-  chapter, revision, mutationBusy, onEdit, onUndo,
+  chapter, saveId, revision, mutationBusy, onEdit, onUndo, onLoadChapterEvents,
   onRegenerate,
   confirmingRegen,
   onCancelRegen,
@@ -107,10 +119,12 @@ function ChapterBlock({
   justRegenerated,
 }: {
   chapter: ChronicleChapter
+  saveId?: string | null
   revision?: string
   mutationBusy?: boolean
   onEdit?: ChronicleContentProps['onEdit']
   onUndo?: ChronicleContentProps['onUndo']
+  onLoadChapterEvents?: ChronicleContentProps['onLoadChapterEvents']
   onRegenerate: (chapterNumber: number, regenerationInstructions?: string) => void
   confirmingRegen: number | null
   onCancelRegen: () => void
@@ -127,7 +141,49 @@ function ChapterBlock({
   const [draftNarrative, setDraftNarrative] = useState('')
   const [editRevision, setEditRevision] = useState('')
   const [saving, setSaving] = useState(false)
+  const [sourcesOpen, setSourcesOpen] = useState(false)
+  const [sourcesLoading, setSourcesLoading] = useState(false)
+  const [sourcesError, setSourcesError] = useState<string | null>(null)
+  const [sourceData, setSourceData] = useState<ChapterSourceEventsResponse | null>(null)
+  const sourcesTokenRef = useRef(0)
   const busy = Boolean(mutationBusy || saving || regeneratingChapter !== null)
+
+  // Reset lazy-loaded source events only when this chapter's own scope or content
+  // changes (not on unrelated Current Era background refreshes).
+  useEffect(() => {
+    sourcesTokenRef.current += 1
+    setSourcesOpen(false)
+    setSourcesLoading(false)
+    setSourcesError(null)
+    setSourceData(null)
+  }, [saveId, chapter.id, chapter.number, chapter.end_date, chapter.narrative, i18n.resolvedLanguage, i18n.language])
+
+  const loadSourceEvents = async () => {
+    if (!onLoadChapterEvents) return
+    const token = ++sourcesTokenRef.current
+    setSourcesLoading(true)
+    setSourcesError(null)
+    const result = await onLoadChapterEvents(chapter.number, chapter.id)
+    if (token !== sourcesTokenRef.current) return
+    setSourcesLoading(false)
+    if (result.error) {
+      setSourcesError(
+        result.errorCode === 'CHRONICLE_CONFLICT'
+          ? t('chronicle.content.sourceEventsStale')
+          : result.error,
+      )
+      return
+    }
+    setSourceData(result.data)
+  }
+
+  const handleToggleSources = () => {
+    const nextOpen = !sourcesOpen
+    setSourcesOpen(nextOpen)
+    if (nextOpen && !sourceData && !sourcesLoading) {
+      void loadSourceEvents()
+    }
+  }
 
 
   const renderedNarrative = useMemo(
@@ -260,6 +316,73 @@ function ChapterBlock({
             {t('chronicle.content.summary')}
           </h4>
           <p className="text-sm text-text-secondary leading-relaxed">{chapter.summary}</p>
+        </div>
+      )}
+
+      {/* Expandable recorded source events drawer (lazy-loaded on demand) */}
+      {onLoadChapterEvents && saveId && !editing && !isRegenerating && (
+        <div className="mt-4 pt-3 border-t border-border/60">
+          <button
+            type="button"
+            aria-expanded={sourcesOpen}
+            onClick={handleToggleSources}
+            className="inline-flex items-center gap-2 text-xs text-text-secondary transition-colors hover:text-accent-cyan"
+          >
+            <span aria-hidden="true" className="text-accent-cyan/70">{sourcesOpen ? '▾' : '▸'}</span>
+            <span>{t('chronicle.content.sourceEvents')}</span>
+            {sourceData && (
+              <span className="font-mono text-[11px] text-text-muted">({sourceData.total_event_count})</span>
+            )}
+          </button>
+          {sourcesOpen && (
+            <div className="mt-3 rounded-md border border-border/70 bg-bg-primary/45 p-3">
+              {sourcesLoading ? (
+                <div className="flex items-center gap-2 text-xs text-text-secondary">
+                  <span className="h-3 w-3 animate-spin-loader rounded-full border border-accent-cyan border-t-transparent" />
+                  <span>{t('common.loading')}</span>
+                </div>
+              ) : sourcesError ? (
+                <div className="flex items-center justify-between gap-2 text-xs text-accent-red">
+                  <span>{sourcesError}</span>
+                  <button
+                    type="button"
+                    onClick={() => void loadSourceEvents()}
+                    className="rounded border border-accent-red/40 px-2 py-1 text-[11px] hover:bg-accent-red/15"
+                  >
+                    {t('common.retry')}
+                  </button>
+                </div>
+              ) : sourceData && sourceData.events.length > 0 ? (
+                <>
+                  {sourceData.source === 'history_range' && (
+                    <p className="mb-2 text-[11px] text-text-muted">
+                      {t('chronicle.content.sourceEventsReconstructed')}
+                    </p>
+                  )}
+                  {sourceData.partial_coverage && (
+                    <p className="mb-2 text-[11px] text-text-muted">
+                      {t('chronicle.content.sourceEventsPartial', {
+                        shown: sourceData.events.length,
+                        total: sourceData.total_event_count,
+                      })}
+                    </p>
+                  )}
+                  <ul className="max-h-56 space-y-1.5 overflow-y-auto custom-scrollbar">
+                    {sourceData.events.map((ev, index) => (
+                      <li key={ev.id ?? `${ev.game_date}-${index}`} className="flex items-baseline gap-2.5 text-xs leading-relaxed">
+                        <span className="shrink-0 font-mono text-[11px] text-accent-cyan/80">
+                          {ev.game_date || t('common.unknownDate')}
+                        </span>
+                        <span className="text-text-secondary">{ev.summary}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              ) : (
+                <p className="text-xs text-text-muted">{t('chronicle.content.sourceEventsEmpty')}</p>
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>

@@ -272,6 +272,100 @@ export interface SessionEventsResponse {
   events: SessionEvent[]
 }
 
+export interface CampaignTimelinePoint {
+  snapshot_id: number
+  game_date: string
+  captured_at: number | null
+  military_power: number | null
+  colony_count: number | null
+  wars_count: number | null
+  energy_net: number | null
+  alloys_net: number | null
+  tech_power: number | null
+  economy_power: number | null
+  total_pops: number | null
+  research_total: number | null
+  trade_net: number | null
+}
+
+export interface CampaignMilestone {
+  id: number
+  game_date: string
+  event_type: string
+  summary: string
+}
+
+export interface CampaignTimelineResponse {
+  save_id: string
+  total_snapshots: number
+  point_count: number
+  downsampled: boolean
+  first_date: string | null
+  last_date: string | null
+  points: CampaignTimelinePoint[]
+  milestones: CampaignMilestone[]
+  total_milestones?: number
+  milestones_truncated?: boolean
+}
+
+export interface CampaignCatchupMetrics {
+  military_power: number | null
+  colony_count: number | null
+  wars_count: number | null
+  energy_net: number | null
+  alloys_net: number | null
+  tech_power: number | null
+  economy_power: number | null
+  total_pops: number | null
+  research_total: number | null
+  trade_net: number | null
+}
+
+export interface CampaignCatchupResponse {
+  save_id: string
+  empire_name: string
+  has_history: boolean
+  comparison_basis: 'since_previous_session' | 'previous_session' | 'within_session' | 'single_snapshot' | 'no_snapshots'
+  session_count: number
+  snapshot_count: number
+  from_date: string | null
+  to_date: string | null
+  years_elapsed: number | null
+  current: CampaignCatchupMetrics | null
+  previous: CampaignCatchupMetrics | null
+  deltas: CampaignCatchupMetrics | null
+  recent_events: CampaignMilestone[]
+  latest_chapter: {
+    number: number
+    title: string
+    start_date: string | null
+    end_date: string | null
+    summary: string
+    excerpt: string
+  } | null
+  current_era_excerpt: string | null
+}
+
+export interface ChapterSourceEvent {
+  id: number | null
+  game_date: string | null
+  event_type: string | null
+  summary: string
+}
+
+export interface ChapterSourceEventsResponse {
+  save_id: string
+  chapter_number: number
+  chapter_id?: string | null
+  title: string
+  start_date: string | null
+  end_date: string | null
+  source: 'recorded_bundle' | 'history_range'
+  total_event_count: number
+  partial_coverage: boolean
+  events: ChapterSourceEvent[]
+}
+
 export interface RecapResponse {
   recap: string
   events_summarized: number
@@ -675,6 +769,33 @@ export function useBackend() {
     )
   }, [callApi])
 
+  const chapterEvents = useCallback(async (
+    saveId: string,
+    chapterNumber: number,
+    expectedChapterId?: string,
+  ): Promise<UseBackendResult<ChapterSourceEventsResponse>> => {
+    return callApi<ChapterSourceEventsResponse>(() =>
+      window.electronAPI!.backend.chapterEvents(saveId, chapterNumber, expectedChapterId)
+    )
+  }, [callApi])
+
+  const campaignTimeline = useCallback(async (
+    saveId: string,
+    maxPoints?: number,
+  ): Promise<UseBackendResult<CampaignTimelineResponse>> => {
+    return callApi<CampaignTimelineResponse>(() =>
+      window.electronAPI!.backend.campaignTimeline(saveId, maxPoints)
+    )
+  }, [callApi])
+
+  const campaignCatchup = useCallback(async (
+    saveId: string,
+  ): Promise<UseBackendResult<CampaignCatchupResponse>> => {
+    return callApi<CampaignCatchupResponse>(() =>
+      window.electronAPI!.backend.campaignCatchup(saveId)
+    )
+  }, [callApi])
+
   const setPlaythroughLabel = useCallback(async (
     saveId: string,
     displayLabel: string | null,
@@ -852,6 +973,9 @@ export function useBackend() {
     sessions,
     playthroughs,
     cachedChronicle,
+    chapterEvents,
+    campaignTimeline,
+    campaignCatchup,
     conversations, createConversation, conversation, editChapter, undoChapter,
     story, setStory,
     setPlaythroughLabel,
@@ -868,7 +992,7 @@ export function useBackend() {
     endSession,
     getChronicleCustom,
     setChronicleCustom,
-  }), [health, chat, chatStream, cancelChatStream, retryIngestion, restart, sessions, playthroughs, cachedChronicle, conversations, story, setStory, createConversation, conversation, editChapter, undoChapter, setPlaythroughLabel, trashPlaythrough, restorePlaythrough, resetChronicle, undoChronicleReset, deletePlaythrough, historyStorage, sessionEvents, recap, chronicle, regenerateChapter, endSession, getChronicleCustom, setChronicleCustom])
+  }), [health, chat, chatStream, cancelChatStream, retryIngestion, restart, sessions, playthroughs, cachedChronicle, chapterEvents, campaignTimeline, campaignCatchup, conversations, story, setStory, createConversation, conversation, editChapter, undoChapter, setPlaythroughLabel, trashPlaythrough, restorePlaythrough, resetChronicle, undoChronicleReset, deletePlaythrough, historyStorage, sessionEvents, recap, chronicle, regenerateChapter, endSession, getChronicleCustom, setChronicleCustom])
 }
 
 export default useBackend

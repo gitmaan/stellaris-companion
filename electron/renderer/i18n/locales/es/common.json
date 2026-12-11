@@ -257,7 +257,9 @@
       "current": "Actual",
       "manageCampaigns": "Administrar campañas",
       "storyStyle": "estilo de historia",
-      "pending_many": "{{count}} capitulos pendientes"
+      "pending_many": "{{count}} capitulos pendientes",
+      "exportHtml": "Exportar HTML",
+      "exportMarkdown": "Markdown"
     },
     "publish": {
       "eyebrow": "Compartir // Registro publico",
@@ -316,7 +318,12 @@
       "present": "Presente",
       "eventsInEra_one": "{{count}} evento en esta era",
       "eventsInEra_other": "{{count}} eventos en esta era",
-      "eventsInEra_many": "{{count}} eventos en esta era"
+      "eventsInEra_many": "{{count}} eventos en esta era",
+      "sourceEvents": "Eventos fuente registrados",
+      "sourceEventsPartial": "Mostrando {{shown}} de {{total}} eventos registrados utilizados en este capítulo.",
+      "sourceEventsEmpty": "No hay eventos registrados asociados a este capítulo.",
+      "sourceEventsReconstructed": "Reconstruido a partir del historial de campaña registrado para el rango de fechas de este capítulo.",
+      "sourceEventsStale": "Este capítulo cambió desde que se cargó. Actualiza la Crónica para ver sus eventos fuente más recientes."
     },
     "narrator": {
       "title": "Narrador",
@@ -1044,7 +1051,8 @@
       "htmlFile": "Documento HTML",
       "historyBackup": "Copia del historial de Stellaris Companion",
       "backupHistory": "Guardar copia del historial de campañas",
-      "sqliteFile": "Base de datos SQLite"
+      "sqliteFile": "Base de datos SQLite",
+      "markdownFile": "Documento Markdown"
     },
     "crash": {
       "title": "Stellaris Companion se ha cerrado inesperadamente",
@@ -1306,5 +1314,55 @@
     "resetRequired": "Esta crónica pertenece a una continuación anterior. Su texto se conserva. Usa Gestionar campañas → Reiniciar crónica para escribir en esta línea temporal.",
     "keptSeparate": "La historia de este imperio se mantiene separada.",
     "link": "Vincular una historia anterior"
+  },
+  "insights": {
+    "openButton": "Informe de campaña",
+    "eyebrow": "INFORME DE CAMPAÑA // TELEMETRÍA",
+    "tabsLabel": "Secciones del informe de campaña",
+    "tabs": {
+      "catchup": "Desde tu última sesión",
+      "telemetry": "Telemetría imperial"
+    },
+    "metrics": {
+      "fleetPower": "Poder de flota",
+      "colonies": "Colonias",
+      "energyNet": "Energía",
+      "alloysNet": "Aleaciones",
+      "research": "Investigación",
+      "pops": "Población",
+      "techPower": "Poder tecnológico",
+      "economyPower": "Poder económico",
+      "activeWars": "Guerras activas"
+    },
+    "catchup": {
+      "noHistory": "Guarda tu partida para empezar a registrar el historial y los cambios entre sesiones.",
+      "basis": {
+        "since_previous_session": "Desde la última sesión",
+        "previous_session": "Resumen de la última sesión",
+        "within_session": "Progreso de esta sesión",
+        "single_snapshot": "Instantánea inicial",
+        "no_snapshots": "Sin instantáneas"
+      },
+      "yearsElapsed": "{{years}} años",
+      "askAdvisor": "Pedir informe al Asesor",
+      "advisorPrompt": "Dame un informe conciso para retomar mi campaña: resume lo ocurrido recientemente, las fortalezas y riesgos actuales de mi imperio y mis 3 prioridades principales ahora mismo.",
+      "recentEvents": "Eventos notables recientes",
+      "noEventsInSpan": "Aún no se han registrado eventos importantes en este intervalo.",
+      "singleSnapshotHelp": "Avanza hasta el próximo guardado automático para comparar cambios y eventos.",
+      "latestChapter": "Último capítulo {{number}}: {{title}}",
+      "currentEraSummary": "Era actual"
+    },
+    "telemetry": {
+      "selectMetric": "Seleccionar métrica de telemetría",
+      "snapshotCount_one": "{{count}} instantánea",
+      "snapshotCount_many": "{{count}} instantáneas",
+      "snapshotCount_other": "{{count}} instantáneas",
+      "chartLabel": "{{metric}} a lo largo del tiempo",
+      "singlePointHelp": "Avanza hasta tu próximo guardado para empezar a trazar la trayectoria de tu imperio.",
+      "noSnapshots": "Aún no hay instantáneas registradas para esta campaña.",
+      "metricPending": "Esta métrica comenzará a registrarse en tu próximo guardado.",
+      "milestones": "Hitos de la campaña",
+      "milestonesTruncated": "Mostrando {{shown}} hitos clave de {{total}}"
+    }
   }
 }

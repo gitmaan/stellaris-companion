@@ -376,6 +376,53 @@ function registerBackendIpcHandlers({
     return await callBackendApiEnvelope(`/api/playthroughs/${encodeURIComponent(save_id)}/chronicle?${query.toString()}`)
   })
 
+  safeHandle('backend:chapter-events', async ({ save_id, chapter_number, expected_chapter_id } = {}) => {
+    const saveId = normalizeSaveId(save_id)
+    if (!saveId) {
+      throw new Error('Invalid save_id')
+    }
+    const validChapter = assertValidChapterNumber(chapter_number)
+    const language = typeof getResolvedLanguage === 'function' ? getResolvedLanguage() : 'en'
+    const query = new URLSearchParams({ language })
+    if (typeof expected_chapter_id === 'string' && expected_chapter_id.trim()) {
+      query.set('expected_chapter_id', expected_chapter_id.trim())
+    }
+    return await callBackendApiEnvelope(
+      `/api/playthroughs/${encodeURIComponent(saveId)}/chronicle/chapters/${validChapter}/events?${query.toString()}`,
+    )
+  })
+
+  safeHandle('backend:campaign-timeline', async ({ save_id, max_points } = {}) => {
+    const saveId = normalizeSaveId(save_id)
+    if (!saveId) {
+      throw new Error('Invalid save_id')
+    }
+    const query = new URLSearchParams()
+    if (max_points !== undefined && max_points !== null && max_points !== '') {
+      const parsed = Number(max_points)
+      if (!Number.isInteger(parsed) || parsed < 2 || parsed > 500) {
+        throw new Error('Invalid max_points: expected an integer between 2 and 500')
+      }
+      query.set('max_points', String(parsed))
+    }
+    const qs = query.toString()
+    return await callBackendApiEnvelope(
+      `/api/playthroughs/${encodeURIComponent(saveId)}/timeline${qs ? `?${qs}` : ''}`,
+    )
+  })
+
+  safeHandle('backend:campaign-catchup', async ({ save_id } = {}) => {
+    const saveId = normalizeSaveId(save_id)
+    if (!saveId) {
+      throw new Error('Invalid save_id')
+    }
+    const language = typeof getResolvedLanguage === 'function' ? getResolvedLanguage() : 'en'
+    const query = new URLSearchParams({ language })
+    return await callBackendApiEnvelope(
+      `/api/playthroughs/${encodeURIComponent(saveId)}/catchup?${query.toString()}`,
+    )
+  })
+
   safeHandle('backend:set-playthrough-label', async ({ save_id, display_label } = {}) => {
     return await callBackendApiEnvelope(`/api/playthroughs/${encodeURIComponent(save_id)}/label`, {
       method: 'POST',

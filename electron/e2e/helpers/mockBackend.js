@@ -374,6 +374,28 @@ function createMockChronicleBackend(options = {}) {
       return
     }
 
+    const chapterEventsMatch = url.pathname.match(/^\/api\/playthroughs\/([^/]+)\/chronicle\/chapters\/(\d+)\/events$/)
+    if (req.method === 'GET' && chapterEventsMatch) {
+      const saveId = decodeURIComponent(chapterEventsMatch[1])
+      const number = Number(chapterEventsMatch[2])
+      const chapter = chapters.find(item => item.number === number)
+      if (!chapter) { sendJson(res, 404, { detail: { error: 'Chapter not found' } }); return }
+      sendJson(res, 200, {
+        save_id: saveId,
+        chapter_number: number,
+        title: chapter.title,
+        start_date: chapter.start_date,
+        end_date: chapter.end_date,
+        source: 'recorded_bundle',
+        total_event_count: 1,
+        partial_coverage: false,
+        events: [
+          { id: 1, game_date: chapter.start_date, event_type: 'first_contact', summary: 'Mock recorded event.' },
+        ],
+      })
+      return
+    }
+
     const chapterMatch = url.pathname.match(/^\/api\/playthroughs\/([^/]+)\/chronicle\/chapters\/(\d+)(\/undo)?$/)
     if (chapterMatch) {
       const body = await readJsonBody(req)
@@ -404,6 +426,105 @@ function createMockChronicleBackend(options = {}) {
       const campaign = campaigns.find(item => item.saveId === saveId)
       if (!campaign) {
         sendJson(res, 404, { detail: { error: 'Playthrough not found' } })
+        return
+      }
+
+      if (req.method === 'GET' && action === 'timeline') {
+        sendJson(res, 200, {
+          save_id: saveId,
+          total_snapshots: 2,
+          point_count: 2,
+          downsampled: false,
+          first_date: '2200.01.01',
+          last_date: campaign.lastDate || '2250.01.01',
+          points: [
+            {
+              snapshot_id: 1,
+              game_date: '2200.01.01',
+              captured_at: 1700000000,
+              military_power: 400,
+              colony_count: 1,
+              wars_count: 0,
+              energy_net: 12.5,
+              alloys_net: 14.0,
+              tech_power: 100,
+              economy_power: 200,
+              total_pops: 30,
+              research_total: 45.0,
+              trade_net: 18.0,
+            },
+            {
+              snapshot_id: 2,
+              game_date: campaign.lastDate || '2250.01.01',
+              captured_at: 1700003600,
+              military_power: 3500,
+              colony_count: 4,
+              wars_count: 0,
+              energy_net: 48.0,
+              alloys_net: 42.5,
+              tech_power: 620,
+              economy_power: 980,
+              total_pops: 112,
+              research_total: 240.0,
+              trade_net: 65.0,
+            },
+          ],
+          milestones: [],
+        })
+        return
+      }
+
+      if (req.method === 'GET' && action === 'catchup') {
+        sendJson(res, 200, {
+          save_id: saveId,
+          empire_name: campaign.displayLabel || campaign.empireName,
+          has_history: true,
+          comparison_basis: 'within_session',
+          session_count: 1,
+          snapshot_count: 2,
+          from_date: '2200.01.01',
+          to_date: campaign.lastDate || '2250.01.01',
+          years_elapsed: 50.0,
+          current: {
+            military_power: 3500,
+            colony_count: 4,
+            wars_count: 0,
+            energy_net: 48.0,
+            alloys_net: 42.5,
+            tech_power: 620,
+            economy_power: 980,
+            total_pops: 112,
+            research_total: 240.0,
+            trade_net: 65.0,
+          },
+          previous: {
+            military_power: 400,
+            colony_count: 1,
+            wars_count: 0,
+            energy_net: 12.5,
+            alloys_net: 14.0,
+            tech_power: 100,
+            economy_power: 200,
+            total_pops: 30,
+            research_total: 45.0,
+            trade_net: 18.0,
+          },
+          deltas: {
+            military_power: 3100,
+            colony_count: 3,
+            wars_count: 0,
+            energy_net: 35.5,
+            alloys_net: 28.5,
+            tech_power: 520,
+            economy_power: 780,
+            total_pops: 82,
+            research_total: 195.0,
+            trade_net: 47.0,
+          },
+          recent_events: [],
+          latest_chapter: null,
+          current_era_excerpt: null,
+        })
         return
       }
 
