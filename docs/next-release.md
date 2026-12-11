@@ -1,3 +1,27 @@
+# Stable 1.2.0 candidate
+
+Promote 1.2.0-beta.4 to stable. The app is the beta.4 code with only the version and the
+release notes changed, so stable users on 1.1.3 receive all four 1.2 betas at once
+(#142 to #165). Each 1.2 beta was downloaded 9 to 17 times against about 590 for 1.1.3,
+so the maintainer chose to ship without a longer beta period and to rely on the checks
+below instead.
+
+The release notes merge the four betas' notes into five lines, the most the update
+dialog shows. The beta.3 line about the second-monitor controls and the betas' thanks
+lines are not carried over. The maintainer approved them on 2026-12-11.
+
+Stable users who have three recorded saves in a campaign see the one-time donation card.
+The donation service limits registrations per address and per day, and turning
+`SAVE_DONATIONS_ENABLED` off in the feedback worker hides donations in the app without a
+new release.
+
+## Release validation
+
+Still to do: the local save check, an upgrade from a 1.1.3 profile, an independent
+review, the four-platform candidate build, then the tag and publication.
+
+## Earlier release records
+
 # Beta 1.2.0-beta.4 candidate
 
 The fourth 1.2 beta. Stable remains 1.1.3. It ships one pull request:
@@ -43,7 +67,15 @@ card fix above:
   commits change only this record.
 - The maintainer approved the release notes.
 
-Still to do: tag the merged main commit as `v1.2.0-beta.4` and verify the release.
+## Publication
+
+`v1.2.0-beta.4` was pushed on `e3d7f47` (main at #165), and the publishing workflow
+(run 48716530759) passed on all four platforms at the first attempt.
+
+- The release is published as a prerelease; 1.1.3 remains the latest stable.
+- The three `beta*.yml` feeds say 1.2.0-beta.4, and the size of every payload they name
+  matches the published asset. The Linux AppImage's SHA-512 matches its feed; the other
+  installers' checksums were not rechecked.
 
 ## Earlier release records
 
