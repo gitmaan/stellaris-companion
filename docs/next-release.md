@@ -25,9 +25,11 @@ On #164's branch, which differs from this one only in the version and notes:
 - The new donation journey (`e2e/save-donations.spec.js`) and the report-save journey
   pass locally; the full Linux and Windows journeys passed in CI.
 
-Still to do: the maintainer approves the three lines in `electron/release-notes.md`,
-the four-platform candidate build of this branch passes, then tag the merged main
-commit as `v1.2.0-beta.4` and verify the release.
+- The maintainer approved the release notes.
+
+Still to do: the four-platform candidate build of this branch at `474f855` must pass
+(later commits change only this record), then tag the merged main commit as
+`v1.2.0-beta.4` and verify the release.
 
 ## Earlier release records
 
