@@ -62,13 +62,14 @@ interface ReportIssueModalProps {
     error?: ReportContext['error']
     llm?: ReportContext['llm']
   }
+  onDonateSave?: () => void
 }
 
 const CATEGORIES = ['Bug', 'Strange LLM Response', 'Missing Content', 'Suggestion', 'Other'] as const
 const ISSUE_URL = import.meta.env.VITE_ISSUES_URL || 'https://github.com/gitmaan/stellaris-companion/issues/new'
 const REPORT_ENDPOINT = import.meta.env.VITE_REPORT_ENDPOINT || ''
 
-export default function ReportIssueModal({ isOpen, onClose, prefill }: ReportIssueModalProps) {
+export default function ReportIssueModal({ isOpen, onClose, prefill, onDonateSave }: ReportIssueModalProps) {
   const { t } = useTranslation()
   const [category, setCategory] = useState(prefill?.category || '')
   const [description, setDescription] = useState('')
@@ -616,6 +617,13 @@ export default function ReportIssueModal({ isOpen, onClose, prefill }: ReportIss
             </fieldset>
 
             {isOpen && <ReportSaveAttachments selected={selectedSave} onSelect={setSelectedSave} consent={includeSave} onConsent={setIncludeSave} busy={busy} submitted={submitted} refresh={saveRevision} onBusy={setBusy} onStatus={setStatus} />}
+
+            {onDonateSave && window.electronAPI?.saveDonations && (
+              <p className="text-xs text-text-secondary">
+                {t('donate.fromReport')}{' '}
+                <button type="button" className="text-accent-cyan underline" disabled={busy} onClick={onDonateSave}>{t('donate.open')}</button>
+              </p>
+            )}
 
             {status && (
               <div className="p-3 bg-black/20 border border-white/10 rounded-sm text-xs text-text-secondary font-mono">

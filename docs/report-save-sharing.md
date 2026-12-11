@@ -27,8 +27,9 @@ app session. Keep the displayed reference for a maintainer deletion request if
 you lose access to that device/session. Full saves can contain player names,
 multiplayer information, custom text and mod data. Only the maintainer and
 authorized coding agents may access them for investigation; agent processing
-may use the agent's configured model provider. Long-term regression retention
-needs separate permission and is not enabled by this feature.
+may use the agent's configured model provider. Report saves are never kept
+long-term. Players who want to help with testing can donate saves separately;
+see [save-donations.md](save-donations.md).
 
 ## Agent retrieval
 

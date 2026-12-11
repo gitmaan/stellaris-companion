@@ -112,6 +112,11 @@ def _extract_war_diagnostics(save_path: Path) -> dict[str, Any]:
         return SaveExtractor(str(save_path)).get_war_diagnostics(max_battles=120)
 
 
+class DonationPrepareRequest(BaseModel):
+    path: str = Field(min_length=1, max_length=4096)
+    destination: str = Field(min_length=1, max_length=4096)
+
+
 class ChatRequest(BaseModel):
     """Request body for /api/chat endpoint."""
 
@@ -554,12 +559,7 @@ def create_app() -> FastAPI:
         requeued = bool(ingestion.request_t2_on_demand())
         return {"ok": True, "requeued": requeued}
 
-    @app.get("/api/report-save", dependencies=[Depends(verify_token)])
-    def report_save(request: Request) -> dict[str, Any]:
-        from zipfile import BadZipFile
-
-        from backend.core.report_save import describe_report_save
-
+    def loaded_save_path(request: Request) -> Path:
         ingestion = getattr(request.app.state, "ingestion", None)
         companion = getattr(request.app.state, "companion", None)
         if ingestion is not None:
@@ -573,8 +573,50 @@ def create_app() -> FastAPI:
             )
         if not path:
             raise HTTPException(status_code=404, detail="No save file loaded.")
+        return Path(path)
+
+    @app.get("/api/save-donations/candidates", dependencies=[Depends(verify_token)])
+    def save_donation_candidates(request: Request) -> dict[str, Any]:
+        from backend.core.save_donation import list_donation_candidates
+
         try:
-            return describe_report_save(Path(path))
+            return list_donation_candidates(loaded_save_path(request))
+        except OSError as error:
+            raise HTTPException(
+                status_code=409, detail="The campaign's saves cannot be read."
+            ) from error
+
+    @app.post("/api/save-donations/prepare", dependencies=[Depends(verify_token)])
+    def prepare_save_donation(request: Request, body: DonationPrepareRequest) -> dict[str, Any]:
+        """Write a copy of a campaign save with player names replaced.
+
+        Called only by Electron's main process, which chooses the destination.
+        """
+        from zipfile import BadZipFile
+
+        from backend.core.save_donation import prepare_donation
+
+        folder = loaded_save_path(request).resolve().parent
+        try:
+            return prepare_donation(Path(body.path), Path(body.destination), campaign_folder=folder)
+        except FileExistsError as error:
+            raise HTTPException(status_code=409, detail="Donation already prepared.") from error
+        except (OSError, ValueError, KeyError, BadZipFile) as error:
+            detail = str(error) if isinstance(error, ValueError) else None
+            raise HTTPException(
+                status_code=409,
+                detail=detail or "The save is unavailable or changing. Try again shortly.",
+            ) from error
+
+    @app.get("/api/report-save", dependencies=[Depends(verify_token)])
+    def report_save(request: Request) -> dict[str, Any]:
+        from zipfile import BadZipFile
+
+        from backend.core.report_save import describe_report_save
+
+        path = loaded_save_path(request)
+        try:
+            return describe_report_save(path)
         except (OSError, ValueError, KeyError, BadZipFile) as error:
             raise HTTPException(
                 status_code=409,

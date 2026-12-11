@@ -858,6 +858,10 @@
       "inAppShortcuts": "RACCOURCIS DE L’APPLICATION",
       "inAppShortcutsHelp": "Ctrl/Cmd+1 Conseiller · Ctrl/Cmd+2 Chronique · Ctrl/Cmd+3 Config · Ctrl/Cmd+N Nouvelle discussion · Ctrl/Cmd +/-/0 Taille du texte",
       "hotkeyReserved": "Ce raccourci entre en conflit avec un raccourci système ou de saisie standard. Choisissez une autre combinaison, comme Ctrl+Shift+S ou Alt+F9."
+    },
+    "donate": {
+      "label": "DONNER UNE SAUVEGARDE",
+      "body": "Envoyez des sauvegardes pour aider à tester les nouvelles versions."
     }
   },
   "update": {
@@ -1392,5 +1396,47 @@
   "window": {
     "pinAria": "Épingler la fenêtre au premier plan",
     "unpinAria": "Détacher la fenêtre du premier plan"
+  },
+  "donate": {
+    "title": "Donner une sauvegarde",
+    "intro": "Aidez à tester Stellaris Companion en envoyant des sauvegardes de votre campagne actuelle. De vraies sauvegardes révèlent des problèmes que des données de test inventées ne montrent pas.",
+    "loading": "Recherche des sauvegardes de cette campagne…",
+    "none": "Aucune sauvegarde trouvée pour la campagne chargée. Chargez d'abord une campagne.",
+    "failed": "Les dons de sauvegardes sont indisponibles pour le moment. Réessayez plus tard.",
+    "choose": "Choisissez les sauvegardes à donner (jusqu'à {{count}})",
+    "saveLabel": "{{empire}} · {{date}} · {{version}} · {{size}} Mo",
+    "multiplayerTag": "multijoueur",
+    "multiplayerWarning": "Cette sauvegarde vient d'une partie multijoueur : elle contient aussi les empires des autres joueurs. Ne la donnez que s'ils sont d'accord.",
+    "noteLabel": "Quelque chose d'intéressant dans ces sauvegardes ? (facultatif)",
+    "notePlaceholder": "Par exemple : crise de fin de partie, beaucoup de mods, chiffres étranges dans le Conseiller",
+    "terms": "Les sauvegardes données sont envoyées au développeur de Stellaris Companion et conservées pour tester les futures versions. Elles ne sont jamais publiées. Une sauvegarde contient votre empire, les noms personnalisés que vous avez saisis et votre liste de mods. Les noms des joueurs sont remplacés avant l'envoi.",
+    "policy": "Comment les sauvegardes données sont traitées",
+    "consent": "J'accepte de donner les sauvegardes sélectionnées",
+    "progress": "Envoi… {{percent}} %",
+    "progressLabel": "Envoi du don",
+    "sending": "Envoi…",
+    "submit": "Donner",
+    "thanks": "Merci ! Votre don a été envoyé.",
+    "partial": "{{sent}} sur {{total}} envoyées. {{error}}",
+    "close": "Fermer",
+    "history": "Vos dons",
+    "historyItem": "{{empire}} · {{date}} · {{status}}",
+    "reference": "Référence {{id}}",
+    "retry": "Réessayer",
+    "status": {
+      "pending": "envoi en cours",
+      "failed": "non envoyée",
+      "ready": "donnée",
+      "duplicate": "déjà donnée",
+      "expired": "expirée"
+    },
+    "fromReport": "Envie d'aider davantage ? Les sauvegardes données aident à tester les nouvelles versions.",
+    "open": "Donner une sauvegarde",
+    "prompt": {
+      "title": "Aidez à tester Stellaris Companion",
+      "body": "Donner une sauvegarde de cette campagne aide à repérer les problèmes avant qu'ils n'atteignent d'autres joueurs. Cela ne prend qu'un instant.",
+      "later": "Plus tard",
+      "action": "Donner une sauvegarde"
+    }
   }
 }

@@ -858,6 +858,10 @@
       "inAppShortcuts": "ATALHOS NO APLICATIVO",
       "inAppShortcutsHelp": "Ctrl/Cmd+1 Conselheiro · Ctrl/Cmd+2 Crônica · Ctrl/Cmd+3 Config · Ctrl/Cmd+N Novo chat · Ctrl/Cmd +/-/0 Tamanho do texto",
       "hotkeyReserved": "Este atalho conflita com um atalho padrão do sistema ou de digitação. Escolha outra combinação, como Ctrl+Shift+S ou Alt+F9."
+    },
+    "donate": {
+      "label": "DOAR UM SAVE",
+      "body": "Envie saves para ajudar a testar novas versões."
     }
   },
   "update": {
@@ -1392,5 +1396,47 @@
   "window": {
     "pinAria": "Fixar janela no topo",
     "unpinAria": "Desafixar janela do topo"
+  },
+  "donate": {
+    "title": "Doar um save",
+    "intro": "Ajude a testar o Stellaris Companion enviando saves da sua campanha atual. Saves reais revelam problemas que dados de teste inventados não mostram.",
+    "loading": "Procurando os saves desta campanha…",
+    "none": "Nenhum save encontrado para a campanha carregada. Carregue uma campanha primeiro.",
+    "failed": "As doações de saves estão indisponíveis no momento. Tente novamente mais tarde.",
+    "choose": "Escolha os saves para doar (até {{count}})",
+    "saveLabel": "{{empire}} · {{date}} · {{version}} · {{size}} MB",
+    "multiplayerTag": "multijogador",
+    "multiplayerWarning": "Este é um save multijogador, então também contém os impérios dos outros jogadores. Só doe se eles concordarem.",
+    "noteLabel": "Algo interessante nesses saves? (opcional)",
+    "notePlaceholder": "Por exemplo: crise de fim de jogo, muitos mods, números estranhos no Conselheiro",
+    "terms": "Os saves doados vão para o desenvolvedor do Stellaris Companion e são guardados para testar versões futuras. Nunca são publicados. Um save contém seu império, os nomes personalizados que você digitou e sua lista de mods. Os nomes dos jogadores são substituídos antes do envio.",
+    "policy": "Como os saves doados são tratados",
+    "consent": "Concordo em doar os saves selecionados",
+    "progress": "Enviando… {{percent}}%",
+    "progressLabel": "Envio da doação",
+    "sending": "Enviando…",
+    "submit": "Doar",
+    "thanks": "Obrigado! Sua doação foi enviada.",
+    "partial": "{{sent}} de {{total}} enviados. {{error}}",
+    "close": "Fechar",
+    "history": "Suas doações",
+    "historyItem": "{{empire}} · {{date}} · {{status}}",
+    "reference": "Referência {{id}}",
+    "retry": "Tentar novamente",
+    "status": {
+      "pending": "enviando",
+      "failed": "não enviado",
+      "ready": "doado",
+      "duplicate": "já doado",
+      "expired": "expirado"
+    },
+    "fromReport": "Quer ajudar mais? Saves doados ajudam a testar novas versões.",
+    "open": "Doar um save",
+    "prompt": {
+      "title": "Ajude a testar o Stellaris Companion",
+      "body": "Doar um save desta campanha ajuda a encontrar problemas antes que cheguem a outros jogadores. Leva só um instante.",
+      "later": "Agora não",
+      "action": "Doar um save"
+    }
   }
 }
