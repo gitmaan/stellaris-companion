@@ -33,6 +33,7 @@ const {
 const { sanitizeWindowBounds } = require('./main/windowBounds')
 const {
   createBackendReadyWatcher,
+  createCrashRecoveryScheduler,
   createRestartSerializer,
   terminateChildProcess,
   validateBackendHealthResponse,
@@ -415,15 +416,20 @@ function buildBackendEnv(settings, { instanceNonce = null } = {}) {
     env.STELLARIS_PLAYER_COUNTRY_ID = String(settings.playerCountryId).trim()
   }
 
-  // Prefer an explicit directory, otherwise auto-detect a standard location.
-  const effectiveSaveDir = getEffectiveSaveDir(settings)
-  if (effectiveSaveDir) {
-    env.STELLARIS_SAVE_DIR = effectiveSaveDir
+  // Pass STELLARIS_SAVE_DIR only when the user explicitly configured a directory.
+  // Otherwise let Python discover and watch all platform save directories (native, Proton, Steam)
+  // so switching installs never pins discovery to an older folder.
+  delete env.STELLARIS_SAVE_DIR
+  const explicitSaveDir = settings?.saveDir || settings?.savePath || ''
+  if (explicitSaveDir) {
+    env.STELLARIS_SAVE_DIR = explicitSaveDir
   }
 
-  // Cache hit: provide the last successfully loaded save file to skip any scans.
+  // Provide the last loaded save as a resume hint only; the backend compares it
+  // against the newest save in STELLARIS_SAVE_DIR so newer offline saves always win.
+  delete env.STELLARIS_LAST_SAVE_PATH
   if (settings.lastSaveFilePath) {
-    env.STELLARIS_SAVE_PATH = settings.lastSaveFilePath
+    env.STELLARIS_LAST_SAVE_PATH = settings.lastSaveFilePath
   }
 
   return env
@@ -530,26 +536,32 @@ function startPythonBackend(settings) {
       backendPort = null
     }
 
-    // If not quitting, notify renderer of disconnect
-    if (!isQuitting && mainWindow && !mainWindow.isDestroyed()) {
+    // If not quitting, notify renderer of disconnect and schedule bounded crash recovery.
+    if (!isQuitting) {
       const historyUpgradeError = extractHistoryUpgradeError(startupStderr)
-      const statusPayload = {
-        connected: false,
-        backend_configured: backendConfigured,
-        ...(historyUpgradeError
-          ? { code: 'history_upgrade_failed', error: historyUpgradeError }
-          : {}),
-      }
-      lastBackendStatusPayload = statusPayload
-      mainWindow.webContents.send('backend-status', statusPayload)
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        const statusPayload = {
+          connected: false,
+          backend_configured: backendConfigured,
+          ...(historyUpgradeError
+            ? { code: 'history_upgrade_failed', error: historyUpgradeError }
+            : {}),
+        }
+        lastBackendStatusPayload = statusPayload
+        mainWindow.webContents.send('backend-status', statusPayload)
 
-      if (historyUpgradeError) {
-        dialog.showMessageBox(
-          mainWindow,
-          buildHistoryUpgradeFailureDialog(historyUpgradeError),
-        ).catch((error) => {
-          console.error('Failed to show campaign-history upgrade error:', error)
-        })
+        if (historyUpgradeError) {
+          dialog.showMessageBox(
+            mainWindow,
+            buildHistoryUpgradeFailureDialog(historyUpgradeError),
+          ).catch((error) => {
+            console.error('Failed to show campaign-history upgrade error:', error)
+          })
+        }
+      }
+
+      if (!historyUpgradeError && !E2E_SKIP_BACKEND_AUTOSTART) {
+        backendCrashRecovery.handleUnexpectedExit({ reason: 'crash' })
       }
     }
   })
@@ -589,7 +601,10 @@ const backendRestartSerializer = createRestartSerializer({
   stopBackend: stopPythonBackend,
   startBackend: async (settings) => {
     const child = startPythonBackend(settings)
-    await waitForBackendReady(HEALTH_CHECK_TIMEOUT, child)
+    const ready = await waitForBackendReady(HEALTH_CHECK_TIMEOUT, child)
+    if (!ready) {
+      throw new Error('Python backend failed to become ready')
+    }
   },
   startHealthCheck: () => {
     if (pythonProcess || E2E_SKIP_BACKEND_AUTOSTART) {
@@ -600,11 +615,28 @@ const backendRestartSerializer = createRestartSerializer({
   restartDelayMs: 500,
 })
 
+const backendCrashRecovery = createCrashRecoveryScheduler({
+  restartBackend: (settings) => restartPythonBackend(settings),
+  getSettings: () => getSettingsWithSecrets(),
+  isQuitting: () => isQuitting,
+  isRestartInFlight: () => backendRestartSerializer.isInFlight(),
+  onScheduled: ({ attempt, maxAttempts, delayMs }) => {
+    console.warn(`Python backend exited unexpectedly; scheduling restart ${attempt}/${maxAttempts} in ${delayMs}ms`)
+  },
+  onExhausted: ({ attempts }) => {
+    console.error(`Python backend crash recovery exhausted after ${attempts} attempts; waiting for manual restart`)
+  },
+  onRestartError: (error) => {
+    console.error('Automatic Python backend restart failed:', error)
+  },
+})
+
 /**
  * Restart the Python backend with new settings (serialized; latest settings win).
  * @param {Object} settings - New settings
  */
 function restartPythonBackend(settings) {
+  backendCrashRecovery.cancel()
   return backendRestartSerializer.restart(settings)
 }
 
@@ -664,6 +696,9 @@ const healthCheckManager = createHealthCheckManager({
   onStatusPayload: (payload) => {
     lastBackendConnected = !!payload.connected
     lastBackendStatusPayload = payload
+    if (payload.connected) {
+      backendCrashRecovery.notifyHealthy()
+    }
 
     // Cache the last successfully loaded save file so future launches can skip directory scans.
     const currentSavePath = payload?.ingestion?.current_save_path
@@ -1708,6 +1743,20 @@ registerBackendIpcHandlers({
   validateSender,
   callBackendApiEnvelope,
   getResolvedLanguage: getResolvedLanguageSetting,
+  restartBackend: async () => {
+    if (isQuitting) {
+      throw new Error('App is shutting down')
+    }
+    if (E2E_SKIP_BACKEND_AUTOSTART) {
+      throw new Error('Backend auto-start is disabled')
+    }
+    backendCrashRecovery.reset()
+    const settings = await getSettingsWithSecrets()
+    await restartPythonBackend(settings)
+    if (!pythonProcess) {
+      throw new Error('Python backend did not stay running')
+    }
+  },
 })
 
 // =============================================================================
@@ -1906,6 +1955,7 @@ registerUpdateIpcHandlers({
   prepareForUpdateQuit: async () => {
     isQuittingForUpdate = true
     isQuitting = true
+    backendCrashRecovery.cancel()
     healthCheckManager.setIsQuitting(true)
     discordRelay.disconnectFromDiscordRelay()
     discordOAuth.cancel()
@@ -2235,6 +2285,7 @@ app.on('before-quit', (event) => {
   quitCleanupStarted = true
   clearInterval(reportSaveCleanup)
   isQuitting = true
+  backendCrashRecovery.cancel()
   chatgptService.close()
   chatgptBridge.close()
   discordRelay.disconnectFromDiscordRelay()
@@ -2278,6 +2329,7 @@ if (nativeAutoUpdater && typeof nativeAutoUpdater.on === 'function') {
   nativeAutoUpdater.on('before-quit-for-update', () => {
     isQuittingForUpdate = true
     isQuitting = true
+    backendCrashRecovery.cancel()
     discordRelay.disconnectFromDiscordRelay()
     discordOAuth.cancel()
     healthCheckManager.setIsQuitting(true)

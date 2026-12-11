@@ -21,7 +21,9 @@
     "retry": "Reintentar",
     "retrying": "Reintentando...",
     "unknownDate": "Fecha desconocida",
-    "cancel": "Cancelar"
+    "cancel": "Cancelar",
+    "restartService": "Reiniciar servicio",
+    "restarting": "Reiniciando..."
   },
   "status": {
     "ready": "SISTEMAS EN LINEA",
@@ -984,7 +986,8 @@
     "saved": "Estilo guardado para esta campaña.",
     "savedWhenReady": "Estilo guardado y se aplicará cuando el análisis esté listo.",
     "saveError": "No se pudo guardar el estilo de Advisor.",
-    "loadSaveHelp": "Cargue un archivo guardado para elegir un estilo de Advisor para esta campaña."
+    "loadSaveHelp": "Cargue un archivo guardado para elegir un estilo de Advisor para esta campaña.",
+    "campaignChanged": "La campaña activa cambió antes de guardar este estilo."
   },
   "native": {
     "tray": {

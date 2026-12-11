@@ -932,3 +932,82 @@ def test_official_deepseek_unlisted_model_gets_default_effort_and_allowance():
     assert requests[1]["temperature"] == 0.7
     # Its output allowance is not inferred from the name (see provider-completion.md).
     assert generation_output_limits(config, "deepseek-v5-flash", "advisor")[1] == 4096
+
+
+@pytest.mark.parametrize("finish_reason", ["insufficient_system_resource", "aborted"])
+def test_deepseek_overload_finish_reason_retries_once_and_recovers(finish_reason):
+    calls = 0
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return httpx.Response(
+                200,
+                json={
+                    "model": "deepseek-flash",
+                    "choices": [{"message": {"content": ""}, "finish_reason": finish_reason}],
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "model": "deepseek-flash",
+                "choices": [{"message": {"content": "Recovered reply."}, "finish_reason": "stop"}],
+            },
+        )
+
+    generator = OpenAICompatibleAdvisorGenerator(
+        config=AdvisorProviderConfig(
+            provider="deepseek",
+            model="deepseek-flash",
+            base_url="https://api.deepseek.com",
+            api_key="sk-test",
+        ),
+        client=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+
+    result = generator.generate(
+        system_prompt="Be concise.",
+        user_prompt="Summarize fleet.",
+        purpose="advisor",
+    )
+
+    assert calls == 2
+    assert result.text == "Recovered reply."
+    assert result.diagnostics[0]["transient_retry"] is True
+
+
+def test_gemini_generator_passes_bounded_timeout_and_maps_timeout_to_504():
+    captured_configs: list = []
+
+    class TimeoutModels:
+        def generate_content(self, *, model, contents, config):
+            del model, contents
+            captured_configs.append(config)
+            raise httpx.ReadTimeout("request timed out")
+
+    class FakeGeminiClient:
+        models = TimeoutModels()
+
+    generator = GeminiAdvisorGenerator(
+        config=AdvisorProviderConfig(
+            provider="gemini",
+            model="gemini-3-flash-preview",
+            api_key="AIza-test",
+            timeout_seconds=45.0,
+        ),
+        client=FakeGeminiClient(),
+    )
+
+    with pytest.raises(AdvisorProviderError) as exc_info:
+        generator.generate(
+            system_prompt="Be concise.",
+            user_prompt="Check borders.",
+            model="gemini-3-flash-preview",
+        )
+
+    assert len(captured_configs) == 1
+    assert captured_configs[0].http_options.timeout == 45_000
+    assert exc_info.value.code == "PROVIDER_TIMEOUT"
+    assert exc_info.value.status_code == 504

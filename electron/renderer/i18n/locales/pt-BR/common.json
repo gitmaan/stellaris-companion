@@ -21,7 +21,9 @@
     "retry": "Tentar novamente",
     "retrying": "Tentando novamente...",
     "unknownDate": "Data desconhecida",
-    "cancel": "Cancelar"
+    "cancel": "Cancelar",
+    "restartService": "Reiniciar serviço",
+    "restarting": "Reiniciando..."
   },
   "status": {
     "ready": "SISTEMAS ONLINE",
@@ -984,7 +986,8 @@
     "saved": "Estilo salvo para esta campanha.",
     "savedWhenReady": "Estilo salvo e será aplicado quando a análise estiver pronta.",
     "saveError": "O estilo do Advisor não pôde ser salvo.",
-    "loadSaveHelp": "Carregue um salvamento para escolher um estilo de Conselheiro para esta campanha."
+    "loadSaveHelp": "Carregue um salvamento para escolher um estilo de Conselheiro para esta campanha.",
+    "campaignChanged": "A campanha ativa mudou antes de salvar este estilo."
   },
   "native": {
     "tray": {

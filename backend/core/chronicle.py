@@ -21,17 +21,16 @@ from datetime import datetime, timezone
 from typing import Any, Literal
 
 from google import genai
-from google.genai import types
 from pydantic import BaseModel, Field
 
 from backend.core.advisor_providers import (
     ADVISOR_PROVIDER_GEMINI,
-    GEMINI_BASE_URL,
     AdvisorGenerationResult,
     AdvisorGenerator,
     AdvisorProviderConfig,
     AdvisorProviderError,
     create_advisor_generator,
+    gemini_http_options,
 )
 from backend.core.chronicle_store import (
     ChronicleConflict,
@@ -400,7 +399,7 @@ class ChronicleGenerator:
                 )
             self._client = genai.Client(
                 api_key=self.provider_config.api_key,
-                http_options=types.HttpOptions(base_url=GEMINI_BASE_URL),
+                http_options=gemini_http_options(self.provider_config.timeout_seconds),
             )
         return self._client
 

@@ -28,6 +28,7 @@ function createChroniclePublishingService({
   isEncryptionAvailable,
   fetchImpl = globalThis.fetch,
   apiBaseUrl = process.env.STELLARIS_CHRONICLE_PUBLISHING_API_URL || DEFAULT_API_BASE_URL,
+  requestTimeoutMs = REQUEST_TIMEOUT_MS,
 }) {
   if (typeof fetchImpl !== 'function') {
     throw new Error('Chronicle publishing requires a fetch implementation')
@@ -72,13 +73,30 @@ function createChroniclePublishingService({
         document: publication.document,
       }
 
-    const response = await requestJson({
-      method: hasPublishedStory ? 'PUT' : 'POST',
-      path: hasPublishedStory ? `/${existing.storyId}` : '',
-      identity,
-      body: requestBody,
-    })
-    const receipt = normalizeReceipt(response, publication.title, clientPublicationId)
+    let receipt
+    try {
+      const response = await requestJson({
+        method: hasPublishedStory ? 'PUT' : 'POST',
+        path: hasPublishedStory ? `/${existing.storyId}` : '',
+        identity,
+        body: requestBody,
+      })
+      receipt = normalizeReceipt(response, publication.title, clientPublicationId)
+    } catch (error) {
+      if (!hasPublishedStory) {
+        const latest = readPublicationRecords(store).find(record => record.saveId === publication.saveId) || null
+        const alreadyPublished = Boolean(latest?.storyId && latest?.revision)
+        if (!alreadyPublished && (!latest || latest.clientPublicationId === clientPublicationId)) {
+          writePublicationRecord(store, {
+            saveId: publication.saveId,
+            clientPublicationId,
+            state: 'failed',
+            title: publication.title,
+          })
+        }
+      }
+      throw error
+    }
     writePublicationRecord(store, { saveId: publication.saveId, state: 'published', ...receipt })
     return receipt
   }
@@ -167,10 +185,42 @@ function createChroniclePublishingService({
     return { publisherId: publisherId.toLowerCase(), publisherSecret }
   }
 
+  async function readResponseTextWithinLimit(response, maxBytes) {
+    if (response?.body && typeof response.body.getReader === 'function') {
+      const reader = response.body.getReader()
+      const chunks = []
+      let totalBytes = 0
+      try {
+        while (true) {
+          const { value, done } = await reader.read()
+          if (done) break
+          const chunk = value instanceof Uint8Array ? value : Buffer.from(value)
+          totalBytes += chunk.byteLength
+          if (totalBytes > maxBytes) {
+            await reader.cancel().catch(() => {})
+            throw new ChroniclePublishingError('The Chronicle service returned an invalid response.', 'invalid_response')
+          }
+          chunks.push(chunk)
+        }
+      } finally {
+        reader.releaseLock()
+      }
+      return Buffer.concat(chunks, totalBytes).toString('utf8')
+    }
+
+    const responseText = await response.text()
+    if (Buffer.byteLength(responseText, 'utf8') > maxBytes) {
+      throw new ChroniclePublishingError('The Chronicle service returned an invalid response.', 'invalid_response')
+    }
+    return responseText
+  }
+
   async function requestJson({ method, path, identity, body, allowEmpty = false }) {
     const controller = new AbortController()
-    const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
+    const timeout = setTimeout(() => controller.abort(), requestTimeoutMs)
+    timeout.unref?.()
     let response
+    let responseText
 
     try {
       response = await fetchImpl(`${normalizedApiBaseUrl}${path}`, {
@@ -185,23 +235,25 @@ function createChroniclePublishingService({
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         signal: controller.signal,
       })
+
+      const contentLength = Number(response.headers?.get?.('content-length') || '0')
+      if (Number.isFinite(contentLength) && contentLength > MAX_RESPONSE_BYTES) {
+        controller.abort()
+        await response.body?.cancel?.().catch(() => {})
+        throw new ChroniclePublishingError('The Chronicle service returned an invalid response.', 'invalid_response')
+      }
+
+      responseText = await readResponseTextWithinLimit(response, MAX_RESPONSE_BYTES)
     } catch (error) {
-      if (error?.name === 'AbortError') {
+      if (error instanceof ChroniclePublishingError) {
+        throw error
+      }
+      if (error?.name === 'AbortError' || controller.signal.aborted) {
         throw new ChroniclePublishingError('The Chronicle service timed out. Please try again.', 'timeout')
       }
       throw new ChroniclePublishingError('Could not reach the Chronicle service. Check your connection and try again.', 'network_error')
     } finally {
       clearTimeout(timeout)
-    }
-
-    const contentLength = Number(response.headers?.get?.('content-length') || '0')
-    if (Number.isFinite(contentLength) && contentLength > MAX_RESPONSE_BYTES) {
-      throw new ChroniclePublishingError('The Chronicle service returned an invalid response.', 'invalid_response')
-    }
-
-    const responseText = await response.text()
-    if (Buffer.byteLength(responseText, 'utf8') > MAX_RESPONSE_BYTES) {
-      throw new ChroniclePublishingError('The Chronicle service returned an invalid response.', 'invalid_response')
     }
 
     if (response.ok) {

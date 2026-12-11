@@ -125,6 +125,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
       }),
     sessions: () => ipcRenderer.invoke('backend:sessions'),
     retryIngestion: () => ipcRenderer.invoke('backend:retry-ingestion'),
+    restart: () => ipcRenderer.invoke('backend:restart'),
     playthroughs: (includeTrashed = true) => ipcRenderer.invoke('backend:playthroughs', {
       include_trashed: includeTrashed,
     }),
@@ -202,9 +203,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
         ...(saveId ? { save_id: saveId } : {}),
       }),
     getSessionAdvisorCustom: () => ipcRenderer.invoke('backend:get-session-advisor-custom'),
-    setSessionAdvisorCustom: (customInstructions) =>
+    setSessionAdvisorCustom: (customInstructions, saveId) =>
       ipcRenderer.invoke('backend:set-session-advisor-custom', {
         custom_instructions: customInstructions,
+        ...(saveId ? { save_id: saveId } : {}),
       }),
   },
 

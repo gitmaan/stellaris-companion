@@ -183,6 +183,7 @@ class AdvisorCustomRequest(BaseModel):
     """Request body for /api/session-advisor-custom endpoint."""
 
     custom_instructions: str | None = None
+    save_id: str | None = Field(default=None, max_length=200)
 
 
 class ChronicleCustomRequest(BaseModel):
@@ -683,13 +684,17 @@ def create_app() -> FastAPI:
             if not status.get("save_loaded", False):
                 return None, "No save file loaded"
 
-            t2_meta = status.get("t2_meta") if isinstance(status.get("t2_meta"), dict) else {}
-            t0_meta = status.get("t0_meta") if isinstance(status.get("t0_meta"), dict) else {}
-            meta = t2_meta if t2_meta else t0_meta
+            active_save_id = status.get("save_id")
+            if isinstance(active_save_id, str) and active_save_id.strip():
+                return active_save_id.strip(), None
 
-            campaign_id = meta.get("campaign_id")
-            player_id = meta.get("player_id")
-            empire_name = meta.get("empire_name") or meta.get("name")
+            t2_meta = status.get("t2_meta") if isinstance(status.get("t2_meta"), dict) else {}
+            if not t2_meta:
+                return None, "Wait for the save to finish loading"
+
+            campaign_id = t2_meta.get("campaign_id")
+            player_id = t2_meta.get("player_id")
+            empire_name = t2_meta.get("empire_name") or t2_meta.get("name")
             sp = status.get("current_save_path")
             if isinstance(sp, str) and sp:
                 save_path = Path(sp)
@@ -711,6 +716,47 @@ def create_app() -> FastAPI:
             save_path=save_path,
         )
         return save_id, None
+
+    def _is_active_or_loading_playthrough(request: Request, target_save_id: str) -> bool:
+        """Return True if target_save_id is active or could be the save currently loading."""
+        from backend.core.history import compute_save_id
+
+        current_save_id, _ = _resolve_current_save_id(request)
+        if current_save_id == target_save_id:
+            return True
+
+        ingestion = getattr(request.app.state, "ingestion", None)
+        if ingestion is None or current_save_id is not None:
+            return False
+
+        status = ingestion.get_status()
+        if not status.get("save_loaded", False):
+            return False
+
+        # While Tier 2 is actively running on an unidentified save, block destructive
+        # archive operations so the active campaign cannot be trashed/deleted mid-load.
+        if status.get("pending_save_path") or status.get("stage") in {
+            "waiting_for_stable_save",
+            "parsing_t0",
+            "precomputing_t2",
+            "persisting",
+        }:
+            return True
+
+        # Also guard legacy campaigns identified by empire name + save folder when
+        # only Tier-0 metadata is available (e.g., after a Tier-2 failure).
+        t0_meta = status.get("t0_meta") if isinstance(status.get("t0_meta"), dict) else {}
+        sp = status.get("current_save_path")
+        if t0_meta and isinstance(sp, str) and sp:
+            fallback_id = compute_save_id(
+                campaign_id=None,
+                player_id=None,
+                empire_name=t0_meta.get("empire_name") or t0_meta.get("name"),
+                save_path=Path(sp),
+            )
+            if fallback_id == target_save_id:
+                return True
+        return False
 
     def _scope_chat_session_key(*, save_id: str | None, client_key: str | None) -> str:
         """Build a hidden backend thread key scoped to the active save."""
@@ -770,25 +816,41 @@ def create_app() -> FastAPI:
         custom = (body.custom_instructions or "").strip()
         custom = custom[:300]
 
-        ingestion = getattr(request.app.state, "ingestion", None)
-        if ingestion is not None:
-            ing_status = ingestion.get_status()
-            if not ing_status.get("t2_ready") or bool(ing_status.get("pending_save_path")):
+        target_save_id = (
+            body.save_id.strip() if isinstance(body.save_id, str) and body.save_id.strip() else None
+        )
+
+        with getattr(companion, "_briefing_lock", contextlib.nullcontext()):
+            ingestion = getattr(request.app.state, "ingestion", None)
+            if ingestion is not None:
+                ing_status = ingestion.get_status()
+                if not ing_status.get("t2_ready") or bool(ing_status.get("pending_save_path")):
+                    raise HTTPException(
+                        status_code=409, detail={"error": "Wait for the save to finish loading"}
+                    )
+
+            save_id, err = _resolve_current_save_id(request)
+            if err or not save_id:
+                return {"custom_instructions": custom or None, "persisted": False, "error": err}
+
+            if target_save_id is not None and target_save_id != save_id:
                 raise HTTPException(
-                    status_code=409, detail={"error": "Wait for the save to finish loading"}
+                    status_code=409,
+                    detail={
+                        "error": "The active campaign changed before these instructions were saved.",
+                        "code": "CAMPAIGN_CHANGED",
+                    },
                 )
 
-        save_id, err = _resolve_current_save_id(request)
-        if err or not save_id:
-            return {"custom_instructions": custom or None, "persisted": False, "error": err}
+            session_id = db.get_active_session_id(save_id)
+            if not session_id:
+                raise HTTPException(
+                    status_code=409, detail={"error": "Campaign history is not ready"}
+                )
 
-        session_id = db.get_active_session_id(save_id)
-        if not session_id:
-            raise HTTPException(status_code=409, detail={"error": "Campaign history is not ready"})
-
-        db.update_session_advisor_custom(session_id=session_id, text=custom or None)
-        companion.set_custom_instructions(custom or None)
-        return {"custom_instructions": custom or None, "persisted": True}
+            db.update_session_advisor_custom(session_id=session_id, text=custom or None)
+            companion.set_custom_instructions(custom or None)
+            return {"custom_instructions": custom or None, "persisted": True, "save_id": save_id}
 
     @app.get("/api/chronicle-custom-instructions", dependencies=[Depends(verify_token)])
     def get_chronicle_custom_instructions(
@@ -1053,6 +1115,15 @@ def create_app() -> FastAPI:
                 detail={
                     "error": "The active campaign changed",
                     "code": "CAMPAIGN_CHANGED",
+                },
+            )
+        if ingestion is not None and not save_id:
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "error": "Briefing not ready yet",
+                    "code": "BRIEFING_NOT_READY",
+                    "retry_after_ms": 2000,
                 },
             )
         conversation_id = (
@@ -1421,8 +1492,7 @@ def create_app() -> FastAPI:
         db = getattr(request.app.state, "db", None)
         if db is None:
             raise HTTPException(status_code=503, detail={"error": "Database not initialized"})
-        current_save_id, _ = _resolve_current_save_id(request)
-        if current_save_id == save_id:
+        if _is_active_or_loading_playthrough(request, save_id):
             raise HTTPException(
                 status_code=409,
                 detail={"error": "The currently loaded campaign cannot be moved to Trash"},
@@ -1521,8 +1591,7 @@ def create_app() -> FastAPI:
         db = getattr(request.app.state, "db", None)
         if db is None:
             raise HTTPException(status_code=503, detail={"error": "Database not initialized"})
-        current_save_id, _ = _resolve_current_save_id(request)
-        if current_save_id == save_id:
+        if _is_active_or_loading_playthrough(request, save_id):
             raise HTTPException(
                 status_code=409,
                 detail={"error": "The currently loaded campaign cannot be deleted"},

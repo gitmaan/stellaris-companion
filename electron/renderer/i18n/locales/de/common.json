@@ -21,7 +21,9 @@
     "retry": "Erneut versuchen",
     "retrying": "Wiederhole...",
     "unknownDate": "Unbekanntes Datum",
-    "cancel": "Stornieren"
+    "cancel": "Stornieren",
+    "restartService": "Dienst neu starten",
+    "restarting": "Wird neu gestartet..."
   },
   "status": {
     "ready": "SYSTEME ONLINE",
@@ -974,7 +976,8 @@
     "saved": "Stil für diese Kampagne gespeichert.",
     "savedWhenReady": "Der Stil wird gespeichert und angewendet, wenn die Analyse fertig ist.",
     "saveError": "Der Advisor-Stil konnte nicht gespeichert werden.",
-    "loadSaveHelp": "Laden Sie einen Speicherstand, um einen Advisor-Stil für diese Kampagne auszuwählen."
+    "loadSaveHelp": "Laden Sie einen Speicherstand, um einen Advisor-Stil für diese Kampagne auszuwählen.",
+    "campaignChanged": "Die aktive Kampagne hat sich geändert, bevor dieser Stil gespeichert wurde."
   },
   "native": {
     "tray": {

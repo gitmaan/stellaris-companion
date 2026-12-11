@@ -121,6 +121,7 @@ export const HUDStatusBar: React.FC<HUDStatusBarProps> = ({
     error: null,
   })
   const [retrying, setRetrying] = useState(false)
+  const [restarting, setRestarting] = useState(false)
 
   useEffect(() => {
     if (!window.electronAPI?.onBackendStatus) {
@@ -178,9 +179,31 @@ export const HUDStatusBar: React.FC<HUDStatusBarProps> = ({
     }
   }, [retrying, showToast, t])
 
+  const handleRestartBackend = useCallback(async () => {
+    if (!window.electronAPI?.backend?.restart || restarting) return
+    setRestarting(true)
+    try {
+      const result = await window.electronAPI.backend.restart()
+      if (!result?.ok) {
+        showToast({
+          type: 'error',
+          message: result?.error || t('visualQuality.offline'),
+        })
+      }
+    } catch {
+      showToast({
+        type: 'error',
+        message: t('visualQuality.offline'),
+      })
+    } finally {
+      setRestarting(false)
+    }
+  }, [restarting, showToast, t])
+
   const statusColor = statusColors[state.connectionStatus]
   const statusLabel = getStatusLabel(state.connectionStatus, state.stage, t)
   const canRecoverIngestion = state.connectionStatus === 'error' || state.connectionStatus === 'stale'
+  const canRestartBackend = state.connectionStatus === 'disconnected' && Boolean(window.electronAPI?.backend?.restart)
 
   return (
     <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,0.55fr)] items-center gap-4 px-6 h-12 title-bar-drag-region status-bar z-50 pointer-events-none">
@@ -220,6 +243,16 @@ export const HUDStatusBar: React.FC<HUDStatusBarProps> = ({
             {transmissionsUnread > 0 && (
               <span className="w-1.5 h-1.5 rounded-full bg-accent-cyan shadow-glow-dot animate-pulse" />
             )}
+          </button>
+        )}
+        {canRestartBackend && (
+          <button
+            type="button"
+            onClick={() => void handleRestartBackend()}
+            disabled={restarting}
+            className="shrink-0 px-2 py-0.5 rounded-sm border border-accent-cyan/40 bg-accent-cyan/10 font-mono text-[10px] uppercase tracking-wider text-accent-cyan hover:bg-accent-cyan/20 disabled:opacity-50 transition-colors"
+          >
+            {restarting ? t('common.restarting') : t('common.restartService')}
           </button>
         )}
         {canRecoverIngestion && (

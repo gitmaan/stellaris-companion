@@ -358,6 +358,7 @@ function createDiscordRelay({
 
       const response = await callBackendApiOrThrow('/api/chat', {
         method: 'POST',
+        timeoutMs: 195_000,
         body: JSON.stringify({
           message: question,
           session_key: sessionKey,

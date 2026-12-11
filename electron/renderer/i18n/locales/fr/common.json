@@ -21,7 +21,9 @@
     "retry": "Reessayer",
     "retrying": "Nouvelle tentative...",
     "unknownDate": "Date inconnue",
-    "cancel": "Annuler"
+    "cancel": "Annuler",
+    "restartService": "Redémarrer le service",
+    "restarting": "Redémarrage..."
   },
   "status": {
     "ready": "SYSTEMES EN LIGNE",
@@ -984,7 +986,8 @@
     "saved": "Style enregistré pour cette campagne.",
     "savedWhenReady": "Style enregistré et s'appliquera lorsque l'analyse sera prête.",
     "saveError": "Le style Conseiller n'a pas pu être enregistré.",
-    "loadSaveHelp": "Chargez une sauvegarde pour choisir un style de conseiller pour cette campagne."
+    "loadSaveHelp": "Chargez une sauvegarde pour choisir un style de conseiller pour cette campagne.",
+    "campaignChanged": "La campagne active a changé avant l’enregistrement de ce style."
   },
   "native": {
     "tray": {

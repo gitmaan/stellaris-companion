@@ -9,7 +9,17 @@ function normalizeSaveId(rawSaveId) {
   return typeof rawSaveId === 'string' ? rawSaveId.trim() : ''
 }
 
-function registerBackendIpcHandlers({ ipcMain, validateSender, callBackendApiEnvelope, getResolvedLanguage }) {
+const LLM_REQUEST_TIMEOUT_MS = 390_000
+const CHRONICLE_REQUEST_TIMEOUT_MS = 1_200_000
+const DIAGNOSTICS_REQUEST_TIMEOUT_MS = 60_000
+
+function registerBackendIpcHandlers({
+  ipcMain,
+  validateSender,
+  callBackendApiEnvelope,
+  getResolvedLanguage,
+  restartBackend,
+}) {
   const withLanguage = (body = {}) => ({
     ...body,
     language: typeof getResolvedLanguage === 'function' ? getResolvedLanguage() : 'en',
@@ -43,12 +53,15 @@ function registerBackendIpcHandlers({ ipcMain, validateSender, callBackendApiEnv
   })
 
   safeHandle('backend:diagnostics', async () => {
-    return await callBackendApiEnvelope('/api/diagnostics')
+    return await callBackendApiEnvelope('/api/diagnostics', {
+      timeoutMs: DIAGNOSTICS_REQUEST_TIMEOUT_MS,
+    })
   })
 
   safeHandle('backend:chat', async ({ message, session_key, model, model_routing_mode, conversation_id, save_id, request_id } = {}) => {
     return await callBackendApiEnvelope('/api/chat', {
       method: 'POST',
+      timeoutMs: LLM_REQUEST_TIMEOUT_MS,
       body: JSON.stringify(withLanguage({
         message,
         session_key,
@@ -59,6 +72,14 @@ function registerBackendIpcHandlers({ ipcMain, validateSender, callBackendApiEnv
         model_routing_mode: model_routing_mode || null,
       })),
     })
+  })
+
+  safeHandle('backend:restart', async () => {
+    if (typeof restartBackend !== 'function') {
+      return { ok: false, error: 'Backend restart is unavailable', code: 'RESTART_UNAVAILABLE' }
+    }
+    await restartBackend()
+    return { ok: true, data: { restarted: true } }
   })
 
   safeHandle('backend:sessions', async () => {
@@ -190,6 +211,7 @@ function registerBackendIpcHandlers({ ipcMain, validateSender, callBackendApiEnv
   safeHandle('backend:recap', async ({ session_id, style, model_routing_mode } = {}) => {
     return await callBackendApiEnvelope('/api/recap', {
       method: 'POST',
+      timeoutMs: LLM_REQUEST_TIMEOUT_MS,
       body: JSON.stringify(withLanguage({
         session_id,
         style: style || 'summary',
@@ -201,6 +223,7 @@ function registerBackendIpcHandlers({ ipcMain, validateSender, callBackendApiEnv
   safeHandle('backend:chronicle', async ({ session_id, force_refresh, chapter_only, refresh_mode, model_routing_mode } = {}) => {
     return await callBackendApiEnvelope('/api/chronicle', {
       method: 'POST',
+      timeoutMs: CHRONICLE_REQUEST_TIMEOUT_MS,
       body: JSON.stringify(withLanguage({
         session_id,
         force_refresh: force_refresh || false,
@@ -215,6 +238,7 @@ function registerBackendIpcHandlers({ ipcMain, validateSender, callBackendApiEnv
     const validChapter = assertValidChapterNumber(chapter_number)
     return await callBackendApiEnvelope('/api/chronicle/regenerate-chapter', {
       method: 'POST',
+      timeoutMs: LLM_REQUEST_TIMEOUT_MS,
       body: JSON.stringify(withLanguage({
         session_id,
         chapter_number: validChapter,
@@ -272,10 +296,25 @@ function registerBackendIpcHandlers({ ipcMain, validateSender, callBackendApiEnv
     return await callBackendApiEnvelope('/api/session-advisor-custom')
   })
 
-  safeHandle('backend:set-session-advisor-custom', async ({ custom_instructions } = {}) => {
+  safeHandle('backend:set-session-advisor-custom', async (payload, maybeSaveId) => {
+    let customInstructions
+    let rawSaveId
+    if (typeof payload === 'string') {
+      customInstructions = payload
+      rawSaveId = maybeSaveId
+    } else if (payload && typeof payload === 'object') {
+      customInstructions = payload.custom_instructions !== undefined
+        ? payload.custom_instructions
+        : payload.customInstructions
+      rawSaveId = payload.save_id !== undefined ? payload.save_id : payload.saveId
+    }
+    const saveId = normalizeSaveId(rawSaveId)
     return await callBackendApiEnvelope('/api/session-advisor-custom', {
       method: 'POST',
-      body: JSON.stringify({ custom_instructions }),
+      body: JSON.stringify({
+        custom_instructions: customInstructions,
+        ...(saveId ? { save_id: saveId } : {}),
+      }),
     })
   })
 }

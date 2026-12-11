@@ -569,6 +569,15 @@ export function useBackend() {
   }, [callApi])
 
   /**
+   * Manually restart the local Python backend service
+   */
+  const restart = useCallback(async (): Promise<UseBackendResult<{ restarted: boolean }>> => {
+    return callApi<{ restarted: boolean }>(() =>
+      window.electronAPI!.backend.restart()
+    )
+  }, [callApi])
+
+  /**
    * Get all sessions
    */
   const sessions = useCallback(async (): Promise<UseBackendResult<SessionsResponse>> => {
@@ -772,6 +781,7 @@ export function useBackend() {
     health,
     chat,
     retryIngestion,
+    restart,
     sessions,
     playthroughs,
     cachedChronicle,
@@ -791,7 +801,7 @@ export function useBackend() {
     endSession,
     getChronicleCustom,
     setChronicleCustom,
-  }), [health, chat, retryIngestion, sessions, playthroughs, cachedChronicle, conversations, story, setStory, createConversation, conversation, editChapter, undoChapter, setPlaythroughLabel, trashPlaythrough, restorePlaythrough, resetChronicle, undoChronicleReset, deletePlaythrough, historyStorage, sessionEvents, recap, chronicle, regenerateChapter, endSession, getChronicleCustom, setChronicleCustom])
+  }), [health, chat, retryIngestion, restart, sessions, playthroughs, cachedChronicle, conversations, story, setStory, createConversation, conversation, editChapter, undoChapter, setPlaythroughLabel, trashPlaythrough, restorePlaythrough, resetChronicle, undoChronicleReset, deletePlaythrough, historyStorage, sessionEvents, recap, chronicle, regenerateChapter, endSession, getChronicleCustom, setChronicleCustom])
 }
 
 export default useBackend

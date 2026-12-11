@@ -237,8 +237,121 @@ function validateBackendHealthResponse(health, { expectedNonce = null } = {}) {
   return health
 }
 
+function createCrashRecoveryScheduler({
+  restartBackend,
+  getSettings,
+  isQuitting = () => false,
+  isRestartInFlight = () => false,
+  maxAttempts = 3,
+  windowMs = 120_000,
+  backoffDelaysMs = [1000, 3000, 8000],
+  stableResetMs = 30_000,
+  now = () => Date.now(),
+  onScheduled = null,
+  onExhausted = null,
+  onRestartError = null,
+} = {}) {
+  let crashTimestamps = []
+  let retryTimer = null
+  let stableTimer = null
+
+  function clearRetryTimer() {
+    if (retryTimer) {
+      clearTimeout(retryTimer)
+      retryTimer = null
+    }
+  }
+
+  function clearStableTimer() {
+    if (stableTimer) {
+      clearTimeout(stableTimer)
+      stableTimer = null
+    }
+  }
+
+  function cancel() {
+    clearRetryTimer()
+    clearStableTimer()
+  }
+
+  function reset() {
+    cancel()
+    crashTimestamps = []
+  }
+
+  function notifyHealthy() {
+    if (crashTimestamps.length === 0 || stableTimer) return
+    stableTimer = setTimeout(() => {
+      stableTimer = null
+      crashTimestamps = []
+    }, stableResetMs)
+    stableTimer.unref?.()
+  }
+
+  function scheduleAttempt() {
+    if (isQuitting() || retryTimer) {
+      return { scheduled: Boolean(retryTimer), exhausted: false }
+    }
+
+    const currentTime = now()
+    crashTimestamps = crashTimestamps.filter((ts) => currentTime - ts < windowMs)
+    if (crashTimestamps.length >= maxAttempts) {
+      if (typeof onExhausted === 'function') {
+        onExhausted({ attempts: crashTimestamps.length })
+      }
+      return { scheduled: false, exhausted: true }
+    }
+
+    const attemptIndex = crashTimestamps.length
+    crashTimestamps.push(currentTime)
+    const delayMs = backoffDelaysMs[Math.min(attemptIndex, backoffDelaysMs.length - 1)] ?? 1000
+    if (typeof onScheduled === 'function') {
+      onScheduled({ attempt: attemptIndex + 1, maxAttempts, delayMs })
+    }
+
+    retryTimer = setTimeout(async () => {
+      retryTimer = null
+      if (isQuitting() || isRestartInFlight()) return
+      try {
+        const settings = await getSettings()
+        if (isQuitting()) return
+        await restartBackend(settings)
+      } catch (error) {
+        if (typeof onRestartError === 'function') {
+          onRestartError(error)
+        }
+        // If the replacement crashed during startup while restartBackend was in flight,
+        // its exit event was suppressed by isRestartInFlight(); continue backoff until cap.
+        if (!isQuitting() && !isRestartInFlight()) {
+          scheduleAttempt()
+        }
+      }
+    }, delayMs)
+    retryTimer.unref?.()
+    return { scheduled: true, exhausted: false, delayMs, attempt: attemptIndex + 1 }
+  }
+
+  function handleUnexpectedExit({ reason = 'crash' } = {}) {
+    clearStableTimer()
+    if (isQuitting() || isRestartInFlight() || reason === 'history_upgrade_failed') {
+      return { scheduled: false, exhausted: false }
+    }
+    return scheduleAttempt()
+  }
+
+  return {
+    cancel,
+    handleUnexpectedExit,
+    notifyHealthy,
+    reset,
+    isPending: () => Boolean(retryTimer),
+    getRecentCrashCount: () => crashTimestamps.length,
+  }
+}
+
 module.exports = {
   createBackendReadyWatcher,
+  createCrashRecoveryScheduler,
   createRestartSerializer,
   parseBackendReadyLine,
   terminateChildProcess,

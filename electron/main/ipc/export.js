@@ -56,6 +56,7 @@ function registerExportIpcHandlers({
     if (result.canceled || !result.filePath) return null
     return await callBackendApiEnvelope('/api/history/backup', {
       method: 'POST',
+      timeoutMs: 120_000,
       body: JSON.stringify({ destination: result.filePath }),
     })
   })
