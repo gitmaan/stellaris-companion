@@ -1,5 +1,3 @@
-- Advisor replies now stream in as they're written, and Stop actually stops them right away.
-- Been away for a while? The new Campaign Brief catches you up on what happened and charts how your empire has grown.
-- Curious where a Chronicle chapter came from? You can now see the events behind it, and export the whole Chronicle to Markdown.
-- Playing with the companion open beside the game is smoother: pin the window on top, pick a show/hide shortcut, and jump between tabs with Ctrl/Cmd+1–3.
-- If the app's background service stops, it now restarts on its own, and campaign history no longer loses events.
+- New: donate a save from Settings or the bug report dialog to help test future versions of the companion.
+- Before a donated save leaves your computer, player names are swapped out, and multiplayer saves get a heads-up first.
+- Donating is anonymous and only takes a moment: pick up to five saves from your current campaign and you're done.
