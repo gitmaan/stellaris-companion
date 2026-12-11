@@ -21,16 +21,23 @@ writes it into the app's staging folder:
 
 - Each player name in the save's `player` block is replaced by `Player 1`,
   `Player 2` and so on. The rest of the save is copied byte for byte. The
-  companion never reads player names from saves, so the copy reads the same.
+  companion never reads player names from saves, so the copy reads the same. If
+  any entry of the block has a name that cannot be replaced, or no name, the save
+  is refused rather than sent with a name left in it. Every entry counts as a
+  player for the multiplayer warning.
 - The same save always gives the same copy, so the service can recognise a save
   that was already donated and skip its upload.
-- Only saves in the loaded campaign's folder can be prepared, and the original
-  file is never changed.
+- Only saves in the loaded campaign's folder can be prepared, not links to saves
+  elsewhere, and the original file is never changed.
+- A save whose size or modification time changed since the dialog listed it, such
+  as an Ironman save the game wrote again, is refused; the player opens the list
+  again to see the new save.
 
 Electron (`electron/main/saveDonations.js`) checks the copy's checksum, registers
 the donation and uploads it. The upload credential is kept only until the upload
 finishes or its one-hour window ends; donations have no delete control. The dialog
-lists past donations with their reference.
+lists past donations with their reference. A donation interrupted by closing the app
+is offered for retry within that hour.
 
 ## On the service
 

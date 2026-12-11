@@ -103,6 +103,63 @@ def test_prepare_refuses_other_folders_bad_destinations_and_unreadable_saves(tmp
     assert not destination.exists()
 
 
+BARE = (
+    b"player=\n{\n"
+    b'\t{\n\t\tname="Dave"\n\t\tcountry=0\n\t}\n'
+    b"\t{\n\t\tname=Erin\n\t\tcountry=2\n\t}\n"
+    b"}\n"
+)
+NAMELESS = b'player=\n{\n\t{\n\t\tname="Fay"\n\t\tcountry=0\n\t}\n\t{\n\t\tcountry=4\n\t}\n}\n'
+
+
+def test_prepare_refuses_player_lists_it_cannot_fully_redact(tmp_path):
+    campaign = tmp_path / "campaign"
+    campaign.mkdir()
+    for name, players in (("bare.sav", BARE), ("nameless.sav", NAMELESS)):
+        make_save(campaign / name, players)
+        # Every entry counts as a player, so the preview still warns about multiplayer.
+        assert describe_donation_save(campaign / name)["playerCount"] == 2
+        destination = staged(tmp_path)
+        with pytest.raises(ValueError, match="player list"):
+            prepare_donation(campaign / name, destination, campaign_folder=campaign)
+        assert not destination.exists()
+
+
+def test_prepare_refuses_a_save_changed_since_the_preview_and_links(tmp_path):
+    campaign = tmp_path / "campaign"
+    campaign.mkdir()
+    source = campaign / "ironman.sav"
+    make_save(source, mtime=1000)
+    preview = describe_donation_save(source)
+    make_save(source, MULTI, mtime=2000)
+    destination = staged(tmp_path)
+    with pytest.raises(ValueError, match="changed since"):
+        prepare_donation(
+            source,
+            destination,
+            campaign_folder=campaign,
+            expected_size=preview["sizeBytes"],
+            expected_modified_at=preview["modifiedAt"],
+        )
+    assert not destination.exists()
+    current = describe_donation_save(source)
+    assert prepare_donation(
+        source,
+        staged(tmp_path),
+        campaign_folder=campaign,
+        expected_size=current["sizeBytes"],
+        expected_modified_at=current["modifiedAt"],
+    )["multiplayer"]
+    other = tmp_path / "other"
+    other.mkdir()
+    make_save(other / "elsewhere.sav")
+    (campaign / "link.sav").symlink_to(other / "elsewhere.sav")
+    listed = list_donation_candidates(source)
+    assert [s["filename"] for s in listed["saves"]] == ["ironman.sav"]
+    with pytest.raises(ValueError, match="loaded campaign"):
+        prepare_donation(campaign / "link.sav", staged(tmp_path), campaign_folder=campaign)
+
+
 def test_endpoints_require_auth_and_stay_in_the_loaded_campaign(monkeypatch, tmp_path):
     monkeypatch.setenv(server.ENV_API_TOKEN, "donation-test")
     campaign = tmp_path / "campaign"
