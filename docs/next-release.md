@@ -38,11 +38,12 @@ card fix above:
 
 - On this branch, the donation journeys and the Chronicle, continuity and campaign
   history journeys that failed in CI pass locally; 211 desktop unit tests pass.
+- In CI on `65ad956`, every check passed, including the Linux desktop journeys.
+- The four-platform candidate build of `65ad956` (run 48711915206) passed. Later
+  commits change only this record.
 - The maintainer approved the release notes.
 
-Still to do: the Linux desktop journeys and the four-platform candidate build of this
-branch must pass, then tag the merged main commit as `v1.2.0-beta.4` and verify the
-release.
+Still to do: tag the merged main commit as `v1.2.0-beta.4` and verify the release.
 
 ## Earlier release records
 
