@@ -1,3 +1,85 @@
+# Beta 1.2.0-beta.3 candidate
+
+The third 1.2 beta. Stable remains 1.1.3. It ships six pull requests from one review
+pass, merged in this order:
+
+- #157: the Rust parser's streaming output, `contains_kv` and buffers are hardened. A
+  snapshot whose event recording failed is marked (`events_pending`, schema v14) and its
+  events are recorded on a later ingest, with bounded retries. Chronicle chapters stay
+  inside the live timeline, and the game-phase, chokepoint and wheel-packaging readings
+  are more faithful.
+- #158: the app restarts the backend after an unexpected exit, with backoff and a cap on
+  crash loops, and the status bar can restart it by hand. Electron, Discord relay and provider
+  timeouts are aligned with the backend's `BACKEND_TIMEOUT` envelope, DeepSeek overload
+  backs off, campaign operations survive a save switch, and Chronicle publishing has
+  concurrency and response-size limits.
+- #159: the Advisor's system prompt and EMPIRE STATE prefix stay byte-identical across
+  questions, so providers can cache them; per-question game knowledge moves after the
+  briefing. The strategic briefing gains budget, subjects, market and espionage data with
+  stricter spoiler filtering, and `/api/health` reports cached tokens, the routed model
+  and live-status quick prompts.
+- #160: Advisor replies stream over `/api/chat/stream` for Gemini, OpenAI-compatible
+  providers and the ChatGPT bridge. Stop cancels at once; a stopped or incomplete reply is
+  not saved to the conversation.
+- #161: the Campaign Brief (a "since you last played" catch-up and telemetry charts), the
+  recorded events behind each Chronicle chapter, and Markdown export. Five telemetry
+  columns on snapshots and a restart checkpoint on sessions are added as schema v15.
+- #162: always-on-top, an optional global show/hide shortcut, in-app shortcuts
+  (Ctrl/Cmd+1-3, Ctrl/Cmd+N), public Discord `/ask` replies that are not saved to chat
+  history, per-request relay deadlines, relay recovery after sleep, and a clearer
+  onboarding path for prose-only models when no save folder or campaign is active.
+
+## Review
+
+Each PR passed CI on its own branch before merging. Fixed on the branches:
+
+- #158: three Electron tests waited on mocks that only an unref'd timer could settle;
+  on Node 22, which CI uses, the test file exited early and cancelled 19 tests. The mocks
+  now hold a handle as a real socket would. Test-only.
+- #161: the Campaign Brief button crowded the chat toolbar in narrow windows (800x600 at
+  140% scale), so "Manage usage" overflowed and New Chat left the window. The Campaign
+  Brief, Chats and New Chat buttons now wrap as one group, which gives the provider strip
+  its own row.
+
+Each PR after the first was rebased on the merged main and passed CI again before it
+merged. Conflicts resolved on the way:
+
+- #157 and #161 both added migration v14. #157's `events_pending` stays v14 and #161's
+  telemetry columns became v15, so a database already at v14 still gains them. The
+  column guard covers both versions, and both migration tests now expect v15.
+- #160 moved the Advisor request into prepare, finalize and error helpers. #159's prompt
+  split and #162's `record_conversation` (for public Discord replies) were carried into
+  them, the streaming path included.
+- #162's per-request Discord deadline replaced #158's fixed 195-second timeout. By
+  default it allows 185 seconds plus a 5-second delivery buffer, inside the relay's
+  195-second `RESPONSE_TIMEOUT_MS`.
+- #160's fallback to the non-streaming `/api/chat` uses #158's `LLM_REQUEST_TIMEOUT_MS`.
+
+## Release validation
+
+On this branch (main at #162, `f1c7cc0`, plus the version and notes):
+
+- 1232 Python tests pass (31 skipped), 43 parser tests pass, the renderer typechecks and
+  every locale is complete.
+- 204 desktop unit tests pass (1 skipped) on Node 22. The MCP relay tests need
+  `PYTHON_BIN`, as CI sets it.
+- On the merged branches, the Playwright journeys for the narrow toolbar, ChatGPT,
+  providers, onboarding and continuity pass. The full Linux and Windows journeys passed
+  in CI on each PR.
+
+Not yet done:
+
+- `scripts/check_local_saves.py --all` has not run: the machine that prepared this
+  branch has no Stellaris saves. Run it where the saves are before tagging.
+- No real history database was migrated from v13 to v15; the migration is covered by
+  tests that drop the new columns and upgrade.
+- The four-platform candidate build of this branch.
+
+Still to do: the maintainer approves the five lines in `electron/release-notes.md`, then
+tag the merged main commit as `v1.2.0-beta.3` and verify the release.
+
+## Earlier release records
+
 # Beta 1.2.0-beta.2 candidate
 
 The second 1.2 beta. Stable remains 1.1.3.
@@ -41,7 +123,15 @@ Not claimed:
   validation with the full Playwright suite, the packaged smoke check on each, and the
   installed-app journeys on Windows.
 
-Still to do: tag the merged main commit as `v1.2.0-beta.2`, then verify the release.
+## Publication
+
+`v1.2.0-beta.2` was pushed on `6139437` (main at #155), and the publishing workflow
+(run 47514789069) passed on all four platforms at the first attempt.
+
+- The release is published as a prerelease; 1.1.3 remains the latest stable.
+- The three `beta*.yml` feeds say 1.2.0-beta.2, and the size of every payload they name
+  matches the published asset. The payloads' checksums were not downloaded and
+  rechecked.
 
 ## Earlier release records
 
