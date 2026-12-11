@@ -851,6 +851,10 @@
       "inAppShortcuts": "APP-KURZBEFEHLE",
       "inAppShortcutsHelp": "Strg/Cmd+1 Berater · Strg/Cmd+2 Chronik · Strg/Cmd+3 Einstellungen · Strg/Cmd+N Neuer Chat · Strg/Cmd +/-/0 Textgröße",
       "hotkeyReserved": "Dieses Kürzel kollidiert mit einem Standard-System- oder Schreibkürzel. Wähle eine andere Kombination wie Strg+Umschalt+S oder Alt+F9."
+    },
+    "donate": {
+      "label": "SPIELSTAND SPENDEN",
+      "body": "Sende Spielstände, um neue Versionen zu testen."
     }
   },
   "update": {
@@ -1380,5 +1384,47 @@
   "window": {
     "pinAria": "Fenster im Vordergrund anheften",
     "unpinAria": "Fenster-Anheftung aufheben"
+  },
+  "donate": {
+    "title": "Spielstand spenden",
+    "intro": "Hilf beim Testen von Stellaris Companion, indem du Spielstände deiner aktuellen Kampagne sendest. Echte Spielstände finden Fehler, die erfundene Testdaten übersehen.",
+    "loading": "Spielstände dieser Kampagne werden gesucht …",
+    "none": "Für die geladene Kampagne wurden keine Spielstände gefunden. Lade zuerst eine Kampagne.",
+    "failed": "Spenden von Spielständen ist gerade nicht möglich. Bitte versuche es später erneut.",
+    "choose": "Spielstände zum Spenden auswählen (bis zu {{count}})",
+    "saveLabel": "{{empire}} · {{date}} · {{version}} · {{size}} MB",
+    "multiplayerTag": "Mehrspieler",
+    "multiplayerWarning": "Dies ist ein Mehrspieler-Spielstand und enthält auch die Imperien der anderen Spieler. Spende ihn nur, wenn sie damit einverstanden sind.",
+    "noteLabel": "Gibt es etwas Besonderes an diesen Spielständen? (optional)",
+    "notePlaceholder": "Zum Beispiel: Endgame-Krise, viele Mods, seltsame Zahlen beim Berater",
+    "terms": "Gespendete Spielstände gehen an den Entwickler von Stellaris Companion und werden zum Testen künftiger Versionen aufbewahrt. Sie werden nie veröffentlicht. Ein Spielstand enthält dein Imperium, alle selbst eingegebenen Namen und deine Mod-Liste. Spielernamen werden vor dem Senden ersetzt.",
+    "policy": "Wie gespendete Spielstände behandelt werden",
+    "consent": "Ich stimme zu, die ausgewählten Spielstände zu spenden",
+    "progress": "Wird gesendet … {{percent}} %",
+    "progressLabel": "Upload der Spende",
+    "sending": "Wird gesendet …",
+    "submit": "Spenden",
+    "thanks": "Danke! Deine Spende wurde gesendet.",
+    "partial": "{{sent}} von {{total}} gesendet. {{error}}",
+    "close": "Schließen",
+    "history": "Deine Spenden",
+    "historyItem": "{{empire}} · {{date}} · {{status}}",
+    "reference": "Referenz {{id}}",
+    "retry": "Erneut versuchen",
+    "status": {
+      "pending": "wird gesendet",
+      "failed": "nicht gesendet",
+      "ready": "gespendet",
+      "duplicate": "bereits gespendet",
+      "expired": "abgelaufen"
+    },
+    "fromReport": "Möchtest du noch mehr helfen? Gespendete Spielstände helfen beim Testen neuer Versionen.",
+    "open": "Spielstand spenden",
+    "prompt": {
+      "title": "Hilf beim Testen von Stellaris Companion",
+      "body": "Ein gespendeter Spielstand dieser Kampagne hilft, Fehler zu finden, bevor sie andere Spieler treffen. Es dauert nur einen Moment.",
+      "later": "Später",
+      "action": "Spielstand spenden"
+    }
   }
 }

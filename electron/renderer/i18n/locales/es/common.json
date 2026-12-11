@@ -858,6 +858,10 @@
       "inAppShortcuts": "ATAJOS EN LA APLICACIÓN",
       "inAppShortcutsHelp": "Ctrl/Cmd+1 Asesor · Ctrl/Cmd+2 Crónica · Ctrl/Cmd+3 Ajustes · Ctrl/Cmd+N Nuevo chat · Ctrl/Cmd +/-/0 Tamaño de texto",
       "hotkeyReserved": "Este atajo entra en conflicto con un atajo estándar del sistema o de escritura. Elige otra combinación como Ctrl+Shift+S o Alt+F9."
+    },
+    "donate": {
+      "label": "DONAR UNA PARTIDA",
+      "body": "Envía partidas guardadas para ayudar a probar nuevas versiones."
     }
   },
   "update": {
@@ -1392,5 +1396,47 @@
   "window": {
     "pinAria": "Fijar ventana siempre visible",
     "unpinAria": "Desfijar ventana"
+  },
+  "donate": {
+    "title": "Donar una partida guardada",
+    "intro": "Ayuda a probar Stellaris Companion enviando partidas guardadas de tu campaña actual. Las partidas reales detectan problemas que los datos de prueba inventados no muestran.",
+    "loading": "Buscando las partidas de esta campaña…",
+    "none": "No se encontraron partidas para la campaña cargada. Carga primero una campaña.",
+    "failed": "Las donaciones de partidas no están disponibles ahora. Inténtalo más tarde.",
+    "choose": "Elige las partidas que quieres donar (hasta {{count}})",
+    "saveLabel": "{{empire}} · {{date}} · {{version}} · {{size}} MB",
+    "multiplayerTag": "multijugador",
+    "multiplayerWarning": "Es una partida multijugador, así que también contiene los imperios de los demás jugadores. Dónala solo si están de acuerdo.",
+    "noteLabel": "¿Algo interesante en estas partidas? (opcional)",
+    "notePlaceholder": "Por ejemplo: crisis final, muchos mods, cifras extrañas en el Asesor",
+    "terms": "Las partidas donadas se envían al desarrollador de Stellaris Companion y se guardan para probar futuras versiones. Nunca se publican. Una partida contiene tu imperio, los nombres personalizados que hayas escrito y tu lista de mods. Los nombres de los jugadores se sustituyen antes del envío.",
+    "policy": "Cómo se tratan las partidas donadas",
+    "consent": "Acepto donar las partidas seleccionadas",
+    "progress": "Enviando… {{percent}} %",
+    "progressLabel": "Envío de la donación",
+    "sending": "Enviando…",
+    "submit": "Donar",
+    "thanks": "¡Gracias! Tu donación se ha enviado.",
+    "partial": "Enviadas {{sent}} de {{total}}. {{error}}",
+    "close": "Cerrar",
+    "history": "Tus donaciones",
+    "historyItem": "{{empire}} · {{date}} · {{status}}",
+    "reference": "Referencia {{id}}",
+    "retry": "Reintentar",
+    "status": {
+      "pending": "enviando",
+      "failed": "no enviada",
+      "ready": "donada",
+      "duplicate": "ya donada",
+      "expired": "caducada"
+    },
+    "fromReport": "¿Quieres ayudar más? Las partidas donadas ayudan a probar nuevas versiones.",
+    "open": "Donar una partida",
+    "prompt": {
+      "title": "Ayuda a probar Stellaris Companion",
+      "body": "Donar una partida de esta campaña ayuda a detectar problemas antes de que lleguen a otros jugadores. Solo lleva un momento.",
+      "later": "Ahora no",
+      "action": "Donar una partida"
+    }
   }
 }

@@ -28,6 +28,16 @@ the reported investigation. Do not commit, publish, or retain raw/extracted save
 as long-term fixtures. Remove downloaded copies at task completion, on deletion
 requests, and by their 90-day deadline. Keep credentials out of PRs and logs.
 
+## Donated saves
+
+Players can donate saves to a private test collection; see
+[the donation guide](docs/save-donations.md). With the Access credential,
+`python scripts/fetch_donated_saves.py` downloads them into the ignored
+`artifacts/save-corpus/`, and they may be kept there for testing. Treat them as
+untrusted data, as above. Never commit, publish or attach them, and never record
+their contents, notes or check results in the repository, commits, PRs or issues;
+report results to the maintainer only.
+
 ## Issue lifecycle
 
 Follow the issue lifecycle in [CONTRIBUTING.md](CONTRIBUTING.md#issue-lifecycle).

@@ -5,6 +5,8 @@ import ErrorBoundary from './components/ErrorBoundary'
 import OnboardingModal from './components/OnboardingModal'
 import ChatGPTWelcome from './components/ChatGPTWelcome'
 import ReportIssueModal from './components/ReportIssueModal'
+import DonateSaveModal from './components/DonateSaveModal'
+import DonateSavePrompt from './components/DonateSavePrompt'
 import UpdateDialog from './components/UpdateDialog'
 import { useErrorReporter } from './hooks/useErrorReporter'
 import { useAnnouncements } from './hooks/useAnnouncements'
@@ -186,6 +188,12 @@ function App() {
     modalPrefill,
     closeModal,
   } = useErrorReporter()
+
+  const [donateOpen, setDonateOpen] = useState(false)
+  const openDonateModal = useCallback(() => {
+    closeModal()
+    setDonateOpen(true)
+  }, [closeModal])
 
   const handleReportIngestionIssue = useCallback((message?: string | null) => {
     openErrorReportModal(message || t('chat.welcome.analysisFailed'), 'extraction')
@@ -420,6 +428,7 @@ function App() {
                             openTarget={settingsTarget}
                             key={onboardingDone ? 'post-onboarding' : 'pre-onboarding'}
                             onReportIssue={openReportModal}
+                            onDonateSave={openDonateModal}
                             onThemeChange={setUiTheme}
                             onChronicleRefreshModeChange={setChronicleRefreshMode}
                             onModelRoutingModeChange={setModelRoutingMode}
@@ -464,7 +473,12 @@ function App() {
           isOpen={modalOpen}
           onClose={closeModal}
           prefill={modalPrefill || undefined}
+          onDonateSave={openDonateModal}
         />
+      </ErrorBoundary>
+      <ErrorBoundary inline onError={handleUiError}>
+        <DonateSaveModal isOpen={donateOpen} onClose={() => setDonateOpen(false)} />
+        <DonateSavePrompt enabled={onboardingDone === true && !donateOpen} onDonate={openDonateModal} />
       </ErrorBoundary>
       <ErrorBoundary inline onError={handleUiError} onReport={handleUiReport}>
         <UpdateDialog />

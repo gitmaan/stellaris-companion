@@ -180,6 +180,35 @@ export interface ChroniclePublicationSummary {
 
 declare global {
   type ReportSaveResult<T> = { ok: true; data: T } | { ok: false; error: string; attachmentId?: string }
+  interface SaveDonationCandidate {
+    selectionId: string
+    filename: string
+    sizeBytes: number
+    modifiedAt: number
+    empireName: string
+    gameDate: string
+    gameVersion: string
+    playerCount: number
+    multiplayer: boolean
+  }
+  interface SaveDonationCandidates {
+    campaign: string
+    consentVersion: string
+    maxSaves: number
+    saves: SaveDonationCandidate[]
+  }
+  interface SaveDonationRecord {
+    id: string
+    empireName: string
+    gameDate: string
+    gameVersion: string
+    sizeBytes: number
+    multiplayer: boolean
+    createdAt: number
+    status: 'pending' | 'failed' | 'ready' | 'duplicate' | 'expired'
+    error?: string
+  }
+  type SaveDonationOutcome = { ok: true; data: SaveDonationRecord } | { ok: false; id?: string; error: string }
   interface ReportSavePreview {
     selectionId: string
     consentVersion: string
@@ -343,6 +372,13 @@ declare global {
         retry: (id: string) => Promise<ReportSaveResult<ReportSaveReceipt>>
         list: () => Promise<ReportSaveResult<ReportSaveReceipt[]>>
         remove: (id: string) => Promise<ReportSaveResult<void>>
+        onProgress: (callback: (progress: { id: string; stage: string; percent: number }) => void) => () => void
+      }
+      saveDonations: {
+        candidates: () => Promise<ReportSaveResult<SaveDonationCandidates>>
+        donate: (input: { selectionIds: string[]; consent: true; consentVersion: string; note: string }) => Promise<ReportSaveResult<SaveDonationOutcome[]>>
+        retry: (id: string) => Promise<ReportSaveResult<SaveDonationRecord>>
+        list: () => Promise<ReportSaveResult<SaveDonationRecord[]>>
         onProgress: (callback: (progress: { id: string; stage: string; percent: number }) => void) => () => void
       }
       getPlatformInfo: () => { platform: string; arch: string }

@@ -851,6 +851,10 @@
       "inAppShortcuts": "应用内快捷键",
       "inAppShortcutsHelp": "Ctrl/Cmd+1 顾问 · Ctrl/Cmd+2 编年史 · Ctrl/Cmd+3 配置 · Ctrl/Cmd+N 新对话 · Ctrl/Cmd +/-/0 文字大小",
       "hotkeyReserved": "此快捷键与系统或输入常用快捷键冲突。请选择其他组合，例如 Ctrl+Shift+S 或 Alt+F9。"
+    },
+    "donate": {
+      "label": "捐赠存档",
+      "body": "发送存档，帮助测试新版本。"
     }
   },
   "update": {
@@ -1380,5 +1384,47 @@
   "window": {
     "pinAria": "置顶窗口",
     "unpinAria": "取消窗口置顶"
+  },
+  "donate": {
+    "title": "捐赠存档",
+    "intro": "发送当前战役的存档，帮助测试 Stellaris Companion。真实存档能发现人工测试数据发现不了的问题。",
+    "loading": "正在查找此战役的存档…",
+    "none": "未找到已加载战役的存档。请先加载一个战役。",
+    "failed": "存档捐赠暂时不可用，请稍后再试。",
+    "choose": "选择要捐赠的存档（最多 {{count}} 个）",
+    "saveLabel": "{{empire}} · {{date}} · {{version}} · {{size}} MB",
+    "multiplayerTag": "多人游戏",
+    "multiplayerWarning": "这是多人游戏存档，其中也包含其他玩家的帝国。请在他们同意后再捐赠。",
+    "noteLabel": "这些存档有什么特别之处吗？（可选）",
+    "notePlaceholder": "例如：后期天灾、大量模组、顾问中的数字异常",
+    "terms": "捐赠的存档会发送给 Stellaris Companion 的开发者，并保留用于测试未来版本。存档绝不会公开。存档包含你的帝国、你输入的自定义名称和模组列表。发送前会替换玩家名称。",
+    "policy": "捐赠存档的处理方式",
+    "consent": "我同意捐赠所选存档",
+    "progress": "正在发送… {{percent}}%",
+    "progressLabel": "捐赠上传",
+    "sending": "正在发送…",
+    "submit": "捐赠",
+    "thanks": "谢谢！你的捐赠已发送。",
+    "partial": "已发送 {{sent}}/{{total}} 个。{{error}}",
+    "close": "关闭",
+    "history": "你的捐赠",
+    "historyItem": "{{empire}} · {{date}} · {{status}}",
+    "reference": "参考编号 {{id}}",
+    "retry": "重试",
+    "status": {
+      "pending": "发送中",
+      "failed": "未发送",
+      "ready": "已捐赠",
+      "duplicate": "已捐赠过",
+      "expired": "已过期"
+    },
+    "fromReport": "想提供更多帮助？捐赠的存档有助于测试新版本。",
+    "open": "捐赠存档",
+    "prompt": {
+      "title": "帮助测试 Stellaris Companion",
+      "body": "捐赠此战役的存档，有助于在问题影响其他玩家之前发现它们。只需片刻。",
+      "later": "以后再说",
+      "action": "捐赠存档"
+    }
   }
 }

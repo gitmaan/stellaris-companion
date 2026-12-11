@@ -61,6 +61,7 @@ interface SettingsPageProps {
   isActive?: boolean
   openTarget?: { id: string; request: number }
   onReportIssue?: () => void
+  onDonateSave?: () => void
   onThemeChange?: (theme: UiTheme) => void
   onChronicleRefreshModeChange?: (mode: ChronicleRefreshMode) => void
   onModelRoutingModeChange?: (mode: ModelRoutingMode) => void
@@ -116,6 +117,7 @@ function SettingsPage({
   isActive = true,
   openTarget,
   onReportIssue,
+  onDonateSave,
   onThemeChange,
   onChronicleRefreshModeChange,
   onModelRoutingModeChange,
@@ -1101,6 +1103,17 @@ function SettingsPage({
                             {t('common.reportIssue')}
                         </HUDButton>
                     </div>
+                    {onDonateSave && window.electronAPI?.saveDonations && (
+                    <div className="flex gap-4 items-center p-4 mt-3 border border-accent-cyan/25 bg-black/15 rounded-sm">
+                        <div className="flex-1">
+                             <HUDLabel className="block mb-1">{t('settings.donate.label')}</HUDLabel>
+                             <p className="font-mono text-xs text-white/40">{t('settings.donate.body')}</p>
+                        </div>
+                        <HUDButton variant="primary" onClick={onDonateSave}>
+                            {t('donate.open')}
+                        </HUDButton>
+                    </div>
+                    )}
                 </section>
             </div>
           </div>

@@ -20,6 +20,7 @@ const { autoUpdater } = require('electron-updater')
 
 const { createBackendClient } = require('./main/backendClient')
 const { createReportSaveService, registerReportSaveIpc } = require('./main/reportSaves')
+const { createSaveDonationService, registerSaveDonationIpc } = require('./main/saveDonations')
 const { createAnnouncementsService } = require('./main/announcements')
 const { createHealthCheckManager } = require('./main/healthcheck')
 const {
@@ -1892,6 +1893,19 @@ registerReportSaveIpc({ ipcMain, validateSender, service: reportSaveService })
 app.whenReady().then(() => reportSaveService.list()).catch(() => {})
 const reportSaveCleanup = setInterval(() => { void reportSaveService.list().catch(() => {}) }, 15 * 60 * 1000)
 reportSaveCleanup.unref()
+
+const saveDonationService = createSaveDonationService({
+  directory: path.join(app.getPath('userData'), 'save-donation-staging'),
+  store, getSecret, setSecret,
+  appVersion: app.getVersion(),
+  listCandidates: () => callBackendApiOrThrow('/api/save-donations/candidates', { timeoutMs: 30000 }),
+  prepare: input => callBackendApiOrThrow('/api/save-donations/prepare', { method: 'POST', body: JSON.stringify(input), timeoutMs: 120000 }),
+  notify: progress => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('save-donations:progress', progress)
+  },
+})
+registerSaveDonationIpc({ ipcMain, validateSender, service: saveDonationService })
+app.whenReady().then(() => saveDonationService.list()).catch(() => {})
 
 // Screenshot capture for feedback reports
 ipcMain.handle('feedback:get-display', async (event) => {

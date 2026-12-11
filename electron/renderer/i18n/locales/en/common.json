@@ -1019,6 +1019,10 @@
       "inAppShortcuts": "IN-APP SHORTCUTS",
       "inAppShortcutsHelp": "Ctrl/Cmd+1 Advisor · Ctrl/Cmd+2 Chronicle · Ctrl/Cmd+3 Config · Ctrl/Cmd+N New chat · Ctrl/Cmd +/-/0 Text size",
       "hotkeyReserved": "This shortcut conflicts with a standard system or typing shortcut. Choose a different combination such as Ctrl+Shift+S or Alt+F9."
+    },
+    "donate": {
+      "label": "DONATE A SAVE",
+      "body": "Send saves to help test new versions."
     }
   },
   "update": {
@@ -1380,5 +1384,47 @@
   "window": {
     "pinAria": "Pin window on top",
     "unpinAria": "Unpin window from top"
+  },
+  "donate": {
+    "title": "Donate a save",
+    "intro": "Help test Stellaris Companion by sending saves from your current campaign. Real saves catch problems that made-up test data misses.",
+    "loading": "Finding this campaign's saves…",
+    "none": "No saves were found for the loaded campaign. Load a campaign first.",
+    "failed": "Save donations are unavailable right now. Please try again later.",
+    "choose": "Choose saves to donate (up to {{count}})",
+    "saveLabel": "{{empire}} · {{date}} · {{version}} · {{size}} MB",
+    "multiplayerTag": "multiplayer",
+    "multiplayerWarning": "This is a multiplayer save, so it also contains the other players' empires. Only donate it if they're happy with that.",
+    "noteLabel": "Anything interesting about these saves? (optional)",
+    "notePlaceholder": "For example: late-game crisis, lots of mods, odd numbers in the Advisor",
+    "terms": "Donated saves go to the Stellaris Companion developer and are kept to test future versions. They are never published. A save contains your empire, any custom names you've typed and your mod list. Player names are replaced before sending.",
+    "policy": "How donated saves are handled",
+    "consent": "I agree to donate the selected saves",
+    "progress": "Sending… {{percent}}%",
+    "progressLabel": "Donation upload",
+    "sending": "Sending…",
+    "submit": "Donate",
+    "thanks": "Thank you! Your donation was sent.",
+    "partial": "Sent {{sent}} of {{total}}. {{error}}",
+    "close": "Close",
+    "history": "Your donations",
+    "historyItem": "{{empire}} · {{date}} · {{status}}",
+    "reference": "Reference {{id}}",
+    "retry": "Retry",
+    "status": {
+      "pending": "sending",
+      "failed": "not sent",
+      "ready": "donated",
+      "duplicate": "already donated",
+      "expired": "expired"
+    },
+    "fromReport": "Want to help more? Donated saves help test new versions.",
+    "open": "Donate a save",
+    "prompt": {
+      "title": "Help test Stellaris Companion",
+      "body": "Donating a save from this campaign helps catch problems before they reach other players. It only takes a moment.",
+      "later": "Not now",
+      "action": "Donate a save"
+    }
   }
 }
