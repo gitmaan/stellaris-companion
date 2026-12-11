@@ -23,6 +23,7 @@ CHUNK = 1024 * 1024
 _PLAYER_START = re.compile(rb"(?m)^player\s*=\s*\{")
 _QUOTED = rb'"(?:[^"\\]|\\.)*"'
 _NAME = re.compile(rb"(\bname\s*=\s*)" + _QUOTED)
+_ANY_NAME = re.compile(rb"\bname\s*=")
 _TOKEN = re.compile(_QUOTED + rb"|[{}]")
 _DONATION_FILE = re.compile(
     r"^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\.sav$"
@@ -46,7 +47,22 @@ def _player_block(head: bytes) -> tuple[int, int] | None:
     return None
 
 
-def _redact_block(block: bytes) -> tuple[bytes, int]:
+def _player_entries(block: bytes) -> int:
+    """Count the entries directly inside the player block."""
+    depth = 0
+    entries = 0
+    for token in _TOKEN.finditer(block):
+        value = token.group()
+        if value == b"{":
+            depth += 1
+            entries += depth == 2
+        elif value == b"}":
+            depth -= 1
+    return entries
+
+
+def _redact_block(block: bytes) -> bytes:
+    """Replace every player name, or refuse if any name cannot be accounted for."""
     count = 0
 
     def replace(match: re.Match[bytes]) -> bytes:
@@ -54,7 +70,10 @@ def _redact_block(block: bytes) -> tuple[bytes, int]:
         count += 1
         return match.group(1) + f'"Player {count}"'.encode()
 
-    return _NAME.sub(replace, block), count
+    redacted = _NAME.sub(replace, block)
+    if count != _player_entries(block) or len(_ANY_NAME.findall(block)) != count:
+        raise ValueError("The save's player list could not be read.")
+    return redacted
 
 
 def _read_head(member: Any) -> tuple[bytes, tuple[int, int] | None]:
@@ -103,7 +122,7 @@ def describe_donation_save(path: Path) -> dict[str, Any]:
         values = _meta_values(archive)
         with archive.open("gamestate") as member:
             head, span = _read_head(member)
-    players = len(_NAME.findall(head[span[0] : span[1]])) if span else 0
+    players = _player_entries(head[span[0] : span[1]]) if span else 0
     return {
         "path": str(path),
         "filename": path.name,
@@ -120,7 +139,8 @@ def describe_donation_save(path: Path) -> dict[str, Any]:
 def list_donation_candidates(loaded_save: Path) -> dict[str, Any]:
     """The newest saves of the loaded save's campaign, newest first."""
     folder = loaded_save.resolve(strict=True).parent
-    saves = [p for p in folder.glob("*.sav") if p.is_file()]
+    # Only real files in this folder: a link could point at another campaign's save.
+    saves = [p for p in folder.glob("*.sav") if p.is_file() and not p.is_symlink()]
     saves.sort(key=lambda p: p.stat().st_mtime, reverse=True)
     described = []
     for path in saves[:MAX_CANDIDATES]:
@@ -131,12 +151,23 @@ def list_donation_candidates(loaded_save: Path) -> dict[str, Any]:
     return {"campaign": folder.name, "saves": described}
 
 
-def prepare_donation(source: Path, destination: Path, *, campaign_folder: Path) -> dict[str, Any]:
+def prepare_donation(
+    source: Path,
+    destination: Path,
+    *,
+    campaign_folder: Path,
+    expected_size: int | None = None,
+    expected_modified_at: int | None = None,
+) -> dict[str, Any]:
     """Write a copy of source with player names replaced to destination.
 
     source must be a save in campaign_folder. destination must not exist; its
-    name is the donation ID. Returns the copy's hash and size and the preview.
+    name is the donation ID. expected_size and expected_modified_at come from the
+    preview the player consented to; a save that changed since is refused.
+    Returns the copy's hash and size and the preview.
     """
+    if source.is_symlink():
+        raise ValueError("Only saves of the loaded campaign can be donated.")
     source = source.resolve(strict=True)
     if source.parent != campaign_folder.resolve(strict=True):
         raise ValueError("Only saves of the loaded campaign can be donated.")
@@ -145,6 +176,10 @@ def prepare_donation(source: Path, destination: Path, *, campaign_folder: Path) 
     if not destination.parent.is_dir():
         raise ValueError("Donation staging folder is missing.")
     before = source.stat()
+    if (expected_size is not None and before.st_size != expected_size) or (
+        expected_modified_at is not None and int(before.st_mtime * 1000) != expected_modified_at
+    ):
+        raise ValueError("The save changed since you chose it. Open the list again.")
     preview = describe_donation_save(source)
     # Created exclusively, so a failure below removes only this function's file.
     handle = destination.open("xb")
@@ -162,7 +197,7 @@ def prepare_donation(source: Path, destination: Path, *, campaign_folder: Path) 
                         head, span = _read_head(member)
                         if not span:
                             raise ValueError("The save's player list could not be read.")
-                        block, _ = _redact_block(head[span[0] : span[1]])
+                        block = _redact_block(head[span[0] : span[1]])
                         target.write(head[: span[0]] + block + head[span[1] :])
                     while chunk := member.read(CHUNK):
                         target.write(chunk)

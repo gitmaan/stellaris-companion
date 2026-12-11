@@ -51,6 +51,9 @@ function createSaveDonationService({ directory, store, getSecret, setSecret, lis
       if (record.createdAt + UPLOAD_WINDOW_MS <= Date.now()) {
         await finish(record.id)
         saveRecord({ ...record, status: 'expired' })
+      } else if (record.status === 'pending') {
+        // Interrupted (the app closed mid-upload): offer Retry.
+        saveRecord({ ...record, status: 'failed', error: 'The upload was interrupted. Retry to send it again.' })
       }
     }
     // Remove staged copies left by an interrupted donation.
@@ -75,7 +78,8 @@ function createSaveDonationService({ directory, store, getSecret, setSecret, lis
       maxSaves: MAX_PER_DONATION,
       saves: (Array.isArray(saves) ? saves : []).filter(s => s && typeof s.path === 'string' && s.sizeBytes <= MAX_BYTES).map(({ path: savePath, ...preview }) => {
         const selectionId = crypto.randomUUID()
-        selections.set(selectionId, savePath)
+        // The preview's size and time go with the path, so a save replaced since is refused.
+        selections.set(selectionId, { path: savePath, sizeBytes: preview.sizeBytes, modifiedAt: preview.modifiedAt })
         return { ...preview, selectionId }
       }),
     }
@@ -129,18 +133,23 @@ function createSaveDonationService({ directory, store, getSecret, setSecret, lis
   async function donate({ selectionIds, consent, consentVersion, note } = {}) {
     if (consent !== true || consentVersion !== CONSENT_VERSION) throw new Error('Review and accept the donation terms first.')
     if (!Array.isArray(selectionIds) || selectionIds.length < 1 || selectionIds.length > MAX_PER_DONATION || new Set(selectionIds).size !== selectionIds.length) throw new Error(`Choose between 1 and ${MAX_PER_DONATION} saves.`)
-    const paths = selectionIds.map(id => selections.get(id))
-    if (paths.some(p => !p)) throw new Error('The list of saves changed. Open it again.')
+    const chosen = selectionIds.map(id => selections.get(id))
+    if (chosen.some(p => !p)) throw new Error('The list of saves changed. Open it again.')
     for (const id of selectionIds) selections.delete(id)
     await fsp.mkdir(directory, { recursive: true, mode: 0o700 })
     const results = []
-    for (const savePath of paths) {
+    for (const selection of chosen) {
       const id = crypto.randomUUID()
       active.add(id)
       let record
       try {
         notify({ id, stage: 'prepare', percent: 0 })
-        const prepared = await prepare({ path: savePath, destination: file(id) })
+        const prepared = await prepare({
+          path: selection.path,
+          destination: file(id),
+          ...(Number.isSafeInteger(selection.sizeBytes) && { expected_size: selection.sizeBytes }),
+          ...(Number.isSafeInteger(selection.modifiedAt) && { expected_modified_at: selection.modifiedAt }),
+        })
         await verify(id, prepared)
         setSecret(secretKey(id), crypto.randomBytes(32).toString('hex'))
         record = { id, sha256: prepared.sha256, sizeBytes: prepared.sizeBytes, empireName: text(prepared.empireName, 200), gameDate: text(prepared.gameDate, 32), gameVersion: text(prepared.gameVersion, 80), multiplayer: prepared.multiplayer === true, playerCount: Number.isSafeInteger(prepared.playerCount) ? Math.min(64, Math.max(0, prepared.playerCount)) : 0, note: typeof note === 'string' ? note.replace(/[\x00-\x09\x0b-\x1f\x7f]/g, '').slice(0, 500) : '', createdAt: Date.now(), status: 'pending' }

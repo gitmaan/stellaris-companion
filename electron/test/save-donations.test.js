@@ -12,7 +12,7 @@ async function fixture(t, { duplicate = false, enabled = true } = {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'save-donation-test-'))
   t.after(() => fs.rm(root, { recursive: true, force: true }))
   const directory = path.join(root, 'staging')
-  const state = new Map(), secrets = new Map(), requests = [], prepared = []
+  const state = new Map(), secrets = new Map(), requests = [], prepared = [], prepareInputs = []
   const control = { failUpload: false, badHash: false }
   const store = { get: (key, fallback) => state.get(key) ?? fallback, set: (key, value) => state.set(key, value) }
   const service = createSaveDonationService({
@@ -25,7 +25,9 @@ async function fixture(t, { duplicate = false, enabled = true } = {}) {
         { path: path.join(root, 'b.sav'), filename: 'b.sav', sizeBytes: 40, modifiedAt: 1, empireName: 'Synthetic Union', gameDate: '2249.01.01', gameVersion: '4.2.4', playerCount: 3, multiplayer: true },
       ],
     }),
-    prepare: async ({ path: source, destination }) => {
+    prepare: async input => {
+      prepareInputs.push(input)
+      const { path: source, destination } = input
       const bytes = Buffer.from(`PK\x03\x04prepared copy of ${path.basename(source)}`)
       await fs.writeFile(destination, bytes, { flag: 'wx' })
       prepared.push({ source, destination })
@@ -47,7 +49,7 @@ async function fixture(t, { duplicate = false, enabled = true } = {}) {
       return Response.json({ error: 'not found' }, { status: 404 })
     },
   })
-  return { service, directory, requests, prepared, secrets, control }
+  return { service, directory, requests, prepared, prepareInputs, secrets, control, state }
 }
 
 test('donates the prepared copy, never a path, and keeps no credential afterwards', async t => {
@@ -110,6 +112,31 @@ test('refuses without consent, unknown selections, too many saves and unverifiab
   const [result] = await service.donate({ selectionIds: [ids[0]], consent: true, consentVersion: CONSENT_VERSION })
   assert.equal(result.ok, false)
   assert.match(result.error, /verified/)
+  assert.deepEqual(await fs.readdir(directory), [])
+})
+
+test('prepare is told the size and time of the save the player saw', async t => {
+  const { service, prepareInputs } = await fixture(t)
+  const listed = await service.candidates()
+  await service.donate({ selectionIds: [listed.saves[1].selectionId], consent: true, consentVersion: CONSENT_VERSION })
+  assert.equal(prepareInputs.length, 1)
+  assert.equal(path.basename(prepareInputs[0].path), 'b.sav')
+  assert.equal(prepareInputs[0].expected_size, 40)
+  assert.equal(prepareInputs[0].expected_modified_at, 1)
+})
+
+test('a donation interrupted mid-upload is offered for retry', async t => {
+  const { service, directory, secrets, state } = await fixture(t)
+  const id = crypto.randomUUID()
+  const bytes = Buffer.from('PK\x03\x04interrupted copy')
+  await fs.mkdir(directory, { recursive: true })
+  await fs.writeFile(path.join(directory, `${id}.sav`), bytes)
+  secrets.set(`saveDonationToken-${id}`, 'a'.repeat(64))
+  state.set('saveDonations', [{ id, sha256: sha(bytes), sizeBytes: bytes.length, createdAt: Date.now(), status: 'pending', playerCount: 1, multiplayer: false, note: '' }])
+  const [record] = await service.list()
+  assert.equal(record.status, 'failed')
+  assert.match(record.error, /interrupted/)
+  assert.equal((await service.retry(id)).status, 'ready')
   assert.deepEqual(await fs.readdir(directory), [])
 })
 

@@ -115,6 +115,8 @@ def _extract_war_diagnostics(save_path: Path) -> dict[str, Any]:
 class DonationPrepareRequest(BaseModel):
     path: str = Field(min_length=1, max_length=4096)
     destination: str = Field(min_length=1, max_length=4096)
+    expected_size: int | None = Field(default=None, ge=0)
+    expected_modified_at: int | None = Field(default=None, ge=0)
 
 
 class ChatRequest(BaseModel):
@@ -598,7 +600,13 @@ def create_app() -> FastAPI:
 
         folder = loaded_save_path(request).resolve().parent
         try:
-            return prepare_donation(Path(body.path), Path(body.destination), campaign_folder=folder)
+            return prepare_donation(
+                Path(body.path),
+                Path(body.destination),
+                campaign_folder=folder,
+                expected_size=body.expected_size,
+                expected_modified_at=body.expected_modified_at,
+            )
         except FileExistsError as error:
             raise HTTPException(status_code=409, detail="Donation already prepared.") from error
         except (OSError, ValueError, KeyError, BadZipFile) as error:
