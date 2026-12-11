@@ -289,6 +289,8 @@ const DISCORD_RELAY_URL = process.env.DISCORD_RELAY_URL || 'https://relay.galact
 // State
 let mainWindow = null
 let pythonProcess = null
+// Why the backend last exited unexpectedly: 'crash' or 'history_upgrade_failed'.
+let lastBackendExitReason = 'crash'
 let authToken = null
 let backendPort = E2E_SKIP_BACKEND_AUTOSTART ? DEFAULT_BACKEND_PORT : null
 let backendInstanceNonce = null
@@ -549,6 +551,7 @@ function startPythonBackend(settings) {
     // If not quitting, notify renderer of disconnect and schedule bounded crash recovery.
     if (!isQuitting) {
       const historyUpgradeError = extractHistoryUpgradeError(startupStderr)
+      lastBackendExitReason = historyUpgradeError ? 'history_upgrade_failed' : 'crash'
       if (mainWindow && !mainWindow.isDestroyed()) {
         const statusPayload = {
           connected: false,
@@ -648,6 +651,16 @@ const backendCrashRecovery = createCrashRecoveryScheduler({
 function restartPythonBackend(settings) {
   backendCrashRecovery.cancel()
   return backendRestartSerializer.restart(settings)
+}
+
+/**
+ * A replacement backend that exits before it is ready is not treated as a crash
+ * while its restart is in flight. Once that restart has failed, hand it to crash
+ * recovery so it is retried with backoff instead of staying offline.
+ */
+function retryAfterFailedRestart() {
+  if (isQuitting || E2E_SKIP_BACKEND_AUTOSTART || pythonProcess) return
+  backendCrashRecovery.handleUnexpectedExit({ reason: lastBackendExitReason })
 }
 
 const backendClient = createBackendClient({
@@ -2025,6 +2038,7 @@ async function applySavedSettings(fullSettings, changedSettings = {}) {
     // backend-status / health-check updates; the serializer keeps the latest settings.
     restartPythonBackend(fullSettings).catch((error) => {
       console.error('Failed to restart Python backend after saving settings:', error)
+      retryAfterFailedRestart()
     })
   }
 }
@@ -2127,7 +2141,12 @@ registerUpdateIpcHandlers({
     healthCheckManager.setIsQuitting(false)
     if (!E2E_SKIP_BACKEND_AUTOSTART) {
       const settings = await getSettingsWithSecrets()
-      await restartPythonBackend(settings)
+      try {
+        await restartPythonBackend(settings)
+      } catch (error) {
+        retryAfterFailedRestart()
+        throw error
+      }
     } else {
       startHealthCheck()
     }
