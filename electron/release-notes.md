@@ -1,5 +1,5 @@
 - Advisor replies now stream in as they're written, you can stop one right away, and DeepSeek is now a built-in AI choice.
 - Been away for a while? The new Campaign Brief catches you up and charts how your empire has grown, and you can export the whole Chronicle to Markdown.
-- Sharper, spoiler-safe save reading: better Fallen Empires, starbases, espionage and Stellaris 4.5 support, and the Advisor won't name empires you haven't met.
-- Steadier all round: the background service restarts itself if it stops, a failed update puts things back as they were, and your campaign history is safer.
+- Sharper, spoiler-safe save reading: better Fallen Empires, starbases, espionage and Stellaris 4.5 support, and empires you haven't met stay hidden from the Advisor.
+- Steadier all round: the background service restarts itself if it stops, an update that can't install leaves the app running as before, and your campaign history is safer.
 - New: donate a save from Settings to help test future versions. Player names are swapped out first, and multiplayer saves get a heads-up.
