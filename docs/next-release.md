@@ -1,24 +1,53 @@
 # Stable 1.2.0 candidate
 
-Promote 1.2.0-beta.4 to stable. The app is the beta.4 code with only the version and the
-release notes changed, so stable users on 1.1.3 receive all four 1.2 betas at once
-(#142 to #165). Each 1.2 beta was downloaded 9 to 17 times against about 590 for 1.1.3,
+Promote 1.2.0-beta.4 to stable, with two fixes from the pre-release review, so stable
+users on 1.1.3 receive all four 1.2 betas at once (#142 to #165) plus:
+
+- #167: a donated save is refused unless every entry of its player list has a name
+  that is replaced, and every entry counts toward the multiplayer warning; a save that
+  changed since the dialog listed it, or a link to a save elsewhere, is refused; a
+  donation interrupted by closing the app is offered for retry.
+- #168: a backend restart after a settings change or a failed update quit that fails
+  before the backend is ready is retried by crash recovery, which had skipped it.
+
+The rest is the beta.4 code with the version and the release notes changed. Each 1.2 beta was downloaded 9 to 17 times against about 590 for 1.1.3,
 so the maintainer chose to ship without a longer beta period and to rely on the checks
 below instead.
 
 The release notes merge the four betas' notes into five lines, the most the update
 dialog shows. The beta.3 line about the second-monitor controls and the betas' thanks
-lines are not carried over. The maintainer approved them on 2026-12-11.
+lines are not carried over. The maintainer approved them on 2026-12-11; the review
+below then changed two lines to match what the app does (unmet empires are kept from
+the Advisor, not guaranteed unnamed in its replies; an update that cannot install
+leaves the app running, which is not a rollback of a bad install).
 
 Stable users who have three recorded saves in a campaign see the one-time donation card.
 The donation service limits registrations per address and per day, and turning
 `SAVE_DONATIONS_ENABLED` off in the feedback worker hides donations in the app without a
 new release.
 
+## Review
+
+Two independent reviews of `v1.1.3..release/1.2.0` were requested. The first found the
+donation and restart problems fixed in #167 and #168, and two release-note lines that
+claimed too much. Not fixed in this release: after Stop on a streamed Gemini reply, the
+worker can keep the conversation locked until Gemini finishes, because the SDK's
+generator cannot be closed while it waits for a chunk, so a follow-up question in the
+same conversation waits. No data is lost.
+
 ## Release validation
 
-Still to do: the local save check, an upgrade from a 1.1.3 profile, an independent
-review, the four-platform candidate build, then the tag and publication.
+- The local save check passes. Every save the check reads also prepares as a donation
+  with the stricter player-list rule.
+- Upgrade from 1.1.3, on Linux with the published AppImages: 1.1.3 recorded synthetic
+  play from real saves into a fresh profile, then the 1.2.0-beta.4 app, the same code
+  as this release before #167 and #168, opened that profile. The campaign history went
+  from schema 12 to 15 with every session, snapshot and event kept, SQLite's integrity
+  check passed, the next saves were recorded with no errors, and the settings were kept.
+  The first reviewer separately opened a database written by the v1.1.3 code with the
+  release code and found its records kept.
+
+Still to do: the four-platform candidate build, then the tag and publication.
 
 ## Earlier release records
 
