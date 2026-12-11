@@ -5,6 +5,7 @@ import type {
   BackendStatusEvent,
   ChatResponse,
   ChatContinuity,
+  ChatStreamEvent,
   ConversationsResponse,
   StoryContinuationResponse,
   ConversationResponse,
@@ -204,6 +205,16 @@ declare global {
           modelRoutingMode?: ModelRoutingMode,
           continuity?: ChatContinuity,
         ) => Promise<BackendIpcResponse<ChatResponse>>
+        chatStream?: (
+          streamId: string,
+          message: string,
+          sessionKey?: string,
+          model?: string,
+          modelRoutingMode?: ModelRoutingMode,
+          continuity?: ChatContinuity,
+        ) => Promise<BackendIpcResponse<ChatResponse>>
+        cancelChatStream?: (streamId?: string) => Promise<BackendIpcResponse<{ cancelled: boolean }>>
+        onChatStream?: (callback: (event: ChatStreamEvent) => void) => () => void
         retryIngestion: () => Promise<BackendIpcResponse<RetryIngestionResponse>>
         restart: () => Promise<BackendIpcResponse<{ restarted: boolean }>>
         sessions: () => Promise<BackendIpcResponse<SessionsResponse>>

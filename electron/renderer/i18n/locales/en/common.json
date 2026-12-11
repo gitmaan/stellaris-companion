@@ -197,7 +197,9 @@
       "advisorInfo": "Advisor Info",
       "sending": "SENDING",
       "send": "SEND",
-      "label": "Ask your advisor"
+      "label": "Ask your advisor",
+      "stop": "Stop",
+      "stopGenerating": "Stop generating response"
     },
     "message": {
       "latency": "LATENCY: {{seconds}}s",
@@ -216,7 +218,10 @@
       "tokenUsage": "Tokens: {{input}} in · {{output}} out",
       "tokenUsageCached": "Tokens: {{input}} in ({{cached}} cached) · {{output}} out",
       "tokenUsageRecovered": "Tokens (final attempt): {{input}} in · {{output}} out",
-      "tokenUsageCachedRecovered": "Tokens (final attempt): {{input}} in ({{cached}} cached) · {{output}} out"
+      "tokenUsageCachedRecovered": "Tokens (final attempt): {{input}} in ({{cached}} cached) · {{output}} out",
+      "streaming": "Streaming",
+      "stopped": "Response stopped — not saved to conversation history.",
+      "stoppedEmpty": "Response stopped before any text was received."
     },
     "errors": {
       "briefingNotReady": "The advisor is still analyzing your save file. Please try again in {{seconds}} seconds.",
@@ -286,7 +291,8 @@
         "Syncing with the overmind",
         "Assimilating information",
         "Consensus forming"
-      ]
+      ],
+      "elapsed": "{{seconds}}s"
     },
     "suggestions": {
       "strategic": [

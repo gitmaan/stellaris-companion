@@ -18,6 +18,7 @@ import sys
 import threading
 import time
 import zipfile
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -43,11 +44,14 @@ except ModuleNotFoundError as exc:
 from backend.core.advisor_memory import sanitize_advisor_memory
 from backend.core.advisor_providers import (
     ADVISOR_PROVIDER_GEMINI,
+    AdvisorGenerationResult,
     AdvisorGenerator,
     AdvisorProviderConfig,
     AdvisorProviderError,
+    AdvisorRequestCancelledError,
     create_advisor_generator,
     gemini_http_options,
+    stream_from_generator,
 )
 from backend.core.conversation import (
     MAX_CHAT_MESSAGE_CHARS,
@@ -1260,8 +1264,9 @@ class Companion:
         )
         return reply.text, reply.elapsed
 
-    def ask_precomputed_with_context(
+    def _prepare_precomputed_ask(
         self,
+        *,
         question: str,
         session_key: str,
         save_id: str | None = None,
@@ -1272,8 +1277,8 @@ class Companion:
         source: AdvisorSource | None = None,
         restored_turns: list[dict[str, Any]] | None = None,
         persist_memory: bool = True,
-    ) -> AdvisorReply:
-        """Generate with request-local diagnostics and an immutable source receipt."""
+    ) -> dict[str, Any]:
+        """Prepare prompts and immutable request context shared by sync and streaming asks."""
         start_time = time.time()
         output_language = normalize_language(language)
         language_scoped_session_key = f"{session_key}:lang:{output_language}"
@@ -1312,8 +1317,6 @@ class Companion:
         )
         captured_meta = get_briefing_metadata(parsed_briefing)
 
-        # Durable conversations restore their own completed turns. A campaign-wide legacy
-        # topic cache would otherwise leak old topics into New Chat or a rolled-back save.
         save_memory_summary = (
             self._load_save_memory_summary(save_id=save_id, language=output_language)
             if persist_memory
@@ -1414,122 +1417,259 @@ class Companion:
         ask_system_prompt += "\n" + NAVAL_CAPACITY_RULES + "\n\n"
         ask_system_prompt += static_game_knowledge
 
+        return {
+            "start_time": start_time,
+            "output_language": output_language,
+            "language_scoped_session_key": language_scoped_session_key,
+            "explicit_model": explicit_model,
+            "selected_model": selected_model,
+            "cleaned_question": cleaned_question,
+            "source": source,
+            "briefing_json": briefing_json,
+            "game_date": game_date,
+            "data_note": data_note,
+            "save_id": save_id,
+            "generator": generator,
+            "provider_config": provider_config,
+            "save_memory_summary": save_memory_summary,
+            "user_prompt": user_prompt,
+            "ask_system_prompt": ask_system_prompt,
+            "effective_routing_mode": model_routing_mode or self.model_routing_mode,
+            "persist_memory": persist_memory,
+        }
+
+    def _finalize_precomputed_reply(
+        self,
+        *,
+        ctx: dict[str, Any],
+        generation: AdvisorGenerationResult,
+    ) -> AdvisorReply:
+        """Finalize stats, notices, and conversation memory for a completed generation."""
+        output_language = ctx["output_language"]
+        requested_model = generation.requested_model
+        final_model = generation.model
+        response_text_raw = generation.text or localized_text("could_not_generate", output_language)
+        response_text = response_text_raw
+
+        notices: list[str] = []
+        if ctx["data_note"]:
+            notices.append(f"*{ctx['data_note']}*")
+        truncation_warning = generation.completion.get("prompt_truncation_warning")
+        if isinstance(truncation_warning, str) and truncation_warning.strip():
+            notices.append(f"*{truncation_warning.strip()}*")
+        if notices:
+            response_text = "\n\n".join([*notices, response_text])
+
+        elapsed = time.time() - ctx["start_time"]
+        wall_time_ms = elapsed * 1000
+
+        stats = {
+            "total_calls": generation.completion.get("attempts")
+            or len(generation.diagnostics)
+            or 1,
+            "diagnostics": generation.diagnostics,
+            "completion": generation.completion,
+            "tools_used": ["ask_precomputed_no_tools"],
+            "wall_time_ms": wall_time_ms,
+            "response_length": len(response_text),
+            "payload_sizes": {
+                "briefing_json": len(ctx["briefing_json"]),
+                "prompt_total": len(ctx["user_prompt"]),
+                "save_memory_summary": len(ctx["save_memory_summary"] or ""),
+            },
+            "model": final_model,
+            "model_display": display_model_name(final_model),
+            "requested_model": requested_model,
+            "requested_model_display": display_model_name(requested_model),
+            "provider": ctx["provider_config"].provider,
+            "routing": generation.routing,
+        }
+        self._call_local.stats = stats
+        self._last_call_stats = stats
+
+        if generation.completion.get("status") != "truncated":
+            self._conversations.record_turn(
+                session_key=ctx["language_scoped_session_key"],
+                question=ctx["cleaned_question"],
+                answer=response_text_raw,
+                game_date=ctx["game_date"],
+            )
+        if ctx["persist_memory"] and generation.completion.get("status") != "truncated":
+            self._update_save_memory_summary(
+                save_id=ctx["save_id"],
+                question=ctx["cleaned_question"],
+                game_date=ctx["game_date"],
+                language=output_language,
+            )
+
+        return AdvisorReply(response_text, elapsed, ctx["source"], stats, answer=response_text_raw)
+
+    def _handle_precomputed_error(
+        self, ctx: dict[str, Any], exc: Exception
+    ) -> AdvisorProviderError:
+        """Record failure diagnostics and normalize non-provider exceptions."""
+        elapsed = time.time() - ctx["start_time"]
+        wall_time_ms = elapsed * 1000
+        stats = {
+            "total_calls": len(getattr(exc, "diagnostics", [])),
+            "diagnostics": getattr(exc, "diagnostics", []),
+            "tools_used": [],
+            "wall_time_ms": wall_time_ms,
+            "response_length": 0,
+            "payload_sizes": {
+                "briefing_json": len(ctx["briefing_json"]),
+                "prompt_total": len(ctx["user_prompt"]),
+                "save_memory_summary": len(ctx["save_memory_summary"] or ""),
+            },
+            "error": str(exc),
+            "model": ctx["selected_model"],
+            "model_display": display_model_name(ctx["selected_model"]),
+            "provider": ctx["provider_config"].provider,
+            "routing": None,
+        }
+        self._call_local.stats = stats
+        self._last_call_stats = stats
+        if isinstance(exc, AdvisorProviderError):
+            cause = local_failure_cause(exc)
+            if cause is not None and not exc.reference:
+                exc.reference = error_reference(cause)
+                logger.warning("Advisor provider error %s caused by [%s]", exc.code, exc.reference)
+            return exc
+        # Never return a raw exception as Advisor prose: it reads as an answer,
+        # hides the type and location, and can expose local paths (#86).
+        reference = error_reference(exc)
+        logger.exception("Advisor request failed [%s]", reference)
+        return AdvisorProviderError(
+            "The Advisor hit an unexpected internal error. Please try again.",
+            code="ADVISOR_INTERNAL_ERROR",
+            status_code=500,
+            diagnostics=stats["diagnostics"],
+            reference=reference,
+        )
+
+    def ask_precomputed_with_context(
+        self,
+        question: str,
+        session_key: str,
+        save_id: str | None = None,
+        history_context: str | None = None,
+        model_name: str | None = None,
+        model_routing_mode: str | None = None,
+        language: str | None = None,
+        source: AdvisorSource | None = None,
+        restored_turns: list[dict[str, Any]] | None = None,
+        persist_memory: bool = True,
+    ) -> AdvisorReply:
+        """Generate with request-local diagnostics and an immutable source receipt."""
+        ctx = self._prepare_precomputed_ask(
+            question=question,
+            session_key=session_key,
+            save_id=save_id,
+            history_context=history_context,
+            model_name=model_name,
+            model_routing_mode=model_routing_mode,
+            language=language,
+            source=source,
+            restored_turns=restored_turns,
+            persist_memory=persist_memory,
+        )
         try:
+            generator = ctx["generator"]
             if generator is None:
                 raise AdvisorProviderError(
-                    f"{provider_config.display_name} is not configured for the Advisor",
+                    f"{ctx['provider_config'].display_name} is not configured for the Advisor",
                     code="ADVISOR_PROVIDER_NOT_CONFIGURED",
                     status_code=400,
                 )
 
             generation = generator.generate(
-                system_prompt=ask_system_prompt,
-                user_prompt=user_prompt,
-                model=explicit_model,
-                model_routing_mode=model_routing_mode or self.model_routing_mode,
+                system_prompt=ctx["ask_system_prompt"],
+                user_prompt=ctx["user_prompt"],
+                model=ctx["explicit_model"],
+                model_routing_mode=ctx["effective_routing_mode"],
                 thinking_level=self._thinking_level,
                 temperature=1.0,
             )
-            requested_model = generation.requested_model
-            final_model = generation.model
-            response_text_raw = generation.text or localized_text(
-                "could_not_generate", output_language
-            )
-            response_text = response_text_raw
-
-            # Deterministic disclaimer on stale/cache fallback or local prompt truncation.
-            notices: list[str] = []
-            if data_note:
-                notices.append(f"*{data_note}*")
-            truncation_warning = generation.completion.get("prompt_truncation_warning")
-            if isinstance(truncation_warning, str) and truncation_warning.strip():
-                notices.append(f"*{truncation_warning.strip()}*")
-            if notices:
-                response_text = "\n\n".join([*notices, response_text])
-
-            elapsed = time.time() - start_time
-            wall_time_ms = elapsed * 1000
-
-            stats = {
-                "total_calls": generation.completion.get("attempts")
-                or len(generation.diagnostics)
-                or 1,
-                "diagnostics": generation.diagnostics,
-                "completion": generation.completion,
-                "tools_used": ["ask_precomputed_no_tools"],
-                "wall_time_ms": wall_time_ms,
-                "response_length": len(response_text),
-                "payload_sizes": {
-                    "briefing_json": len(briefing_json),
-                    "prompt_total": len(user_prompt),
-                    "save_memory_summary": len(save_memory_summary or ""),
-                },
-                "model": final_model,
-                "model_display": display_model_name(final_model),
-                "requested_model": requested_model,
-                "requested_model_display": display_model_name(requested_model),
-                "provider": provider_config.provider,
-                "routing": generation.routing,
-            }
-            self._call_local.stats = stats
-            self._last_call_stats = stats
-
-            if generation.completion.get("status") != "truncated":
-                self._conversations.record_turn(
-                    session_key=language_scoped_session_key,
-                    question=cleaned_question,
-                    answer=response_text_raw,
-                    game_date=game_date,
-                )
-            if persist_memory and generation.completion.get("status") != "truncated":
-                self._update_save_memory_summary(
-                    save_id=save_id,
-                    question=cleaned_question,
-                    game_date=game_date,
-                    language=output_language,
-                )
-
-            return AdvisorReply(response_text, elapsed, source, stats, answer=response_text_raw)
-
-        except Exception as e:
-            elapsed = time.time() - start_time
-            wall_time_ms = elapsed * 1000
-            stats = {
-                "total_calls": len(getattr(e, "diagnostics", [])),
-                "diagnostics": getattr(e, "diagnostics", []),
-                "tools_used": [],
-                "wall_time_ms": wall_time_ms,
-                "response_length": 0,
-                "payload_sizes": {
-                    "briefing_json": len(briefing_json),
-                    "prompt_total": len(user_prompt),
-                    "save_memory_summary": len(save_memory_summary or ""),
-                },
-                "error": str(e),
-                "model": selected_model,
-                "model_display": display_model_name(selected_model),
-                "provider": provider_config.provider,
-                "routing": None,
-            }
-            self._call_local.stats = stats
-            self._last_call_stats = stats
-            if isinstance(e, AdvisorProviderError):
-                cause = local_failure_cause(e)
-                if cause is not None and not e.reference:
-                    e.reference = error_reference(cause)
-                    logger.warning("Advisor provider error %s caused by [%s]", e.code, e.reference)
+            return self._finalize_precomputed_reply(ctx=ctx, generation=generation)
+        except Exception as exc:
+            normalized = self._handle_precomputed_error(ctx, exc)
+            if normalized is exc:
                 raise
-            # Never return a raw exception as Advisor prose: it reads as an answer,
-            # hides the type and location, and can expose local paths (#86).
-            reference = error_reference(e)
-            logger.exception("Advisor request failed [%s]", reference)
-            raise AdvisorProviderError(
-                "The Advisor hit an unexpected internal error. Please try again.",
-                code="ADVISOR_INTERNAL_ERROR",
-                status_code=500,
-                diagnostics=stats["diagnostics"],
-                reference=reference,
-            ) from e
+            raise normalized from exc
+
+    def ask_precomputed_stream(
+        self,
+        question: str,
+        session_key: str,
+        save_id: str | None = None,
+        history_context: str | None = None,
+        model_name: str | None = None,
+        model_routing_mode: str | None = None,
+        language: str | None = None,
+        source: AdvisorSource | None = None,
+        restored_turns: list[dict[str, Any]] | None = None,
+        persist_memory: bool = True,
+        cancel_event: threading.Event | None = None,
+    ) -> Iterator[dict[str, Any]]:
+        """Stream incremental deltas and a final AdvisorReply, aborting cleanly on cancel."""
+        ctx = self._prepare_precomputed_ask(
+            question=question,
+            session_key=session_key,
+            save_id=save_id,
+            history_context=history_context,
+            model_name=model_name,
+            model_routing_mode=model_routing_mode,
+            language=language,
+            source=source,
+            restored_turns=restored_turns,
+            persist_memory=persist_memory,
+        )
+        try:
+            generator = ctx["generator"]
+            if generator is None:
+                raise AdvisorProviderError(
+                    f"{ctx['provider_config'].display_name} is not configured for the Advisor",
+                    code="ADVISOR_PROVIDER_NOT_CONFIGURED",
+                    status_code=400,
+                )
+
+            final_generation: AdvisorGenerationResult | None = None
+            for event in stream_from_generator(
+                generator,
+                cancel_event=cancel_event,
+                system_prompt=ctx["ask_system_prompt"],
+                user_prompt=ctx["user_prompt"],
+                model=ctx["explicit_model"],
+                model_routing_mode=ctx["effective_routing_mode"],
+                thinking_level=self._thinking_level,
+                temperature=1.0,
+            ):
+                if cancel_event is not None and cancel_event.is_set():
+                    raise AdvisorRequestCancelledError()
+                if event.kind == "delta":
+                    yield {"type": "delta", "delta": event.delta}
+                elif event.kind == "reset":
+                    yield {"type": "reset"}
+                elif event.kind == "done" and event.result is not None:
+                    final_generation = event.result
+
+            if cancel_event is not None and cancel_event.is_set():
+                raise AdvisorRequestCancelledError()
+            if final_generation is None:
+                raise AdvisorProviderError(
+                    f"{ctx['provider_config'].display_name} did not finish the response",
+                    code="PROVIDER_INVALID_RESPONSE",
+                )
+
+            reply = self._finalize_precomputed_reply(ctx=ctx, generation=final_generation)
+            yield {"type": "done", "reply": reply}
+        except AdvisorRequestCancelledError:
+            raise
+        except Exception as exc:
+            normalized = self._handle_precomputed_error(ctx, exc)
+            if normalized is exc:
+                raise
+            raise normalized from exc
 
     def get_status_data(self) -> dict:
         """Get raw status data for embedding without LLM processing.

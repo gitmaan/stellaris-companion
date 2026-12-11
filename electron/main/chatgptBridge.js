@@ -16,7 +16,9 @@ function createChatGPTBridge(service) {
     if (request.headers.origin || authorization.length !== expected.length || !crypto.timingSafeEqual(authorization, expected)) {
       send(401, { code: 'CHATGPT_RECONNECT', error: 'ChatGPT connection required.' }); return
     }
-    if (request.method !== 'POST' || request.url !== '/generate') { send(404, { error: 'Not found' }); return }
+    if (request.method !== 'POST' || (request.url !== '/generate' && request.url !== '/generate-stream')) {
+      send(404, { error: 'Not found' }); return
+    }
     try {
       let bytes = 0
       const chunks = []
@@ -33,9 +35,44 @@ function createChatGPTBridge(service) {
           || (payload.schemaName && !/^[a-zA-Z0-9_-]{1,64}$/.test(payload.schemaName))) {
         send(400, { code: 'CHATGPT_INVALID_RESPONSE', error: 'Invalid generation request.' }); return
       }
+      if (request.url === '/generate-stream') {
+        const controller = new AbortController()
+        response.on('close', () => {
+          if (!response.writableEnded) controller.abort()
+        })
+        response.writeHead(200, {
+          'Content-Type': 'text/event-stream',
+          'Cache-Control': 'no-store',
+          'X-Accel-Buffering': 'no',
+        })
+        const writeSse = (eventName, data) => {
+          if (response.writableEnded || response.destroyed) return
+          response.write(`event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`)
+        }
+        try {
+          const result = await service.generate(payload, {
+            signal: controller.signal,
+            onDelta: delta => writeSse('delta', { delta }),
+          })
+          writeSse('done', result)
+        } catch (error) {
+          if (error instanceof ChatGPTError) {
+            writeSse('error', { code: error.code, error: error.message, status: error.status })
+          } else {
+            writeSse('error', { code: 'CHATGPT_UNAVAILABLE', error: 'ChatGPT is temporarily unavailable. Please try again.', status: 503 })
+          }
+        } finally {
+          if (!response.writableEnded) response.end()
+        }
+        return
+      }
       const result = await service.generate(payload)
       send(200, result)
     } catch (error) {
+      if (response.headersSent) {
+        if (!response.writableEnded) response.end()
+        return
+      }
       if (error instanceof ChatGPTError) send(error.status, { code: error.code, error: error.message })
       else send(503, { code: 'CHATGPT_UNAVAILABLE', error: 'ChatGPT is temporarily unavailable. Please try again.' })
     }

@@ -62,7 +62,9 @@
       "advisorInfo": "Infos conseiller",
       "sending": "ENVOI",
       "send": "ENVOYER",
-      "label": "Poser une question au conseiller"
+      "label": "Poser une question au conseiller",
+      "stop": "Arrêter",
+      "stopGenerating": "Arrêter la génération de la réponse"
     },
     "message": {
       "latency": "LATENCE : {{seconds}}s",
@@ -81,7 +83,10 @@
       "tokenUsage": "Jetons : {{input}} entrée · {{output}} sortie",
       "tokenUsageCached": "Jetons : {{input}} entrée ({{cached}} en cache) · {{output}} sortie",
       "tokenUsageRecovered": "Jetons (dernière tentative) : {{input}} entrée · {{output}} sortie",
-      "tokenUsageCachedRecovered": "Jetons (dernière tentative) : {{input}} entrée ({{cached}} en cache) · {{output}} sortie"
+      "tokenUsageCachedRecovered": "Jetons (dernière tentative) : {{input}} entrée ({{cached}} en cache) · {{output}} sortie",
+      "streaming": "Diffusion en cours",
+      "stopped": "Réponse arrêtée — non enregistrée dans l'historique.",
+      "stoppedEmpty": "Réponse arrêtée avant la réception du texte."
     },
     "errors": {
       "briefingNotReady": "Le conseiller analyse encore votre sauvegarde. Reessayez dans {{seconds}} secondes.",
@@ -147,7 +152,8 @@
         "Synchronisation avec le surmental",
         "Assimilation des informations",
         "Formation du consensus"
-      ]
+      ],
+      "elapsed": "{{seconds}}s"
     },
     "suggestions": {
       "strategic": [

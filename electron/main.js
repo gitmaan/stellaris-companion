@@ -1742,6 +1742,7 @@ registerBackendIpcHandlers({
   ipcMain,
   validateSender,
   callBackendApiEnvelope,
+  streamBackendSse: (endpoint, options = {}) => backendClient.streamBackendSse(endpoint, options),
   getResolvedLanguage: getResolvedLanguageSetting,
   restartBackend: async () => {
     if (isQuitting) {

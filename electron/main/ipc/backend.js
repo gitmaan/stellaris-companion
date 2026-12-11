@@ -17,6 +17,7 @@ function registerBackendIpcHandlers({
   ipcMain,
   validateSender,
   callBackendApiEnvelope,
+  streamBackendSse,
   getResolvedLanguage,
   restartBackend,
 }) {
@@ -24,6 +25,49 @@ function registerBackendIpcHandlers({
     ...body,
     language: typeof getResolvedLanguage === 'function' ? getResolvedLanguage() : 'en',
   })
+
+  const activeChatStreams = new Map()
+  const monitoredSenders = new Set()
+
+  const cancelStreamsForSender = (senderId) => {
+    for (const [id, entry] of activeChatStreams.entries()) {
+      if (entry.senderId === senderId) {
+        activeChatStreams.delete(id)
+        try {
+          entry.controller.abort()
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }
+
+  const monitorSenderCleanup = (sender) => {
+    if (!sender || typeof sender.id !== 'number' || monitoredSenders.has(sender.id)) return
+    monitoredSenders.add(sender.id)
+    const onNavigate = (_event, _url, isInPlace, isMainFrame) => {
+      if (isMainFrame !== false && !isInPlace) {
+        cancelStreamsForSender(sender.id)
+      }
+    }
+    const onGone = () => {
+      cancelStreamsForSender(sender.id)
+    }
+    if (typeof sender.on === 'function') {
+      sender.on('did-start-navigation', onNavigate)
+      sender.on('render-process-gone', onGone)
+    }
+    if (typeof sender.once === 'function') {
+      sender.once('destroyed', () => {
+        monitoredSenders.delete(sender.id)
+        if (typeof sender.removeListener === 'function') {
+          sender.removeListener('did-start-navigation', onNavigate)
+          sender.removeListener('render-process-gone', onGone)
+        }
+        cancelStreamsForSender(sender.id)
+      })
+    }
+  }
 
   const safeHandle = (channel, handler) => {
     ipcMain.handle(channel, async (event, ...args) => {
@@ -38,6 +82,29 @@ function registerBackendIpcHandlers({
       }
       try {
         return await handler(...args)
+      } catch (error) {
+        return {
+          ok: false,
+          error: error instanceof Error ? error.message : 'IPC handler error',
+          code: 'IPC_HANDLER_ERROR',
+        }
+      }
+    })
+  }
+
+  const safeHandleWithEvent = (channel, handler) => {
+    ipcMain.handle(channel, async (event, ...args) => {
+      try {
+        validateSender(event)
+      } catch (error) {
+        return {
+          ok: false,
+          error: error instanceof Error ? error.message : 'IPC error',
+          code: 'IPC_SENDER_INVALID',
+        }
+      }
+      try {
+        return await handler(event, ...args)
       } catch (error) {
         return {
           ok: false,
@@ -80,6 +147,169 @@ function registerBackendIpcHandlers({
     }
     await restartBackend()
     return { ok: true, data: { restarted: true } }
+  })
+
+  safeHandleWithEvent('backend:chat-stream', async (event, { stream_id, message, session_key, model, model_routing_mode, conversation_id, save_id, request_id } = {}) => {
+    if (typeof streamBackendSse !== 'function') {
+      return await callBackendApiEnvelope('/api/chat', {
+        method: 'POST',
+        timeoutMs: LLM_REQUEST_TIMEOUT_MS,
+        body: JSON.stringify(withLanguage({
+          message,
+          session_key,
+          conversation_id,
+          save_id,
+          request_id,
+          model: model || null,
+          model_routing_mode: model_routing_mode || null,
+        })),
+      })
+    }
+
+    const streamId = typeof stream_id === 'string' ? stream_id.trim().slice(0, 128) : ''
+    if (!streamId) {
+      return { ok: false, error: 'Missing stream_id', code: 'INVALID_REQUEST' }
+    }
+
+    const sender = event.sender
+    const senderId = typeof sender?.id === 'number' ? sender.id : null
+    monitorSenderCleanup(sender)
+
+    const existing = activeChatStreams.get(streamId)
+    if (existing) {
+      if (senderId !== null && existing.senderId !== null && existing.senderId !== senderId) {
+        return { ok: false, error: 'Stream ID belongs to another window', code: 'STREAM_ID_CONFLICT' }
+      }
+      activeChatStreams.delete(streamId)
+      try {
+        existing.controller.abort()
+      } catch {
+        // ignore
+      }
+    }
+
+    const controller = new AbortController()
+    activeChatStreams.set(streamId, { controller, senderId })
+
+    let doneData = null
+    let streamError = null
+
+    const emitToRenderer = (payload) => {
+      if (!sender || (typeof sender.isDestroyed === 'function' && sender.isDestroyed())) return
+      try {
+        sender.send('backend-chat-stream', { stream_id: streamId, ...payload })
+      } catch {
+        // ignore destroyed webContents race
+      }
+    }
+
+    try {
+      await streamBackendSse('/api/chat/stream', {
+        method: 'POST',
+        signal: controller.signal,
+        body: JSON.stringify(withLanguage({
+          message,
+          session_key,
+          conversation_id,
+          save_id,
+          request_id,
+          model: model || null,
+          model_routing_mode: model_routing_mode || null,
+        })),
+        onEvent: ({ event: evName, data }) => {
+          if (controller.signal.aborted) return
+          if (evName === 'delta' && data && typeof data.delta === 'string') {
+            emitToRenderer({ type: 'delta', delta: data.delta })
+          } else if (evName === 'reset') {
+            emitToRenderer({ type: 'reset' })
+          } else if (evName === 'done' && data && typeof data === 'object') {
+            doneData = data
+          } else if (evName === 'error' && data && typeof data === 'object') {
+            streamError = data
+          }
+        },
+      })
+
+      // If a durable `done` frame already arrived before Stop/EOF raced in, honor
+      // the completed turn so the UI never labels a committed turn as unsaved.
+      if (doneData) {
+        return { ok: true, data: doneData }
+      }
+      if (controller.signal.aborted) {
+        return { ok: false, error: 'Request cancelled', code: 'REQUEST_CANCELLED' }
+      }
+      if (streamError) {
+        return {
+          ok: false,
+          error: typeof streamError.error === 'string' ? streamError.error : 'Request failed',
+          code: typeof streamError.code === 'string' ? streamError.code : undefined,
+          http_status: typeof streamError.http_status === 'number' ? streamError.http_status : undefined,
+          details: typeof streamError.reference === 'string' ? { reference: streamError.reference } : undefined,
+        }
+      }
+      return {
+        ok: false,
+        error: 'The Advisor stream closed before finishing.',
+        code: 'BACKEND_STREAM_CLOSED',
+      }
+    } catch (error) {
+      if (doneData) {
+        return { ok: true, data: doneData }
+      }
+      if (controller.signal.aborted || error?.name === 'AbortError') {
+        return { ok: false, error: 'Request cancelled', code: 'REQUEST_CANCELLED' }
+      }
+      if (error && error.name === 'BackendApiError') {
+        return {
+          ok: false,
+          error: error.message,
+          code: error.code,
+          retry_after_ms: error.retryAfterMs,
+          http_status: error.httpStatus,
+          details: error.details,
+        }
+      }
+      return {
+        ok: false,
+        error: error instanceof Error ? error.message : 'Request failed',
+      }
+    } finally {
+      const current = activeChatStreams.get(streamId)
+      if (current && current.controller === controller) {
+        activeChatStreams.delete(streamId)
+      }
+    }
+  })
+
+  safeHandleWithEvent('backend:chat-cancel', async (event, { stream_id } = {}) => {
+    const senderId = typeof event.sender?.id === 'number' ? event.sender.id : null
+    const streamId = typeof stream_id === 'string' ? stream_id.trim() : ''
+    let cancelled = false
+    if (streamId) {
+      const entry = activeChatStreams.get(streamId)
+      if (entry && (senderId === null || entry.senderId === senderId)) {
+        activeChatStreams.delete(streamId)
+        try {
+          entry.controller.abort()
+        } catch {
+          // ignore
+        }
+        cancelled = true
+      }
+    } else if (senderId !== null) {
+      for (const [id, entry] of activeChatStreams.entries()) {
+        if (entry.senderId === senderId) {
+          activeChatStreams.delete(id)
+          try {
+            entry.controller.abort()
+          } catch {
+            // ignore
+          }
+          cancelled = true
+        }
+      }
+    }
+    return { ok: true, data: { cancelled } }
   })
 
   safeHandle('backend:sessions', async () => {

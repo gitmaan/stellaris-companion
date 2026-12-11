@@ -271,9 +271,116 @@ function createBackendClient({
     }
   }
 
+  /**
+   * Stream Server-Sent Events from the Python backend API.
+   *
+   * Throws `BackendApiError` on non-2xx HTTP status before SSE begins.
+   * Invokes `onEvent({ event, data })` for each parsed JSON SSE frame.
+   */
+  async function streamBackendSse(endpoint, options = {}) {
+    const port = getPort()
+    if (!Number.isInteger(port) || port <= 0 || port > 65535) {
+      throw new BackendApiError('Backend is not running', { code: 'BACKEND_UNAVAILABLE' })
+    }
+    const url = `http://${host}:${port}${endpoint}`
+    const { onEvent, signal, ...restOptions } = options
+
+    const response = await fetchImpl(url, {
+      ...restOptions,
+      signal,
+      headers: {
+        ...restOptions.headers,
+        Authorization: `Bearer ${getAuthToken()}`,
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream',
+      },
+    })
+
+    if (!response.ok) {
+      let rawBody = ''
+      try {
+        rawBody = await response.text()
+      } catch (bodyError) {
+        if (signal?.aborted || bodyError?.name === 'AbortError') throw bodyError
+        rawBody = ''
+      }
+      let parsedBody = null
+      if (rawBody) {
+        try {
+          parsedBody = JSON.parse(rawBody)
+        } catch {
+          parsedBody = null
+        }
+      }
+      const { message, code, retryAfterMs, details } = extractBackendErrorFields(parsedBody, rawBody)
+      throw new BackendApiError(message, {
+        httpStatus: response.status,
+        code,
+        retryAfterMs,
+        details,
+      })
+    }
+
+    if (!response.body || typeof response.body.getReader !== 'function') {
+      throw new BackendApiError('Streaming response body unavailable', {
+        httpStatus: response.status,
+        code: 'BACKEND_STREAM_UNAVAILABLE',
+      })
+    }
+
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+
+    const dispatchFrame = (rawFrame) => {
+      const lines = rawFrame.split('\n')
+      let eventName = 'message'
+      const dataLines = []
+      for (const line of lines) {
+        if (!line || line.startsWith(':')) continue
+        if (line.startsWith('event:')) {
+          eventName = line.slice(6).trim() || 'message'
+        } else if (line.startsWith('data:')) {
+          dataLines.push(line.slice(5).trimStart())
+        }
+      }
+      if (dataLines.length === 0) return
+      const rawData = dataLines.join('\n')
+      let parsed = rawData
+      try {
+        parsed = JSON.parse(rawData)
+      } catch {
+        // Leave non-JSON payload as string
+      }
+      if (typeof onEvent === 'function') {
+        onEvent({ event: eventName, data: parsed })
+      }
+    }
+
+    try {
+      while (true) {
+        const { value, done } = await reader.read()
+        buffer += done ? decoder.decode() : decoder.decode(value, { stream: true })
+        buffer = buffer.replace(/\r\n/g, '\n')
+        let boundary
+        while ((boundary = buffer.indexOf('\n\n')) >= 0) {
+          const frame = buffer.slice(0, boundary)
+          buffer = buffer.slice(boundary + 2)
+          if (frame.trim()) dispatchFrame(frame)
+        }
+        if (done) break
+      }
+      if (buffer.trim()) dispatchFrame(buffer)
+    } finally {
+      await reader.cancel().catch(() => {})
+      reader.releaseLock()
+    }
+  }
+
   return {
     callBackendApiOrThrow,
     callBackendApiEnvelope,
+    streamBackendSse,
   }
 }
 

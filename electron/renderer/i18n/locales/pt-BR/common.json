@@ -62,7 +62,9 @@
       "advisorInfo": "Info do conselheiro",
       "sending": "ENVIANDO",
       "send": "ENVIAR",
-      "label": "Perguntar ao conselheiro"
+      "label": "Perguntar ao conselheiro",
+      "stop": "Parar",
+      "stopGenerating": "Parar geração de resposta"
     },
     "message": {
       "latency": "LATENCIA: {{seconds}}s",
@@ -81,7 +83,10 @@
       "tokenUsage": "Tokens: {{input}} entrada · {{output}} saída",
       "tokenUsageCached": "Tokens: {{input}} entrada ({{cached}} em cache) · {{output}} saída",
       "tokenUsageRecovered": "Tokens (tentativa final): {{input}} entrada · {{output}} saída",
-      "tokenUsageCachedRecovered": "Tokens (tentativa final): {{input}} entrada ({{cached}} em cache) · {{output}} saída"
+      "tokenUsageCachedRecovered": "Tokens (tentativa final): {{input}} entrada ({{cached}} em cache) · {{output}} saída",
+      "streaming": "Transmitindo",
+      "stopped": "Resposta interrompida — não salva no histórico.",
+      "stoppedEmpty": "Resposta interrompida antes de receber qualquer texto."
     },
     "errors": {
       "briefingNotReady": "O conselheiro ainda esta analisando seu arquivo de salvamento. Tente novamente em {{seconds}} segundos.",
@@ -147,7 +152,8 @@
         "Sincronizando com a supermente",
         "Assimilando informacoes",
         "Formando consenso"
-      ]
+      ],
+      "elapsed": "{{seconds}}s"
     },
     "suggestions": {
       "strategic": [

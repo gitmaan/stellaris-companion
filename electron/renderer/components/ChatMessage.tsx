@@ -20,6 +20,9 @@ interface ChatMessageProps {
   modelRouting?: ModelRoutingEvent | null
   completion?: GenerationCompletion | null
   isError?: boolean
+  isStreaming?: boolean
+  isStopped?: boolean
+  elapsedSeconds?: number
   actionLabel?: string
   onAction?: () => void
   onReport?: () => void
@@ -112,6 +115,9 @@ const ChatMessage = forwardRef<HTMLDivElement, ChatMessageProps>(function ChatMe
     modelRouting,
     completion,
     isError,
+    isStreaming = false,
+    isStopped = false,
+    elapsedSeconds,
     actionLabel,
     onAction,
     onReport,
@@ -201,6 +207,15 @@ const ChatMessage = forwardRef<HTMLDivElement, ChatMessageProps>(function ChatMe
                  T-{formatTime(timestamp)}
              </span>
           )}
+          {isStreaming && (
+            <span className="inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wide text-accent-cyan/80" role="status">
+              <span className="h-1.5 w-1.5 rounded-full bg-accent-cyan animate-pulse" aria-hidden="true" />
+              <span>{t('chat.message.streaming')}</span>
+              {typeof elapsedSeconds === 'number' && elapsedSeconds > 0 && (
+                <span className="text-white/45">{t('chat.loading.elapsed', { seconds: elapsedSeconds })}</span>
+              )}
+            </span>
+          )}
           {/* Decorative filler line */}
           <div className="flex-1 h-px bg-white/5 group-hover:bg-white/10 transition-colors" />
         </div>
@@ -209,12 +224,38 @@ const ChatMessage = forwardRef<HTMLDivElement, ChatMessageProps>(function ChatMe
         <div className={`${bodyTextSize} leading-relaxed ${isError ? 'text-accent-red' : 'advisor-body-copy text-text-primary/90'}`}>
             {role === 'assistant' ? (
               <div className="markdown-content font-sans">
-                <MessageMarkdown content={content} blockedLinkTitle={t('chat.message.blockedLink')} />
+                {content && <MessageMarkdown content={content} blockedLinkTitle={t('chat.message.blockedLink')} />}
+                {isStreaming && (
+                  <span aria-hidden="true" className="inline-block ml-1 h-3.5 w-1.5 align-middle bg-accent-cyan/80 animate-pulse" />
+                )}
               </div>
             ) : (
               <div className="font-mono text-white/80 whitespace-pre-wrap">{content}</div>
             )}
         </div>
+
+        {isStopped && (
+          <div className="mt-3 border-t border-accent-yellow/30 pt-2.5 text-xs text-accent-yellow/90" data-completion-status="stopped">
+            <p role="status">{content ? t('chat.message.stopped') : t('chat.message.stoppedEmpty')}</p>
+            <div className="mt-2 flex flex-wrap items-center gap-3">
+              {onRetry && (
+                <button
+                  type="button"
+                  onClick={onRetry}
+                  className="rounded border border-accent-cyan/40 px-3 py-1.5 text-xs text-accent-cyan hover:bg-accent-cyan/10"
+                >
+                  {t('visualQuality.retry')}
+                </button>
+              )}
+              {content && (
+                <button type="button" onClick={() => void copy()} className="grid text-left text-xs text-text-secondary hover:text-accent-cyan" aria-label={t('visualQuality.copy')}>
+                  {['copy', 'copied', 'copyFailed'].map(key => <span key={key} className="invisible col-start-1 row-start-1" aria-hidden="true">{t(`visualQuality.${key}`)}</span>)}
+                  <span className="col-start-1 row-start-1" aria-hidden="true">{t(copyState === 'copied' ? 'visualQuality.copied' : copyState === 'failed' ? 'visualQuality.copyFailed' : 'visualQuality.copy')}</span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
 
         {!isUser && !isError && routingNotice && (
           <p role="status" className="mt-2 text-xs text-accent-yellow" title={routingNotice}>
@@ -252,7 +293,7 @@ const ChatMessage = forwardRef<HTMLDivElement, ChatMessageProps>(function ChatMe
         )}
 
         {/* Response actions and optional technical details */}
-        {!isUser && !isError && (
+        {!isUser && !isError && !isStreaming && !isStopped && (
           <div className="mt-2 flex flex-wrap items-start gap-4 border-t border-white/5 pt-2">
               <button type="button" onClick={() => void copy()} className="grid text-left text-xs text-text-secondary hover:text-accent-cyan" aria-label={t('visualQuality.copy')}>
                 {['copy', 'copied', 'copyFailed'].map(key => <span key={key} className="invisible col-start-1 row-start-1" aria-hidden="true">{t(`visualQuality.${key}`)}</span>)}
