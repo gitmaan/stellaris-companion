@@ -24,7 +24,8 @@ dialog shows. The beta.3 line about the second-monitor controls and the betas' t
 lines are not carried over. The maintainer approved them on 2026-12-11; the review
 below then changed two lines to match what the app does (unmet empires are kept from
 the Advisor, not guaranteed unnamed in its replies; an update that cannot install
-leaves the app running, which is not a rollback of a bad install).
+leaves the app running, which is not a rollback of a bad install), and the maintainer
+approved the changed lines.
 
 Stable users who have three recorded saves in a campaign see the one-time donation card.
 The donation service limits registrations per address and per day, and turning
@@ -69,7 +70,11 @@ Not fixed in this release; none loses data or blocks ordinary use:
   The first reviewer separately opened a database written by the v1.1.3 code with the
   release code and found its records kept.
 
-Still to do: the four-platform candidate build, then the tag and publication.
+- On `2ec043d`, every pull-request check passed, including the Linux and Windows
+  desktop journeys, and the four-platform candidate build (run 48733514000) passed.
+  Later commits change only this record.
+
+Still to do: tag the merged main commit as `v1.2.0` and verify the release.
 
 ## Earlier release records
 
