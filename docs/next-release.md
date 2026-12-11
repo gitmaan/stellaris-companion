@@ -1,3 +1,52 @@
+# Beta 1.2.0-beta.4 candidate
+
+The fourth 1.2 beta. Stable remains 1.1.3. It ships one pull request:
+
+- #164: players can donate saves to the maintainer's private test collection, from
+  Settings, the report dialog, or a one-time card shown once a campaign has three
+  recorded saves. The backend writes a copy of each chosen save with player names
+  replaced, and only that copy is uploaded. Donations are anonymous and have no delete
+  control. See [save-donations.md](save-donations.md).
+
+## Feedback service
+
+The donation routes (gitmaan/stellaris-companion-site#15, `164d779`) went live before
+this beta. Migration 0004 was applied to the production database, then the worker was
+deployed (version `2dcdba10`) and its live checks passed. A synthetic donation was
+registered and uploaded, a second registration of the same file was answered as a
+duplicate, and the synthetic donation was then deleted from the database and storage.
+
+## Review
+
+#164 merged after its required checks passed, but its Linux desktop journeys, which are
+not a required check, had failed: the new one-time invitation card appeared in test
+profiles whose campaign has three saves. As an `<aside>` it made the Chronicle
+journeys' navigation lookup ambiguous, and it covered controls other journeys click.
+Fixed on this branch: the card is a plain group, its dismissal is kept in the app's
+settings, and test profiles never show it unless a journey asks for it
+(`E2E_DONATION_PROMPT=1`). A new journey covers the card and its dismissal.
+
+## Release validation
+
+On #164's branch, which differs from this one only in the version, notes and the
+card fix above:
+
+- 1237 Python tests pass (31 skipped), 210 desktop unit tests pass, the renderer
+  typechecks and every locale is complete.
+- The new donation journey (`e2e/save-donations.spec.js`) and the report-save journey
+  pass locally; the full Linux and Windows journeys passed in CI.
+
+- On this branch, the donation journeys and the Chronicle, continuity and campaign
+  history journeys that failed in CI pass locally; 211 desktop unit tests pass.
+- In CI on `65ad956`, every check passed, including the Linux desktop journeys.
+- The four-platform candidate build of `65ad956` (run 48711915206) passed. Later
+  commits change only this record.
+- The maintainer approved the release notes.
+
+Still to do: tag the merged main commit as `v1.2.0-beta.4` and verify the release.
+
+## Earlier release records
+
 # Beta 1.2.0-beta.3 candidate
 
 The third 1.2 beta. Stable remains 1.1.3. It ships six pull requests from one review
@@ -73,7 +122,15 @@ On this branch (main at #162, `f1c7cc0`, plus the version and notes):
 Not done: no real history database was migrated from v13 to v15; the migration is
 covered by tests that drop the new columns and upgrade.
 
-Still to do: tag the merged main commit as `v1.2.0-beta.3` and verify the release.
+## Publication
+
+`v1.2.0-beta.3` was pushed on `c210b05` (main at #163), and the publishing workflow
+(run 48700180820) passed on all four platforms at the first attempt.
+
+- The release is published as a prerelease; 1.1.3 remains the latest stable.
+- The three `beta*.yml` feeds say 1.2.0-beta.3, and the size of every payload they name
+  matches the published asset. The Linux AppImage's SHA-512 matches its feed; the other
+  installers' checksums were not rechecked.
 
 ## Earlier release records
 

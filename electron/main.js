@@ -1898,6 +1898,7 @@ const saveDonationService = createSaveDonationService({
   directory: path.join(app.getPath('userData'), 'save-donation-staging'),
   store, getSecret, setSecret,
   appVersion: app.getVersion(),
+  suppressPrompt: IS_E2E && process.env.E2E_DONATION_PROMPT !== '1',
   listCandidates: () => callBackendApiOrThrow('/api/save-donations/candidates', { timeoutMs: 30000 }),
   prepare: input => callBackendApiOrThrow('/api/save-donations/prepare', { method: 'POST', body: JSON.stringify(input), timeoutMs: 120000 }),
   notify: progress => {

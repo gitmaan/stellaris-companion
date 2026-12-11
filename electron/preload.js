@@ -88,6 +88,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     donate: input => ipcRenderer.invoke('save-donations:donate', input),
     retry: id => ipcRenderer.invoke('save-donations:retry', id),
     list: () => ipcRenderer.invoke('save-donations:list'),
+    promptState: () => ipcRenderer.invoke('save-donations:promptState'),
+    dismissPrompt: () => ipcRenderer.invoke('save-donations:dismissPrompt'),
     onProgress: callback => createManagedListener('save-donations:progress', callback),
   },
   getPlatformInfo: () => ({ platform: process.platform, arch: process.arch }),

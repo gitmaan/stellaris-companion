@@ -21,7 +21,7 @@ const text = (value, length) => typeof value === 'string' ? value.replace(/[\x00
  * this service's staging folder; only that copy is uploaded. Donations have no
  * delete credential: the upload token is kept only until the upload finishes.
  */
-function createSaveDonationService({ directory, store, getSecret, setSecret, listCandidates, prepare, appVersion = '', fetchImpl = globalThis.fetch, notify = () => {}, baseUrl = 'https://feedback.galacticfilingcabinet.com' }) {
+function createSaveDonationService({ directory, store, getSecret, setSecret, listCandidates, prepare, appVersion = '', suppressPrompt = false, fetchImpl = globalThis.fetch, notify = () => {}, baseUrl = 'https://feedback.galacticfilingcabinet.com' }) {
   const selections = new Map()
   const active = new Set()
   const file = id => {
@@ -155,11 +155,14 @@ function createSaveDonationService({ directory, store, getSecret, setSecret, lis
     }
     return results
   }
-  return { candidates, donate, retry: upload, list }
+  // The one-time invitation card. Automated test profiles never show it unless asked.
+  const promptState = async () => ({ show: !suppressPrompt && store.get('saveDonationPromptDismissed') !== true })
+  const dismissPrompt = async () => { store.set('saveDonationPromptDismissed', true) }
+  return { candidates, donate, retry: upload, list, promptState, dismissPrompt }
 }
 
 function registerSaveDonationIpc({ ipcMain, validateSender, service }) {
-  for (const method of ['candidates', 'donate', 'retry', 'list']) {
+  for (const method of ['candidates', 'donate', 'retry', 'list', 'promptState', 'dismissPrompt']) {
     ipcMain.handle(`save-donations:${method}`, async (event, input) => {
       validateSender(event)
       try { return { ok: true, data: await service[method](input) } }
