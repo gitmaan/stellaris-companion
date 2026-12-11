@@ -16,20 +16,33 @@ deployed (version `2dcdba10`) and its live checks passed. A synthetic donation w
 registered and uploaded, a second registration of the same file was answered as a
 duplicate, and the synthetic donation was then deleted from the database and storage.
 
+## Review
+
+#164 merged after its required checks passed, but its Linux desktop journeys, which are
+not a required check, had failed: the new one-time invitation card appeared in test
+profiles whose campaign has three saves. As an `<aside>` it made the Chronicle
+journeys' navigation lookup ambiguous, and it covered controls other journeys click.
+Fixed on this branch: the card is a plain group, its dismissal is kept in the app's
+settings, and test profiles never show it unless a journey asks for it
+(`E2E_DONATION_PROMPT=1`). A new journey covers the card and its dismissal.
+
 ## Release validation
 
-On #164's branch, which differs from this one only in the version and notes:
+On #164's branch, which differs from this one only in the version, notes and the
+card fix above:
 
 - 1237 Python tests pass (31 skipped), 210 desktop unit tests pass, the renderer
   typechecks and every locale is complete.
 - The new donation journey (`e2e/save-donations.spec.js`) and the report-save journey
   pass locally; the full Linux and Windows journeys passed in CI.
 
+- On this branch, the donation journeys and the Chronicle, continuity and campaign
+  history journeys that failed in CI pass locally; 211 desktop unit tests pass.
 - The maintainer approved the release notes.
 
-Still to do: the four-platform candidate build of this branch at `474f855` must pass
-(later commits change only this record), then tag the merged main commit as
-`v1.2.0-beta.4` and verify the release.
+Still to do: the Linux desktop journeys and the four-platform candidate build of this
+branch must pass, then tag the merged main commit as `v1.2.0-beta.4` and verify the
+release.
 
 ## Earlier release records
 

@@ -117,3 +117,15 @@ test('donations are unavailable when the service does not accept them', async t 
   const { service } = await fixture(t, { enabled: false })
   await assert.rejects(service.candidates(), /unavailable/)
 })
+
+test('the invitation card shows until dismissed, and never in suppressed test profiles', async () => {
+  const values = new Map()
+  const store = { get: (key, fallback) => values.get(key) ?? fallback, set: (key, value) => values.set(key, value) }
+  const base = { directory: os.tmpdir(), store, getSecret: () => null, setSecret: () => {}, listCandidates: async () => ({}), prepare: async () => ({}) }
+  const service = createSaveDonationService(base)
+  assert.deepEqual(await service.promptState(), { show: true })
+  await service.dismissPrompt()
+  assert.deepEqual(await service.promptState(), { show: false })
+  values.clear()
+  assert.deepEqual(await createSaveDonationService({ ...base, suppressPrompt: true }).promptState(), { show: false })
+})

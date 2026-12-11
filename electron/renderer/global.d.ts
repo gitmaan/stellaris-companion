@@ -379,6 +379,8 @@ declare global {
         donate: (input: { selectionIds: string[]; consent: true; consentVersion: string; note: string }) => Promise<ReportSaveResult<SaveDonationOutcome[]>>
         retry: (id: string) => Promise<ReportSaveResult<SaveDonationRecord>>
         list: () => Promise<ReportSaveResult<SaveDonationRecord[]>>
+        promptState: () => Promise<ReportSaveResult<{ show: boolean }>>
+        dismissPrompt: () => Promise<ReportSaveResult<void>>
         onProgress: (callback: (progress: { id: string; stage: string; percent: number }) => void) => () => void
       }
       getPlatformInfo: () => { platform: string; arch: string }
