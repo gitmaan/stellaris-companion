@@ -43,6 +43,7 @@ export interface SocketAttachment {
   userId: string
   authenticated: boolean
   connectedAt: number
+  capabilities?: string[]
 }
 
 /**
@@ -60,6 +61,7 @@ export interface PendingRequest {
   interactionToken: string
   interactionId?: string
   appId: string
+  ephemeral?: boolean
   createdAt: number
   expiresAt: number
   deliveryExpiresAt?: number
@@ -128,6 +130,21 @@ function receiptStorageKey(interactionId: string): string {
   return `${RECEIPT_PREFIX}${interactionId}`
 }
 
+function sanitizeCapabilities(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const caps: string[] = []
+  for (const item of raw) {
+    if (typeof item === 'string') {
+      const trimmed = item.trim()
+      if (trimmed && trimmed.length <= 64 && !caps.includes(trimmed)) {
+        caps.push(trimmed)
+        if (caps.length >= 16) break
+      }
+    }
+  }
+  return caps.length > 0 ? caps : undefined
+}
+
 function readSocketAttachment(ws: WebSocket): SocketAttachment | null {
   try {
     const raw = ws.deserializeAttachment() as Partial<SocketAttachment> | null
@@ -140,10 +157,12 @@ function readSocketAttachment(ws: WebSocket): SocketAttachment | null {
       typeof raw.connectedAt === 'number' &&
       Number.isFinite(raw.connectedAt)
     ) {
+      const capabilities = sanitizeCapabilities(raw.capabilities)
       return {
         userId: raw.userId,
         authenticated: true,
         connectedAt: raw.connectedAt,
+        ...(capabilities ? { capabilities } : {}),
       }
     }
   } catch {
@@ -455,10 +474,12 @@ export class UserSession {
     this.closePriorSockets(ws)
 
     // Refresh serialized attachment and persisted session timestamp
+    const capabilities = sanitizeCapabilities(msg.capabilities) ?? attachment.capabilities
     ws.serializeAttachment({
       userId: attachment.userId,
       authenticated: true,
       connectedAt: attachment.connectedAt,
+      ...(capabilities ? { capabilities } : {}),
     } satisfies SocketAttachment)
 
     this.userId = attachment.userId
@@ -544,6 +565,7 @@ export class UserSession {
       interactionToken: pending.interactionToken,
       ...(pending.interactionId ? { interactionId: pending.interactionId } : {}),
       appId: pending.appId,
+      ephemeral: pending.ephemeral !== false,
       createdAt: pending.createdAt,
       expiresAt: pending.expiresAt,
       deliveryExpiresAt: pending.deliveryExpiresAt ?? pending.createdAt + DISCORD_TOKEN_TTL_MS,
@@ -609,10 +631,12 @@ export class UserSession {
 
     const leaseExpired =
       Boolean(pending.delivering) && (pending.deliveryStartedAt ?? 0) + DELIVERY_LEASE_MS <= startNow
+    const ephemeral = pending.ephemeral !== false
     let workingPending: PendingRequest = {
       interactionToken: pending.interactionToken,
       ...(pending.interactionId ? { interactionId: pending.interactionId } : {}),
       appId: pending.appId,
+      ephemeral,
       createdAt: pending.createdAt,
       expiresAt: pending.expiresAt,
       deliveryExpiresAt: pending.deliveryExpiresAt ?? pending.createdAt + DISCORD_TOKEN_TTL_MS,
@@ -638,13 +662,13 @@ export class UserSession {
                 workingPending.appId,
                 workingPending.interactionToken,
                 chunks[i],
-                true
+                ephemeral
               )
             : await createFollowUpMessage(
                 workingPending.appId,
                 workingPending.interactionToken,
                 chunks[i],
-                true // ephemeral
+                ephemeral
               )
 
         if (!res.ok) {
@@ -661,7 +685,7 @@ export class UserSession {
                 workingPending.appId,
                 workingPending.interactionToken,
                 '❌ Unable to deliver the response to Discord. Please try again.',
-                true
+                ephemeral
               )
             } catch {
               // Best-effort fallback only
@@ -713,6 +737,7 @@ export class UserSession {
           interactionToken: workingPending.interactionToken,
           ...(workingPending.interactionId ? { interactionId: workingPending.interactionId } : {}),
           appId: workingPending.appId,
+          ephemeral: workingPending.ephemeral !== false,
           createdAt: workingPending.createdAt,
           expiresAt: workingPending.expiresAt,
           deliveryExpiresAt: workingPending.deliveryExpiresAt,
@@ -874,10 +899,27 @@ export class UserSession {
       )
     }
 
+    const ephemeral = command.ephemeral !== false
+    if (!ephemeral) {
+      const attachment = readSocketAttachment(electronSocket)
+      const supportsPublicAsk = Boolean(attachment?.capabilities?.includes('public_ask'))
+      if (!supportsPublicAsk) {
+        for (const expiredItem of expiredToNotify) {
+          await this.sendTimeoutNotification(expiredItem)
+        }
+        await this.scheduleNextAlarm()
+        return new Response(
+          JSON.stringify({ error: 'CLIENT_UPDATE_REQUIRED' }),
+          { status: 409, headers: { 'Content-Type': 'application/json' } }
+        )
+      }
+    }
+
     const pending: PendingRequest = {
       interactionToken,
       ...(interactionId ? { interactionId } : {}),
       appId,
+      ephemeral,
       createdAt: now,
       expiresAt: now + RESPONSE_TIMEOUT_MS,
       deliveryExpiresAt: now + DISCORD_TOKEN_TTL_MS,
@@ -901,6 +943,8 @@ export class UserSession {
           userId: commandUserId || resolvedUserId,
           guildId: command.guildId,
           channelId: command.channelId,
+          timeoutMs: Math.max(0, pending.expiresAt - now),
+          ephemeral,
         })
       )
     } catch {
@@ -939,7 +983,7 @@ export class UserSession {
         pending.appId,
         pending.interactionToken,
         TIMEOUT_MESSAGE,
-        true
+        pending.ephemeral !== false
       )
     } catch (error) {
       console.error(

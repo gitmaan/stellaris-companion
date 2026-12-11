@@ -451,7 +451,8 @@
       "communications": "通信リレー",
       "updates": "ソフトウェア更新",
       "diagnostics": "診断",
-      "mcpRelay": "MCP リレー"
+      "mcpRelay": "MCP リレー",
+      "window": "ウィンドウとショートカット"
     },
     "panels": {
       "geminiAccess": "Gemini モデルアクセス",
@@ -460,7 +461,8 @@
       "discordLink": "Discord 接続",
       "updateChannel": "更新トラック",
       "advisorAccess": "AI セットアップ",
-      "mcpRelay": "AI アプリの接続"
+      "mcpRelay": "AI アプリの接続",
+      "windowControls": "サブモニター操作"
     },
     "api": {
       "label": "API キー",
@@ -831,6 +833,24 @@
       "stellarisCyan": "イオンシアン",
       "tacticaGreen": "タクティカグリーン",
       "commandAmber": "コマンドアンバー"
+    },
+    "window": {
+      "alwaysOnTop": "常に手前に表示",
+      "alwaysOnTopHelp": "プレイ中も Stellaris Companion を他のウィンドウより手前に保ちます。",
+      "pinned": "固定中",
+      "unpinned": "オフ",
+      "globalHotkey": "グローバル表示／非表示ショートカット",
+      "globalHotkeyHelp": "ゲーム中から Companion を呼び出したり隠したりする任意のグローバルショートカットです。",
+      "hotkeyOff": "オフ（無効）",
+      "hotkeyCustom": "カスタムショートカット…",
+      "hotkeyCustomLabel": "ショートカット（例: ALT+F9）",
+      "hotkeyActive": "有効なショートカット：{{shortcut}}",
+      "hotkeyModifierRequired": "入力やゲーム操作と競合しないよう、Ctrl・Cmd・Alt・Super のいずれかを含めてください。",
+      "hotkeyInvalid": "ショートカットの形式が無効です。Ctrl+Shift+S や Alt+F9 のように修飾キーとキーを指定してください。",
+      "hotkeyConflict": "このショートカットを登録できませんでした。他のアプリが使用中の可能性があります。",
+      "inAppShortcuts": "アプリ内ショートカット",
+      "inAppShortcutsHelp": "Ctrl/Cmd+1 アドバイザー ・ Ctrl/Cmd+2 クロニクル ・ Ctrl/Cmd+3 設定 ・ Ctrl/Cmd+N 新規チャット ・ Ctrl/Cmd +/-/0 文字サイズ",
+      "hotkeyReserved": "このショートカットは標準のシステム操作や文字入力と競合します。Ctrl+Shift+S や Alt+F9 など別の組み合わせを選択してください。"
     }
   },
   "update": {
@@ -993,7 +1013,10 @@
       "cloudDisclosure": "質問すると、関連するキャンペーン情報が {{provider}} に送信されます。",
       "openRouterSignIn": "OpenRouterでログイン",
       "loadingSettings": "保存された接続を読み込んでいます…",
-      "settingsLoadError": "保存された接続を読み込めませんでした。再試行するか、現在の設定を保持するには後で設定してください。"
+      "settingsLoadError": "保存された接続を読み込めませんでした。再試行するか、現在の設定を保持するには後で設定してください。",
+      "advisorOnlyTitle": "アドバイザー利用可能（クロニクル制限あり）",
+      "advisorOnlyHint": "このモデルはアドバイザーチャットに利用できます。クロニクル用の構造化出力対応モデルは後から設定で変更できます。",
+      "useForAdvisorOnly": "アドバイザー専用で使用"
     }
   },
   "advisorPanel": {
@@ -1033,7 +1056,8 @@
       "connected": "接続済み",
       "disconnected": "未接続",
       "notConfigured": "未設定",
-      "quit": "終了"
+      "quit": "終了",
+      "alwaysOnTop": "常に手前に表示"
     },
     "dialogs": {
       "selectSaveFolder": "Stellarisのセーブフォルダーを選択",
@@ -1352,5 +1376,9 @@
       "milestones": "キャンペーンの節目",
       "milestonesTruncated": "全{{total}}件中 {{shown}}件の主要な節目を表示"
     }
+  },
+  "window": {
+    "pinAria": "ウィンドウを常に手前に固定",
+    "unpinAria": "ウィンドウの固定を解除"
   }
 }

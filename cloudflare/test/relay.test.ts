@@ -1608,4 +1608,221 @@ describe('Worker endpoints', () => {
       globalThis.fetch = origFetch
     }
   })
+
+  it('supports opt-in public /ask with allowed_mentions disabled, relative timeoutMs, and rejects legacy clients lacking public_ask', async () => {
+    const { publicKeyHex, privateKey } = await createEd25519KeyPairHex()
+    const nowSec = Math.floor(Date.now() / 1000)
+
+    const doEnv: DOEnv = {
+      DISCORD_APP_ID: '1460412463282524231',
+      DISCORD_PUBLIC_KEY: publicKeyHex,
+      RELAY_SIGNING_SECRET: 'test-secret',
+    }
+    const ctx = new MockDurableObjectState()
+    const legacySocket = new MockWebSocket()
+    legacySocket.serializeAttachment({
+      userId: 'mp-user-1',
+      authenticated: true,
+      connectedAt: Date.now() - 1000,
+    })
+    ctx.acceptWebSocket(legacySocket)
+    const session = new UserSession(ctx as unknown as DurableObjectState, doEnv)
+
+    const env: WorkerEnv = {
+      USER_SESSIONS: {
+        idFromName(name: string) {
+          return name as unknown as DurableObjectId
+        },
+        get() {
+          return {
+            fetch(input: RequestInfo | URL, init?: RequestInit) {
+              const req = input instanceof Request ? input : new Request(input, init)
+              return session.fetch(req)
+            },
+          } as unknown as DurableObjectStub
+        },
+      } as unknown as DurableObjectNamespace,
+      DISCORD_APP_ID: doEnv.DISCORD_APP_ID,
+      DISCORD_PUBLIC_KEY: publicKeyHex,
+      RELAY_SIGNING_SECRET: 'test-secret',
+    }
+
+    const waitPromises: Promise<unknown>[] = []
+    const execCtx = {
+      waitUntil(p: Promise<unknown>) {
+        waitPromises.push(p)
+      },
+      passThroughOnException() {},
+    } as unknown as ExecutionContext
+
+    const webhookPayloads: Array<{
+      content?: string
+      flags?: number
+      allowed_mentions?: { parse?: string[] }
+    }> = []
+    const origFetch = globalThis.fetch
+    try {
+      globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+        webhookPayloads.push(
+          JSON.parse(String(init?.body ?? '{}')) as {
+            content?: string
+            flags?: number
+            allowed_mentions?: { parse?: string[] }
+          }
+        )
+        return new Response('{}', { status: 200 })
+      }) as typeof fetch
+
+      // 0. Legacy desktop socket (without public_ask capability) rejects public: true safely
+      const legacyPublicBody = JSON.stringify({
+        id: 'int-public-legacy',
+        application_id: env.DISCORD_APP_ID,
+        type: InteractionType.APPLICATION_COMMAND,
+        token: 'tok_public_legacy',
+        user: { id: 'mp-user-1', username: 'admiral', discriminator: '0' },
+        data: {
+          id: 'cmd-1',
+          name: 'ask',
+          options: [
+            { name: 'question', type: 3, value: 'Share fleet intel?' },
+            { name: 'public', type: 5, value: true },
+          ],
+        },
+      })
+      const legacyReq = await signDiscordRequest(
+        'https://relay.example/discord/interaction',
+        legacyPublicBody,
+        nowSec,
+        privateKey,
+        { 'CF-Connecting-IP': '203.0.113.88' }
+      )
+      const legacyRes = await app.fetch(legacyReq, env, execCtx)
+      assert.equal(legacyRes.status, 200)
+      await Promise.all(waitPromises.splice(0))
+      assert.equal(legacySocket.sent.length, 0)
+      assert.equal(webhookPayloads.length, 1)
+      assert.match(webhookPayloads[0].content ?? '', /newer version/i)
+      assert.deepEqual(webhookPayloads[0].allowed_mentions, { parse: [] })
+
+      // Upgrade to a modern socket advertising public_ask + relative_timeout via auth handshake
+      const activeSocket = new MockWebSocket()
+      activeSocket.serializeAttachment({
+        userId: 'mp-user-1',
+        authenticated: true,
+        connectedAt: Date.now(),
+      })
+      ctx.acceptWebSocket(activeSocket)
+      await session.webSocketMessage(
+        activeSocket as unknown as WebSocket,
+        JSON.stringify({
+          type: 'auth',
+          userId: 'mp-user-1',
+          capabilities: ['public_ask', 'relative_timeout'],
+        })
+      )
+      activeSocket.sent.length = 0
+
+      // 1. public: true -> non-ephemeral deferred ACK + SUPPRESS_EMBEDS + allowed_mentions: { parse: [] }
+      const publicBody = JSON.stringify({
+        id: 'int-public-1',
+        application_id: env.DISCORD_APP_ID,
+        type: InteractionType.APPLICATION_COMMAND,
+        token: 'tok_public_1',
+        user: { id: 'mp-user-1', username: 'admiral', discriminator: '0' },
+        data: {
+          id: 'cmd-1',
+          name: 'ask',
+          options: [
+            { name: 'question', type: 3, value: 'Share fleet intel?' },
+            { name: 'public', type: 5, value: true },
+          ],
+        },
+      })
+      const publicReq = await signDiscordRequest(
+        'https://relay.example/discord/interaction',
+        publicBody,
+        nowSec,
+        privateKey,
+        { 'CF-Connecting-IP': '203.0.113.88' }
+      )
+      const publicRes = await app.fetch(publicReq, env, execCtx)
+      assert.equal(publicRes.status, 200)
+      const publicAck = (await publicRes.json()) as { type: number; data?: { flags?: number } }
+      assert.equal(publicAck.type, InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE)
+      assert.equal(publicAck.data?.flags, undefined)
+
+      await Promise.all(waitPromises.splice(0))
+      assert.equal(activeSocket.sent.length, 1)
+      const forwardedPublic = JSON.parse(activeSocket.sent[0]) as {
+        type: string
+        timeoutMs?: number
+        deadlineAt?: number
+        ephemeral?: boolean
+      }
+      assert.equal(forwardedPublic.type, 'ask')
+      assert.equal(forwardedPublic.ephemeral, false)
+      assert.equal(forwardedPublic.deadlineAt, undefined)
+      assert.equal(typeof forwardedPublic.timeoutMs, 'number')
+      assert.ok((forwardedPublic.timeoutMs as number) > 0 && (forwardedPublic.timeoutMs as number) <= RESPONSE_TIMEOUT_MS)
+
+      await session.webSocketMessage(
+        activeSocket as unknown as WebSocket,
+        JSON.stringify({
+          type: 'response',
+          interactionToken: 'tok_public_1',
+          text: `@everyone ${'A'.repeat(1900)}\n\n${'B'.repeat(400)}`,
+        })
+      )
+      assert.equal(webhookPayloads.length, 3)
+      assert.equal(webhookPayloads[1].flags, MessageFlags.SUPPRESS_EMBEDS)
+      assert.deepEqual(webhookPayloads[1].allowed_mentions, { parse: [] })
+      assert.equal(webhookPayloads[2].flags, MessageFlags.SUPPRESS_EMBEDS)
+      assert.deepEqual(webhookPayloads[2].allowed_mentions, { parse: [] })
+
+      // 2. Default (no public flag) stays ephemeral end-to-end with allowed_mentions: { parse: [] }
+      const privateBody = JSON.stringify({
+        id: 'int-private-1',
+        application_id: env.DISCORD_APP_ID,
+        type: InteractionType.APPLICATION_COMMAND,
+        token: 'tok_private_1',
+        user: { id: 'mp-user-1', username: 'admiral', discriminator: '0' },
+        data: {
+          id: 'cmd-1',
+          name: 'ask',
+          options: [{ name: 'question', type: 3, value: 'Secret plan?' }],
+        },
+      })
+      const privateReq = await signDiscordRequest(
+        'https://relay.example/discord/interaction',
+        privateBody,
+        nowSec,
+        privateKey,
+        { 'CF-Connecting-IP': '203.0.113.88' }
+      )
+      const privateRes = await app.fetch(privateReq, env, execCtx)
+      const privateAck = (await privateRes.json()) as { data?: { flags?: number } }
+      assert.equal(privateAck.data?.flags, MessageFlags.EPHEMERAL)
+      await Promise.all(waitPromises.splice(0))
+
+      const forwardedPrivate = JSON.parse(activeSocket.sent[1]) as {
+        timeoutMs?: number
+        ephemeral?: boolean
+      }
+      assert.equal(forwardedPrivate.ephemeral, true)
+      assert.equal(typeof forwardedPrivate.timeoutMs, 'number')
+
+      await session.webSocketMessage(
+        activeSocket as unknown as WebSocket,
+        JSON.stringify({
+          type: 'response',
+          interactionToken: 'tok_private_1',
+          text: 'Keep it quiet.',
+        })
+      )
+      assert.equal(webhookPayloads[3].flags, MessageFlags.EPHEMERAL)
+      assert.deepEqual(webhookPayloads[3].allowed_mentions, { parse: [] })
+    } finally {
+      globalThis.fetch = origFetch
+    }
+  })
 })

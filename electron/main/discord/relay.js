@@ -5,6 +5,114 @@ const WebSocket = require('ws')
 const SAFE_DISCORD_ERROR_REPLY =
   '⚠️ Sorry, the Stellaris Companion advisor could not process your request right now. Please check the desktop app and try again.'
 
+const DISCORD_EXPIRED_BEFORE_PROCESSING_REPLY =
+  '⏱️ This request expired before it reached the advisor. Please try again.'
+
+const DISCORD_ERROR_REPLIES_BY_CODE = {
+  NO_SAVE_LOADED:
+    '⚠️ No Stellaris save is currently loaded in Stellaris Companion. Load or save your game and try again.',
+  BRIEFING_NOT_READY:
+    '⏳ Your latest Stellaris save is still being analyzed. Please try again in a few seconds.',
+  COMPANION_NOT_INITIALIZED:
+    '⏳ Stellaris Companion is still starting up. Please try again in a few seconds.',
+  ADVISOR_PROVIDER_NOT_CONFIGURED:
+    '⚙️ Your AI advisor provider is not configured in Stellaris Companion Settings. Please finish setup in the desktop app.',
+  PROVIDER_AUTH_FAILED:
+    '⚙️ Your AI provider credentials need attention in Stellaris Companion Settings before Discord can reply.',
+  CHATGPT_RECONNECT:
+    '⚙️ Your ChatGPT connection needs to be reconnected in Stellaris Companion Settings before Discord can reply.',
+  CHATGPT_INELIGIBLE:
+    '⚙️ Your ChatGPT account cannot be used for advisor replies right now. Check AI setup in Stellaris Companion Settings.',
+  PROVIDER_RATE_LIMITED:
+    '⏱️ Your AI provider is currently rate-limited. Please wait a moment and try again.',
+  CHATGPT_LIMIT:
+    '⏱️ Your ChatGPT usage limit has been reached. Please wait or review usage in Stellaris Companion Settings.',
+  PROVIDER_TIMEOUT:
+    '⏱️ The advisor took too long to respond. Please try a shorter question or check the desktop app.',
+  MESSAGE_TOO_LONG:
+    '⚠️ Your question is too long for the advisor. Please shorten it and try again.',
+  CAMPAIGN_CHANGED:
+    '🔄 Your active campaign changed while preparing a reply. Please ask again.',
+  STORY_CHANGED:
+    '🔄 Your campaign story changed while preparing a reply. Please ask again.',
+}
+
+const DEFAULT_ASK_TIMEOUT_MS = 185_000
+const MAX_ASK_TIMEOUT_MS = 360_000
+const DEADLINE_DELIVERY_BUFFER_MS = 5_000
+const MIN_REMAINING_ASK_MS = 1_000
+const RELAY_CLIENT_CAPABILITIES = ['public_ask', 'relative_timeout']
+
+/**
+ * Map a backend or transport error to a static, user-safe Discord reply.
+ * Never echoes raw internal error messages, file paths, or stack traces.
+ */
+function mapDiscordErrorReply(error) {
+  if (error?.name === 'AbortError') {
+    return DISCORD_ERROR_REPLIES_BY_CODE.PROVIDER_TIMEOUT
+  }
+  const code = typeof error?.code === 'string' ? error.code : ''
+  if (code && Object.prototype.hasOwnProperty.call(DISCORD_ERROR_REPLIES_BY_CODE, code)) {
+    return DISCORD_ERROR_REPLIES_BY_CODE[code]
+  }
+  return SAFE_DISCORD_ERROR_REPLY
+}
+
+function sanitizeFooterSegment(value, maxLength) {
+  if (typeof value !== 'string') return ''
+  const cleaned = value
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/[*_`~|>@<[\]()]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!cleaned) return ''
+  if (cleaned.length <= maxLength) return cleaned
+  return `${cleaned.slice(0, Math.max(1, maxLength - 1)).trimEnd()}…`
+}
+
+/**
+ * Stamp a Discord reply with empire name and game date when reliable metadata is available.
+ * Keeps replies unchanged when neither empireName nor gameDate is known.
+ */
+function formatDiscordReply(rawText, { empireName, gameDate } = {}) {
+  const text = typeof rawText === 'string' && rawText.trim().length > 0
+    ? rawText.trimEnd()
+    : 'No response from advisor'
+  const safeEmpire = sanitizeFooterSegment(empireName, 60)
+  const safeDate = sanitizeFooterSegment(gameDate, 24)
+  if (!safeEmpire && !safeDate) return text
+  const label = safeEmpire && safeDate
+    ? `${safeEmpire} · ${safeDate}`
+    : (safeEmpire || safeDate)
+  return `${text}\n\n— *${label}*`
+}
+
+/**
+ * Derive a local backend timeout and local deadline from a relative timeoutMs budget.
+ * Never compares a remote server's absolute wall-clock timestamp against Date.now(),
+ * so local PC clock skew cannot falsely expire fresh requests.
+ */
+function resolveAskBudget(rawTimeoutMs, receivedAtMs) {
+  if (typeof rawTimeoutMs !== 'number' || !Number.isFinite(rawTimeoutMs)) {
+    return {
+      expired: false,
+      timeoutMs: DEFAULT_ASK_TIMEOUT_MS,
+      localDeadlineAt: receivedAtMs + DEFAULT_ASK_TIMEOUT_MS + DEADLINE_DELIVERY_BUFFER_MS,
+    }
+  }
+  const remaining = Math.floor(rawTimeoutMs - DEADLINE_DELIVERY_BUFFER_MS)
+  if (remaining < MIN_REMAINING_ASK_MS) {
+    return { expired: true, timeoutMs: 0, localDeadlineAt: receivedAtMs }
+  }
+  const clampedTimeout = Math.min(remaining, MAX_ASK_TIMEOUT_MS)
+  const clampedTotal = Math.min(Math.floor(rawTimeoutMs), MAX_ASK_TIMEOUT_MS + DEADLINE_DELIVERY_BUFFER_MS)
+  return {
+    expired: false,
+    timeoutMs: clampedTimeout,
+    localDeadlineAt: receivedAtMs + clampedTotal,
+  }
+}
+
 function createDiscordRelay({
   relayUrl,
   getMainWindow,
@@ -12,8 +120,10 @@ function createDiscordRelay({
   getDiscordTokens,
   ensureValidTokens,
   getResolvedLanguage = () => 'en',
+  getActiveCampaignMeta = () => null,
   WebSocketImpl = WebSocket,
   fetchImpl = globalThis.fetch,
+  now = () => Date.now(),
   reconnectConfig = {},
 }) {
   if (!relayUrl) throw new Error('createDiscordRelay: relayUrl is required')
@@ -27,7 +137,8 @@ function createDiscordRelay({
     initialDelayMs: 1000,      // First retry after 1 second
     maxDelayMs: 30000,         // Cap at 30 seconds
     backoffMultiplier: 2,      // Double each time
-    maxRetries: 10,            // Give up after 10 attempts
+    maxRetries: 10,            // Fast exponential backoff attempts before reporting error
+    steadyRetryDelayMs: 60000, // Slow steady retry after fast retries exhaust (outage/sleep recovery)
     jitterPercent: 20,         // Add ±20% randomness to prevent thundering herd
     ...reconnectConfig,
   }
@@ -42,7 +153,19 @@ function createDiscordRelay({
   let discordRelayLastConnectedAt = null // DISC-016: Track last successful connection time
   let discordRelayError = null // DISC-016: Track error message for error state
   let intentionalDisconnect = false
+  let autoResumeBlocked = false
   let connectGeneration = 0
+
+  // Production oauth.getDiscordTokens() is synchronous; test doubles may be async.
+  function safeGetDiscordTokens() {
+    return Promise.resolve()
+      .then(() => getDiscordTokens())
+      .catch(() => null)
+  }
+
+  function isAttemptCancelled(generation) {
+    return intentionalDisconnect || autoResumeBlocked || generation !== connectGeneration
+  }
 
   function sendToRenderer(channel, payload) {
     const mainWindow = getMainWindow()
@@ -51,11 +174,6 @@ function createDiscordRelay({
     }
   }
 
-  /**
-   * Get the current Discord relay connection state.
-   * DISC-016: Includes lastConnectedAt for showing 'Last connected: X ago' during reconnecting
-   * @returns {Object} Connection state info
-   */
   function getDiscordRelayConnectionState() {
     return {
       state: discordRelayConnectionState,
@@ -66,12 +184,6 @@ function createDiscordRelay({
     }
   }
 
-  /**
-   * Update connection state and notify renderer.
-   * DISC-016: Includes lastConnectedAt and error for full status indicator
-   * @param {string} state - New connection state
-   * @param {string} [errorMsg] - Optional error message for error state
-   */
   function updateDiscordRelayConnectionState(state, errorMsg = null) {
     discordRelayConnectionState = state
     discordRelayError = errorMsg
@@ -84,12 +196,11 @@ function createDiscordRelay({
     })
   }
 
-  /**
-   * Get a relay token from the Cloudflare relay service.
-   *
-   * @param {string} discordAccessToken - Discord OAuth access token
-   * @returns {Promise<string|null>} Relay token or null on failure
-   */
+  function applyJitter(baseDelay) {
+    const jitter = baseDelay * RECONNECT_CONFIG.jitterPercent / 100
+    return Math.max(0, baseDelay + (Math.random() * 2 - 1) * jitter)
+  }
+
   async function fetchRelayToken(discordAccessToken) {
     try {
       const response = await fetchImpl(`${relayUrl}/relay/session`, {
@@ -125,11 +236,12 @@ function createDiscordRelay({
   }
 
   /**
-   * Stop reconnecting and ask the renderer to re-authorize Discord.
-   * Shared by relay close 4001, the relay's auth_error message, a /relay/session 401
-   * that survives a token refresh, and terminal OAuth refresh failures.
+   * Stop reconnecting, invalidate any in-flight connect attempt, and ask the renderer
+   * to re-authorize Discord.
    */
   function requireDiscordReauth(reason) {
+    autoResumeBlocked = true
+    connectGeneration++
     if (discordRelayReconnectTimer) {
       clearTimeout(discordRelayReconnectTimer)
       discordRelayReconnectTimer = null
@@ -138,17 +250,9 @@ function createDiscordRelay({
     sendToRenderer('discord-auth-required', { reason })
   }
 
-  /**
-   * Exchange the Discord access token for a relay token. A 401 means the relay no longer
-   * accepts this Discord token, so refresh it once and retry; a second 401 (or a
-   * terminal refresh failure) means the user must re-authorize.
-   *
-   * @returns {Promise<{token: string|null, userId?: string, transient?: boolean,
-   *   retryAfterMs?: number|null, authRequired?: boolean, reason?: string, aborted?: boolean}>}
-   */
   async function fetchRelaySession(tokens, generation) {
     const first = await fetchRelayToken(tokens.accessToken)
-    if (intentionalDisconnect || generation !== connectGeneration) return { token: null, aborted: true }
+    if (isAttemptCancelled(generation)) return { token: null, aborted: true }
     if (!first.unauthorized) return { ...first, userId: tokens.userId }
 
     console.log('Discord relay: session rejected the Discord token, refreshing once')
@@ -156,7 +260,7 @@ function createDiscordRelay({
     try {
       refreshed = await ensureValidTokens({ forceRefresh: true })
     } catch (error) {
-      if (intentionalDisconnect || generation !== connectGeneration) return { token: null, aborted: true }
+      if (isAttemptCancelled(generation)) return { token: null, aborted: true }
       if (isTerminalTokenError(error)) {
         return {
           token: null,
@@ -167,37 +271,57 @@ function createDiscordRelay({
       console.error('Discord relay: transient token refresh failure:', error?.message || String(error))
       return { token: null, transient: true, retryAfterMs: null, userId: tokens.userId }
     }
-    if (intentionalDisconnect || generation !== connectGeneration) return { token: null, aborted: true }
+    if (isAttemptCancelled(generation)) return { token: null, aborted: true }
 
     const second = await fetchRelayToken(refreshed.accessToken)
-    if (intentionalDisconnect || generation !== connectGeneration) return { token: null, aborted: true }
+    if (isAttemptCancelled(generation)) return { token: null, aborted: true }
     if (second.unauthorized) {
       return { token: null, authRequired: true, reason: 'Discord authorization was rejected' }
     }
     return { ...second, userId: refreshed.userId || tokens.userId }
   }
 
+  function scheduleSteadyRetry(relayToken, userId, generation) {
+    if (isAttemptCancelled(generation)) {
+      return
+    }
+    const steadyDelay = RECONNECT_CONFIG.steadyRetryDelayMs
+    if (!Number.isFinite(steadyDelay) || steadyDelay <= 0) {
+      return
+    }
+    const delay = applyJitter(steadyDelay)
+    console.log(`Discord relay: scheduling slow steady retry in ${Math.round(delay)}ms`)
+    discordRelayReconnectTimer = setTimeout(() => {
+      discordRelayReconnectTimer = null
+      if (isAttemptCancelled(generation)) {
+        return
+      }
+      void reconnectToDiscordRelay(relayToken, userId, generation)
+    }, delay)
+    discordRelayReconnectTimer.unref?.()
+  }
+
   function scheduleSessionRetry(userId, generation, retryAfterMs = null) {
-    if (intentionalDisconnect || generation !== connectGeneration) {
+    if (isAttemptCancelled(generation)) {
       return
     }
     if (discordRelayReconnectTimer) {
       clearTimeout(discordRelayReconnectTimer)
       discordRelayReconnectTimer = null
     }
+    discordRelayUserId = userId
     if (discordRelayRetryCount >= RECONNECT_CONFIG.maxRetries) {
-      console.log('Discord relay: max session retries exceeded, giving up')
+      console.log('Discord relay: max fast session retries exceeded, falling back to slow steady retry')
       updateDiscordRelayConnectionState('error', `Unable to connect after ${RECONNECT_CONFIG.maxRetries} attempts`)
+      scheduleSteadyRetry('', userId, generation)
       return
     }
-    discordRelayUserId = userId
     updateDiscordRelayConnectionState('reconnecting')
     const baseDelay = retryAfterMs !== null ? Math.max(retryAfterMs, discordRelayRetryDelay) : discordRelayRetryDelay
-    const jitter = baseDelay * RECONNECT_CONFIG.jitterPercent / 100
-    const delay = Math.max(0, baseDelay + (Math.random() * 2 - 1) * jitter)
+    const delay = applyJitter(baseDelay)
     discordRelayReconnectTimer = setTimeout(() => {
       discordRelayReconnectTimer = null
-      if (intentionalDisconnect || generation !== connectGeneration) {
+      if (isAttemptCancelled(generation)) {
         return
       }
       discordRelayRetryCount++
@@ -211,7 +335,7 @@ function createDiscordRelay({
   }
 
   function scheduleReconnect(relayToken, userId, generation) {
-    if (intentionalDisconnect || generation !== connectGeneration) {
+    if (isAttemptCancelled(generation)) {
       return
     }
 
@@ -221,21 +345,21 @@ function createDiscordRelay({
     }
 
     if (discordRelayRetryCount >= RECONNECT_CONFIG.maxRetries) {
-      console.log('Discord relay: max retries exceeded, giving up')
+      console.log('Discord relay: max fast retries exceeded, falling back to slow steady retry')
       updateDiscordRelayConnectionState('error', `Unable to connect after ${RECONNECT_CONFIG.maxRetries} attempts`)
+      scheduleSteadyRetry(relayToken, userId, generation)
       return
     }
 
     updateDiscordRelayConnectionState('reconnecting')
 
-    const jitter = discordRelayRetryDelay * RECONNECT_CONFIG.jitterPercent / 100
-    const delay = Math.max(0, discordRelayRetryDelay + (Math.random() * 2 - 1) * jitter)
+    const delay = applyJitter(discordRelayRetryDelay)
 
     console.log(`Discord relay: reconnecting in ${Math.round(delay)}ms (attempt ${discordRelayRetryCount + 1}/${RECONNECT_CONFIG.maxRetries})`)
 
     discordRelayReconnectTimer = setTimeout(() => {
       discordRelayReconnectTimer = null
-      if (intentionalDisconnect || generation !== connectGeneration) {
+      if (isAttemptCancelled(generation)) {
         return
       }
       discordRelayRetryCount++
@@ -248,21 +372,10 @@ function createDiscordRelay({
     discordRelayReconnectTimer.unref?.()
   }
 
-  /**
-   * Connect to the Discord relay WebSocket.
-   * Authenticates with relay_token in Authorization header.
-   *
-   * DISC-008: WebSocket client connecting to Cloudflare DO
-   *
-   * @param {string} relayToken - The relay token from /relay/session
-   * @param {string} userId - The Discord user ID
-   * @returns {Promise<boolean>} True if connection initiated
-   */
   async function connectToDiscordRelay(relayToken, userId, generation = ++connectGeneration) {
-    if (intentionalDisconnect && generation !== connectGeneration) {
+    if (isAttemptCancelled(generation)) {
       return false
     }
-    intentionalDisconnect = false
 
     // Detach any existing socket BEFORE closing it so its asynchronous close event is ignored
     const previousSocket = discordRelaySocket
@@ -275,7 +388,6 @@ function createDiscordRelay({
       }
     }
 
-    // Clear any pending reconnect timer
     if (discordRelayReconnectTimer) {
       clearTimeout(discordRelayReconnectTimer)
       discordRelayReconnectTimer = null
@@ -297,12 +409,13 @@ function createDiscordRelay({
         console.log('Discord relay WebSocket connected')
         discordRelayRetryCount = 0
         discordRelayRetryDelay = RECONNECT_CONFIG.initialDelayMs
-        discordRelayLastConnectedAt = Date.now()
+        discordRelayLastConnectedAt = now()
         updateDiscordRelayConnectionState('connected')
 
         socket.send(JSON.stringify({
           type: 'auth',
           userId: userId,
+          capabilities: RELAY_CLIENT_CAPABILITIES,
         }))
       })
 
@@ -331,16 +444,18 @@ function createDiscordRelay({
     }
   }
 
-  /**
-   * Handle /ask command from Discord relay.
-   * Routes to local Python backend's /api/chat endpoint.
-   *
-   * DISC-008: Route incoming 'ask' messages to POST /api/chat
-   *
-   * @param {Object} message - The ask command message
-   */
-  async function handleDiscordAskCommand(message, socket) {
-    const { interactionToken, question, userId, guildId, channelId } = message
+  function getActiveSocketForUser(userId) {
+    return (
+      discordRelaySocket
+      && discordRelaySocket.readyState === WebSocketImpl.OPEN
+      && (!userId || !discordRelayUserId || String(discordRelayUserId) === String(userId))
+        ? discordRelaySocket
+        : null
+    )
+  }
+
+  async function handleDiscordAskCommand(message, _socket) {
+    const { interactionToken, question, userId, guildId, channelId, timeoutMs, ephemeral } = message
 
     if (!interactionToken || !question) {
       console.error('Discord relay: invalid ask command (missing interactionToken or question)')
@@ -349,36 +464,76 @@ function createDiscordRelay({
 
     console.log(`Discord relay: processing /ask from user ${userId} (length=${String(question).length})`)
 
+    const receivedAt = now()
+    const budget = resolveAskBudget(timeoutMs, receivedAt)
+    if (budget.expired) {
+      console.warn('Discord relay: /ask timeout budget already expired before calling backend')
+      const activeSocket = getActiveSocketForUser(userId)
+      if (activeSocket) {
+        activeSocket.send(JSON.stringify({
+          type: 'response',
+          interactionToken,
+          text: DISCORD_EXPIRED_BEFORE_PROCESSING_REPLY,
+        }))
+      }
+      return
+    }
+
     try {
-      // Build session key per DISC-009 pattern: discord:{user_id}:{guild_id}:{channel_id}
-      const sessionKey = `discord:${userId}:${guildId || 'dm'}:${channelId || 'dm'}`
+      const isPublic = ephemeral === false
+      // Isolate public /ask requests completely from private conversation history & linked-story discussions.
+      const sessionKey = isPublic
+        ? `discord-public:${userId}:${guildId || 'dm'}:${channelId || 'dm'}`
+        : `discord:${userId}:${guildId || 'dm'}:${channelId || 'dm'}`
       const language = typeof getResolvedLanguage === 'function' ? getResolvedLanguage() : 'en'
       const rawRequestSource = message.interactionId || interactionToken
       const requestId = `discord:${crypto.createHash('sha256').update(String(rawRequestSource)).digest('hex').slice(0, 32)}`
 
       const response = await callBackendApiOrThrow('/api/chat', {
         method: 'POST',
-        timeoutMs: 195_000,
+        timeoutMs: budget.timeoutMs,
         body: JSON.stringify({
           message: question,
           session_key: sessionKey,
           language,
           request_id: requestId,
+          ...(isPublic ? { stateless_public: true } : {}),
         }),
       })
 
-      const activeSocket =
-        discordRelaySocket
-        && discordRelaySocket.readyState === WebSocketImpl.OPEN
-        && (!userId || !discordRelayUserId || String(discordRelayUserId) === String(userId))
-          ? discordRelaySocket
-          : null
+      if (now() >= budget.localDeadlineAt) {
+        console.warn('Discord relay: /ask completed after local timeout budget, skipping late reply')
+        return
+      }
 
+      const activeSocket = getActiveSocketForUser(userId)
       if (activeSocket) {
+        const campaignMeta = typeof getActiveCampaignMeta === 'function' ? getActiveCampaignMeta() : null
+        const hasAuthoritativeEmpire = typeof response.empire_name === 'string' && response.empire_name.trim().length > 0
+        const hasMatchingCachedSave = (
+          typeof response.save_id === 'string'
+          && response.save_id.length > 0
+          && typeof campaignMeta?.saveId === 'string'
+          && campaignMeta.saveId.length > 0
+          && response.save_id === campaignMeta.saveId
+          && typeof campaignMeta?.empireName === 'string'
+          && campaignMeta.empireName.trim().length > 0
+        )
+        const matchingEmpire = hasAuthoritativeEmpire
+          ? response.empire_name
+          : (hasMatchingCachedSave ? campaignMeta.empireName : '')
+        const gameDate = typeof response.game_date === 'string' && response.game_date.trim()
+          ? response.game_date
+          : ''
+        const formattedText = formatDiscordReply(
+          response.text || response.response || 'No response from advisor',
+          { empireName: matchingEmpire, gameDate },
+        )
+
         activeSocket.send(JSON.stringify({
           type: 'response',
           interactionToken,
-          text: response.text || response.response || 'No response from advisor',
+          text: formattedText,
         }))
         console.log('Discord relay: sent response back to relay')
       } else {
@@ -387,31 +542,23 @@ function createDiscordRelay({
     } catch (e) {
       console.error('Discord relay: error calling backend:', e instanceof Error ? e.message : String(e))
 
-      const activeSocket =
-        discordRelaySocket
-        && discordRelaySocket.readyState === WebSocketImpl.OPEN
-        && (!userId || !discordRelayUserId || String(discordRelayUserId) === String(userId))
-          ? discordRelaySocket
-          : null
+      if (now() >= budget.localDeadlineAt) {
+        console.warn('Discord relay: /ask failed after local timeout budget, skipping late error reply')
+        return
+      }
 
+      const activeSocket = getActiveSocketForUser(userId)
       // Never expose raw internal error messages to Discord channels
       if (activeSocket) {
         activeSocket.send(JSON.stringify({
           type: 'response',
           interactionToken,
-          text: SAFE_DISCORD_ERROR_REPLY,
+          text: mapDiscordErrorReply(e),
         }))
       }
     }
   }
 
-  /**
-   * Handle incoming message from Discord relay.
-   *
-   * DISC-008: Handle incoming /ask messages and route to backend
-   *
-   * @param {Buffer|string} data - Raw WebSocket message
-   */
   async function handleDiscordRelayMessage(data, socket) {
     try {
       const message = JSON.parse(data.toString())
@@ -423,8 +570,6 @@ function createDiscordRelay({
           break
 
         case 'auth_error':
-          // The relay follows auth_error with close(4001). Detaching the socket means that
-          // close is ignored, so take the same re-auth path here instead of waiting for it.
           console.error('Discord relay auth error:', message.reason)
           if (discordRelaySocket === socket) {
             discordRelaySocket = null
@@ -434,8 +579,14 @@ function createDiscordRelay({
           break
 
         case 'replaced':
-          // Another device connected - don't retry
+          // Another device connected - stop retries, block auto-resume, and invalidate pending attempts
           console.log('Discord relay: connection replaced by another device')
+          autoResumeBlocked = true
+          connectGeneration++
+          if (discordRelayReconnectTimer) {
+            clearTimeout(discordRelayReconnectTimer)
+            discordRelayReconnectTimer = null
+          }
           if (discordRelaySocket === socket) {
             discordRelaySocket = null
           }
@@ -455,16 +606,8 @@ function createDiscordRelay({
     }
   }
 
-  /**
-   * Reconnect to Discord relay, refreshing token if needed.
-   *
-   * DISC-011: Uses ensureValidTokens to auto-refresh Discord tokens before reconnecting
-   *
-   * @param {string} relayToken - Current relay token (may be expired)
-   * @param {string} userId - Discord user ID
-   */
   async function reconnectToDiscordRelay(relayToken, userId, generation) {
-    if (intentionalDisconnect || generation !== connectGeneration) {
+    if (isAttemptCancelled(generation)) {
       return
     }
     try {
@@ -472,29 +615,28 @@ function createDiscordRelay({
       try {
         tokens = await ensureValidTokens()
       } catch (tokenError) {
-        if (intentionalDisconnect || generation !== connectGeneration) return
+        if (isAttemptCancelled(generation)) return
         if (isTerminalTokenError(tokenError)) {
           console.log('Discord relay: authentication expired, need re-auth')
           requireDiscordReauth(tokenError.message === 'TOKEN_EXPIRED' ? 'Token expired' : 'Not authenticated')
           return
         }
-        // Transient refresh error (network/5xx): preserve tokens and retry with backoff
         console.error('Discord relay: transient token refresh failure:', tokenError.message)
         scheduleReconnect(relayToken, userId, generation)
         return
       }
 
-      if (intentionalDisconnect || generation !== connectGeneration) return
+      if (isAttemptCancelled(generation)) return
 
       const tokenResult = await fetchRelaySession(tokens, generation)
-      if (tokenResult.aborted || intentionalDisconnect || generation !== connectGeneration) return
+      if (tokenResult.aborted || isAttemptCancelled(generation)) return
 
       if (tokenResult.authRequired) {
         console.log('Discord relay: relay session rejected Discord authorization, need re-auth')
         requireDiscordReauth(tokenResult.reason)
       } else if (!tokenResult.token) {
         console.log('Discord relay: failed to get fresh relay token')
-        if (relayToken) {
+        if (relayToken && discordRelayRetryCount < RECONNECT_CONFIG.maxRetries) {
           await connectToDiscordRelay(relayToken, userId, generation)
         } else if (tokenResult.transient) {
           scheduleSessionRetry(tokenResult.userId || tokens.userId, generation, tokenResult.retryAfterMs)
@@ -506,17 +648,12 @@ function createDiscordRelay({
       }
     } catch (e) {
       console.error('Discord relay: reconnect failed:', e instanceof Error ? e.message : String(e))
-      if (!intentionalDisconnect && generation === connectGeneration) {
+      if (!isAttemptCancelled(generation)) {
         scheduleReconnect(relayToken, userId, generation)
       }
     }
   }
 
-  /**
-   * Handle WebSocket close event with reconnection logic.
-   *
-   * DISC-008: Reconnection with exponential backoff
-   */
   function handleDiscordRelayClose(code, reason, relayToken, userId, generation) {
     discordRelaySocket = null
 
@@ -532,19 +669,22 @@ function createDiscordRelay({
 
     if (code === 4002) {
       console.log('Discord relay: replaced by another device, not retrying')
+      autoResumeBlocked = true
+      connectGeneration++
+      if (discordRelayReconnectTimer) {
+        clearTimeout(discordRelayReconnectTimer)
+        discordRelayReconnectTimer = null
+      }
       updateDiscordRelayConnectionState('disconnected')
       return
     }
 
-    // All retryable close codes (including 1001/1006) use bounded exponential backoff
     scheduleReconnect(relayToken, userId, generation)
   }
 
-  /**
-   * Disconnect from Discord relay.
-   */
   function disconnectFromDiscordRelay() {
     intentionalDisconnect = true
+    autoResumeBlocked = true
     connectGeneration++
 
     if (discordRelayReconnectTimer) {
@@ -552,7 +692,6 @@ function createDiscordRelay({
       discordRelayReconnectTimer = null
     }
 
-    // Detach socket ref BEFORE closing so its async close event is ignored
     const socket = discordRelaySocket
     discordRelaySocket = null
     if (socket) {
@@ -573,35 +712,40 @@ function createDiscordRelay({
   }
 
   async function resolveValidTokens(generation) {
-    const stored = await getDiscordTokens()
-    if (intentionalDisconnect || generation !== connectGeneration) return { tokens: null, aborted: true }
+    const stored = await safeGetDiscordTokens()
+    if (isAttemptCancelled(generation)) return { tokens: null, aborted: true }
     if (!stored || !stored.accessToken) return { tokens: null, error: 'Not connected to Discord' }
     try {
       const valid = await ensureValidTokens()
-      if (intentionalDisconnect || generation !== connectGeneration) return { tokens: null, aborted: true }
+      if (isAttemptCancelled(generation)) return { tokens: null, aborted: true }
       return { tokens: valid }
     } catch (error) {
-      if (intentionalDisconnect || generation !== connectGeneration) return { tokens: null, aborted: true }
+      if (isAttemptCancelled(generation)) return { tokens: null, aborted: true }
       if (isTerminalTokenError(error)) {
         requireDiscordReauth(error.message === 'TOKEN_EXPIRED' ? 'Token expired' : 'Not authenticated')
         return { tokens: null, error: error.message === 'TOKEN_EXPIRED' ? 'Token expired' : 'Not connected to Discord' }
       }
-      return { tokens: null, error: error instanceof Error ? error.message : 'Token refresh failed' }
+      return {
+        tokens: null,
+        transient: true,
+        userId: stored.userId,
+        error: error instanceof Error ? error.message : 'Token refresh failed',
+      }
     }
   }
 
-  /**
-   * Start Discord relay connection if user is connected to Discord.
-   * Called after OAuth completes or on app startup.
-   */
   async function startDiscordRelayIfConnected() {
     intentionalDisconnect = false
+    autoResumeBlocked = false
     discordRelayRetryCount = 0
     discordRelayRetryDelay = RECONNECT_CONFIG.initialDelayMs
     const generation = ++connectGeneration
     const resolved = await resolveValidTokens(generation)
-    if (resolved.aborted || !resolved.tokens) {
-      if (!resolved.aborted && resolved.error === 'Not connected to Discord') {
+    if (resolved.aborted || isAttemptCancelled(generation)) return
+    if (!resolved.tokens) {
+      if (resolved.transient && resolved.userId) {
+        scheduleSessionRetry(resolved.userId, generation)
+      } else if (resolved.error === 'Not connected to Discord') {
         console.log('Discord relay: not connected to Discord, skipping relay connection')
       }
       return
@@ -611,7 +755,7 @@ function createDiscordRelay({
     console.log('Discord relay: user is connected to Discord, establishing relay connection...')
 
     const tokenResult = await fetchRelaySession(tokens, generation)
-    if (tokenResult.aborted || intentionalDisconnect || generation !== connectGeneration) return
+    if (tokenResult.aborted || isAttemptCancelled(generation)) return
     if (tokenResult.authRequired) {
       console.log('Discord relay: relay session rejected Discord authorization, need re-auth')
       requireDiscordReauth(tokenResult.reason)
@@ -629,24 +773,49 @@ function createDiscordRelay({
   }
 
   /**
+   * Reset retry budget and re-establish the Discord relay connection after OS sleep/wake.
+   * Skips when intentionally disconnected, replaced by another device, or awaiting re-auth.
+   */
+  async function handleSystemResume() {
+    if (intentionalDisconnect || autoResumeBlocked) {
+      return { resumed: false, reason: 'blocked' }
+    }
+    const stored = await safeGetDiscordTokens()
+    if (intentionalDisconnect || autoResumeBlocked) {
+      return { resumed: false, reason: 'blocked' }
+    }
+    if (!stored || !stored.accessToken) {
+      return { resumed: false, reason: 'not_connected' }
+    }
+    console.log('Discord relay: system resumed, resetting retry budget and reconnecting')
+    await startDiscordRelayIfConnected()
+    return { resumed: true }
+  }
+
+  /**
    * Used by IPC handler: connect using stored tokens, return status for UI.
+   * Schedules automatic retry on transient outage errors so manual Retry never stalls recovery.
    */
   async function connectFromStoredTokens() {
     intentionalDisconnect = false
+    autoResumeBlocked = false
     discordRelayRetryCount = 0
     discordRelayRetryDelay = RECONNECT_CONFIG.initialDelayMs
     const generation = ++connectGeneration
     const resolved = await resolveValidTokens(generation)
-    if (resolved.aborted) {
+    if (resolved.aborted || isAttemptCancelled(generation)) {
       return { success: false, error: 'Disconnected' }
     }
     if (!resolved.tokens) {
+      if (resolved.transient && resolved.userId) {
+        scheduleSessionRetry(resolved.userId, generation)
+      }
       return { success: false, error: resolved.error || 'Not connected to Discord' }
     }
     const tokens = resolved.tokens
 
     const tokenResult = await fetchRelaySession(tokens, generation)
-    if (tokenResult.aborted || intentionalDisconnect || generation !== connectGeneration) {
+    if (tokenResult.aborted || isAttemptCancelled(generation)) {
       return { success: false, error: 'Disconnected' }
     }
     if (tokenResult.authRequired) {
@@ -654,6 +823,9 @@ function createDiscordRelay({
       return { success: false, error: tokenResult.reason }
     }
     if (!tokenResult.token) {
+      if (tokenResult.transient) {
+        scheduleSessionRetry(tokenResult.userId || tokens.userId, generation, tokenResult.retryAfterMs)
+      }
       return { success: false, error: 'Failed to get relay token' }
     }
 
@@ -670,10 +842,18 @@ function createDiscordRelay({
     connectFromStoredTokens,
     disconnectFromDiscordRelay,
     getDiscordRelayConnectionState,
+    handleSystemResume,
   }
 }
 
 module.exports = {
   SAFE_DISCORD_ERROR_REPLY,
+  DISCORD_EXPIRED_BEFORE_PROCESSING_REPLY,
+  DISCORD_ERROR_REPLIES_BY_CODE,
+  DEFAULT_ASK_TIMEOUT_MS,
+  RELAY_CLIENT_CAPABILITIES,
+  mapDiscordErrorReply,
+  formatDiscordReply,
+  resolveAskBudget,
   createDiscordRelay,
 }

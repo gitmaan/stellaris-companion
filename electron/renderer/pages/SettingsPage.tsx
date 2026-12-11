@@ -81,6 +81,17 @@ const UI_THEME_VALUES_LIST: { value: UiTheme; labelKey: string }[] = [
   { value: 'command-amber', labelKey: 'settings.themes.commandAmber' },
 ]
 
+const HOTKEY_PRESET_VALUES = [
+  '',
+  'CommandOrControl+Shift+S',
+  'Alt+Shift+S',
+  'CommandOrControl+Alt+S',
+] as const
+
+function isHotkeyPreset(value: string): boolean {
+  return (HOTKEY_PRESET_VALUES as readonly string[]).includes(value)
+}
+
 function formatBytes(bytes: number | null | undefined): string {
   if (typeof bytes !== 'number' || !Number.isFinite(bytes)) return '—'
   if (bytes < 1024) return `${bytes} B`
@@ -162,6 +173,17 @@ function SettingsPage({
   const [updateChannelSaving, setUpdateChannelSaving] = useState(false)
   const [historyStorage, setHistoryStorage] = useState<HistoryStorageResponse | null>(null)
   const [historyBackupRunning, setHistoryBackupRunning] = useState(false)
+  const [alwaysOnTop, setAlwaysOnTop] = useState(false)
+  const [alwaysOnTopSaving, setAlwaysOnTopSaving] = useState(false)
+  const [hotkeySelectValue, setHotkeySelectValue] = useState('')
+  const [customHotkeyDraft, setCustomHotkeyDraft] = useState('')
+  const [hotkeyStatus, setHotkeyStatus] = useState<{
+    accelerator: string
+    registered: boolean
+    errorCode: string | null
+  }>({ accelerator: '', registered: false, errorCode: null })
+  const [hotkeySaving, setHotkeySaving] = useState(false)
+  const [hotkeyErrorCode, setHotkeyErrorCode] = useState<string | null>(null)
   const settingsHydratedRef = useRef(false)
   useEffect(() => {
     let cancelled = false
@@ -169,6 +191,33 @@ function SettingsPage({
       if (!cancelled && result.ok) setHistoryStorage(result.data)
     })
     return () => { cancelled = true }
+  }, [])
+
+  useEffect(() => {
+    const controls = window.electronAPI?.windowControls
+    if (!controls) return
+    let active = true
+    controls.getAlwaysOnTop().then((enabled) => {
+      if (active) setAlwaysOnTop(Boolean(enabled))
+    }).catch(() => {})
+    controls.getHotkeyStatus().then((status) => {
+      if (!active || !status) return
+      setHotkeyStatus(status)
+      setHotkeyErrorCode(status.errorCode)
+      if (isHotkeyPreset(status.accelerator)) {
+        setHotkeySelectValue(status.accelerator)
+      } else {
+        setHotkeySelectValue('custom')
+        setCustomHotkeyDraft(status.accelerator)
+      }
+    }).catch(() => {})
+    const cleanup = controls.onAlwaysOnTopChanged((enabled) => {
+      setAlwaysOnTop(Boolean(enabled))
+    })
+    return () => {
+      active = false
+      if (typeof cleanup === 'function') cleanup()
+    }
   }, [])
 
   useEffect(() => {
@@ -427,6 +476,81 @@ function SettingsPage({
     }
   }
 
+  const handleToggleAlwaysOnTop = async () => {
+    const controls = window.electronAPI?.windowControls
+    if (!controls || alwaysOnTopSaving) return
+    const next = !alwaysOnTop
+    setAlwaysOnTop(next)
+    setAlwaysOnTopSaving(true)
+    markPreferenceSaved('alwaysOnTop', false)
+    try {
+      const result = await controls.setAlwaysOnTop(next)
+      if (result?.ok) {
+        setAlwaysOnTop(Boolean(result.enabled))
+        markPreferenceSaved('alwaysOnTop', true)
+      } else {
+        setAlwaysOnTop(!next)
+      }
+    } catch {
+      setAlwaysOnTop(!next)
+    } finally {
+      setAlwaysOnTopSaving(false)
+    }
+  }
+
+  const applyGlobalHotkey = async (accelerator: string, { fromCustomInput = false } = {}) => {
+    const controls = window.electronAPI?.windowControls
+    if (!controls || hotkeySaving) return
+    setHotkeySaving(true)
+    setHotkeyErrorCode(null)
+    markPreferenceSaved('toggleHotkey', false)
+    try {
+      const result = await controls.setToggleHotkey(accelerator)
+      setHotkeyStatus({
+        accelerator: result.accelerator,
+        registered: result.registered,
+        errorCode: result.errorCode,
+      })
+      if (result.ok) {
+        setHotkeyErrorCode(null)
+        if (isHotkeyPreset(result.accelerator)) {
+          setHotkeySelectValue(result.accelerator)
+        } else {
+          setHotkeySelectValue('custom')
+          setCustomHotkeyDraft(result.accelerator)
+        }
+        markPreferenceSaved('toggleHotkey', true)
+      } else {
+        setHotkeyErrorCode(result.errorCode || 'REGISTRATION_FAILED')
+        if (!fromCustomInput) {
+          if (isHotkeyPreset(result.accelerator)) {
+            setHotkeySelectValue(result.accelerator)
+          } else {
+            setHotkeySelectValue('custom')
+            setCustomHotkeyDraft(result.accelerator)
+          }
+        }
+      }
+    } catch {
+      setHotkeyErrorCode('REGISTRATION_FAILED')
+    } finally {
+      setHotkeySaving(false)
+    }
+  }
+
+  const handleHotkeySelectChange = (rawValue: string) => {
+    if (rawValue === 'custom') {
+      setHotkeySelectValue('custom')
+      setHotkeyErrorCode(null)
+      if (!customHotkeyDraft && hotkeyStatus.accelerator) {
+        setCustomHotkeyDraft(hotkeyStatus.accelerator)
+      }
+      return
+    }
+    setHotkeySelectValue(rawValue)
+    void applyGlobalHotkey(rawValue)
+  }
+
   const uiThemeOptions = UI_THEME_VALUES_LIST.map((option) => ({
     value: option.value,
     label: t(option.labelKey),
@@ -489,7 +613,7 @@ function SettingsPage({
                 onChange={event => revealSettingsSection(event.target.value)}
                 options={[
                   { value: '', label: t('visualQuality.jumpToSection') },
-                  ...[['ai-setup', 'intelligence'], ['save-data', 'data'], ['communications', 'communications'], ['updates', 'updates'], ['diagnostics', 'diagnostics']].map(([value, label]) => ({ value, label: t(`settings.sections.${label}`) })),
+                  ...[['ai-setup', 'intelligence'], ['save-data', 'data'], ['communications', 'communications'], ['window-controls', 'window'], ['updates', 'updates'], ['diagnostics', 'diagnostics']].map(([value, label]) => ({ value, label: t(`settings.sections.${label}`) })),
                 ]}
               />
             </nav>
@@ -808,6 +932,105 @@ function SettingsPage({
                     </HUDPanel>
                 </section>
 
+                {/* Window & Shortcuts Section */}
+                <section id="window-controls" tabIndex={-1}>
+                    <HUDSectionTitle number="04">{t('settings.sections.window')}</HUDSectionTitle>
+                    <HUDPanel decoration="brackets" title={t('settings.panels.windowControls')} quiet>
+                        <div className="space-y-4 pt-2">
+                            <div className="flex items-center justify-between gap-3">
+                                <div className="min-w-0">
+                                    <HUDLabel className="block">{t('settings.window.alwaysOnTop')}</HUDLabel>
+                                    <HUDMicro className="mt-1 block normal-case tracking-[0.02em] text-white/45">
+                                        {t('settings.window.alwaysOnTopHelp')}
+                                    </HUDMicro>
+                                </div>
+                                <div className="flex shrink-0 items-center gap-2">
+                                    <PreferenceFeedback saving={alwaysOnTopSaving} saved={savedPreferences.alwaysOnTop} />
+                                    <HUDButton
+                                        type="button"
+                                        variant={alwaysOnTop ? 'primary' : 'secondary'}
+                                        aria-pressed={alwaysOnTop}
+                                        disabled={alwaysOnTopSaving}
+                                        onClick={() => void handleToggleAlwaysOnTop()}
+                                        className="px-3 py-1.5 text-[10px]"
+                                    >
+                                        {t(alwaysOnTop ? 'settings.window.pinned' : 'settings.window.unpinned')}
+                                    </HUDButton>
+                                </div>
+                            </div>
+
+                            <div className="space-y-2 border-t border-white/10 pt-4">
+                                <div className="flex items-center justify-between gap-3">
+                                    <HUDLabel>{t('settings.window.globalHotkey')}</HUDLabel>
+                                    <PreferenceFeedback saving={hotkeySaving} saved={savedPreferences.toggleHotkey} />
+                                </div>
+                                <HUDSelect
+                                    label={t('settings.window.globalHotkey')}
+                                    value={hotkeySelectValue}
+                                    disabled={hotkeySaving}
+                                    onChange={(e) => handleHotkeySelectChange(e.target.value)}
+                                    options={[
+                                        { value: '', label: t('settings.window.hotkeyOff') },
+                                        { value: 'CommandOrControl+Shift+S', label: 'Ctrl/Cmd + Shift + S' },
+                                        { value: 'Alt+Shift+S', label: 'Alt + Shift + S' },
+                                        { value: 'CommandOrControl+Alt+S', label: 'Ctrl/Cmd + Alt + S' },
+                                        { value: 'custom', label: t('settings.window.hotkeyCustom') },
+                                    ]}
+                                />
+                                {hotkeySelectValue === 'custom' && (
+                                    <div className="flex items-end gap-2 pt-1">
+                                        <div className="min-w-0 flex-1">
+                                            <HUDInput
+                                                label={t('settings.window.hotkeyCustomLabel')}
+                                                value={customHotkeyDraft}
+                                                onChange={(e) => setCustomHotkeyDraft(e.target.value)}
+                                                placeholder="Alt+F9"
+                                            />
+                                        </div>
+                                        <HUDButton
+                                            type="button"
+                                            variant="secondary"
+                                            disabled={hotkeySaving}
+                                            onClick={() => void applyGlobalHotkey(customHotkeyDraft, { fromCustomInput: true })}
+                                            className="px-3 py-2 text-[10px]"
+                                        >
+                                            {t('common.apply')}
+                                        </HUDButton>
+                                    </div>
+                                )}
+                                <HUDMicro className="block normal-case tracking-[0.02em] text-white/45">
+                                    {t('settings.window.globalHotkeyHelp')}
+                                </HUDMicro>
+                                {hotkeyStatus.registered && hotkeyStatus.accelerator && (
+                                    <p className="font-mono text-[11px] text-accent-green">
+                                        {t('settings.window.hotkeyActive', { shortcut: hotkeyStatus.accelerator })}
+                                    </p>
+                                )}
+                                {hotkeyErrorCode && (
+                                    <p role="alert" className="border-l-2 border-accent-red pl-2 font-mono text-xs text-accent-red">
+                                        {t(
+                                          hotkeyErrorCode === 'MODIFIER_REQUIRED'
+                                            ? 'settings.window.hotkeyModifierRequired'
+                                            : hotkeyErrorCode === 'RESERVED_SHORTCUT'
+                                              ? 'settings.window.hotkeyReserved'
+                                              : hotkeyErrorCode === 'INVALID_ACCELERATOR'
+                                                ? 'settings.window.hotkeyInvalid'
+                                                : 'settings.window.hotkeyConflict',
+                                        )}
+                                    </p>
+                                )}
+                            </div>
+
+                            <div className="space-y-1.5 border-t border-white/10 pt-4">
+                                <HUDLabel className="block">{t('settings.window.inAppShortcuts')}</HUDLabel>
+                                <p className="font-mono text-[11px] leading-relaxed text-white/55">
+                                    {t('settings.window.inAppShortcutsHelp')}
+                                </p>
+                            </div>
+                        </div>
+                    </HUDPanel>
+                </section>
+
             </div>
 
             {/* Updates and support */}
@@ -815,7 +1038,7 @@ function SettingsPage({
 
                 {/* Software Updates Section */}
                 <section id="updates" tabIndex={-1}>
-                    <HUDSectionTitle number="04">{t('settings.sections.updates')}</HUDSectionTitle>
+                    <HUDSectionTitle number="05">{t('settings.sections.updates')}</HUDSectionTitle>
                     <HUDPanel decoration="brackets" title={t('settings.panels.updateChannel')} quiet>
                         <div className="space-y-3 pt-2">
                             <div className="flex items-center justify-between gap-3">
@@ -868,7 +1091,7 @@ function SettingsPage({
 
                 {/* Feedback Section */}
                 <section id="diagnostics" tabIndex={-1}>
-                    <HUDSectionTitle number="05">{t('settings.sections.diagnostics')}</HUDSectionTitle>
+                    <HUDSectionTitle number="06">{t('settings.sections.diagnostics')}</HUDSectionTitle>
                     <div className="flex gap-4 items-center p-4 border border-white/5 bg-black/15 rounded-sm">
                         <div className="flex-1">
                              <HUDLabel className="block mb-1">{t('settings.feedback.label')}</HUDLabel>

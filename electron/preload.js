@@ -301,9 +301,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
     detectSavesInDir: (directory) => ipcRenderer.invoke('onboarding:detect-saves-in-dir', { directory }),
   },
 
-  // Native window visibility
+  // Native window visibility & ergonomics
   getWindowVisible: () => ipcRenderer.invoke('window:get-visible'),
   onWindowVisibilityChanged: (callback) => createManagedListener('window-visibility-changed', callback),
+  windowControls: {
+    getAlwaysOnTop: () => ipcRenderer.invoke('window:get-always-on-top'),
+    setAlwaysOnTop: (enabled) => ipcRenderer.invoke('window:set-always-on-top', { enabled: Boolean(enabled) }),
+    onAlwaysOnTopChanged: (callback) => createManagedListener('window-always-on-top-changed', callback),
+    getHotkeyStatus: () => ipcRenderer.invoke('window:get-hotkey-status'),
+    setToggleHotkey: (accelerator) => ipcRenderer.invoke('window:set-toggle-hotkey', { accelerator }),
+  },
 
   // Announcements
   announcements: {

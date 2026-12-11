@@ -7,7 +7,7 @@
 // - rust-parser/: Rust CLI parser binary (stellaris-parser) used by stellaris_companion/rust_bridge.py
 //   The Rust parser handles Clausewitz save file parsing with proper edge case handling.
 
-const { app, BrowserWindow, ipcMain, dialog, Tray, Menu, nativeImage, shell, safeStorage, screen, autoUpdater: nativeAutoUpdater } = require('electron')
+const { app, BrowserWindow, ipcMain, dialog, Tray, Menu, nativeImage, shell, safeStorage, screen, globalShortcut, powerMonitor, autoUpdater: nativeAutoUpdater } = require('electron')
 const { clipboard } = require('electron')
 const fs = require('fs')
 const path = require('path')
@@ -30,7 +30,14 @@ const {
   getSaveDirCandidates: resolvePlatformSaveDirCandidates,
   selectDefaultSaveDir,
 } = require('./main/savePaths')
-const { sanitizeWindowBounds } = require('./main/windowBounds')
+const { DEFAULT_WINDOW_BOUNDS, sanitizeWindowBounds } = require('./main/windowBounds')
+const {
+  normalizeAlwaysOnTop,
+  validateGlobalShortcutAccelerator,
+  createGlobalHotkeyManager,
+  formatTrayCampaignLabel,
+  formatTrayTooltip,
+} = require('./main/windowErgonomics')
 const {
   createBackendReadyWatcher,
   createCrashRecoveryScheduler,
@@ -185,6 +192,8 @@ const store = createSettingsStore({
     chroniclePublisherId: '',
     chroniclePublications: [],
     discordEnabled: false,
+    alwaysOnTop: false,
+    toggleHotkey: '',
     uiScale: 1,
     uiTheme: 'stellaris-cyan',
     chronicleRefreshMode: 'balanced',
@@ -678,6 +687,20 @@ const discordRelay = createDiscordRelay({
   getDiscordTokens: () => discordOAuth.getDiscordTokens(),
   ensureValidTokens: (options) => discordOAuth.ensureValidTokens(options),
   getResolvedLanguage: getResolvedLanguageSetting,
+  getActiveCampaignMeta: () => {
+    if (!lastBackendConnected || !lastBackendStatusPayload?.save_loaded) return null
+    return {
+      empireName: typeof lastBackendStatusPayload.empire_name === 'string'
+        ? lastBackendStatusPayload.empire_name
+        : '',
+      gameDate: typeof lastBackendStatusPayload.game_date === 'string'
+        ? lastBackendStatusPayload.game_date
+        : '',
+      saveId: typeof lastBackendStatusPayload.save_id === 'string'
+        ? lastBackendStatusPayload.save_id
+        : '',
+    }
+  },
 })
 
 discordOAuth.setOnConnected(async () => {
@@ -941,6 +964,37 @@ function getUpdateChannelSetting() {
   return normalizeUpdateChannel(store.get('updateChannel'), app.getVersion())
 }
 
+function getAlwaysOnTopSetting() {
+  return normalizeAlwaysOnTop(store.get('alwaysOnTop', false))
+}
+
+function getToggleHotkeySetting() {
+  const validated = validateGlobalShortcutAccelerator(store.get('toggleHotkey', ''))
+  return validated.valid ? validated.accelerator : ''
+}
+
+function applyAlwaysOnTopToWindow(targetWindow = mainWindow) {
+  if (E2E_HIDDEN || !targetWindow || targetWindow.isDestroyed()) return
+  targetWindow.setAlwaysOnTop(getAlwaysOnTopSetting())
+}
+
+function setAlwaysOnTopSetting(enabled) {
+  const normalized = normalizeAlwaysOnTop(enabled)
+  store.set('alwaysOnTop', normalized)
+  applyAlwaysOnTopToWindow(mainWindow)
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('window-always-on-top-changed', normalized)
+  }
+  updateTrayMenu()
+  return normalized
+}
+
+const globalHotkeyManager = createGlobalHotkeyManager({
+  globalShortcut,
+  onTrigger: () => toggleMainWindowVisibility(),
+  isAvailable: () => !E2E_HIDDEN && Boolean(app?.isReady?.()),
+})
+
 setupAutoUpdater({
   autoUpdater,
   app,
@@ -1068,6 +1122,8 @@ function getSettings() {
     playerName,
     playerCountryId,
     discordEnabled,
+    alwaysOnTop: getAlwaysOnTopSetting(),
+    toggleHotkey: getToggleHotkeySetting(),
     uiScale,
     uiTheme,
     chronicleRefreshMode,
@@ -1147,6 +1203,8 @@ function getSettingsWithSecrets() {
     playerCountryId,
     lastSaveFilePath,
     discordEnabled,
+    alwaysOnTop: getAlwaysOnTopSetting(),
+    toggleHotkey: getToggleHotkeySetting(),
     uiScale,
     uiTheme,
     chronicleRefreshMode,
@@ -1251,6 +1309,17 @@ function saveSettings(settings) {
 
   if (settings.discordEnabled !== undefined) {
     store.set('discordEnabled', settings.discordEnabled)
+  }
+
+  if (settings.alwaysOnTop !== undefined) {
+    setAlwaysOnTopSetting(settings.alwaysOnTop)
+  }
+
+  if (settings.toggleHotkey !== undefined) {
+    const hotkeyResult = globalHotkeyManager.applyInteractive(settings.toggleHotkey)
+    if (hotkeyResult.ok) {
+      store.set('toggleHotkey', hotkeyResult.accelerator)
+    }
   }
 
   if (settings.uiScale !== undefined) {
@@ -1509,24 +1578,48 @@ function updateTrayMenu() {
 
   const currentStatus = lastBackendConnected ? 'connected' : (backendConfigured ? 'disconnected' : 'notConfigured')
   const locale = getResolvedLanguageSetting()
+  const alwaysOnTop = getAlwaysOnTopSetting()
+  const empireName = (lastBackendConnected && lastBackendStatusPayload?.save_loaded)
+    ? lastBackendStatusPayload.empire_name
+    : ''
+  const gameDate = (lastBackendConnected && lastBackendStatusPayload?.save_loaded)
+    ? lastBackendStatusPayload.game_date
+    : ''
+  const campaignLabel = formatTrayCampaignLabel(empireName, gameDate)
+  const tooltip = formatTrayTooltip(empireName, gameDate)
 
-  // Only rebuild menu if status changed to avoid Menu object accumulation
-  const cacheKey = trayCacheKey(locale, currentStatus)
+  // Only rebuild menu if status/campaign/tooltip/pin state changed to avoid Menu object accumulation
+  const cacheKey = trayCacheKey(locale, currentStatus, `${alwaysOnTop ? '1' : '0'}|${campaignLabel}|${tooltip}`)
   if (lastTrayStatus === cacheKey) {
     return
   }
   lastTrayStatus = cacheKey
 
-  const contextMenu = Menu.buildFromTemplate([
+  const template = [
     {
       label: tNative('tray.open'),
       click: () => {
         revealMainWindow()
       },
     },
+    ...(campaignLabel
+      ? [{
+          label: campaignLabel,
+          enabled: false,
+        }]
+      : []),
     {
       label: tNative('tray.status', { status: tNative(`tray.${currentStatus}`) }),
       enabled: false,
+    },
+    { type: 'separator' },
+    {
+      label: tNative('tray.alwaysOnTop'),
+      type: 'checkbox',
+      checked: alwaysOnTop,
+      click: (menuItem) => {
+        setAlwaysOnTopSetting(Boolean(menuItem.checked))
+      },
     },
     { type: 'separator' },
     {
@@ -1536,8 +1629,11 @@ function updateTrayMenu() {
         app.quit()
       },
     },
-  ])
+  ]
 
+  const contextMenu = Menu.buildFromTemplate(template)
+
+  tray.setToolTip(tooltip)
   tray.setContextMenu(contextMenu)
   if (IS_E2E) globalThis.__e2eTrayLabels = contextMenu.items.map(item => item.label)
 }
@@ -1560,6 +1656,25 @@ function revealMainWindow() {
   if (!mainWindow.isFocused()) {
     mainWindow.focus()
   }
+}
+
+function toggleMainWindowVisibility() {
+  if (E2E_HIDDEN) return
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createWindow()
+    return
+  }
+
+  if (mainWindow.isVisible() && !mainWindow.isMinimized() && mainWindow.isFocused()) {
+    if (tray) {
+      mainWindow.hide()
+    } else {
+      mainWindow.minimize()
+    }
+    return
+  }
+
+  revealMainWindow()
 }
 
 // Window Management
@@ -1588,8 +1703,8 @@ function createWindow() {
     height: windowState.height,
     x: windowState.x,
     y: windowState.y,
-    minWidth: 800,
-    minHeight: 600,
+    minWidth: DEFAULT_WINDOW_BOUNDS.minWidth,
+    minHeight: DEFAULT_WINDOW_BOUNDS.minHeight,
     titleBarStyle: 'hiddenInset',
     autoHideMenuBar: true,
     webPreferences: {
@@ -1622,8 +1737,9 @@ function createWindow() {
     mainWindow.removeMenu()
   }
 
-  // Apply persisted UI scale immediately so users keep their preferred text size.
+  // Apply persisted UI scale and pin preference immediately.
   applyUiScaleToWindow(mainWindow)
+  applyAlwaysOnTopToWindow(mainWindow)
 
   // Save window state on resize/move (debounced to avoid excessive writes)
   let saveStateTimeout = null
@@ -1808,6 +1924,31 @@ ipcMain.handle('capture-screenshot', async (event) => {
 ipcMain.handle('window:get-visible', async (event) => {
   validateSender(event)
   return isMainWindowVisible()
+})
+
+ipcMain.handle('window:get-always-on-top', async (event) => {
+  validateSender(event)
+  return getAlwaysOnTopSetting()
+})
+
+ipcMain.handle('window:set-always-on-top', async (event, payload = {}) => {
+  validateSender(event)
+  const enabled = setAlwaysOnTopSetting(Boolean(payload?.enabled))
+  return { ok: true, enabled }
+})
+
+ipcMain.handle('window:get-hotkey-status', async (event) => {
+  validateSender(event)
+  return globalHotkeyManager.getStatus()
+})
+
+ipcMain.handle('window:set-toggle-hotkey', async (event, payload = {}) => {
+  validateSender(event)
+  const result = globalHotkeyManager.applyInteractive(payload?.accelerator)
+  if (result.ok) {
+    store.set('toggleHotkey', result.accelerator)
+  }
+  return result
 })
 
 // App version for feedback reports
@@ -2200,9 +2341,19 @@ app.whenReady().then(async () => {
   createWindow()
   phaseStart = logTiming('Create window', phaseStart)
 
+  globalHotkeyManager.applyOnStartup(getToggleHotkeySetting())
+
   if (!IS_E2E || process.env.E2E_ENABLE_TRAY === '1') {
     createTray()
     phaseStart = logTiming('Create tray', phaseStart)
+  }
+
+  if (powerMonitor && typeof powerMonitor.on === 'function') {
+    powerMonitor.on('resume', () => {
+      discordRelay.handleSystemResume().catch((e) => {
+        console.error('Failed to resume Discord relay after sleep:', e instanceof Error ? e.message : String(e))
+      })
+    })
   }
 
   // Load settings before starting the backend (and before health checks send auth credentials)
@@ -2280,11 +2431,16 @@ app.whenReady().then(async () => {
   })
 })
 
+app.on('will-quit', () => {
+  globalHotkeyManager.dispose()
+})
+
 let quitCleanupStarted = false
 app.on('before-quit', (event) => {
   if (quitCleanupStarted) return
   quitCleanupStarted = true
   clearInterval(reportSaveCleanup)
+  globalHotkeyManager.dispose()
   isQuitting = true
   backendCrashRecovery.cancel()
   chatgptService.close()

@@ -126,6 +126,8 @@ export interface Settings {
   playerName: string
   playerCountryId: string
   discordEnabled: boolean
+  alwaysOnTop: boolean
+  toggleHotkey: string
   uiScale: number
   uiTheme: UiTheme
   chronicleRefreshMode: ChronicleRefreshMode
@@ -176,6 +178,8 @@ export function useSettings(): UseSettingsResult {
         saveDir: loaded.saveDir || loaded.savePath || '',
         playerName: loaded.playerName || '',
         playerCountryId: loaded.playerCountryId ? String(loaded.playerCountryId) : '',
+        alwaysOnTop: loaded.alwaysOnTop === true,
+        toggleHotkey: typeof loaded.toggleHotkey === 'string' ? loaded.toggleHotkey : '',
         uiScale: Number.isFinite(parsedUiScale) ? parsedUiScale : 1,
         uiTheme: normalizeUiTheme(loaded.uiTheme),
         chronicleRefreshMode: normalizeChronicleRefreshMode(loaded.chronicleRefreshMode),

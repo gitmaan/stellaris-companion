@@ -11,7 +11,7 @@ import { LANGUAGE_OPTIONS } from '../i18n/languages'
 import type { AdvisorProvider, LanguageSetting } from '../hooks/useSettings'
 
 interface OnboardingModalProps {
-  onComplete: (openAIApps?: boolean) => void
+  onComplete: (openAIApps?: boolean, info?: { advisorOnly?: boolean }) => void
   language: LanguageSetting
   onLanguageSelect: (language: LanguageSetting) => Promise<boolean>
 }
@@ -29,7 +29,12 @@ export default function OnboardingModal({ onComplete, language, onLanguageSelect
   const [step, setStep] = useState<Step>(1)
   const [aiApps, setAIApps] = useState(false)
   const [connectedProvider, setConnectedProvider] = useState<AdvisorProvider | null>(null)
-  const advisor = useOnboardingAdvisor(provider => { setConnectedProvider(provider); setStep(3) })
+  const [connectedAdvisorOnly, setConnectedAdvisorOnly] = useState(false)
+  const advisor = useOnboardingAdvisor((provider, info) => {
+    setConnectedProvider(provider)
+    setConnectedAdvisorOnly(Boolean(info?.advisorOnly))
+    setStep(3)
+  })
   const [saveResult, setSaveResult] = useState<SaveDetectionResult | null>(null)
   const [scanning, setScanning] = useState(false)
   const [selectedPath, setSelectedPath] = useState<string | null>(null)
@@ -107,7 +112,7 @@ export default function OnboardingModal({ onComplete, language, onLanguageSelect
         if (!(await api.saveSettings({ saveDir })).success) throw new Error('save')
       }
       if (!(await api.onboarding.complete()).success) throw new Error('complete')
-      onComplete(aiApps)
+      onComplete(aiApps, { advisorOnly: connectedAdvisorOnly })
     } catch { setCompletionError(true) }
     finally { setCompletionSaving(false) }
   }
@@ -122,7 +127,7 @@ export default function OnboardingModal({ onComplete, language, onLanguageSelect
   const path = selectedPath || saveResult?.directory || ''
   const shortPath = path.replace(/^(\/Users\/[^/]+|\/home\/[^/]+|C:\\Users\\[^\\]+)/, '~')
   const actions = step === 1 ? <><span /><HUDButton data-onboarding-primary="true" onClick={() => setStep(2)}>{t('onboarding.actions.initialize')}</HUDButton></>
-    : step === 2 ? <OnboardingAdvisorActions controller={advisor} onBack={() => setStep(1)} onSkip={() => { setConnectedProvider(null); setAIApps(false); setStep(3) }} />
+    : step === 2 ? <OnboardingAdvisorActions controller={advisor} onBack={() => setStep(1)} onSkip={() => { setConnectedProvider(null); setConnectedAdvisorOnly(false); setAIApps(false); setStep(3) }} />
       : <><HUDButton variant="secondary" disabled={completionSaving} onClick={() => { setAIApps(false); setStep(2) }}>{t('onboarding.actions.back')}</HUDButton>
         {!scanning && (saveResult?.found ? <HUDButton data-onboarding-primary="true" disabled={completionSaving} onClick={() => void complete(true)}>{t(aiApps ? 'onboarding.actions.continue' : 'onboarding.slim.openCompanion')}</HUDButton>
           : <div className="ml-auto flex flex-wrap justify-end gap-2"><HUDButton variant="ghost" disabled={completionSaving} onClick={() => void complete(false)}>{t('onboarding.actions.setUpLater')}</HUDButton>
@@ -136,9 +141,16 @@ export default function OnboardingModal({ onComplete, language, onLanguageSelect
           <img src={appLogo} alt={t('onboarding.logoAlt')} className="h-20 w-20" style={{ filter: 'var(--theme-logo-filter) drop-shadow(0 0 20px rgb(var(--color-accent-cyan) / 0.4))' }} />
           <div className="space-y-2"><p className="font-display text-base leading-6 tracking-[0.04em] uppercase text-text-primary">{t('onboarding.welcome.title')}</p>
             <p className="text-sm leading-5 text-text-secondary">{t('onboarding.welcome.description')}</p></div>
-        </div> : step === 2 ? <OnboardingAdvisorContent controller={advisor} onSkip={() => { setConnectedProvider(null); setAIApps(false); setStep(3) }} onConnectAIApps={() => { setConnectedProvider(null); setAIApps(true); setStep(3) }} />
+        </div> : step === 2 ? <OnboardingAdvisorContent controller={advisor} onSkip={() => { setConnectedProvider(null); setConnectedAdvisorOnly(false); setAIApps(false); setStep(3) }} onConnectAIApps={() => { setConnectedProvider(null); setConnectedAdvisorOnly(false); setAIApps(true); setStep(3) }} />
           : <div className="flex flex-1 flex-col gap-4 py-1">
-            {connectedProvider && <p className="self-start rounded border border-accent-green/30 bg-accent-green/10 px-2 py-1 font-mono text-xs text-accent-green">{t('onboarding.slim.providerConnected', { provider: connectedProvider === 'custom' ? t('onboarding.slim.customEndpoint') : providerName(connectedProvider) })}</p>}
+            {connectedProvider && (
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="self-start rounded border border-accent-green/30 bg-accent-green/10 px-2 py-1 font-mono text-xs text-accent-green">{t('onboarding.slim.providerConnected', { provider: connectedProvider === 'custom' ? t('onboarding.slim.customEndpoint') : providerName(connectedProvider) })}</p>
+                {connectedAdvisorOnly && (
+                  <p className="self-start rounded border border-accent-yellow/35 bg-accent-yellow/10 px-2 py-1 font-mono text-xs text-accent-yellow">{t('settings.aiSetup.advisorOnly')}</p>
+                )}
+              </div>
+            )}
             {aiApps && !connectedProvider && <p className="self-start rounded border border-accent-cyan/30 bg-accent-cyan/10 px-2 py-1 font-mono text-xs text-accent-cyan">{t('settings.aiSetup.routes.relay.title')}</p>}
             {scanning ? <div role="status" aria-live="polite" className="flex flex-1 flex-col items-center justify-center gap-4 py-3"><OnboardingIcon kind="folder" className="h-12 w-12" /><p className="flex items-center gap-3 text-lg"><OnboardingSpinner />{t('onboarding.slim.findingSaves')}</p></div>
               : saveResult?.found ? <div className="flex flex-1 flex-col justify-center gap-4">

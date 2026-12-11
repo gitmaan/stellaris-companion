@@ -100,6 +100,7 @@ class AdvisorSource:
     source_hash: str
     data_note: str | None
     system_prompt: str
+    empire_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -1233,6 +1234,8 @@ class Companion:
                 code="CAMPAIGN_CHANGED",
                 status_code=409,
             )
+        empire_name_raw = meta.get("empire_name") or meta.get("name")
+        empire_name = str(empire_name_raw).strip() if empire_name_raw else None
         return AdvisorSource(
             briefing_json=briefing_json,
             save_id=actual_save_id,
@@ -1240,6 +1243,7 @@ class Companion:
             source_hash=source_hash,
             data_note=data_note,
             system_prompt=system_prompt,
+            empire_name=empire_name,
         )
 
     def ask_precomputed(
@@ -1277,6 +1281,7 @@ class Companion:
         source: AdvisorSource | None = None,
         restored_turns: list[dict[str, Any]] | None = None,
         persist_memory: bool = True,
+        record_conversation: bool = True,
     ) -> dict[str, Any]:
         """Prepare prompts and immutable request context shared by sync and streaming asks."""
         start_time = time.time()
@@ -1436,6 +1441,7 @@ class Companion:
             "ask_system_prompt": ask_system_prompt,
             "effective_routing_mode": model_routing_mode or self.model_routing_mode,
             "persist_memory": persist_memory,
+            "record_conversation": record_conversation,
         }
 
     def _finalize_precomputed_reply(
@@ -1487,7 +1493,7 @@ class Companion:
         self._call_local.stats = stats
         self._last_call_stats = stats
 
-        if generation.completion.get("status") != "truncated":
+        if ctx["record_conversation"] and generation.completion.get("status") != "truncated":
             self._conversations.record_turn(
                 session_key=ctx["language_scoped_session_key"],
                 question=ctx["cleaned_question"],
@@ -1559,6 +1565,7 @@ class Companion:
         source: AdvisorSource | None = None,
         restored_turns: list[dict[str, Any]] | None = None,
         persist_memory: bool = True,
+        record_conversation: bool = True,
     ) -> AdvisorReply:
         """Generate with request-local diagnostics and an immutable source receipt."""
         ctx = self._prepare_precomputed_ask(
@@ -1572,6 +1579,7 @@ class Companion:
             source=source,
             restored_turns=restored_turns,
             persist_memory=persist_memory,
+            record_conversation=record_conversation,
         )
         try:
             generator = ctx["generator"]
@@ -1609,6 +1617,7 @@ class Companion:
         source: AdvisorSource | None = None,
         restored_turns: list[dict[str, Any]] | None = None,
         persist_memory: bool = True,
+        record_conversation: bool = True,
         cancel_event: threading.Event | None = None,
     ) -> Iterator[dict[str, Any]]:
         """Stream incremental deltas and a final AdvisorReply, aborting cleanly on cancel."""
@@ -1623,6 +1632,7 @@ class Companion:
             source=source,
             restored_turns=restored_turns,
             persist_memory=persist_memory,
+            record_conversation=record_conversation,
         )
         try:
             generator = ctx["generator"]
