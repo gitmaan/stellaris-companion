@@ -86,7 +86,8 @@
       "tokenUsageCachedRecovered": "Tokens (tentativa final): {{input}} entrada ({{cached}} em cache) · {{output}} saída",
       "streaming": "Transmitindo",
       "stopped": "Resposta interrompida — não salva no histórico.",
-      "stoppedEmpty": "Resposta interrompida antes de receber qualquer texto."
+      "stoppedEmpty": "Resposta interrompida antes de receber qualquer texto.",
+      "interrupted": "Resposta interrompida. Tente novamente para repetir a pergunta."
     },
     "errors": {
       "briefingNotReady": "O conselheiro ainda esta analisando seu arquivo de salvamento. Tente novamente em {{seconds}} segundos.",

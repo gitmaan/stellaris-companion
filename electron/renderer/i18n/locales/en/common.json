@@ -235,7 +235,8 @@
       "tokenUsageCachedRecovered": "Tokens (final attempt): {{input}} in ({{cached}} cached) · {{output}} out",
       "streaming": "Streaming",
       "stopped": "Response stopped — not saved to conversation history.",
-      "stoppedEmpty": "Response stopped before any text was received."
+      "stoppedEmpty": "Response stopped before any text was received.",
+      "interrupted": "Reply interrupted. Retry to ask again."
     },
     "errors": {
       "briefingNotReady": "The advisor is still analyzing your save file. Please try again in {{seconds}} seconds.",

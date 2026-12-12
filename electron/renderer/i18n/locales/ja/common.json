@@ -86,7 +86,8 @@
       "tokenUsageCachedRecovered": "トークン（最終試行）: 入力 {{input}}（キャッシュ {{cached}}）· 出力 {{output}}",
       "streaming": "応答を受信中",
       "stopped": "応答を停止しました（会話履歴には保存されません）。",
-      "stoppedEmpty": "テキストを受信する前に応答を停止しました。"
+      "stoppedEmpty": "テキストを受信する前に応答を停止しました。",
+      "interrupted": "応答が途切れました。もう一度質問するには再試行してください。"
     },
     "errors": {
       "briefingNotReady": "アドバイザーはまだセーブデータを分析しています。{{seconds}}秒後にもう一度お試しください。",

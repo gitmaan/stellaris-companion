@@ -86,7 +86,8 @@
       "tokenUsageCachedRecovered": "Token（最终尝试）：输入 {{input}}（缓存 {{cached}}）· 输出 {{output}}",
       "streaming": "正在流式输出",
       "stopped": "回复已停止——未保存到对话历史。",
-      "stoppedEmpty": "在收到任何内容前回复已停止。"
+      "stoppedEmpty": "在收到任何内容前回复已停止。",
+      "interrupted": "回复中断。点击重试可重新提问。"
     },
     "errors": {
       "briefingNotReady": "顾问仍在分析你的存档。请在 {{seconds}} 秒后重试。",

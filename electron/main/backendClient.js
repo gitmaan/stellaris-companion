@@ -278,6 +278,39 @@ function createBackendClient({
    * Invokes `onEvent({ event, data })` for each parsed JSON SSE frame.
    */
   async function streamBackendSse(endpoint, options = {}) {
+    const { signal, firstContentTimeoutMs = 390_000, idleTimeoutMs = 120_000, ...request } = options
+    const deadline = new AbortController()
+    const combined = signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal
+    let timer
+    function arm(timeout) {
+      clearTimeout(timer)
+      timer = setTimeout(() => deadline.abort(new BackendApiError(
+        'The Advisor stopped responding.', { code: 'PROVIDER_TIMEOUT', httpStatus: 504 },
+      )), timeout)
+    }
+    // Include connection setup in the first deadline. Keepalives only prove
+    // the backend is alive, not that the provider is producing an answer.
+    arm(firstContentTimeoutMs)
+    try {
+      // The backend can start one replacement generation after truncation.
+      // Never let a stream extend the initial deadline with repeated resets.
+      let recoveryStarted = false
+      await readBackendSse(endpoint, { ...request, signal: combined }, event => {
+        if (event === 'delta') arm(idleTimeoutMs)
+        else if (!recoveryStarted) {
+          recoveryStarted = true
+          arm(firstContentTimeoutMs)
+        }
+      })
+    } catch (error) {
+      if (combined.aborted) throw combined.reason
+      throw error
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  async function readBackendSse(endpoint, options, progress) {
     const port = getPort()
     if (!Number.isInteger(port) || port <= 0 || port > 65535) {
       throw new BackendApiError('Backend is not running', { code: 'BACKEND_UNAVAILABLE' })
@@ -352,27 +385,43 @@ function createBackendClient({
       } catch {
         // Leave non-JSON payload as string
       }
-      if (typeof onEvent === 'function') {
-        onEvent({ event: eventName, data: parsed })
+      const terminal = eventName === 'done' || eventName === 'error'
+      if (terminal) {
+        const field = eventName === 'done' ? 'text' : 'error'
+        if (typeof parsed?.[field] !== 'string' || !parsed[field].trim()) {
+          throw new BackendApiError('Invalid Advisor response', { code: 'PROVIDER_INVALID_RESPONSE' })
+        }
       }
+      if (eventName === 'reset' || (eventName === 'delta' && typeof parsed?.delta === 'string' && parsed.delta.trim())) {
+        progress(eventName)
+      }
+      onEvent?.({ event: eventName, data: parsed })
+      return terminal
     }
 
+    // Some transports leave the response open or take arbitrarily long
+    // to acknowledge cancellation. Neither should delay the next turn.
+    const cancelRead = () => { void reader.cancel().catch(() => {}) }
+    signal.addEventListener('abort', cancelRead, { once: true })
     try {
+      signal.throwIfAborted()
       while (true) {
         const { value, done } = await reader.read()
+        signal.throwIfAborted()
         buffer += done ? decoder.decode() : decoder.decode(value, { stream: true })
         buffer = buffer.replace(/\r\n/g, '\n')
         let boundary
         while ((boundary = buffer.indexOf('\n\n')) >= 0) {
           const frame = buffer.slice(0, boundary)
           buffer = buffer.slice(boundary + 2)
-          if (frame.trim()) dispatchFrame(frame)
+          if (frame.trim() && dispatchFrame(frame)) return
         }
         if (done) break
       }
       if (buffer.trim()) dispatchFrame(buffer)
     } finally {
-      await reader.cancel().catch(() => {})
+      signal.removeEventListener('abort', cancelRead)
+      if (!signal.aborted) cancelRead()
       reader.releaseLock()
     }
   }

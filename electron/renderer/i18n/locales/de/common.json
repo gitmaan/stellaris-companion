@@ -86,7 +86,8 @@
       "tokenUsageCachedRecovered": "Tokens (letzter Versuch): {{input}} rein ({{cached}} aus Cache) · {{output}} raus",
       "streaming": "Antwort wird gestreamt",
       "stopped": "Antwort gestoppt — nicht im Gesprächsverlauf gespeichert.",
-      "stoppedEmpty": "Antwort gestoppt, bevor Text empfangen wurde."
+      "stoppedEmpty": "Antwort gestoppt, bevor Text empfangen wurde.",
+      "interrupted": "Antwort unterbrochen. Versuche es erneut."
     },
     "errors": {
       "briefingNotReady": "Der Berater analysiert deine Speicherdatei noch. Bitte versuche es in {{seconds}} Sekunden erneut.",

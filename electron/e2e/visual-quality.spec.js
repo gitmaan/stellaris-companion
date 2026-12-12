@@ -598,3 +598,89 @@ test('tab transitions preserve text geometry and record frame timings', async ()
     await fs.writeFile(path.join(proof, 'motion-profile.json'), JSON.stringify(metrics, null, 2))
   })
 })
+
+test('interrupted replies keep partial text until an explicit, idempotent retry', async () => {
+  const backend = createMockChronicleBackend({
+    onChatStream(res, _body, count) {
+      if (count !== 1) return false
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+      res.end('event: delta\ndata: {"delta":"Check the energy budget."}\n\n')
+      return true
+    },
+    chatResponse: 'Review ship upkeep before expanding.',
+  })
+  await withApp(backend, async page => {
+    const input = page.locator('#page-chat textarea')
+    const question = 'Why am I losing energy?'
+    await input.fill(question)
+    await input.press('Enter')
+    await expect(page.getByText(catalog('en').chat.message.interrupted)).toBeVisible()
+    await expect(page.getByText('Check the energy budget.', { exact: true })).toBeVisible()
+    expect(backend.getChatRequests()).toHaveLength(1)
+    await input.fill('Keep my new draft')
+    await page.getByRole('button', { name: 'Retry', exact: true }).click()
+    await expect(page.getByText('Review ship upkeep before expanding.')).toBeVisible()
+    await expect(input).toHaveValue('Keep my new draft')
+    await expect(page.locator('[data-message-id]').filter({ hasText: question })).toHaveCount(1)
+    const requests = backend.getChatRequests()
+    expect(requests).toHaveLength(2)
+    expect(requests[1].request_id).toBe(requests[0].request_id)
+  })
+})
+
+test('Stop releases a live reply and accepts a new question without replaying either turn', async () => {
+  let disconnected = false
+  const backend = createMockChronicleBackend({
+    onChatStream(res, _body, count) {
+      if (count !== 1) return false
+      res.on('close', () => { disconnected = true })
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+      res.write('event: delta\ndata: {"delta":"Start with fleet upkeep."}\n\n')
+      return true
+    },
+    chatResponse: 'Protect the trade route.',
+  })
+  await withApp(backend, async page => {
+    const input = page.locator('#page-chat textarea')
+    await input.fill('First question')
+    await input.press('Enter')
+    await expect(page.getByText('Start with fleet upkeep.')).toBeVisible()
+    await input.fill('Second question')
+    await page.getByRole('button', { name: catalog('en').chat.input.stopGenerating }).click()
+    await expect(page.locator('#page-chat button[type=submit]')).toBeEnabled({ timeout: 2000 })
+    await expect(input).toHaveValue('Second question')
+    await input.press('Enter')
+    await expect(page.getByText('Protect the trade route.')).toBeVisible()
+    await expect(page.getByText(catalog('en').chat.message.stopped)).toBeVisible()
+    await expect.poll(() => disconnected).toBe(true)
+    expect(backend.getChatRequests().map(request => request.message)).toEqual(['First question', 'Second question'])
+  })
+})
+
+test('ChatGPT and upstream interruptions keep partial text, while a refusal clears it', async () => {
+  const codes = ['CHATGPT_UNAVAILABLE', 'CHATGPT_INVALID_RESPONSE', 'PROVIDER_STREAM_INTERRUPTED', 'PROVIDER_REQUEST_FAILED']
+  const backend = createMockChronicleBackend({
+    onChatStream(res, _body, count) {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+      res.write('event: delta\ndata: ' + JSON.stringify({ delta: 'Part ' + count }) + '\n\n')
+      res.end('event: error\ndata: ' + JSON.stringify({ code: codes[count - 1], error: 'Stopped' }) + '\n\n')
+      return true
+    },
+  })
+  await withApp(backend, async page => {
+    const input = page.locator('#page-chat textarea')
+    for (let i = 1; i <= codes.length; i++) {
+      await input.fill('Question ' + i)
+      await input.press('Enter')
+      await expect.poll(() => backend.getChatRequests().length).toBe(i)
+      const row = page.locator('[data-message-id]').filter({ hasText: 'Part ' + i })
+      if (i < codes.length) {
+        await expect(row.getByText(catalog('en').chat.message.interrupted)).toBeVisible()
+        await expect(row.getByRole('button', { name: 'Retry', exact: true })).toBeVisible()
+      } else {
+        await expect(page.getByText(/could not reply\. Open AI setup/)).toBeVisible()
+        await expect(row).toHaveCount(0)
+      }
+    }
+  })
+})

@@ -86,7 +86,8 @@
       "tokenUsageCachedRecovered": "Jetons (dernière tentative) : {{input}} entrée ({{cached}} en cache) · {{output}} sortie",
       "streaming": "Diffusion en cours",
       "stopped": "Réponse arrêtée — non enregistrée dans l'historique.",
-      "stoppedEmpty": "Réponse arrêtée avant la réception du texte."
+      "stoppedEmpty": "Réponse arrêtée avant la réception du texte.",
+      "interrupted": "Réponse interrompue. Réessayez pour poser à nouveau la question."
     },
     "errors": {
       "briefingNotReady": "Le conseiller analyse encore votre sauvegarde. Reessayez dans {{seconds}} secondes.",

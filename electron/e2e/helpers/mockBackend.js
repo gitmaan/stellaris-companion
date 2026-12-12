@@ -590,6 +590,7 @@ function createMockChronicleBackend(options = {}) {
       const isStream = url.pathname === '/api/chat/stream'
       const body = await readJsonBody(req)
       chatRequests.push(body)
+      if (isStream && options.onChatStream?.(res, body, chatRequests.length)) return
       if (options.chatError) {
         sendJson(res, options.chatError.status ?? 502, {
           detail: {

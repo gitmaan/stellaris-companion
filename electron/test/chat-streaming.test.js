@@ -286,3 +286,120 @@ test('ChatGPT bridge /generate-stream streams deltas and aborts upstream on clie
     bridge.close()
   }
 })
+
+function openChatStream(start) {
+  const encoder = new TextEncoder()
+  let cancelled = false
+  const client = createBackendClient({
+    host: '127.0.0.1', getPort: () => 8765, getAuthToken: () => 'test',
+    fetchImpl: async () => new Response(new ReadableStream({
+      start(controller) { start(data => controller.enqueue(encoder.encode(data))) },
+      cancel() {
+        cancelled = true
+        // Simulate a server which never acknowledges closing the stream.
+        return new Promise(() => {})
+      },
+    })),
+  })
+  return { client, cancelled: () => cancelled }
+}
+
+for (const event of ['done', 'error']) {
+  test(`chat settles immediately on ${event} without waiting for EOF or cancel acknowledgement`, { timeout: 1500 }, async () => {
+    const data = event === 'done' ? { text: 'Ready' } : { error: 'Unavailable' }
+    const { client, cancelled } = openChatStream(send => {
+      send(`event: ${event}\r\ndata: ${JSON.stringify(data)}\r`)
+      send('\n\r\nevent: delta\ndata: {"delta":"late"}\n\n')
+    })
+    const events = []
+    await client.streamBackendSse('/api/chat/stream', { onEvent: frame => events.push(frame) })
+    assert.deepEqual(events, [{ event, data }])
+    assert.ok(cancelled())
+  })
+}
+
+test('invalid terminal objects cannot commit a malformed turn', async () => {
+  const { client } = openChatStream(send => send('event: done\ndata: {}\n\n'))
+  await assert.rejects(client.streamBackendSse('/api/chat/stream'), { code: 'PROVIDER_INVALID_RESPONSE' })
+})
+
+test('first-answer and idle deadlines ignore heartbeats and empty deltas', { timeout: 2000 }, async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  for (const started of [false, true]) {
+    let send
+    const { client, cancelled } = openChatStream(push => { send = push })
+    const deltas = []
+    const pending = client.streamBackendSse('/api/chat/stream', {
+      firstContentTimeoutMs: 1000, idleTimeoutMs: 100, onEvent: frame => deltas.push(frame),
+    })
+    const rejected = assert.rejects(pending, { code: 'PROVIDER_TIMEOUT' })
+    await new Promise(resolve => setImmediate(resolve))
+    if (started) {
+      for (let i = 0; i < 15; i++) {
+        t.mock.timers.tick(90)
+        send('event: delta\ndata: {"delta":"progress"}\n\n')
+        await new Promise(resolve => setImmediate(resolve))
+      }
+      assert.equal(deltas.length, 15)
+    }
+    t.mock.timers.tick(started ? 99 : 999)
+    send(': keepalive\n\nevent: delta\ndata: {"delta":" "}\n\n')
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(cancelled(), false)
+    t.mock.timers.tick(1)
+    await rejected
+    assert.ok(cancelled())
+  }
+})
+
+test('one recovery reset restarts the first-content timer without allowing endless resets', { timeout: 2000 }, async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  for (const completes of [true, false]) {
+    let send
+    const { client, cancelled } = openChatStream(push => { send = push })
+    const events = []
+    const pending = client.streamBackendSse('/api/chat/stream', {
+      firstContentTimeoutMs: 1000, idleTimeoutMs: 100, onEvent: frame => events.push(frame.event),
+    })
+    const outcome = completes ? assert.doesNotReject(pending) : assert.rejects(pending, { code: 'PROVIDER_TIMEOUT' })
+    send('event: delta\ndata: {"delta":"first"}\n\nevent: reset\ndata: {}\n\n')
+    await new Promise(resolve => setImmediate(resolve))
+    t.mock.timers.tick(900)
+    assert.equal(cancelled(), false)
+    if (completes) {
+      send('event: delta\ndata: {"delta":"second"}\n\nevent: done\ndata: {"text":"second"}\n\n')
+    } else {
+      send('event: reset\ndata: {}\n\n: ping\n\n')
+      await new Promise(resolve => setImmediate(resolve))
+      t.mock.timers.tick(100)
+    }
+    await outcome
+    if (completes) assert.deepEqual(events, ['delta', 'reset', 'delta', 'done'])
+  }
+})
+
+test('chat IPC distinguishes deadline expiry from Stop before response headers', { timeout: 2000 }, async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const handlers = new Map()
+  const sender = Object.assign(new EventEmitter(), { id: 71, isDestroyed: () => false, send: () => {} })
+  const client = createBackendClient({
+    host: '127.0.0.1', getPort: () => 8765, getAuthToken: () => 'test',
+    fetchImpl: (_, { signal }) => new Promise((_, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+    }),
+  })
+  registerBackendIpcHandlers({
+    ipcMain: { handle: (key, fn) => handlers.set(key, fn) },
+    validateSender: () => {}, getResolvedLanguage: () => 'en',
+    callBackendApiEnvelope: async () => ({ ok: true, data: {} }),
+    streamBackendSse: (url, args) => client.streamBackendSse(url, { ...args, firstContentTimeoutMs: 50 }),
+  })
+  for (const cancel of [true, false]) {
+    const body = { stream_id: 'early', message: 'Check this' }
+    const result = handlers.get('backend:chat-stream')({ sender }, body)
+    await new Promise(resolve => setImmediate(resolve))
+    if (cancel) await handlers.get('backend:chat-cancel')({ sender }, body)
+    else t.mock.timers.tick(50)
+    assert.equal((await result).code, cancel ? 'REQUEST_CANCELLED' : 'PROVIDER_TIMEOUT')
+  }
+})

@@ -207,6 +207,7 @@ function registerBackendIpcHandlers({
       await streamBackendSse('/api/chat/stream', {
         method: 'POST',
         signal: controller.signal,
+        firstContentTimeoutMs: LLM_REQUEST_TIMEOUT_MS,
         body: JSON.stringify(withLanguage({
           message,
           session_key,

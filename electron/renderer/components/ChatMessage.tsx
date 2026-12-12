@@ -22,6 +22,7 @@ interface ChatMessageProps {
   isError?: boolean
   isStreaming?: boolean
   isStopped?: boolean
+  interrupted?: boolean
   elapsedSeconds?: number
   actionLabel?: string
   onAction?: () => void
@@ -117,6 +118,7 @@ const ChatMessage = forwardRef<HTMLDivElement, ChatMessageProps>(function ChatMe
     isError,
     isStreaming = false,
     isStopped = false,
+    interrupted = false,
     elapsedSeconds,
     actionLabel,
     onAction,
@@ -236,7 +238,7 @@ const ChatMessage = forwardRef<HTMLDivElement, ChatMessageProps>(function ChatMe
 
         {isStopped && (
           <div className="mt-3 border-t border-accent-yellow/30 pt-2.5 text-xs text-accent-yellow/90" data-completion-status="stopped">
-            <p role="status">{content ? t('chat.message.stopped') : t('chat.message.stoppedEmpty')}</p>
+            <p role="status">{interrupted ? t('chat.message.interrupted') : content ? t('chat.message.stopped') : t('chat.message.stoppedEmpty')}</p>
             <div className="mt-2 flex flex-wrap items-center gap-3">
               {onRetry && (
                 <button

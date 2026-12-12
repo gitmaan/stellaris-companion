@@ -1690,7 +1690,7 @@ def create_app() -> FastAPI:
         def _request_cancel() -> None:
             with commit_lock:
                 if not commit_state["committed"]:
-                    cancel_event.set()
+                    cancel_event.set(wait_for_hooks=False)
 
         def _worker() -> None:
             try:

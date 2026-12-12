@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import threading
 from pathlib import Path
@@ -22,9 +23,11 @@ from backend.core.advisor_providers import (
     AdvisorProviderError,
     AdvisorRequestCancelledError,
     AdvisorStreamEvent,
+    CancellationToken,
     ChatGPTAdvisorGenerator,
     GeminiAdvisorGenerator,
     OpenAICompatibleAdvisorGenerator,
+    stream_from_generator,
 )
 from backend.core.companion import Companion
 from backend.core.database import GameDatabase
@@ -542,8 +545,10 @@ def test_gemini_stream_rejects_eof_without_finish_reason_and_blocks_safety_befor
     class FakeModels:
         def __init__(self, chunks):
             self._chunks = chunks
+            self.attempts = 0
 
         def generate_content_stream(self, **_kwargs):
+            self.attempts += 1
             return iter(self._chunks)
 
     # 1. EOF with finish_reason=None must fail (not persist half a response)
@@ -556,15 +561,18 @@ def test_gemini_stream_rejects_eof_without_finish_reason_and_blocks_safety_befor
             usage_metadata=None,
         )
     ]
+    eof_models = FakeModels(eof_chunks)
     gem_eof = GeminiAdvisorGenerator(
         config=AdvisorProviderConfig(
             provider=ADVISOR_PROVIDER_GEMINI, model="gemini-3.8-flash", api_key="k"
         ),
-        client=SimpleNamespace(models=FakeModels(eof_chunks)),
+        client=SimpleNamespace(models=eof_models),
     )
     with pytest.raises(AdvisorProviderError) as exc_info:
         list(gem_eof.generate_stream(system_prompt="Sys", user_prompt="Usr"))
     assert exc_info.value.code == "PROVIDER_INVALID_RESPONSE"
+
+    assert eof_models.attempts == 1
 
     # 2. SAFETY finish_reason must raise BEFORE emitting text
     safety_chunks = [
@@ -655,11 +663,7 @@ def test_chatgpt_stream_never_sends_the_bridge_through_an_environment_proxy(monk
     assert created and all(kwargs.get("trust_env") is False for kwargs in created)
 
 
-def test_api_chat_stream_maps_preflight_errors_and_serializes_overlapping_turns(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from backend.core.chronicle_store import ChronicleConflict
+def _stream_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     from backend.core.history import compute_save_id
 
     monkeypatch.setenv(ENV_API_TOKEN, "stream-secret")
@@ -714,6 +718,17 @@ def test_api_chat_stream_maps_preflight_errors_and_serializes_overlapping_turns(
             "current_save_path": str(save_path),
         },
     )
+    return app, save_id
+
+
+def test_api_chat_stream_maps_preflight_errors_and_serializes_overlapping_turns(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from backend.core.chronicle_store import ChronicleConflict
+
+    app, save_id = _stream_app(tmp_path, monkeypatch)
+    companion = app.state.companion
     client = TestClient(app)
     headers = {"Authorization": "Bearer stream-secret"}
 
@@ -753,3 +768,278 @@ def test_api_chat_stream_maps_preflight_errors_and_serializes_overlapping_turns(
     token.add_callback(aborted.set)
     token.set()
     assert aborted.is_set()
+
+
+@pytest.mark.parametrize("adapter", ["gemini", "custom"])
+def test_disconnect_releases_conversation_before_provider_returns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, adapter: str
+) -> None:
+    from starlette.requests import Request
+
+    from backend.api.server import ChatRequest
+    from backend.core.advisor_providers import AdvisorGenerationResult
+
+    app, save_id = _stream_app(tmp_path, monkeypatch)
+    endpoint = next(route.endpoint for route in app.routes if route.path == "/api/chat/stream")
+    blocked, release, finished = threading.Event(), threading.Event(), threading.Event()
+    disconnected = False
+
+    async def receive():
+        if disconnected:
+            return {"type": "http.disconnect"}
+        await asyncio.Event().wait()
+
+    def block(**_kwargs):
+        blocked.set()
+        try:
+            release.wait(6)
+            return AdvisorGenerationResult(
+                text="Late answer", provider=adapter, model="fixture", requested_model="fixture"
+            )
+        finally:
+            finished.set()
+
+    if adapter == "gemini":
+        # Block during stream creation, before the SDK returns a closeable object.
+        def open_stream(**kwargs):
+            block(**kwargs)
+            return iter(())
+
+        first = GeminiAdvisorGenerator(
+            config=AdvisorProviderConfig(provider="gemini", api_key="k", model="gemini-3.8-flash"),
+            client=SimpleNamespace(models=SimpleNamespace(generate_content_stream=open_stream)),
+        )
+    else:
+        # A synchronous fallback has no cancel hook at all.
+        first = SimpleNamespace(generate=block)
+
+    def answer(**_kwargs):
+        return AdvisorGenerationResult(
+            text="Current answer", provider=adapter, model="fixture", requested_model="fixture"
+        )
+
+    async def run():
+        nonlocal disconnected
+        request = Request({"type": "http", "app": app}, receive=receive)
+        app.state.companion._advisor_generator = first
+        stream = await endpoint(
+            request, ChatRequest(message="Stop me", save_id=save_id, request_id="old")
+        )
+        consumer = asyncio.create_task(anext(stream.body_iterator, None))
+        assert await asyncio.to_thread(blocked.wait, 2)
+        disconnected = True
+        assert await asyncio.wait_for(consumer, timeout=2) is None
+        disconnected = False
+        app.state.companion._advisor_generator = SimpleNamespace(generate=answer)
+        follow_up = await endpoint(
+            request, ChatRequest(message="Now what?", save_id=save_id, request_id="new")
+        )
+
+        async def collect():
+            return _parse_sse("".join([chunk async for chunk in follow_up.body_iterator]))
+
+        events = await asyncio.wait_for(collect(), timeout=2)
+        assert events[-1][0] == "done"
+        assert events[-1][1]["text"] == "Current answer"
+        assert events[-1][1]["history_saved"]
+        assert not finished.is_set()
+
+    try:
+        asyncio.run(run())
+    finally:
+        release.set()
+    assert finished.wait(2)
+    assert app.state.db.get_advisor_turn_by_request(save_id, "old") is None
+    assert app.state.db.get_advisor_turn_by_request(save_id, "new")["answer"] == "Current answer"
+
+
+@pytest.mark.parametrize("failure", ["eof", "empty_eof", "read_error"])
+def test_interrupted_billable_stream_is_not_replayed(failure: str) -> None:
+    attempts = 0
+
+    def respond(request):
+        nonlocal attempts
+        attempts += 1
+        if failure == "read_error":
+            raise httpx.ReadError("connection dropped")
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            text=": ping\n\n"
+            if failure == "empty_eof"
+            else 'data: {"choices":[{"delta":{"content":"Partial answer"}}]}\n\n',
+        )
+
+    generator = OpenAICompatibleAdvisorGenerator(
+        config=AdvisorProviderConfig(
+            provider="custom", model="test", base_url="https://fixture.example/v1"
+        ),
+        client=httpx.Client(transport=httpx.MockTransport(respond)),
+    )
+    with pytest.raises(AdvisorProviderError):
+        list(generator.generate_stream(system_prompt="Test", user_prompt="Ask"))
+    assert attempts == 1
+
+
+@pytest.mark.parametrize("failure", ["whitespace", "connect", "connect_timeout"])
+def test_safe_stream_recovery_attempts_once(failure, monkeypatch):
+    monkeypatch.setattr("backend.core.advisor_providers._TRANSIENT_RETRY_DELAY_SECONDS", 0)
+    attempts = 0
+
+    def respond(request):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            if failure == "connect":
+                raise httpx.ConnectError("no connection")
+            if failure == "connect_timeout":
+                raise httpx.ConnectTimeout("no connection")
+        text = "\n" if attempts == 1 else "Complete"
+        frame = {"choices": [{"delta": {"content": text}, "finish_reason": "stop"}]}
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            text=f"data: {json.dumps(frame)}\n\n",
+        )
+
+    generator = OpenAICompatibleAdvisorGenerator(
+        config=AdvisorProviderConfig(
+            provider="custom", model="test", base_url="https://fixture.example/v1"
+        ),
+        client=httpx.Client(transport=httpx.MockTransport(respond)),
+    )
+    events = list(generator.generate_stream(system_prompt="Test", user_prompt="Ask"))
+    assert attempts == 2
+    assert events[-1].result.text == "Complete"
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        ({"code": "server_error"}, "PROVIDER_STREAM_INTERRUPTED"),
+        ({"code": 503}, "PROVIDER_STREAM_INTERRUPTED"),
+        ({"code": "content_filter"}, "PROVIDER_REQUEST_FAILED"),
+    ],
+)
+def test_upstream_error_frame_is_not_replayed(error, expected):
+    requests = []
+
+    def respond(request):
+        requests.append(request)
+        data = [{"choices": [{"delta": {"content": "Started"}}]}, {"error": error}]
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            text="".join(f"data: {json.dumps(frame)}\n\n" for frame in data),
+        )
+
+    generator = OpenAICompatibleAdvisorGenerator(
+        config=AdvisorProviderConfig(
+            provider="custom", model="test", base_url="https://fixture.example/v1"
+        ),
+        client=httpx.Client(transport=httpx.MockTransport(respond)),
+    )
+    stream = generator.generate_stream(system_prompt="Test", user_prompt="Ask")
+    assert next(stream).delta == "Started"
+    with pytest.raises(AdvisorProviderError) as exc:
+        next(stream)
+    assert exc.value.code == expected
+    assert len(requests) == 1
+
+
+def test_closing_stream_stops_the_producer_without_cancelling_a_shared_token():
+    token = CancellationToken()
+    proceed, finished = threading.Event(), threading.Event()
+    seen = []
+
+    def generate_stream(**kwargs):
+        try:
+            for i in range(5):
+                if i:
+                    assert proceed.wait(2)
+                seen.append(i)
+                yield AdvisorStreamEvent(kind="delta", delta=str(i))
+        finally:
+            finished.set()
+
+    stream = stream_from_generator(
+        SimpleNamespace(generate_stream=generate_stream), cancel_event=token
+    )
+    try:
+        assert next(stream).delta == "0"
+        stream.close()
+    finally:
+        proceed.set()
+    assert finished.wait(2)
+    assert len(seen) <= 2
+    assert not token.is_set()
+
+
+def test_blocked_close_hook_does_not_block_cancellation():
+    token = CancellationToken()
+    closing, release, returned = threading.Event(), threading.Event(), threading.Event()
+
+    def close():
+        closing.set()
+        release.wait(3)
+
+    token.add_callback(close)
+
+    def stop():
+        token.set(wait_for_hooks=False)
+        returned.set()
+
+    worker = threading.Thread(target=stop, daemon=True)
+    worker.start()
+    try:
+        assert closing.wait(1)
+        assert returned.wait(1)
+        assert token.is_set()
+    finally:
+        release.set()
+        worker.join(2)
+
+
+def test_stream_disconnect_after_commit_replays_once_without_regeneration(tmp_path, monkeypatch):
+    from starlette.requests import Request
+
+    from backend.api.server import ChatRequest
+    from backend.core.advisor_providers import AdvisorGenerationResult
+
+    app, save_id = _stream_app(tmp_path, monkeypatch)
+    endpoint = next(route.endpoint for route in app.routes if route.path == "/api/chat/stream")
+    committed = threading.Event()
+    save = app.state.db.save_advisor_turn
+    calls = 0
+
+    def record(**values):
+        turn = save(**values)
+        committed.set()
+        return turn
+
+    def generate(**kwargs):
+        nonlocal calls
+        calls += 1
+        return AdvisorGenerationResult(
+            text="Saved answer", provider="custom", model="test", requested_model="test"
+        )
+
+    monkeypatch.setattr(app.state.db, "save_advisor_turn", record)
+    app.state.companion._advisor_generator = SimpleNamespace(generate=generate)
+
+    async def run():
+        request = Request({"type": "http", "app": app})
+        body = ChatRequest(message="Ask once", save_id=save_id, request_id="committed")
+        first = await endpoint(request, body)
+        assert "event: delta" in await anext(first.body_iterator)
+        # The database committed, but the desktop closed before receiving done.
+        assert await asyncio.to_thread(committed.wait, 2)
+        await first.body_iterator.aclose()
+        retry = await endpoint(request, body)
+        events = _parse_sse("".join([chunk async for chunk in retry.body_iterator]))
+        assert events[-1][0] == "done"
+        assert events[-1][1]["text"] == "Saved answer"
+        assert events[-1][1]["history_saved"]
+
+    asyncio.run(asyncio.wait_for(run(), timeout=5))
+    assert calls == 1

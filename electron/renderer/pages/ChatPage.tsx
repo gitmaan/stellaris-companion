@@ -194,6 +194,7 @@ interface Message {
   retryRequest?: { text: string; requestId: string }
   isError?: boolean
   isStopped?: boolean
+  interrupted?: boolean
   errorReference?: string
   action?: 'settings' | 'usage'
 }
@@ -699,14 +700,19 @@ function ChatPage({
       if (!isMountedRef.current || generation !== chatGenerationRef.current) return
 
       if (result.error) {
-        if (result.errorCode === 'REQUEST_CANCELLED') {
-          const partialContent = streamingTextRef.current.trim()
+        const partialContent = streamingTextRef.current.trim()
+        const interrupted = result.errorCode === 'BACKEND_STREAM_CLOSED'
+          || (Boolean(partialContent) && [null, undefined, 'PROVIDER_TIMEOUT',
+            'PROVIDER_UNAVAILABLE', 'PROVIDER_INVALID_RESPONSE', 'PROVIDER_STREAM_INTERRUPTED',
+            'CHATGPT_UNAVAILABLE', 'CHATGPT_INVALID_RESPONSE'].includes(result.errorCode))
+        if (result.errorCode === 'REQUEST_CANCELLED' || interrupted) {
           const stoppedMessage: Message = {
             id: `stopped-${Date.now()}`,
             role: 'assistant',
             content: partialContent,
             timestamp: new Date(),
             isStopped: true,
+            interrupted,
             // Reuse original requestId so retrying an uncertain race replays idempotently.
             retryRequest: { text, requestId },
           }
@@ -957,6 +963,7 @@ function ChatPage({
             completion={message.completion}
             isError={message.isError}
             isStopped={message.isStopped}
+            interrupted={message.interrupted}
             actionLabel={
               message.action === 'settings'
                 ? t('chat.errors.openProviderSettings')
