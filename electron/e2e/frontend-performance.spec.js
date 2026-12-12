@@ -162,17 +162,20 @@ test('scrolling and response feedback preserve unchanged Markdown nodes in a lon
     const scroller = page.locator('[data-chat-scroll]')
     await expect(page.locator('[data-message-id="turn-149"]')).toBeVisible()
     await scroller.evaluate(element => { element.scrollTop -= 2000 })
-    await page.waitForTimeout(200)
-    const id = await scroller.evaluate(element => {
+    // A hidden window can take more than one frame to mount the newly visible rows.
+    const visibleLink = await page.waitForFunction(() => {
+      const element = document.querySelector('[data-chat-scroll]')
+      if (!element) return false
       const bounds = element.getBoundingClientRect()
       const link = Array.from(element.querySelectorAll('.markdown-content a')).find(link => {
         const rect = link.getBoundingClientRect()
         return rect.top > bounds.top + 30 && rect.bottom < bounds.bottom - 30
       })
-      if (!link) throw new Error('Expected a visible response link')
+      if (!link) return false
       window.__unchangedMessageLink = link
       return link.closest('[data-message-id]').dataset.messageId
     })
+    const id = await visibleLink.jsonValue()
     await scroller.evaluate(async element => {
       for (let i = 0; i < 12; i++) {
         element.scrollTop += 1
