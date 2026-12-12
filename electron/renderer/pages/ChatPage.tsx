@@ -14,6 +14,8 @@ import VirtualChatList from '../components/VirtualChatList'
 import AdvisorInfoPanel from '../components/AdvisorInfoPanel'
 import {
   useBackend,
+  type ChronicleEventReference,
+  type ChronicleEventDraft,
   ChatResponse,
   EmpireType,
   type AdvisorConversation,
@@ -192,6 +194,7 @@ interface Message {
   modelRouting?: ChatResponse['model_routing']
   completion?: ChatResponse['completion']
   resourceEstimates?: ChatResponse['resource_estimates']
+  chronicleEvent?: ChronicleEventReference
   retryQuestion?: string
   retryRequest?: { text: string; requestId: string }
   isError?: boolean
@@ -204,7 +207,7 @@ interface Message {
 function restoreMessages(turns: AdvisorTurn[]): Message[] {
   return capMessages(turns.flatMap(turn => [
     { id: `${turn.id}-question`, role: 'user' as const, content: turn.question, timestamp: new Date(turn.created_at * 1000) },
-    { id: turn.id, role: 'assistant' as const, content: turn.answer, timestamp: new Date(turn.created_at * 1000), gameDate: turn.game_date, historySaved: true, responseTimeMs: turn.response_time_ms, model: turn.model, modelDisplay: turn.model_display, modelRouting: turn.model_routing, completion: turn.completion, resourceEstimates: turn.resource_estimates, retryQuestion: turn.completion?.status === 'truncated' ? turn.question : undefined },
+    { id: turn.id, role: 'assistant' as const, content: turn.answer, timestamp: new Date(turn.created_at * 1000), gameDate: turn.game_date, historySaved: true, responseTimeMs: turn.response_time_ms, model: turn.model, modelDisplay: turn.model_display, modelRouting: turn.model_routing, completion: turn.completion, resourceEstimates: turn.resource_estimates, chronicleEvent: turn.chronicle_event ?? undefined, retryQuestion: turn.completion?.status === 'truncated' ? turn.question : undefined },
   ]))
 }
 
@@ -261,6 +264,7 @@ function getProviderErrorMessage({
     action: code === 'CHATGPT_LIMIT' ? 'usage' : ['CHATGPT_RECONNECT', 'CHATGPT_PERMISSION', 'CHATGPT_MODEL', 'CHATGPT_INELIGIBLE'].includes(code) ? 'settings' : undefined,
   }
   if (code === 'ADVISOR_INTERNAL_ERROR') return { content: String(t('chat.errors.advisorInternal')) }
+  if (code === 'CHRONICLE_EVENT_CHANGED') return { content: String(t('chronicle.content.sourceEventsStale')) }
   if (code === 'STORY_CHANGED') return { content: String(t('story.changed')) }
   if (code === 'MESSAGE_TOO_LONG') return { content: String(t('chat.errors.messageTooLong', { max: CHAT_MESSAGE_MAX_LENGTH })) }
   if (code === 'INVALID_REQUEST') return { content: String(t('chat.errors.invalidRequest')) }
@@ -293,6 +297,7 @@ function getProviderErrorMessage({
 interface ChatPageProps {
   isActive?: boolean
   modelRoutingMode?: ModelRoutingMode
+  preparedEvent?: ChronicleEventDraft | null
   pendingPrompt?: { id: number; saveId: string; text: string; createdAt: number } | null
   onPendingPromptConsumed?: () => void
   newChatRequest?: number
@@ -312,6 +317,7 @@ interface ChatPageProps {
 function ChatPage({
   isActive = true,
   modelRoutingMode,
+  preparedEvent,
   pendingPrompt,
   onPendingPromptConsumed,
   newChatRequest = 0,
@@ -326,7 +332,7 @@ function ChatPage({
   const { showToast } = useToast()
   const [messages, setMessages] = useState<Message[]>([])
   const [isLoading, setIsLoading] = useState(false)
-  const [consumedDraft, setConsumedDraft] = useState<{ text: string } | null>(null)
+  const [consumedDraft, setConsumedDraft] = useState<{ text: string; event?: ChronicleEventReference } | null>(null)
   const [sessionKey, setSessionKey] = useState(() => createSessionKey())
   const [activeCampaignId, setActiveCampaignId] = useState<string | null>(null)
   const [conversationId, setConversationId] = useState<string | undefined>()
@@ -637,7 +643,10 @@ function ChatPage({
     void backend.cancelChatStream(streamId)
   }, [backend])
 
-  const handleSend = useCallback(async (text: string, retry?: { messageId: string; requestId: string }) => {
+  const handleSend = useCallback(async (
+    text: string, retry?: { messageId: string; requestId: string }, chronicleEvent?: ChronicleEventReference,
+  ) => {
+    if (chronicleEvent && chronicleEvent.save_id !== activeCampaignId) return false
     if (sendingRef.current || isLoading || historyLoading || viewingEarlier || !precomputeReady || advisorConfigured === false) return false
     sendingRef.current = true
     const generation = chatGenerationRef.current
@@ -676,7 +685,12 @@ function ChatPage({
         sessionKey,
         undefined,
         modelRoutingMode,
-        { save_id: activeCampaignId ?? undefined, conversation_id: conversationId, request_id: requestId },
+        {
+          save_id: activeCampaignId ?? undefined,
+          conversation_id: conversationId,
+          request_id: requestId,
+          chronicle_event: chronicleEvent,
+        },
       )
 
       // Only update state if component is still mounted
@@ -692,6 +706,7 @@ function ChatPage({
           const stoppedMessage: Message = {
             id: `stopped-${Date.now()}`,
             role: 'assistant',
+            chronicleEvent,
             content: partialContent,
             timestamp: new Date(),
             isStopped: true,
@@ -707,6 +722,7 @@ function ChatPage({
           const retryMessage: Message = {
             id: `retry-${Date.now()}`,
             role: 'assistant',
+            chronicleEvent,
             content: t('chat.errors.briefingNotReady', {
               seconds: Math.ceil(result.retryAfterMs / 1000),
             }),
@@ -731,6 +747,7 @@ function ChatPage({
         const errorMessage: Message = {
           id: `error-${Date.now()}`,
           role: 'assistant',
+          chronicleEvent,
           content: errorReference
             ? `${providerError.content}\n\n${t('chat.errors.reference', { reference: errorReference })}`
             : providerError.content,
@@ -738,7 +755,7 @@ function ChatPage({
           isError: true,
           errorReference,
           // Resending the same text would be rejected again; ChatInput keeps it for editing.
-          retryRequest: result.errorCode === 'MESSAGE_TOO_LONG' || result.errorCode === 'INVALID_REQUEST'
+          retryRequest: ['MESSAGE_TOO_LONG', 'INVALID_REQUEST', 'CHRONICLE_EVENT_CHANGED'].includes(result.errorCode || '')
             ? undefined
             : { text, requestId },
           action: providerError.action,
@@ -758,6 +775,7 @@ function ChatPage({
         const assistantMessage: Message = {
           id: `assistant-${Date.now()}`,
           role: 'assistant',
+          chronicleEvent,
           content: chatResponse.text,
           timestamp: new Date(),
           gameDate: chatResponse.game_date,
@@ -771,7 +789,7 @@ function ChatPage({
           retryQuestion: chatResponse.completion?.status === 'truncated' ? text : undefined,
         }
         setMessages(prev => capMessages([...prev, assistantMessage]))
-        if (retry) setConsumedDraft({ text })
+        if (retry) setConsumedDraft({ text, event: chronicleEvent })
         return true
       }
     } catch (err) {
@@ -782,6 +800,7 @@ function ChatPage({
       const errorMessage: Message = {
         id: `error-${Date.now()}`,
         role: 'assistant',
+        chronicleEvent,
         content: err instanceof Error ? err.message : t('chat.errors.unexpected'),
         timestamp: new Date(),
         isError: true,
@@ -878,7 +897,8 @@ function ChatPage({
     onPendingPromptConsumed?.()
     void handleSend(pendingPrompt.text)
   }, [
-    pendingPrompt,
+    preparedEvent,
+  pendingPrompt,
     isActive,
     advisorConfigured,
     historyError,
@@ -909,8 +929,8 @@ function ChatPage({
         ? () => {
           // A partial is a saved response: retain it and use a fresh request ID,
           // otherwise the backend's idempotency cache would return it again.
-          if (message.retryQuestion) void handleSend(message.retryQuestion)
-          else if (message.retryRequest) void handleSend(message.retryRequest.text, { messageId: message.id, requestId: message.retryRequest.requestId })
+          if (message.retryQuestion) void handleSend(message.retryQuestion, undefined, message.chronicleEvent)
+          else if (message.retryRequest) void handleSend(message.retryRequest.text, { messageId: message.id, requestId: message.retryRequest.requestId }, message.chronicleEvent)
         }
         : undefined
       const onAction = message.action === 'settings' ? onOpenSettings : message.action === 'usage' ? () => void manageChatGPTUsage() : undefined
@@ -940,6 +960,7 @@ function ChatPage({
             content={message.content}
             timestamp={message.timestamp}
             gameDate={message.gameDate}
+            fromEvent={Boolean(message.chronicleEvent)}
             historySaved={message.historySaved}
             responseTimeMs={message.responseTimeMs}
             modelDisplay={message.modelDisplay}
@@ -1367,7 +1388,9 @@ function ChatPage({
       <ChatInput
         identityKey={sessionKey}
         consumedDraft={consumedDraft}
-        onSend={handleSend}
+        activeCampaignId={activeCampaignId}
+        preparedEvent={preparedEvent}
+        onSend={(text, event) => handleSend(text, undefined, event)}
         onStop={canCancelStream ? handleStop : undefined}
         loading={isLoading}
         disabled={!backendConnected || !precomputeReady || advisorConfigured === false || historyLoading || viewingEarlier}

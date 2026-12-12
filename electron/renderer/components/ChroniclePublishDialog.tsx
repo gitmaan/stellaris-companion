@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Modal from './Modal'
 import { useTranslation } from 'react-i18next'
 import type { ChronicleResponse } from '../hooks/useBackend'
 import { normalizeResolvedLanguage } from '../hooks/useSettings'
 import type {
+  ChroniclePublicStory,
+  ChroniclePublicationPayload,
   ChroniclePublicationReceipt,
   ChroniclePublicationVisibility,
 } from '../global'
@@ -15,6 +17,59 @@ interface ChroniclePublishDialogProps {
   empireName: string
   chronicle: ChronicleResponse | null
   language?: string
+}
+
+function PublicationPreview({ story }: { story: ChroniclePublicStory }) {
+  const { t } = useTranslation()
+  const era = story.document.current_era
+  return (
+    <details data-publication-preview className="border-t border-border pt-3 text-xs text-text-secondary">
+      <summary className="cursor-pointer font-semibold text-accent-cyan hover:underline">
+        {t('chronicle.publish.preview')}
+      </summary>
+      <div className="mt-3 max-h-[45vh] space-y-4 overflow-y-auto rounded border border-border bg-bg-primary/75 p-4 leading-relaxed [overflow-wrap:anywhere] custom-scrollbar">
+        <header>
+          <h3 className="font-display text-base text-text-primary">{story.title}</h3>
+          <p>{story.empire_name} · {story.language}</p>
+        </header>
+        {story.document.chapters.map(chapter => (
+          <section key={chapter.number} className="space-y-2 border-t border-border pt-3">
+            <h4 className="font-semibold text-accent-cyan">{chapter.number} · {chapter.title}</h4>
+            <p className="font-mono text-[11px]">{chapter.start_date} – {chapter.end_date}</p>
+            {chapter.summary !== chapter.title && <p className="italic">{chapter.summary}</p>}
+            {chapter.epigraph && <blockquote className="italic">{chapter.epigraph}</blockquote>}
+            <PreviewProse {...chapter} />
+          </section>
+        ))}
+        {era && (
+          <section className="space-y-2 border-t border-border pt-3">
+            <h4 className="font-semibold text-accent-yellow">{t('chronicle.content.currentEra')}</h4>
+            <p className="font-mono text-[11px]">
+              {era.start_date} · {t('chronicle.content.eventsInEra', { count: era.events_covered })}
+            </p>
+            <PreviewProse {...era} />
+          </section>
+        )}
+        <details>
+          <summary className="cursor-pointer text-accent-cyan hover:underline">{t('chronicle.publish.fields')}</summary>
+          <pre data-testid="publication-json" className="mt-2 whitespace-pre-wrap text-[11px]">{JSON.stringify(story, null, 2)}</pre>
+        </details>
+      </div>
+    </details>
+  )
+}
+
+function PreviewProse({ narrative, sections }: Pick<NonNullable<ChronicleResponse['current_era']>, 'narrative' | 'sections'>) {
+  return (
+    <div className="space-y-2 whitespace-pre-wrap text-sm text-text-primary">
+      {sections?.length ? sections.map((section, index) => (
+        <p key={index} className={section.type === 'quote' ? 'italic' : section.type === 'declaration' ? 'font-semibold' : ''}>
+          {section.text}
+          {section.attribution && <span className="block text-xs text-text-secondary">— {section.attribution}</span>}
+        </p>
+      )) : narrative}
+    </div>
+  )
 }
 
 function ChroniclePublishDialog({
@@ -35,7 +90,15 @@ function ChroniclePublishDialog({
   // support unlisted stories so existing links remain manageable.
   const [visibility, setVisibility] = useState<ChroniclePublicationVisibility>('discoverable')
   const [receipt, setReceipt] = useState<ChroniclePublicationReceipt | null>(null)
-  const [loadingStatus, setLoadingStatus] = useState(false)
+  const [loadingStatus, setLoadingStatus] = useState(true)
+  const statusSequence = useRef(0)
+  const [statusReady, setStatusReady] = useState(false)
+  const [eraSelection, setEraSelection] = useState<boolean | null>(null)
+  const [preview, setPreview] = useState<{
+    source: ChroniclePublicationPayload
+    story?: ChroniclePublicStory
+    error?: string
+  } | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [removing, setRemoving] = useState(false)
   const [confirmRemove, setConfirmRemove] = useState(false)
@@ -43,16 +106,23 @@ function ChroniclePublishDialog({
   const [error, setError] = useState<string | null>(null)
   const [syncWarning, setSyncWarning] = useState<string | null>(null)
 
-  const loadStatus = useCallback(async () => {
-    if (!saveId || !window.electronAPI?.chroniclePublishing) return
+  const loadStatus = useCallback(async (localOnly = true) => {
+    const sequence = ++statusSequence.current
+    setStatusReady(false)
     setLoadingStatus(true)
     setError(null)
     try {
-      const result = await window.electronAPI.chroniclePublishing.status(saveId)
+      if (!saveId || !window.electronAPI?.chroniclePublishing) {
+        setError(t('chronicle.publish.unavailable'))
+        return
+      }
+      const result = await window.electronAPI.chroniclePublishing.status(saveId, localOnly)
+      if (sequence !== statusSequence.current) return
       if (!result.ok) {
         setError(result.error.message)
         return
       }
+      setStatusReady(true)
       setSyncWarning(result.data.syncWarning || null)
       const nextReceipt = result.data.receipt || null
       setReceipt(nextReceipt)
@@ -63,10 +133,12 @@ function ChroniclePublishDialog({
         setTitle(defaultTitle)
         setVisibility('discoverable')
       }
+    } catch {
+      if (sequence === statusSequence.current) setError(t('chronicle.publish.unavailable'))
     } finally {
-      setLoadingStatus(false)
+      if (sequence === statusSequence.current) setLoadingStatus(false)
     }
-  }, [defaultTitle, saveId])
+  }, [defaultTitle, saveId, t])
 
   useEffect(() => {
     if (!isOpen) return
@@ -74,46 +146,80 @@ function ChroniclePublishDialog({
     setCopied(false)
     setError(null)
     setSyncWarning(null)
+    setEraSelection(null)
     void loadStatus()
+    return () => {
+      statusSequence.current++
+      setStatusReady(false)
+      setPreview(null)
+    }
   }, [isOpen, loadStatus])
 
-
-
-  const handlePublish = async () => {
-    if (!saveId || !chronicle || !window.electronAPI?.chroniclePublishing) {
-      setError(t('chronicle.publish.unavailable'))
-      return
+  // Keep unfinished text out by default when an earlier edit needs review.
+  const includeEra = eraSelection ?? !(chronicle?.current_era?.context_stale && chronicle.chapters.length)
+  const emptyStory = !chronicle?.chapters.length && !(includeEra && chronicle?.current_era)
+  const publication = useMemo<ChroniclePublicationPayload | null>(() => {
+    if (!isOpen || !statusReady || !saveId || !chronicle || !title.trim() || emptyStory) return null
+    return {
+      saveId,
+      title: title.trim(),
+      empireName,
+      language: normalizeResolvedLanguage(language || chronicle.language || i18n.resolvedLanguage || i18n.language),
+      visibility,
+      document: {
+        chapters: chronicle.chapters,
+        ...(includeEra && chronicle.current_era ? { current_era: chronicle.current_era } : {}),
+      },
     }
+  }, [isOpen, statusReady, saveId, chronicle, title, emptyStory, empireName, language, i18n.resolvedLanguage, i18n.language, visibility, includeEra])
 
+  useEffect(() => {
+    if (!publication || !window.electronAPI?.chroniclePublishing) return
+    let active = true
+    void window.electronAPI.chroniclePublishing.preview(publication).then(result => {
+      if (!active) return
+      if (result.ok) setPreview({ source: publication, story: result.data })
+      else setPreview({
+        source: publication,
+        error: t(result.error.code === 'payload_too_large' ? 'chronicle.publish.tooLarge' : 'chronicle.publish.invalid'),
+      })
+    }).catch(() => {
+      if (active) setPreview({ source: publication, error: t('chronicle.publish.unavailable') })
+    })
+    return () => { active = false }
+  }, [publication, t])
+
+  // A previous preview cannot authorize a changed title, selection or campaign.
+  const prepared = preview?.source === publication ? preview : null
+  const handlePublish = async () => {
+    if (!prepared?.story || submitting || removing || !window.electronAPI?.chroniclePublishing) return
+    const story = prepared.story
     setSubmitting(true)
     setError(null)
     setSyncWarning(null)
     try {
-      const publishLanguage = language
-        ? normalizeResolvedLanguage(language)
-        : chronicle.language
-          ? normalizeResolvedLanguage(chronicle.language)
-          : normalizeResolvedLanguage(i18n.resolvedLanguage || i18n.language)
       const result = await window.electronAPI.chroniclePublishing.publish({
-        saveId,
-        title: title.trim(),
-        empireName,
-        language: publishLanguage,
-        visibility,
-        document: {
-          chapters: chronicle.chapters,
-          ...(chronicle.current_era ? { current_era: chronicle.current_era } : {}),
-        },
+        saveId: prepared.source.saveId,
+        title: story.title,
+        empireName: story.empire_name,
+        language: story.language,
+        visibility: story.visibility,
+        document: story.document,
       })
       if (!result.ok) {
         setError(result.error.message)
-        if (result.error.code === 'revision_conflict') await loadStatus()
+        if (result.error.code === 'revision_conflict') {
+          await loadStatus(false)
+          setError(result.error.message)
+        }
         return
       }
       setReceipt(result.data)
       setTitle(result.data.title || title)
       setVisibility(result.data.visibility)
       setCopied(false)
+    } catch {
+      setError(t('chronicle.publish.unavailable'))
     } finally {
       setSubmitting(false)
     }
@@ -173,7 +279,7 @@ function ChroniclePublishDialog({
                 <h2 id="chronicle-publish-title" className="font-display text-xl uppercase tracking-wider text-text-primary">
                   {t('chronicle.publish.title')}
                 </h2>
-                <p className="mt-2 text-sm text-text-secondary leading-relaxed">{t('chronicle.publish.subtitle')}</p>
+                <p className="mt-2 text-sm text-text-secondary leading-relaxed">{t(visibility === 'unlisted' ? 'chronicle.publish.audienceUnlisted' : 'chronicle.publish.subtitle')}</p>
               </div>
               <button
                 type="button"
@@ -186,7 +292,7 @@ function ChroniclePublishDialog({
               </button>
             </header>
 
-            <div className="p-5 space-y-5">
+            <div className="p-5 space-y-4">
               {loadingStatus ? (
                 <div className="h-40 flex items-center justify-center gap-3 text-sm text-text-secondary">
                   <span className="w-4 h-4 border border-accent-cyan border-t-transparent rounded-full animate-spin-loader" />
@@ -226,6 +332,7 @@ function ChroniclePublishDialog({
                       id="chronicle-publication-title"
                       value={title}
                       onChange={(event) => setTitle(event.target.value.slice(0, 120))}
+                      disabled={submitting || removing}
                       maxLength={120}
                       className="w-full rounded-md border border-border bg-bg-tertiary px-3 py-2.5 text-sm text-text-primary focus:outline-none focus:border-accent-cyan/60"
                     />
@@ -233,6 +340,23 @@ function ChroniclePublishDialog({
                       <p className="mt-1 text-right text-[10px] text-text-muted">{title.length}/120</p>
                     )}
                   </div>
+
+                  {chronicle?.current_era && (
+                    <div>
+                      <label className="flex cursor-pointer items-center gap-2 text-sm text-text-primary">
+                        <input type="checkbox" className="accent-accent-cyan"
+                          checked={includeEra} disabled={submitting || removing}
+                          onChange={event => setEraSelection(event.target.checked)} />
+                        {t('chronicle.publish.includeEra')}
+                      </label>
+                      {chronicle.current_era.context_stale && includeEra && (
+                        <p className="mt-1 text-xs text-accent-yellow">{t('chronicle.content.eraReview')}</p>
+                      )}
+                      {emptyStory && <p role="status" className="mt-1 text-xs text-accent-yellow">{t('chronicle.publish.eraRequired')}</p>}
+                    </div>
+                  )}
+
+                  {prepared?.story && <PublicationPreview story={prepared.story} />}
 
                   <div className="rounded-md border border-border bg-bg-primary/50 p-4">
                     <h3 className="text-xs uppercase tracking-wider text-text-primary">{t('chronicle.publish.privacyTitle')}</h3>
@@ -247,9 +371,9 @@ function ChroniclePublishDialog({
                     </details>
                   </div>
 
-                  {error && (
-                    <div className="rounded-md border border-accent-red/30 bg-accent-red/10 px-4 py-3 text-sm text-accent-red">
-                      {error}
+                  {(error || prepared?.error) && (
+                    <div role="alert" className="rounded-md border border-accent-red/30 bg-accent-red/10 px-4 py-3 text-sm text-accent-red">
+                      {error || prepared?.error}
                     </div>
                   )}
 
@@ -258,7 +382,11 @@ function ChroniclePublishDialog({
                       <summary className="cursor-pointer select-none text-xs text-text-secondary hover:text-text-primary transition-colors">
                         {t('chronicle.publish.manageStory')}
                       </summary>
-                      <div className="mt-3 border-t border-border/70 pt-3">
+                      <div className="mt-3 flex flex-wrap gap-2 border-t border-border/70 pt-3">
+                        <button type="button" disabled={removing || submitting} onClick={() => void loadStatus(false)}
+                          className="rounded border border-border px-3 py-2 text-xs text-text-secondary hover:text-accent-cyan">
+                          {t('chronicle.publish.refreshStatus')}
+                        </button>
                         <button
                           type="button"
                           onClick={handleRemove}
@@ -279,7 +407,7 @@ function ChroniclePublishDialog({
                     <button
                       type="button"
                       onClick={handlePublish}
-                      disabled={submitting || removing || !title.trim() || !chronicle}
+                      disabled={submitting || removing || !prepared?.story}
                       className="px-5 py-2.5 rounded border border-accent-cyan/50 bg-accent-cyan/10 text-xs font-semibold uppercase tracking-wider text-accent-cyan hover:bg-accent-cyan/20 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
                     >
                       {submitting

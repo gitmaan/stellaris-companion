@@ -125,7 +125,7 @@ function registerBackendIpcHandlers({
     })
   })
 
-  safeHandle('backend:chat', async ({ message, session_key, model, model_routing_mode, conversation_id, save_id, request_id } = {}) => {
+  safeHandle('backend:chat', async ({ message, session_key, model, model_routing_mode, conversation_id, save_id, request_id, chronicle_event } = {}) => {
     return await callBackendApiEnvelope('/api/chat', {
       method: 'POST',
       timeoutMs: LLM_REQUEST_TIMEOUT_MS,
@@ -135,6 +135,7 @@ function registerBackendIpcHandlers({
         conversation_id,
         save_id,
         request_id,
+        chronicle_event,
         model: model || null,
         model_routing_mode: model_routing_mode || null,
       })),
@@ -149,7 +150,7 @@ function registerBackendIpcHandlers({
     return { ok: true, data: { restarted: true } }
   })
 
-  safeHandleWithEvent('backend:chat-stream', async (event, { stream_id, message, session_key, model, model_routing_mode, conversation_id, save_id, request_id } = {}) => {
+  safeHandleWithEvent('backend:chat-stream', async (event, { stream_id, message, session_key, model, model_routing_mode, conversation_id, save_id, request_id, chronicle_event } = {}) => {
     if (typeof streamBackendSse !== 'function') {
       return await callBackendApiEnvelope('/api/chat', {
         method: 'POST',
@@ -160,6 +161,7 @@ function registerBackendIpcHandlers({
           conversation_id,
           save_id,
           request_id,
+          chronicle_event,
           model: model || null,
           model_routing_mode: model_routing_mode || null,
         })),
@@ -214,6 +216,7 @@ function registerBackendIpcHandlers({
           conversation_id,
           save_id,
           request_id,
+          chronicle_event,
           model: model || null,
           model_routing_mode: model_routing_mode || null,
         })),

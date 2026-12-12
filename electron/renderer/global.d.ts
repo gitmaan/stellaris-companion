@@ -171,6 +171,10 @@ export interface ChroniclePublicationPayload {
   }
 }
 
+export interface ChroniclePublicStory extends Omit<ChroniclePublicationPayload, 'saveId' | 'empireName'> {
+  empire_name: string
+}
+
 export interface ChroniclePublicationSummary {
   saveId: string
   state: 'unpublished' | 'publishing' | 'published' | 'failed'
@@ -398,8 +402,9 @@ declare global {
       revealHistoryData: () => Promise<{ success: boolean; path?: string; error?: string }>
       backupHistory: () => Promise<BackendIpcResponse<{ path: string; bytes: number }> | null>
       chroniclePublishing: {
+        preview: (publication: ChroniclePublicationPayload) => Promise<ChroniclePublicationResult<ChroniclePublicStory>>
         publish: (publication: ChroniclePublicationPayload) => Promise<ChroniclePublicationResult<ChroniclePublicationReceipt>>
-        status: (saveId: string) => Promise<ChroniclePublicationResult<ChroniclePublicationStatus>>
+        status: (saveId: string, localOnly?: boolean) => Promise<ChroniclePublicationResult<ChroniclePublicationStatus>>
         delete: (saveId: string) => Promise<ChroniclePublicationResult<{ removed: true }>>
         list: () => Promise<ChroniclePublicationResult<ChroniclePublicationSummary[]>>
       }

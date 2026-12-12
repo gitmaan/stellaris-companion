@@ -214,7 +214,10 @@
       "label": "Ask your advisor",
       "stop": "Stop",
       "stopGenerating": "Stop generating response",
-      "compact": "Ask Advisor…"
+      "compact": "Ask Advisor…",
+      "eventScope": "Using only this event",
+      "returnToCampaign": "Return to this campaign to send",
+      "returnToDraft": "Back to draft"
     },
     "message": {
       "latency": "LATENCY: {{seconds}}s",
@@ -520,7 +523,7 @@
     "publish": {
       "eyebrow": "Share // Public Record",
       "title": "Share Chronicle",
-      "subtitle": "Create a public story link and submit it to the Chronicle archive for review. No account is needed, and nothing is sent until you confirm.",
+      "subtitle": "Anyone with the public story link can read it. After review, it can also appear in the archive and search results.",
       "close": "Close publishing dialog",
       "checking": "Checking publication status...",
       "defaultTitle": "The Chronicle of {{empireName}}",
@@ -531,7 +534,7 @@
       "discoverable": "Request public discovery",
       "discoverableHelp": "The story can join the Chronicle archive and search engines after review.",
       "privacyTitle": "What will be shared",
-      "privacyStoryOnly": "The title, empire name, language, and Chronicle chapter text shown here.",
+      "privacyStoryOnly": "Your title, empire name, language and the story in the preview.",
       "privacyNoSave": "Never your save file, save path, API key, prompts, or AI provider details.",
       "privacyKey": "A random management key is encrypted on this device so you can update or remove the story.",
       "privacyLearnMore": "How updates and removal work",
@@ -553,7 +556,15 @@
       "confirmRemove": "Confirm permanent removal",
       "removing": "Removing...",
       "cancel": "Close",
-      "unavailable": "Chronicle publishing is unavailable in this app session."
+      "unavailable": "Chronicle publishing is unavailable in this app session.",
+      "preview": "Preview story",
+      "fields": "Exact shared fields (JSON)",
+      "includeEra": "Include the unfinished current era",
+      "eraRequired": "Include this era or wait for a completed chapter.",
+      "refreshStatus": "Check online status",
+      "audienceUnlisted": "Anyone with the link can read this story. It stays out of the archive and search results.",
+      "tooLarge": "This story is too long to publish. Try omitting the current era.",
+      "invalid": "This story could not be prepared. Check the title and chapter text."
     },
     "content": {
       "title": "The Chronicles of {{empireName}}",
@@ -578,7 +589,11 @@
       "sourceEventsPartial": "Showing {{shown}} of {{total}} recorded events used for this chapter.",
       "sourceEventsEmpty": "No recorded events were attached to this chapter.",
       "sourceEventsReconstructed": "Reconstructed from recorded campaign history for this chapter's date range.",
-      "sourceEventsStale": "This chapter changed since it was loaded. Refresh the Chronicle to view its latest source events."
+      "sourceEventsStale": "This chapter changed since it was loaded. Refresh the Chronicle to view its latest source events.",
+      "eraReview": "An earlier chapter changed. Review this era before sharing.",
+      "eraProtected": "An earlier chapter changed. Your edits to this era are protected.",
+      "refreshEra": "Refresh with AI",
+      "eventPrompt": "What did this event mean for us on {{date}}? {{event}}"
     },
     "narrator": {
       "title": "Narrator",
@@ -1334,7 +1349,8 @@
     "earlierMessages": "Earlier messages",
     "latestMessages": "Return to latest",
     "updateStory": "Update story",
-    "earlierSave": "Earlier save loaded. Your recorded story is kept."
+    "earlierSave": "Earlier save loaded. Your recorded story is kept.",
+    "basedOnEvent": "Recorded event · {{date}}"
   },
   "visualQuality": {
     "retry": "Retry",

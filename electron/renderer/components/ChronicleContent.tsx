@@ -5,6 +5,7 @@ import {
   CurrentEra,
   NarrativeSection,
   type ChapterSourceEventsResponse,
+  type ChronicleEventReference,
 } from '../hooks/useBackend'
 import { toRoman } from '../lib/roman'
 import Tooltip from './Tooltip'
@@ -16,6 +17,8 @@ interface ChronicleContentProps {
   mutationBusy?: boolean
   onEdit?: (chapterNumber: number, revision: string, title: string, narrative: string) => Promise<boolean>
   onUndo?: (chapterNumber: number, revision: string) => void
+  onRefreshEra?: () => void
+  onAskEvent?: (event: Omit<ChronicleEventReference, 'language'>) => void
   onLoadChapterEvents?: (
     chapterNumber: number,
     chapterId?: string,
@@ -37,7 +40,7 @@ interface ChronicleContentProps {
  */
 function ChronicleContent({
   saveId, revision, coverageDate, mutationBusy, onEdit, onUndo, onLoadChapterEvents,
-  empireName,
+  onRefreshEra, onAskEvent, empireName,
   chapters,
   currentEra,
   legacyChronicle,
@@ -79,6 +82,7 @@ function ChronicleContent({
           onEdit={onEdit}
           onUndo={onUndo}
           onLoadChapterEvents={onLoadChapterEvents}
+          onAskEvent={onAskEvent}
           onRegenerate={onRegenerate}
           confirmingRegen={confirmingRegen}
           onCancelRegen={onCancelRegen}
@@ -87,7 +91,12 @@ function ChronicleContent({
         />
       ))}
 
-      {currentEra && <CurrentEraBlock currentEra={currentEra} />}
+      {currentEra && <CurrentEraBlock
+        key={`${saveId}:${revision}`}
+        currentEra={currentEra}
+        onRefresh={onRefreshEra}
+        busy={mutationBusy || regeneratingChapter !== null}
+      />}
     </article>
   )
 }
@@ -111,7 +120,7 @@ function ChronicleHeading({ empireName, coverageDate }: {
  * Single chapter block with its own memoized narrative
  */
 function ChapterBlock({
-  chapter, saveId, revision, mutationBusy, onEdit, onUndo, onLoadChapterEvents,
+  chapter, saveId, revision, mutationBusy, onEdit, onUndo, onLoadChapterEvents, onAskEvent,
   onRegenerate,
   confirmingRegen,
   onCancelRegen,
@@ -124,6 +133,7 @@ function ChapterBlock({
   mutationBusy?: boolean
   onEdit?: ChronicleContentProps['onEdit']
   onUndo?: ChronicleContentProps['onUndo']
+  onAskEvent?: ChronicleContentProps['onAskEvent']
   onLoadChapterEvents?: ChronicleContentProps['onLoadChapterEvents']
   onRegenerate: (chapterNumber: number, regenerationInstructions?: string) => void
   confirmingRegen: number | null
@@ -369,11 +379,29 @@ function ChapterBlock({
                   )}
                   <ul className="max-h-56 space-y-1.5 overflow-y-auto custom-scrollbar">
                     {sourceData.events.map((ev, index) => (
-                      <li key={ev.id ?? `${ev.game_date}-${index}`} className="flex items-baseline gap-2.5 text-xs leading-relaxed">
+                      <li key={ev.id ?? `${ev.game_date}-${index}`} className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1 text-xs leading-relaxed">
                         <span className="shrink-0 font-mono text-[11px] text-accent-cyan/80">
                           {ev.game_date || t('common.unknownDate')}
                         </span>
-                        <span className="text-text-secondary">{ev.summary}</span>
+                        <span className="flex-1 min-w-[min(9rem,100%)] break-words text-text-secondary">{ev.summary}</span>
+                        {onAskEvent && sourceData.save_id === saveId && sourceData.chapter_number === chapter.number &&
+                          ev.game_date && /^\d+\.\d{1,2}\.\d{1,2}$/.test(ev.game_date) && ev.summary.trim() && ev.summary.length <= 1000 && (
+                          <button
+                            type="button"
+                            data-ask-event
+                            disabled={busy}
+                            className="ml-auto rounded border border-accent-cyan/30 px-2 py-1 text-[11px] text-accent-cyan hover:bg-accent-cyan/10 disabled:opacity-50"
+                            onClick={() => onAskEvent({
+                              save_id: sourceData.save_id,
+                              chapter_number: chapter.number,
+                              chapter_id: sourceData.chapter_id ?? chapter.id,
+                              game_date: ev.game_date!,
+                              summary: ev.summary,
+                            })}
+                          >
+                            {t('native.tray.askAdvisor')}
+                          </button>
+                        )}
                       </li>
                     ))}
                   </ul>
@@ -392,8 +420,13 @@ function ChapterBlock({
 /**
  * Current era block at the bottom
  */
-function CurrentEraBlock({ currentEra }: { currentEra: CurrentEra }) {
+function CurrentEraBlock({ currentEra, onRefresh, busy }: {
+  currentEra: CurrentEra
+  onRefresh?: () => void
+  busy: boolean
+}) {
   const { t } = useTranslation()
+  const [dismissed, setDismissed] = useState(false)
   const renderedNarrative = useMemo(
     () => {
       if (currentEra.sections?.length) {
@@ -416,6 +449,24 @@ function CurrentEraBlock({ currentEra }: { currentEra: CurrentEra }) {
           <span className="chapter-dates text-sm text-text-secondary font-mono">{currentEra.start_date} – {currentEra.coverage_date || t('continuity.coverageUnknown')}</span>
         </div>
       </div>
+
+      {currentEra.context_stale && !dismissed && (
+        <div role="status" className="mb-4 flex flex-wrap items-center gap-2 rounded border border-accent-yellow/25 bg-accent-yellow/5 px-3 py-2 text-xs leading-relaxed text-accent-yellow">
+          <span className="flex-1 min-w-[min(12rem,100%)]">
+            {t(currentEra.manual_edit_locked ? 'chronicle.content.eraProtected' : 'chronicle.content.eraReview')}
+          </span>
+          {currentEra.manual_edit_locked ? (
+            <button type="button" onClick={() => setDismissed(true)} className="px-2 py-1 hover:underline">
+              {t('common.dismiss')}
+            </button>
+          ) : onRefresh && (
+            <button type="button" disabled={busy} onClick={onRefresh}
+              className="rounded border border-accent-yellow/40 px-2 py-1 hover:bg-accent-yellow/10 disabled:opacity-50">
+              {t('chronicle.content.refreshEra')}
+            </button>
+          )}
+        </div>
+      )}
 
       <div className="chronicle-narrative text-base leading-relaxed text-text-primary">
         {renderedNarrative}

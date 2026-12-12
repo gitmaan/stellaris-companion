@@ -53,25 +53,11 @@ function createChroniclePublishingService({
     }
 
     const hasPublishedStory = Boolean(existing?.storyId && existing?.revision)
-    const requestBody = hasPublishedStory
-      ? {
-        schema_version: 1,
-        expected_revision: existing.revision,
-        title: publication.title,
-        empire_name: publication.empireName,
-        language: publication.language,
-        visibility: publication.visibility,
-        document: publication.document,
-      }
-      : {
-        schema_version: 1,
-        client_publication_id: clientPublicationId,
-        title: publication.title,
-        empire_name: publication.empireName,
-        language: publication.language,
-        visibility: publication.visibility,
-        document: publication.document,
-      }
+    const requestBody = {
+      schema_version: 1,
+      ...(hasPublishedStory ? { expected_revision: existing.revision } : { client_publication_id: clientPublicationId }),
+      ...publicStoryFields(publication),
+    }
 
     let receipt
     try {
@@ -101,12 +87,13 @@ function createChroniclePublishingService({
     return receipt
   }
 
-  async function getStatus(saveIdValue) {
+  async function getStatus(saveIdValue, { localOnly = false } = {}) {
     const saveId = normalizeSaveId(saveIdValue)
     const record = readPublicationRecords(store).find(item => item.saveId === saveId) || null
     if (!record?.storyId || !record.revision) {
       return { state: 'unpublished' }
     }
+    if (localOnly) return { state: 'published', receipt: recordToReceipt(record) }
 
     try {
       const identity = ensurePublisherIdentity()
@@ -283,13 +270,18 @@ function createChroniclePublishingService({
 }
 
 function registerChroniclePublishingIpcHandlers({ ipcMain, validateSender, service }) {
+  ipcMain.handle('chronicle-publishing:preview', async (event, payload) => {
+    validateSender(event)
+    // No account, publisher identity, local receipt changes or network requests.
+    return invokeSafely(() => publicStoryFields(normalizePublicationPayload(payload)))
+  })
   ipcMain.handle('chronicle-publishing:publish', async (event, payload) => {
     validateSender(event)
     return invokeSafely(() => service.publish(payload))
   })
-  ipcMain.handle('chronicle-publishing:status', async (event, { saveId } = {}) => {
+  ipcMain.handle('chronicle-publishing:status', async (event, { saveId, localOnly } = {}) => {
     validateSender(event)
-    return invokeSafely(() => service.getStatus(saveId))
+    return invokeSafely(() => service.getStatus(saveId, { localOnly: localOnly === true }))
   })
   ipcMain.handle('chronicle-publishing:delete', async (event, { saveId } = {}) => {
     validateSender(event)
@@ -319,6 +311,16 @@ function toPublicError(error) {
     }
   }
   return { code: 'publishing_failed', message: 'Chronicle publishing could not complete the request.' }
+}
+
+function publicStoryFields(publication) {
+  return {
+    title: publication.title,
+    empire_name: publication.empireName,
+    language: publication.language,
+    visibility: publication.visibility,
+    document: publication.document,
+  }
 }
 
 function normalizePublicationPayload(value) {
@@ -364,7 +366,9 @@ function normalizeDocument(value) {
       start_date: requireText(chapter.start_date, 'chapter start date', 32),
       end_date: requireText(chapter.end_date, 'chapter end date', 32),
       narrative: requireText(chapter.narrative, 'chapter narrative', 50000),
-      summary: requireText(chapter.summary, 'chapter summary', 1000),
+      // Editing invalidates the generated summary. Use only the already public
+      // chapter title, never text from the previous version or a new AI request.
+      summary: requireText(chapter.summary === '' ? chapter.title : chapter.summary, 'chapter summary', 1000),
       is_finalized: requireBoolean(chapter.is_finalized, 'chapter finalized state'),
       context_stale: requireBoolean(chapter.context_stale, 'chapter context state'),
       can_regenerate: requireBoolean(chapter.can_regenerate, 'chapter regeneration state'),

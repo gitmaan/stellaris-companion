@@ -65,7 +65,10 @@
       "label": "アドバイザーに質問する",
       "stop": "停止",
       "stopGenerating": "応答の生成を停止",
-      "compact": "質問する…"
+      "compact": "質問する…",
+      "eventScope": "この出来事のみを参照",
+      "returnToCampaign": "送信するにはこのキャンペーンに戻ってください",
+      "returnToDraft": "下書きに戻る"
     },
     "message": {
       "latency": "遅延: {{seconds}}s",
@@ -266,7 +269,7 @@
     "publish": {
       "eyebrow": "共有 // 公開記録",
       "title": "年代記を共有",
-      "subtitle": "アカウントを作らずに公開リンクを作成し、審査のため年代記アーカイブへ送信します。確認するまで何も送信されません。",
+      "subtitle": "公開リンクを知っている人は誰でも読めます。審査後、アーカイブや検索結果にも表示される場合があります。",
       "close": "公開ダイアログを閉じる",
       "checking": "公開状態を確認中...",
       "defaultTitle": "{{empireName}}の年代記",
@@ -277,7 +280,7 @@
       "discoverable": "一般公開を申請",
       "discoverableHelp": "審査後、年代記アーカイブや検索エンジンに掲載できます。",
       "privacyTitle": "共有される内容",
-      "privacyStoryOnly": "タイトル、帝国名、言語、ここに表示されている年代記の本文。",
+      "privacyStoryOnly": "タイトル、帝国名、言語、プレビューに表示された物語を共有します。",
       "privacyNoSave": "セーブファイル、保存場所、APIキー、プロンプト、AIプロバイダー情報は送信されません。",
       "privacyKey": "更新や削除に使うランダムな管理キーは、この端末上で暗号化されます。",
       "privacyLearnMore": "更新と削除の仕組み",
@@ -299,7 +302,15 @@
       "confirmRemove": "完全な削除を確認",
       "removing": "削除中...",
       "cancel": "閉じる",
-      "unavailable": "このアプリセッションでは年代記の公開を利用できません。"
+      "unavailable": "このアプリセッションでは年代記の公開を利用できません。",
+      "preview": "物語をプレビュー",
+      "fields": "共有する全項目（JSON）",
+      "includeEra": "未完の現在の時代を含める",
+      "eraRequired": "この時代を含めるか、章が完成するまでお待ちください。",
+      "refreshStatus": "オンラインの状態を確認",
+      "audienceUnlisted": "リンクを知っている人は誰でも読めます。アーカイブや検索結果には表示されません。",
+      "tooLarge": "物語が長すぎます。現在の時代を除外してみてください。",
+      "invalid": "物語を準備できませんでした。タイトルと章の本文を確認してください。"
     },
     "content": {
       "title": "{{empireName}}の年代記",
@@ -324,7 +335,11 @@
       "sourceEventsPartial": "この章に使用された{{total}}件中{{shown}}件のイベントを表示しています。",
       "sourceEventsEmpty": "この章に関連付けられた記録イベントはありません。",
       "sourceEventsReconstructed": "この章の期間に記録されたキャンペーン履歴から再構成されました。",
-      "sourceEventsStale": "この章は読み込み後に変更されました。年代記を更新して最新の元イベントを表示してください。"
+      "sourceEventsStale": "この章は読み込み後に変更されました。年代記を更新して最新の元イベントを表示してください。",
+      "eraReview": "以前の章が変更されました。共有前にこの時代の内容を確認してください。",
+      "eraProtected": "以前の章が変更されました。この時代の手動編集は保護されています。",
+      "refreshEra": "AIで更新",
+      "eventPrompt": "{{date}} のこの出来事には、我々にとってどんな意味がありましたか？ {{event}}"
     },
     "narrator": {
       "title": "語り手",
@@ -1334,7 +1349,8 @@
     "earlierMessages": "以前のメッセージ",
     "latestMessages": "最新の会話に戻る",
     "updateStory": "物語を更新",
-    "earlierSave": "以前のセーブを読み込みました。記録済みの物語は保持されます。"
+    "earlierSave": "以前のセーブを読み込みました。記録済みの物語は保持されます。",
+    "basedOnEvent": "記録された出来事 · {{date}}"
   },
   "visualQuality": {
     "retry": "再試行",

@@ -65,7 +65,10 @@
       "label": "Perguntar ao conselheiro",
       "stop": "Parar",
       "stopGenerating": "Parar geração de resposta",
-      "compact": "Pergunte…"
+      "compact": "Pergunte…",
+      "eventScope": "Apenas este evento",
+      "returnToCampaign": "Volte a esta campanha para enviar",
+      "returnToDraft": "Voltar ao rascunho"
     },
     "message": {
       "latency": "LATENCIA: {{seconds}}s",
@@ -267,7 +270,7 @@
     "publish": {
       "eyebrow": "Compartilhar // Registro publico",
       "title": "Compartilhar cronica",
-      "subtitle": "Crie um link publico e envie a historia ao arquivo de cronicas para revisao, sem abrir uma conta. Nada e enviado ate voce confirmar.",
+      "subtitle": "Quem tiver o link público poderá ler a história. Após análise, ela também poderá aparecer no arquivo e nos resultados de busca.",
       "close": "Fechar janela de publicacao",
       "checking": "Verificando o status da publicacao...",
       "defaultTitle": "A cronica de {{empireName}}",
@@ -278,7 +281,7 @@
       "discoverable": "Solicitar descoberta publica",
       "discoverableHelp": "Depois da revisao, a historia pode entrar no arquivo de cronicas e nos mecanismos de busca.",
       "privacyTitle": "O que sera compartilhado",
-      "privacyStoryOnly": "O titulo, nome do imperio, idioma e texto dos capitulos mostrados aqui.",
+      "privacyStoryOnly": "O título, o nome do império, o idioma e a história da prévia.",
       "privacyNoSave": "Nunca o arquivo de save, caminho local, chave de API, prompts ou dados do provedor de IA.",
       "privacyKey": "Uma chave aleatoria de gerenciamento e criptografada neste dispositivo para atualizar ou remover a historia.",
       "privacyLearnMore": "Como funcionam as atualizacoes e a remocao",
@@ -300,7 +303,15 @@
       "confirmRemove": "Confirmar remocao permanente",
       "removing": "Removendo...",
       "cancel": "Fechar",
-      "unavailable": "A publicacao de cronicas nao esta disponivel nesta sessao."
+      "unavailable": "A publicacao de cronicas nao esta disponivel nesta sessao.",
+      "preview": "Prévia da história",
+      "fields": "Campos exatos compartilhados (JSON)",
+      "includeEra": "Incluir a era atual inacabada",
+      "eraRequired": "Inclua esta era ou aguarde a conclusão de um capítulo.",
+      "refreshStatus": "Verificar status on-line",
+      "audienceUnlisted": "Quem tiver o link poderá ler a história. Ela ficará fora do arquivo e dos resultados de busca.",
+      "tooLarge": "A história é longa demais. Tente remover a era atual.",
+      "invalid": "Não foi possível preparar a história. Confira o título e o texto dos capítulos."
     },
     "content": {
       "title": "As cronicas de {{empireName}}",
@@ -326,7 +337,11 @@
       "sourceEventsPartial": "Mostrando {{shown}} de {{total}} eventos registrados usados neste capítulo.",
       "sourceEventsEmpty": "Nenhum evento registrado foi anexado a este capítulo.",
       "sourceEventsReconstructed": "Reconstruído a partir do histórico de campanha registrado para o período deste capítulo.",
-      "sourceEventsStale": "Este capítulo foi alterado desde que foi carregado. Atualize a Crônica para ver os eventos de origem mais recentes."
+      "sourceEventsStale": "Este capítulo foi alterado desde que foi carregado. Atualize a Crônica para ver os eventos de origem mais recentes.",
+      "eraReview": "Um capítulo anterior mudou. Revise esta era antes de compartilhar.",
+      "eraProtected": "Um capítulo anterior mudou. Suas edições nesta era estão protegidas.",
+      "refreshEra": "Atualizar com IA",
+      "eventPrompt": "O que este evento de {{date}} significou para nós? {{event}}"
     },
     "narrator": {
       "title": "Narrador",
@@ -1345,7 +1360,8 @@
     "earlierMessages": "Mensagens anteriores",
     "latestMessages": "Voltar às recentes",
     "updateStory": "Atualizar história",
-    "earlierSave": "Um save anterior foi carregado. Sua história registrada foi preservada."
+    "earlierSave": "Um save anterior foi carregado. Sua história registrada foi preservada.",
+    "basedOnEvent": "Evento registrado · {{date}}"
   },
   "visualQuality": {
     "retry": "Tentar novamente",

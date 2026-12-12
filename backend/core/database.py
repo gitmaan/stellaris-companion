@@ -2966,14 +2966,18 @@ class GameDatabase:
         limit: int = 300,
         before_turn_id: str | None = None,
         language: str | None = None,
+        include_chronicle_events: bool = True,
     ) -> list[dict[str, Any]]:
         """Read a bounded archive page, oldest first, without modifying prompt memory."""
+        # Event dates identify evidence, not the campaign clock. Filter before
+        # LIMIT so even a long run of event questions leaves chat memory intact.
         with self._lock:
             rows = self._conn.execute(
                 """
                 SELECT * FROM advisor_turns
                 WHERE save_id = ? AND conversation_id = ?
                   AND (? IS NULL OR language = ?)
+                  AND (? OR json_extract(response_json, '$.chronicle_event') IS NULL)
                   AND (? IS NULL OR rowid < (SELECT rowid FROM advisor_turns
                       WHERE id = ? AND save_id = ? AND conversation_id = ?))
                 ORDER BY rowid DESC LIMIT ?
@@ -2983,6 +2987,7 @@ class GameDatabase:
                     conversation_id,
                     language,
                     language,
+                    include_chronicle_events,
                     before_turn_id,
                     before_turn_id,
                     save_id,

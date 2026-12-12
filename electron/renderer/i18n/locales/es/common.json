@@ -65,7 +65,10 @@
       "label": "Preguntar al asesor",
       "stop": "Detener",
       "stopGenerating": "Detener generación de respuesta",
-      "compact": "Pregunta…"
+      "compact": "Pregunta…",
+      "eventScope": "Solo este suceso",
+      "returnToCampaign": "Vuelve a esta campaña para enviar",
+      "returnToDraft": "Volver al borrador"
     },
     "message": {
       "latency": "LATENCIA: {{seconds}}s",
@@ -267,7 +270,7 @@
     "publish": {
       "eyebrow": "Compartir // Registro publico",
       "title": "Compartir cronica",
-      "subtitle": "Crea un enlace publico y envia la historia al archivo de cronicas para revision, sin abrir una cuenta. No se envia nada hasta que confirmes.",
+      "subtitle": "Cualquiera con el enlace público puede leer el relato. Tras la revisión, también puede aparecer en el archivo y los resultados de búsqueda.",
       "close": "Cerrar dialogo de publicacion",
       "checking": "Comprobando el estado de publicacion...",
       "defaultTitle": "La cronica de {{empireName}}",
@@ -278,7 +281,7 @@
       "discoverable": "Solicitar descubrimiento publico",
       "discoverableHelp": "Tras una revision, la historia puede aparecer en el archivo de cronicas y en buscadores.",
       "privacyTitle": "Lo que se compartira",
-      "privacyStoryOnly": "El titulo, nombre del imperio, idioma y texto de los capitulos que ves aqui.",
+      "privacyStoryOnly": "El título, el nombre de tu imperio, el idioma y el relato de la vista previa.",
       "privacyNoSave": "Nunca el archivo de guardado, su ruta, la clave API, los prompts ni datos del proveedor de IA.",
       "privacyKey": "Una clave de gestion aleatoria se cifra en este dispositivo para actualizar o eliminar la historia.",
       "privacyLearnMore": "Como funcionan las actualizaciones y la eliminacion",
@@ -300,7 +303,15 @@
       "confirmRemove": "Confirmar eliminacion permanente",
       "removing": "Eliminando...",
       "cancel": "Cerrar",
-      "unavailable": "La publicacion de cronicas no esta disponible en esta sesion."
+      "unavailable": "La publicacion de cronicas no esta disponible en esta sesion.",
+      "preview": "Vista previa del relato",
+      "fields": "Campos exactos compartidos (JSON)",
+      "includeEra": "Incluir la era actual sin terminar",
+      "eraRequired": "Incluye esta era o espera a que termine un capítulo.",
+      "refreshStatus": "Consultar estado en línea",
+      "audienceUnlisted": "Cualquiera con el enlace puede leer el relato. No aparecerá en el archivo ni en los resultados de búsqueda.",
+      "tooLarge": "El relato es demasiado largo. Prueba a omitir la era actual.",
+      "invalid": "No se pudo preparar el relato. Revisa el título y el texto de los capítulos."
     },
     "content": {
       "title": "Las cronicas de {{empireName}}",
@@ -326,7 +337,11 @@
       "sourceEventsPartial": "Mostrando {{shown}} de {{total}} eventos registrados utilizados en este capítulo.",
       "sourceEventsEmpty": "No hay eventos registrados asociados a este capítulo.",
       "sourceEventsReconstructed": "Reconstruido a partir del historial de campaña registrado para el rango de fechas de este capítulo.",
-      "sourceEventsStale": "Este capítulo cambió desde que se cargó. Actualiza la Crónica para ver sus eventos fuente más recientes."
+      "sourceEventsStale": "Este capítulo cambió desde que se cargó. Actualiza la Crónica para ver sus eventos fuente más recientes.",
+      "eraReview": "Se modificó un capítulo anterior. Revisa esta era antes de compartirla.",
+      "eraProtected": "Se modificó un capítulo anterior. Tus cambios en esta era están protegidos.",
+      "refreshEra": "Actualizar con IA",
+      "eventPrompt": "¿Qué significó para nosotros este suceso del {{date}}? {{event}}"
     },
     "narrator": {
       "title": "Narrador",
@@ -1345,7 +1360,8 @@
     "earlierMessages": "Mensajes anteriores",
     "latestMessages": "Volver a los últimos",
     "updateStory": "Actualizar historia",
-    "earlierSave": "Se cargó una partida anterior. Tu historia registrada se conserva."
+    "earlierSave": "Se cargó una partida anterior. Tu historia registrada se conserva.",
+    "basedOnEvent": "Suceso registrado · {{date}}"
   },
   "visualQuality": {
     "retry": "Reintentar",

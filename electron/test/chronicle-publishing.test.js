@@ -4,6 +4,7 @@ const {
   ChroniclePublishingError,
   createChroniclePublishingService,
   normalizePublicationPayload,
+  registerChroniclePublishingIpcHandlers,
 } = require('../main/ipc/chroniclePublishing')
 
 class MemoryStore {
@@ -350,4 +351,55 @@ test('allows plaintext publishing endpoints only on the local loopback interface
     fetchImpl: async () => Response.json({}),
     apiBaseUrl: 'http://127.0.0.1:8792/api/chronicles',
   }))
+})
+
+test('local preview validates the sender and requires no network, keyring or receipt', async () => {
+  const { service, store, secrets } = createHarness(() => assert.fail('preview contacted the service'), {
+    isEncryptionAvailable: () => assert.fail('preview touched secure storage'),
+    getSecret: () => assert.fail('preview read the publisher secret'),
+  })
+  const handlers = new Map()
+  const trusted = {}
+  registerChroniclePublishingIpcHandlers({
+    ipcMain: { handle: (name, handler) => handlers.set(name, handler) },
+    validateSender(event) { if (event !== trusted) throw new Error('untrusted') },
+    service,
+  })
+  const prepare = handlers.get('chronicle-publishing:preview')
+  const story = samplePublication({ title: '  The Test Chronicle  ' })
+  const chapter = story.document.chapters[0]
+  chapter.summary = ''
+  Object.assign(chapter, { id: 'private', model: 'private', provider: 'private', manual_edit_locked: true })
+  await assert.rejects(prepare({}, story), /untrusted/)
+  const result = await prepare(trusted, story)
+  assert.equal(result.ok, true)
+  assert.deepEqual(Object.keys(result.data).sort(), ['document', 'empire_name', 'language', 'title', 'visibility'])
+  assert.equal(result.data.title, 'The Test Chronicle')
+  assert.equal(result.data.document.chapters[0].summary, chapter.title)
+  assert.doesNotMatch(JSON.stringify(result), /save-local-only-1|private|manual_edit_locked/)
+  chapter.summary = 42
+  assert.equal((await prepare(trusted, story)).ok, false)
+  const empty = await prepare(trusted, samplePublication({ document: { chapters: [] } }))
+  assert.equal(empty.error.code, 'empty_chronicle')
+  assert.equal(store.values.size, 0)
+  assert.equal(secrets.size, 0)
+})
+
+test('a saved unlisted receipt can be previewed offline without touching its secret', async () => {
+  let online = true
+  let requests = 0
+  const { service, store } = createHarness(async () => {
+    requests++
+    return Response.json(receiptResponse(1), { status: 201 })
+  }, { isEncryptionAvailable: () => {
+    assert.ok(online)
+    return true
+  } })
+  const created = await service.publish(samplePublication())
+  const before = structuredClone(store.get('chroniclePublications'))
+  online = false
+  const status = await service.getStatus('save-local-only-1', { localOnly: true })
+  assert.deepEqual(status, { state: 'published', receipt: created })
+  assert.equal(requests, 1)
+  assert.deepEqual(store.get('chroniclePublications'), before)
 })

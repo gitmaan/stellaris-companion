@@ -65,7 +65,10 @@
       "label": "向顾问提问",
       "stop": "停止",
       "stopGenerating": "停止生成回复",
-      "compact": "向顾问提问…"
+      "compact": "向顾问提问…",
+      "eventScope": "仅参考此事件",
+      "returnToCampaign": "请返回此战役再发送",
+      "returnToDraft": "返回草稿"
     },
     "message": {
       "latency": "延迟：{{seconds}}s",
@@ -266,7 +269,7 @@
     "publish": {
       "eyebrow": "分享 // 公共记录",
       "title": "分享编年史",
-      "subtitle": "无需创建账户即可生成公开链接，并将故事提交至编年史档案审核。确认之前不会发送任何内容。",
+      "subtitle": "任何拥有公开链接的人都可以阅读。通过审核后，故事也可能出现在档案馆和搜索结果中。",
       "close": "关闭发布对话框",
       "checking": "正在检查发布状态...",
       "defaultTitle": "{{empireName}}编年史",
@@ -277,7 +280,7 @@
       "discoverable": "申请公开发现",
       "discoverableHelp": "审核通过后，故事可进入编年史档案和搜索引擎。",
       "privacyTitle": "将要分享的内容",
-      "privacyStoryOnly": "标题、帝国名称、语言和此处显示的编年史章节文本。",
+      "privacyStoryOnly": "标题、帝国名称、语言和预览中的故事。",
       "privacyNoSave": "绝不会发送存档文件、存档路径、API 密钥、提示词或 AI 提供商详情。",
       "privacyKey": "随机管理密钥会在此设备上加密，以便日后更新或删除故事。",
       "privacyLearnMore": "更新和删除如何运作",
@@ -299,7 +302,15 @@
       "confirmRemove": "确认永久删除",
       "removing": "正在删除...",
       "cancel": "关闭",
-      "unavailable": "此应用会话无法使用编年史发布功能。"
+      "unavailable": "此应用会话无法使用编年史发布功能。",
+      "preview": "预览故事",
+      "fields": "分享的完整字段 (JSON)",
+      "includeEra": "包含尚未完成的当前时代",
+      "eraRequired": "请包含此时代，或等待章节完成。",
+      "refreshStatus": "在线检查状态",
+      "audienceUnlisted": "任何拥有链接的人都可以阅读。故事不会出现在档案馆和搜索结果中。",
+      "tooLarge": "故事过长，无法发布。请尝试去掉当前时代。",
+      "invalid": "无法准备故事。请检查标题和章节正文。"
     },
     "content": {
       "title": "{{empireName}}编年史",
@@ -324,7 +335,11 @@
       "sourceEventsPartial": "显示本章所使用的 {{total}} 条记录事件中的 {{shown}} 条。",
       "sourceEventsEmpty": "本章尚未关联记录事件。",
       "sourceEventsReconstructed": "根据本章日期范围内记录的战役历史重建。",
-      "sourceEventsStale": "本章在加载后已更改。请刷新编年史以查看最新来源事件。"
+      "sourceEventsStale": "本章在加载后已更改。请刷新编年史以查看最新来源事件。",
+      "eraReview": "之前的章节已更改。分享前请检查本时代的内容。",
+      "eraProtected": "之前的章节已更改。你对本时代的编辑会保留。",
+      "refreshEra": "用 AI 刷新",
+      "eventPrompt": "{{date}} 的这件事对我们意味着什么？{{event}}"
     },
     "narrator": {
       "title": "叙述者",
@@ -1334,7 +1349,8 @@
     "earlierMessages": "较早的消息",
     "latestMessages": "返回最新消息",
     "updateStory": "更新故事",
-    "earlierSave": "已加载较早的存档。已记录的故事会被保留。"
+    "earlierSave": "已加载较早的存档。已记录的故事会被保留。",
+    "basedOnEvent": "记录的事件 · {{date}}"
   },
   "visualQuality": {
     "retry": "重试",

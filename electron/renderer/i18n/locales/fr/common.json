@@ -65,7 +65,10 @@
       "label": "Poser une question au conseiller",
       "stop": "Arrêter",
       "stopGenerating": "Arrêter la génération de la réponse",
-      "compact": "Votre question…"
+      "compact": "Votre question…",
+      "eventScope": "Cet événement uniquement",
+      "returnToCampaign": "Revenez à cette campagne pour envoyer la question",
+      "returnToDraft": "Retour au brouillon"
     },
     "message": {
       "latency": "LATENCE : {{seconds}}s",
@@ -267,7 +270,7 @@
     "publish": {
       "eyebrow": "Partager // Registre public",
       "title": "Partager la chronique",
-      "subtitle": "Creez un lien public et soumettez-le aux archives pour verification, sans ouvrir de compte. Rien n'est envoye avant confirmation.",
+      "subtitle": "Toute personne ayant le lien public peut lire le récit. Après examen, il pourra aussi apparaître dans les archives et les résultats de recherche.",
       "close": "Fermer la fenetre de publication",
       "checking": "Verification de la publication...",
       "defaultTitle": "La chronique de {{empireName}}",
@@ -278,7 +281,7 @@
       "discoverable": "Demander la decouverte publique",
       "discoverableHelp": "Apres verification, l'histoire peut rejoindre les archives et les moteurs de recherche.",
       "privacyTitle": "Ce qui sera partage",
-      "privacyStoryOnly": "Le titre, le nom de l'empire, la langue et le texte des chapitres affiches ici.",
+      "privacyStoryOnly": "Le titre, le nom de l’empire, la langue et le récit de l’aperçu.",
       "privacyNoSave": "Jamais le fichier de sauvegarde, son chemin, la cle API, les prompts ou les details du fournisseur d'IA.",
       "privacyKey": "Une cle de gestion aleatoire est chiffree sur cet appareil pour modifier ou supprimer l'histoire.",
       "privacyLearnMore": "Fonctionnement des mises a jour et de la suppression",
@@ -300,7 +303,15 @@
       "confirmRemove": "Confirmer la suppression definitive",
       "removing": "Suppression...",
       "cancel": "Fermer",
-      "unavailable": "La publication de chroniques n'est pas disponible dans cette session."
+      "unavailable": "La publication de chroniques n'est pas disponible dans cette session.",
+      "preview": "Aperçu du récit",
+      "fields": "Champs exacts partagés (JSON)",
+      "includeEra": "Inclure l’ère en cours, encore inachevée",
+      "eraRequired": "Incluez cette ère ou attendez qu’un chapitre soit terminé.",
+      "refreshStatus": "Vérifier le statut en ligne",
+      "audienceUnlisted": "Toute personne ayant le lien peut lire ce récit. Il reste exclu des archives et des résultats de recherche.",
+      "tooLarge": "Ce récit est trop long pour être publié. Essayez de retirer l’ère en cours.",
+      "invalid": "Impossible de préparer le récit. Vérifiez le titre et le texte des chapitres."
     },
     "content": {
       "title": "Les chroniques de {{empireName}}",
@@ -326,7 +337,11 @@
       "sourceEventsPartial": "Affichage de {{shown}} sur {{total}} événements enregistrés pour ce chapitre.",
       "sourceEventsEmpty": "Aucun événement source n'est associé à ce chapitre.",
       "sourceEventsReconstructed": "Reconstitué à partir de l'historique de campagne enregistré pour la période de ce chapitre.",
-      "sourceEventsStale": "Ce chapitre a changé depuis son chargement. Actualisez la Chronique pour voir ses événements sources les plus récents."
+      "sourceEventsStale": "Ce chapitre a changé depuis son chargement. Actualisez la Chronique pour voir ses événements sources les plus récents.",
+      "eraReview": "Un chapitre précédent a changé. Relisez cette ère avant de la partager.",
+      "eraProtected": "Un chapitre précédent a changé. Vos modifications de cette ère sont protégées.",
+      "refreshEra": "Actualiser avec l’IA",
+      "eventPrompt": "Que signifiait cet événement pour nous le {{date}} ? {{event}}"
     },
     "narrator": {
       "title": "Narrateur",
@@ -1345,7 +1360,8 @@
     "earlierMessages": "Messages précédents",
     "latestMessages": "Revenir aux derniers",
     "updateStory": "Actualiser l’histoire",
-    "earlierSave": "Une sauvegarde antérieure est chargée. Votre histoire enregistrée est conservée."
+    "earlierSave": "Une sauvegarde antérieure est chargée. Votre histoire enregistrée est conservée.",
+    "basedOnEvent": "Événement consigné · {{date}}"
   },
   "visualQuality": {
     "retry": "Réessayer",

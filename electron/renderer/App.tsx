@@ -35,6 +35,7 @@ import { HUDNavBar } from './components/hud/HUDNavBar'
 import { HUDStatusBar } from './components/hud/HUDStatusBar'
 import { motionTiming } from './lib/motion'
 
+import type { ChronicleEventDraft } from './hooks/useBackend'
 import ChatPage from './pages/ChatPage'
 const ChroniclePage = lazy(() => import('./pages/ChroniclePage'))
 const SettingsPage = lazy(() => import('./pages/SettingsPage'))
@@ -71,6 +72,7 @@ function App() {
     setActiveTab('settings')
   }
   const [campaignHistoryOpenRequest, setCampaignHistoryOpenRequest] = useState(0)
+  const [preparedEvent, setPreparedEvent] = useState<ChronicleEventDraft | null>(null)
   const [pendingAdvisorPrompt, setPendingAdvisorPrompt] = useState<{
     id: number
     saveId: string
@@ -454,6 +456,7 @@ function App() {
                           <ChatPage
                             isActive={isActive}
                             modelRoutingMode={modelRoutingMode}
+                            preparedEvent={preparedEvent}
                             pendingPrompt={pendingAdvisorPrompt}
                             onPendingPromptConsumed={handlePendingPromptConsumed}
                             newChatRequest={newChatRequest}
@@ -471,6 +474,11 @@ function App() {
                             modelRoutingMode={modelRoutingMode}
                             onOpenSettings={() => openAISetup()}
                             onAskAdvisor={handleAskAdvisor}
+                            onPrepareEvent={draft => {
+                              setPendingAdvisorPrompt(null)
+                              setPreparedEvent(draft)
+                              setActiveTab('chat')
+                            }}
                             historyOpenRequest={campaignHistoryOpenRequest}
                           />
                         )}

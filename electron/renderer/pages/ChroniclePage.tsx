@@ -12,7 +12,7 @@ import { manageChatGPTUsage } from '../hooks/useChatGPT'
 import ChronicleContent from '../components/ChronicleContent'
 import ChronicleInfoPanel from '../components/ChronicleInfoPanel'
 import ChroniclePublishDialog from '../components/ChroniclePublishDialog'
-import { useBackend, ChronicleResponse, type Playthrough } from '../hooks/useBackend'
+import { useBackend, ChronicleResponse, type Playthrough, type ChronicleEventDraft } from '../hooks/useBackend'
 import { generateChronicleHtml, generateChronicleMarkdown } from '../lib/chronicleExport'
 import { normalizeResolvedLanguage } from '../hooks/useSettings'
 import { useToast } from '../components/Toast'
@@ -179,6 +179,7 @@ interface ChroniclePageProps {
   refreshMode?: ChronicleRefreshMode
   modelRoutingMode?: ModelRoutingMode
   onOpenSettings?: () => void
+  onPrepareEvent?: (draft: ChronicleEventDraft) => void
   onAskAdvisor?: (prompt: string, saveId: string) => void
   historyOpenRequest?: number
 }
@@ -189,6 +190,7 @@ function ChroniclePage({
   modelRoutingMode,
   onOpenSettings,
   onAskAdvisor,
+  onPrepareEvent,
   historyOpenRequest = 0,
 }: ChroniclePageProps) {
   const { t, i18n } = useTranslation()
@@ -246,6 +248,8 @@ function ChroniclePage({
   const [mutationBusy, setMutationBusy] = useState(false)
   const mutationBusyRef = useRef(false)
   const [chronicle, setChronicle] = useState<ChronicleResponse | null>(null)
+  const eraReviewRequiredRef = useRef(false)
+  eraReviewRequiredRef.current = Boolean(chronicle?.current_era?.context_stale)
   const [savesLoading, setSavesLoading] = useState(true)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -316,6 +320,7 @@ function ChroniclePage({
       chronicleRetryTimerRef.current = null
     }
     setChronicle(null)
+    setPublishDialogOpen(false)
     setLoading(false)
     setSelectedChapter(null)
     setConfirmRegen(null)
@@ -389,7 +394,7 @@ function ChroniclePage({
     chapterOnly = false,
   ) => {
     if (!selectedSaveId || mutationBusyRef.current || regeneratingChapterRef.current !== null) return
-    if (!forceRefresh && chapterOnly && refreshMode === 'manual') return
+    if (!forceRefresh && chapterOnly && (refreshMode === 'manual' || eraReviewRequiredRef.current)) return
     const autoRefreshPaused = !forceRefresh && failedAutoRefreshSavesRef.current.has(selectedSaveId)
     if (autoRefreshPaused && chapterOnly) return
     if (forceRefresh) failedAutoRefreshSavesRef.current.delete(selectedSaveId)
@@ -442,6 +447,7 @@ function ChroniclePage({
             didInitChapterSelectionRef.current = false
             setSelectedChapter(null)
           }
+          if (cached.current_era?.context_stale) return
         }
 
         const totalSnapshots = getEffectiveSnapshotCount(selectedSaveId)
@@ -1379,6 +1385,13 @@ function ChroniclePage({
                 onEdit={(number, revision, title, narrative) => changeChapter(number, revision, { title, narrative })}
                 onUndo={(number, revision) => void changeChapter(number, revision)}
                 onLoadChapterEvents={handleLoadChapterEvents}
+                onRefreshEra={selectedPlaythrough?.is_current && chronicleConfigured && !chronicle.story_reset_required
+                  ? handleRefresh : undefined}
+                onAskEvent={selectedPlaythrough?.is_current && onPrepareEvent ? event => onPrepareEvent({
+                  empire: empireName,
+                  event: { ...event, language: normalizeResolvedLanguage(i18n.resolvedLanguage || i18n.language) },
+                  text: t('chronicle.content.eventPrompt', { date: event.game_date, event: event.summary }),
+                }) : undefined}
                 empireName={empireName}
                 chapters={chronicle.chapters}
                 currentEra={chronicle.current_era}
@@ -1411,6 +1424,7 @@ function ChroniclePage({
         selectedSaveId={selectedSaveId}
       />
       <ChroniclePublishDialog
+        key={selectedSaveId}
         isOpen={publishDialogOpen}
         onClose={() => setPublishDialogOpen(false)}
         saveId={selectedSaveId}

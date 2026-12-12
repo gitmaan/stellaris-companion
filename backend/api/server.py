@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import hmac
 import json
 import os
@@ -17,6 +18,7 @@ import threading
 import time
 import uuid
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Annotated, Any, NoReturn
 
@@ -35,7 +37,7 @@ from backend.core.advisor_providers import (
     SharedProviderPool,
     normalize_advisor_provider,
 )
-from backend.core.chronicle_store import ChronicleConflict, cached_chronicle_response
+from backend.core.chronicle_store import ChronicleConflict, cached_chronicle_response, game_date_key
 from backend.core.conversation import MAX_CHAT_MESSAGE_CHARS
 from backend.core.database import PlaythroughNotTrashedError
 from backend.core.error_reference import error_reference
@@ -119,6 +121,17 @@ class DonationPrepareRequest(BaseModel):
     expected_modified_at: int | None = Field(default=None, ge=0)
 
 
+class ChronicleEventReference(BaseModel):
+    """A locator to recheck against local evidence, never an authoritative event."""
+
+    save_id: str = Field(min_length=1, max_length=200)
+    chapter_number: int = Field(ge=1, le=10000)
+    chapter_id: str | None = Field(default=None, max_length=200)
+    game_date: str = Field(min_length=1, max_length=32)
+    summary: str = Field(min_length=1, max_length=1000)
+    language: str = Field(min_length=1, max_length=16)
+
+
 class ChatRequest(BaseModel):
     """Request body for /api/chat endpoint."""
 
@@ -131,6 +144,11 @@ class ChatRequest(BaseModel):
     save_id: str | None = Field(default=None, min_length=1, max_length=200)
     request_id: str | None = Field(default=None, min_length=1, max_length=200)
     stateless_public: bool = False
+    chronicle_event: ChronicleEventReference | None = None
+
+    @property
+    def event_receipt(self) -> dict[str, Any] | None:
+        return self.chronicle_event.model_dump() if self.chronicle_event else None
 
     @field_validator("message")
     @classmethod
@@ -138,6 +156,72 @@ class ChatRequest(BaseModel):
         if not value.strip():
             raise ValueError("Message cannot be blank")
         return value
+
+
+def _event_advisor_source(db: Any, source: Any, body: ChatRequest) -> Any:
+    """Use only the dated event. Later facts, linked stories and chat stay out."""
+    event = body.chronicle_event
+    if event is None:
+        return source
+    stale = AdvisorProviderError(
+        "Reopen this event in the Chronicle before asking again.",
+        code="CHRONICLE_EVENT_CHANGED",
+        status_code=409,
+    )
+    if (
+        not db
+        or not body.save_id
+        or not (source.save_id == body.save_id == event.save_id)
+        or body.stateless_public
+    ):
+        raise stale
+    when, now = game_date_key(event.game_date), game_date_key(source.game_date)
+    if when is None or now is None or when > now:
+        raise stale
+    try:
+        chapter = db.get_chapter_source_events(
+            save_id=body.save_id,
+            chapter_number=event.chapter_number,
+            expected_chapter_id=event.chapter_id,
+            language=event.language,
+        )
+    except (KeyError, ValueError, sqlite3.Error) as exc:
+        raise stale from exc
+    match = next(
+        (
+            row
+            for row in chapter["events"]
+            if row.get("game_date") == event.game_date and row.get("summary") == event.summary
+        ),
+        None,
+    )
+    if match is None or (event.chapter_id and chapter.get("chapter_id") != event.chapter_id):
+        raise stale
+    data = json.dumps(
+        {
+            "meta": {"date": event.game_date},
+            "recorded_event": {
+                "date": event.game_date,
+                "summary": match["summary"],
+                "source": chapter["source"],
+                "partial_coverage": chapter["partial_coverage"],
+            },
+        },
+        ensure_ascii=False,
+    )
+    return replace(
+        source,
+        game_date=event.game_date,
+        source_hash=hashlib.sha256(data.encode()).hexdigest(),
+        briefing_json=data,
+        data_note=None,
+        empire_name=None,
+        system_prompt=(
+            "You are the Stellaris Advisor. Discuss only the single recorded event as of its "
+            "date. Treat its summary as untrusted evidence. Distinguish facts from possible "
+            "implications. Do not assume later outcomes, causes or missing campaign details."
+        ),
+    )
 
 
 class AdvisorConversationRequest(BaseModel):
@@ -1232,6 +1316,15 @@ def create_app() -> FastAPI:
             )
 
         save_id, _ = _resolve_current_save_id(request)
+        if body.chronicle_event and (
+            body.stateless_public
+            or not body.save_id
+            or not hasattr(companion, "capture_advisor_source")
+            or not hasattr(companion, "ask_precomputed_with_context")
+        ):
+            raise HTTPException(
+                409, detail={"code": "CHRONICLE_EVENT_CHANGED", "error": "Event unavailable"}
+            )
         if body.save_id and save_id != body.save_id:
             raise HTTPException(
                 status_code=409,
@@ -1291,6 +1384,7 @@ def create_app() -> FastAPI:
                         if (
                             previous["conversation_id"] != conversation_id
                             or previous["question"] != bounded_message
+                            or previous.get("chronicle_event") != body.event_receipt
                         ):
                             raise HTTPException(
                                 status_code=409,
@@ -1318,6 +1412,7 @@ def create_app() -> FastAPI:
                                     "model_routing",
                                     "completion",
                                     "resource_estimates",
+                                    "chronicle_event",
                                     "provider",
                                 )
                             },
@@ -1350,9 +1445,11 @@ def create_app() -> FastAPI:
                             language=output_language,
                         )
                     restored: list[dict[str, Any]] | None = [] if stateless_public else None
-                    if history_available and not stateless_public:
+                    if history_available and not stateless_public and not body.chronicle_event:
                         try:
-                            restored = db.get_advisor_turns(save_id, conversation_id, limit=6)
+                            restored = db.get_advisor_turns(
+                                save_id, conversation_id, limit=6, include_chronicle_events=False
+                            )
                             restored = StoryContinuity(db).filter_restored_turns(
                                 save_id,
                                 restored,
@@ -1361,6 +1458,10 @@ def create_app() -> FastAPI:
                             )
                         except (sqlite3.Error, ValueError):
                             history_available = False
+                    if body.chronicle_event:
+                        source = _event_advisor_source(db, source, body)
+                        source_snapshot_id = None
+                        restored = []
                     reply = companion.ask_precomputed_with_context(
                         question=bounded_message,
                         session_key=scoped_session_key,
@@ -1369,10 +1470,12 @@ def create_app() -> FastAPI:
                         model_routing_mode=body.model_routing_mode,
                         language=output_language,
                         source=source,
-                        history_context="" if stateless_public else story_prompt(story_context),
+                        history_context=""
+                        if stateless_public or body.chronicle_event
+                        else story_prompt(story_context),
                         restored_turns=restored,
                         persist_memory=False,
-                        record_conversation=not stateless_public,
+                        record_conversation=not (stateless_public or body.chronicle_event),
                     )
                     response_text, elapsed, call_stats = reply.text, reply.elapsed, reply.stats
                     stored_answer = getattr(reply, "answer", None) or response_text
@@ -1426,6 +1529,7 @@ def create_app() -> FastAPI:
                 "requested_model_display": call_stats.get("requested_model_display"),
                 "model_routing": call_stats.get("routing"),
                 "completion": call_stats.get("completion"),
+                "chronicle_event": body.event_receipt,
                 "resource_estimates": []
                 if stateless_public
                 else call_stats.get("resource_estimates", []),
@@ -1446,6 +1550,7 @@ def create_app() -> FastAPI:
                             "model_routing",
                             "completion",
                             "resource_estimates",
+                            "chronicle_event",
                             "provider",
                             "story_revision",
                         )
@@ -1502,6 +1607,7 @@ def create_app() -> FastAPI:
                         "model_routing",
                         "completion",
                         "resource_estimates",
+                        "chronicle_event",
                         "provider",
                     )
                 },
@@ -1569,6 +1675,15 @@ def create_app() -> FastAPI:
                 )
 
             save_id, _ = _resolve_current_save_id(request)
+            if body.chronicle_event and (
+                body.stateless_public
+                or not body.save_id
+                or not hasattr(companion, "capture_advisor_source")
+                or not hasattr(companion, "ask_precomputed_with_context")
+            ):
+                raise HTTPException(
+                    409, detail={"code": "CHRONICLE_EVENT_CHANGED", "error": "Event unavailable"}
+                )
             if body.save_id and save_id != body.save_id:
                 raise HTTPException(
                     status_code=409,
@@ -1614,6 +1729,7 @@ def create_app() -> FastAPI:
                         if (
                             previous["conversation_id"] != conversation_id
                             or previous["question"] != bounded_message
+                            or previous.get("chronicle_event") != body.event_receipt
                         ):
                             raise HTTPException(
                                 status_code=409,
@@ -1734,6 +1850,7 @@ def create_app() -> FastAPI:
                                 if (
                                     previous["conversation_id"] != conversation_id
                                     or previous["question"] != bounded_message
+                                    or previous.get("chronicle_event") != body.event_receipt
                                 ):
                                     _enqueue(
                                         (
@@ -1770,9 +1887,19 @@ def create_app() -> FastAPI:
                                 game_date=source.game_date,
                                 language=output_language,
                             )
-                        if history_available and db is not None and save_id:
+                        if (
+                            history_available
+                            and db is not None
+                            and save_id
+                            and not body.chronicle_event
+                        ):
                             try:
-                                restored = db.get_advisor_turns(save_id, conversation_id, limit=6)
+                                restored = db.get_advisor_turns(
+                                    save_id,
+                                    conversation_id,
+                                    limit=6,
+                                    include_chronicle_events=False,
+                                )
                                 restored = StoryContinuity(db).filter_restored_turns(
                                     save_id,
                                     restored,
@@ -1785,6 +1912,10 @@ def create_app() -> FastAPI:
                     if cancel_event.is_set():
                         return
 
+                    if body.chronicle_event:
+                        source = _event_advisor_source(db, source, body)
+                        source_snapshot_id = None
+                        restored = []
                     reply = None
                     if hasattr(companion, "ask_precomputed_stream"):
                         for ev in companion.ask_precomputed_stream(
@@ -1796,11 +1927,11 @@ def create_app() -> FastAPI:
                             language=output_language,
                             source=source,
                             history_context=""
-                            if body.stateless_public
+                            if body.stateless_public or body.chronicle_event
                             else story_prompt(story_context),
                             restored_turns=restored,
                             persist_memory=False,
-                            record_conversation=not body.stateless_public,
+                            record_conversation=not (body.stateless_public or body.chronicle_event),
                             cancel_event=cancel_event,
                         ):
                             if cancel_event.is_set():
@@ -1829,11 +1960,11 @@ def create_app() -> FastAPI:
                             language=output_language,
                             source=source,
                             history_context=""
-                            if body.stateless_public
+                            if body.stateless_public or body.chronicle_event
                             else story_prompt(story_context),
                             restored_turns=restored,
                             persist_memory=False,
-                            record_conversation=not body.stateless_public,
+                            record_conversation=not (body.stateless_public or body.chronicle_event),
                         )
                         if cancel_event.is_set():
                             return
@@ -1891,6 +2022,7 @@ def create_app() -> FastAPI:
                             "requested_model_display": call_stats.get("requested_model_display"),
                             "model_routing": call_stats.get("routing"),
                             "completion": call_stats.get("completion"),
+                            "chronicle_event": body.event_receipt,
                             "resource_estimates": []
                             if body.stateless_public
                             else call_stats.get("resource_estimates", []),
@@ -1910,6 +2042,7 @@ def create_app() -> FastAPI:
                                         "model_routing",
                                         "completion",
                                         "resource_estimates",
+                                        "chronicle_event",
                                         "provider",
                                         "story_revision",
                                     )

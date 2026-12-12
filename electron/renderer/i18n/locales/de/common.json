@@ -65,7 +65,10 @@
       "label": "Berater fragen",
       "stop": "Stopp",
       "stopGenerating": "Antwortgenerierung stoppen",
-      "compact": "Frage stellen…"
+      "compact": "Frage stellen…",
+      "eventScope": "Nur dieses Ereignis",
+      "returnToCampaign": "Kehre zum Senden zu dieser Kampagne zurück",
+      "returnToDraft": "Zurück zum Entwurf"
     },
     "message": {
       "latency": "LATENZ: {{seconds}}s",
@@ -266,7 +269,7 @@
     "publish": {
       "eyebrow": "Teilen // Oeffentliche Akte",
       "title": "Chronik teilen",
-      "subtitle": "Erstelle einen oeffentlichen Link und reiche ihn ohne Konto zur Pruefung beim Chronikarchiv ein. Bis zur Bestaetigung wird nichts gesendet.",
+      "subtitle": "Alle mit dem öffentlichen Link können die Geschichte lesen. Nach der Prüfung kann sie auch im Archiv und in Suchergebnissen erscheinen.",
       "close": "Veroeffentlichungsdialog schliessen",
       "checking": "Veroeffentlichungsstatus wird geprueft...",
       "defaultTitle": "Die Chronik von {{empireName}}",
@@ -277,7 +280,7 @@
       "discoverable": "Oeffentliche Auffindbarkeit beantragen",
       "discoverableHelp": "Nach einer Pruefung kann die Geschichte im Chronikarchiv und in Suchmaschinen erscheinen.",
       "privacyTitle": "Das wird geteilt",
-      "privacyStoryOnly": "Titel, Reichsname, Sprache und der hier sichtbare Chroniktext.",
+      "privacyStoryOnly": "Dein Titel, der Name deines Reichs, die Sprache und die Geschichte aus der Vorschau.",
       "privacyNoSave": "Niemals Speicherdatei, Speicherpfad, API-Schluessel, Prompts oder Angaben zum KI-Anbieter.",
       "privacyKey": "Ein zufaelliger Verwaltungsschluessel wird auf diesem Geraet verschluesselt, damit du die Geschichte aendern oder entfernen kannst.",
       "privacyLearnMore": "So funktionieren Aenderungen und Entfernen",
@@ -299,7 +302,15 @@
       "confirmRemove": "Dauerhaftes Entfernen bestaetigen",
       "removing": "Wird entfernt...",
       "cancel": "Schliessen",
-      "unavailable": "Die Chronikveroeffentlichung ist in dieser App-Sitzung nicht verfuegbar."
+      "unavailable": "Die Chronikveroeffentlichung ist in dieser App-Sitzung nicht verfuegbar.",
+      "preview": "Vorschau der Geschichte",
+      "fields": "Alle geteilten Felder (JSON)",
+      "includeEra": "Die laufende Ära einschließen",
+      "eraRequired": "Schließe diese Ära ein oder warte auf ein fertiges Kapitel.",
+      "refreshStatus": "Online-Status prüfen",
+      "audienceUnlisted": "Alle mit dem Link können diese Geschichte lesen. Sie bleibt vom Archiv und von Suchergebnissen ausgeschlossen.",
+      "tooLarge": "Diese Geschichte ist zu lang. Versuche, die laufende Ära wegzulassen.",
+      "invalid": "Die Geschichte konnte nicht vorbereitet werden. Prüfe Titel und Kapiteltext."
     },
     "content": {
       "title": "Die Chroniken von {{empireName}}",
@@ -324,7 +335,11 @@
       "sourceEventsPartial": "Zeigt {{shown}} von {{total}} aufgezeichneten Ereignissen für dieses Kapitel.",
       "sourceEventsEmpty": "Für dieses Kapitel sind keine Quellereignisse hinterlegt.",
       "sourceEventsReconstructed": "Aus dem aufgezeichneten Kampagnenverlauf für diesen Kapitelzeitraum rekonstruiert.",
-      "sourceEventsStale": "Dieses Kapitel wurde seit dem Laden geändert. Aktualisiere die Chronik, um die neuesten Quellereignisse zu sehen."
+      "sourceEventsStale": "Dieses Kapitel wurde seit dem Laden geändert. Aktualisiere die Chronik, um die neuesten Quellereignisse zu sehen.",
+      "eraReview": "Ein früheres Kapitel wurde geändert. Prüfe diese Ära vor dem Teilen.",
+      "eraProtected": "Ein früheres Kapitel wurde geändert. Deine Änderungen an dieser Ära bleiben erhalten.",
+      "refreshEra": "Mit KI aktualisieren",
+      "eventPrompt": "Was bedeutete dieses Ereignis am {{date}} für uns? {{event}}"
     },
     "narrator": {
       "title": "Erzaehler",
@@ -1334,7 +1349,8 @@
     "earlierMessages": "Ältere Nachrichten",
     "latestMessages": "Zur neuesten Nachricht",
     "updateStory": "Geschichte aktualisieren",
-    "earlierSave": "Ein früherer Spielstand wurde geladen. Deine aufgezeichnete Geschichte bleibt erhalten."
+    "earlierSave": "Ein früherer Spielstand wurde geladen. Deine aufgezeichnete Geschichte bleibt erhalten.",
+    "basedOnEvent": "Aufgezeichnetes Ereignis · {{date}}"
   },
   "visualQuality": {
     "retry": "Erneut versuchen",

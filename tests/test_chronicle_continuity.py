@@ -304,6 +304,134 @@ def test_native_edit_and_mcp_share_revision_and_undo_history(campaign):
     assert undone["chapters"][0]["narrative"] == "Native edit."
 
 
+@pytest.mark.parametrize("locked,hidden", [(True, True), (True, False), (False, False)])
+def test_due_chapter_after_an_edit_keeps_protected_era_or_refreshes_on_request(
+    campaign, monkeypatch, locked, hidden
+):
+    db, session, first, latest = campaign
+    seed(db, session, first, latest)
+    generator = ChronicleGenerator(db)
+    calls = []
+
+    def generate(**kwargs):
+        calls.append(kwargs["response_schema"].__name__)
+        return fake_structured(**kwargs)
+
+    monkeypatch.setattr(generator, "_generate_structured_content", generate)
+    fresh = snapshot(db, session, "2204.05.01")
+    event(db, session, fresh, "2204.05.01")
+    initial = generator.generate_chronicle(session, force_refresh=True)
+    original = "A protected account.\n\nSecond paragraph."
+    revision = initial["chronicle_revision"]
+    if locked:
+        data = json.loads(db.get_cached_chronicle_for_save(SAVE)["chapters_json"])
+        data["current_era_cache"]["current_era"].update(manual_edit_locked=True, narrative=original)
+        prepared_commit(db, session, data, revision)
+        revision = cached_chronicle_response(db.get_cached_chronicle_for_save(SAVE))[
+            "chronicle_revision"
+        ]
+    db.edit_chronicle_chapter(
+        save_id=SAVE,
+        chapter_number=1,
+        language="en",
+        expected_revision=revision,
+        narrative="Corrected account.",
+    )
+    assert cached_chronicle_response(db.get_cached_chronicle_for_save(SAVE))["current_era"][
+        "context_stale"
+    ]
+    boundary = snapshot(db, session, "2234.01.01")
+    event(db, session, boundary, "2234.01.01")
+    now = snapshot(db, session, "2234.09.01")
+    event(db, session, now, "2234.09.01", "The new era begins")
+    if hidden:
+        # The initial refresh just set a cooldown. A background pass must
+        # honour it, then proceed once the next sync window opens.
+        paused = generator.generate_chronicle(session, chapter_only=True, refresh_mode="balanced")
+        assert len(paused["chapters"]) == 2
+        db.set_chronicle_sync_state(
+            save_id=SAVE,
+            pending_chapters=1,
+            interval_seconds=60,
+            updated_at="2000-01-01T00:00:00+00:00",
+            next_allowed_at="2000-01-01T00:01:00+00:00",
+        )
+    calls.clear()
+    page = generator.generate_chronicle(
+        session, refresh_mode="balanced", chapter_only=hidden, force_refresh=not locked
+    )
+    assert len(page["chapters"]) == 3
+    assert page["chapters"][0]["narrative"] == "Corrected account."
+    assert page["chapters"][-1]["title"] == "Verified chapter"
+    if locked:
+        assert calls == ["ChapterOutput"]
+        assert page["current_era"]["manual_edit_locked"]
+        assert page["current_era"]["narrative"] == original
+        assert page["current_era"]["context_stale"]
+    else:
+        assert len(calls) == 2
+        assert not page["current_era"].get("context_stale")
+
+
+def test_stale_era_survives_edit_undo_offline_and_growth_until_explicit_refresh(
+    campaign, monkeypatch
+):
+    db, session, first, latest = campaign
+    seed(db, session, first, latest)
+    generator = ChronicleGenerator(db)
+    calls = []
+
+    def generate(**kwargs):
+        calls.append(kwargs["contents"])
+        return fake_structured(**kwargs)
+
+    monkeypatch.setattr(generator, "_generate_structured_content", generate)
+    fresh = snapshot(db, session, "2204.05.01")
+    event(db, session, fresh, "2204.05.01")
+    original = generator.generate_chronicle(session, force_refresh=True)
+    assert original["current_era"] and len(calls) == 1
+    revision = original["chronicle_revision"]
+    for edit in [{"narrative": "Corrected opening."}, {"undo": True}, {"narrative": "My ending."}]:
+        changed = cached_chronicle_response(
+            db.edit_chronicle_chapter(
+                save_id=SAVE,
+                chapter_number=1,
+                language="en",
+                expected_revision=revision,
+                **edit,
+            )
+        )
+        revision = changed["chronicle_revision"]
+        assert changed["current_era"]["context_stale"]
+        assert changed["current_era"]["narrative"] == original["current_era"]["narrative"]
+
+    later = snapshot(db, session, "2204.08.01")
+    for index in range(5):
+        event(db, session, later, "2204.08.01", f"Subsequent event {index}")
+    for mode, hidden in [("balanced", True), ("enhanced", False), ("manual", False)]:
+        page = generator.generate_chronicle(session, refresh_mode=mode, chapter_only=hidden)
+        assert page["chronicle_revision"] == revision
+        assert page["current_era"]["context_stale"]
+    assert len(calls) == 1
+
+    monkeypatch.setenv(server.ENV_API_TOKEN, "test-token")
+    app = server.create_app()
+    app.state.db = db
+    with TestClient(app) as client:
+        offline = client.get(
+            f"/api/playthroughs/{SAVE}/chronicle", headers={"Authorization": "Bearer test-token"}
+        )
+        assert offline.status_code == 200
+        assert offline.json()["current_era"]["context_stale"]
+        assert offline.json()["chapters"][0]["narrative"] == "My ending."
+    refreshed = generator.generate_chronicle(session, refresh_mode="manual", force_refresh=True)
+    assert len(calls) == 2
+    assert "My ending." in calls[-1] and "Original summary 1." not in calls[-1]
+    assert not refreshed["current_era"].get("context_stale")
+    assert refreshed["chapters"][0]["manual_edit_locked"]
+    assert refreshed["chapters"][0]["narrative"] == "My ending."
+
+
 def test_manual_mode_has_zero_provider_calls_or_writes_and_force_refresh_works(
     campaign, monkeypatch
 ):

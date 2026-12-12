@@ -6,7 +6,7 @@ function buildChronicleText(narrative) {
   return `### THE CURRENT ERA\n**2200.01.01 - Present**\n\n${narrative}`
 }
 
-function buildChronicleResponse({ narrative, eventsCovered, cached, chapters = [], revision = 'mock-1', coverageDate = '2205.01.01', language = 'en' }) {
+function baseChronicleResponse({ narrative, eventsCovered, cached, chapters = [], revision = 'mock-1', coverageDate = '2205.01.01', language = 'en' }) {
   return {
     chapters,
     language: resolveLanguage(language, language),
@@ -184,7 +184,17 @@ function createMockChronicleBackend(options = {}) {
     })),
   })
 
+  const eraOverrides = { ...options.currentEra }
+  const buildChronicleResponse = args => {
+    const response = baseChronicleResponse(args)
+    Object.assign(response.current_era, eraOverrides)
+    return response
+  }
+
   const chroniclePayload = (body) => {
+    if (body.force_refresh && eraOverrides.context_stale && !eraOverrides.manual_edit_locked) {
+      Object.assign(eraOverrides, { context_stale: false, narrative: updatedNarrative, sections: null })
+    }
     const language = resolveLanguage(body.language, body.language)
     if (options.emptyChronicle) return buildEmptyChronicleResponse(language)
     if (phase === 'initial') {
@@ -388,8 +398,8 @@ function createMockChronicleBackend(options = {}) {
         end_date: chapter.end_date,
         source: 'recorded_bundle',
         total_event_count: 1,
-        partial_coverage: false,
-        events: [
+        partial_coverage: Boolean(options.partialEventCoverage),
+        events: options.chapterEvents ?? [
           { id: 1, game_date: chapter.start_date, event_type: 'first_contact', summary: 'Mock recorded event.' },
         ],
       })
@@ -414,6 +424,7 @@ function createMockChronicleBackend(options = {}) {
         chapters[index] = { ...chapters[index], title: body.title, narrative: body.narrative, sections: null, summary: '', manual_edit_locked: true }
       }
       chapters[index].can_undo = chapterUndo.has(number)
+      eraOverrides.context_stale = true
       revision += 1
       sendJson(res, 200, buildChronicleResponse({ narrative: initialNarrative, eventsCovered: initialEventsCovered, cached: true, chapters, revision: `mock-${revision}`, language: body.language }))
       return
@@ -618,7 +629,8 @@ function createMockChronicleBackend(options = {}) {
       }
       const response = {
         text,
-        game_date: source.game_date,
+        game_date: body.chronicle_event?.game_date ?? source.game_date,
+        chronicle_event: body.chronicle_event ?? null,
         response_time_ms: 12,
         model: options.chatModel ?? 'mock-advisor-model',
         model_display: options.chatModel ?? 'Mock Advisor Model',

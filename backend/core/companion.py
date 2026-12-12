@@ -1311,7 +1311,9 @@ class Companion:
         # Keep the generator/config used for this call even if Settings changes during generation.
         generator = self._advisor_generator
         provider_config = self.advisor_provider_config
-        if restored_turns is not None:
+        # Explicitly empty, read-only requests must not clear the live session.
+        stateless = not record_conversation and restored_turns == []
+        if restored_turns is not None and not stateless:
             self._conversations.restore(
                 language_scoped_session_key,
                 restored_turns,
@@ -1397,7 +1399,7 @@ class Companion:
         # Build prompt with sliding-window history (Phase 4). EMPIRE STATE stays
         # at the front of user_prompt so the serialized briefing prefix is stable.
         user_prompt = self._conversations.build_prompt(
-            session_key=language_scoped_session_key,
+            session_key=None if stateless else language_scoped_session_key,
             briefing_json=model_briefing_json,
             game_date=game_date,
             question=cleaned_question,

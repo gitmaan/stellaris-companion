@@ -718,3 +718,136 @@ def test_backup_trash_restore_delete_include_conversations(monkeypatch, tmp_path
     assert db.execute("PRAGMA foreign_key_check").fetchall() == []
     companion.close()
     db.close()
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+@pytest.mark.parametrize("event_date", ["2201.02.03", "2209.10.01"])
+def test_event_question_uses_only_rechecked_dated_evidence(
+    monkeypatch, tmp_path, streaming, event_date
+):
+    from backend.core.advisor_providers import AdvisorStreamEvent
+
+    class EventGenerator(Generator):
+        def generate(self, **kwargs):
+            self.system = kwargs["system_prompt"]
+            return super().generate(**kwargs)
+
+        def generate_stream(self, **kwargs):
+            result = self.generate(**kwargs)
+            yield AdvisorStreamEvent(kind="delta", delta=result.text)
+            yield AdvisorStreamEvent(kind="done", result=result)
+
+    app, db, companion, generator = make_app(monkeypatch, tmp_path, generator=EventGenerator())
+    save_id, _ = activate(companion, db, tmp_path, date="2210.01.01", alloys=984321)
+    info = {"summary": "Contact made at Vega.", "game_date": event_date}
+    bundle = {
+        "partial_coverage": True,
+        "events": [
+            info,
+            {"summary": "Later outcome at Sirius.", "game_date": "2204.01.01"},
+            {"summary": "Future branch.", "game_date": "2222.01.01"},
+        ],
+    }
+    db.upsert_chronicle_by_save_id(
+        session_id=db.get_active_or_latest_session_id(save_id=save_id),
+        save_id=save_id,
+        language="en",
+        chronicle_text="Another later fact.",
+        chapters_json=json.dumps(
+            {
+                "chapters": [
+                    {
+                        "number": 1,
+                        "id": "opening",
+                        "title": "Opening",
+                        "source_bundle": bundle,
+                        "narrative": "Another later fact.",
+                        "start_date": "2200.01.01",
+                        "end_date": "2209.12.31",
+                    }
+                ]
+            }
+        ),
+        event_count=3,
+        snapshot_count=2,
+    )
+    with TestClient(app) as client:
+        conversation = new_conversation(client, save_id)
+        assert ask(
+            client, save_id, conversation, question="What about the treaty of 2208?"
+        ).is_success
+        memory = dict(companion._conversations._sessions)
+        assert any(session.history for session in memory.values())
+        ref = {
+            **info,
+            "save_id": save_id,
+            "chapter_number": 1,
+            "chapter_id": "opening",
+            "language": "en",
+        }
+        payload = {
+            "message": "Why was that significant?",
+            "conversation_id": conversation,
+            "save_id": save_id,
+            "request_id": "event-1",
+            "chronicle_event": ref,
+        }
+        route = "/api/chat/stream" if streaming else "/api/chat"
+        response = client.post(route, headers=HEADERS, json=payload)
+        assert response.is_success and "fortify Vega" in response.text, response.text
+        prompt = generator.prompts[-1]
+        assert event_date in prompt and "Contact made at Vega." in prompt
+        assert "partial_coverage" in prompt
+        for later in [
+            "treaty of 2208",
+            "Later outcome",
+            "984321",
+            "2210.01.01",
+            "Another later fact",
+        ]:
+            assert later not in prompt
+            assert later not in generator.system
+        assert "Contact made at Vega." not in generator.system
+        assert companion._conversations._sessions == memory
+        saved = db.get_advisor_turn_by_request(save_id, "event-1")
+        assert saved["chronicle_event"] == ref and saved["game_date"] == info["game_date"]
+        assert "fortify Vega" in client.post(route, headers=HEADERS, json=payload).text
+        for index, override in enumerate(
+            [
+                {"summary": "User supplied substitution."},
+                {"game_date": "2204.01.01"},
+                {"chapter_id": "replaced"},
+                {"save_id": "unrelated-campaign"},
+                bundle["events"][-1],
+            ]
+        ):
+            stale = {
+                **payload,
+                "request_id": f"stale-{index}",
+                "chronicle_event": {**ref, **override},
+            }
+            failure = client.post(route, headers=HEADERS, json=stale)
+            assert "CHRONICLE_EVENT_CHANGED" in failure.text, failure.text
+        mismatch = client.post(route, headers=HEADERS, json={**payload, "save_id": "another-save"})
+        assert mismatch.status_code == 409
+        assert len(generator.prompts) == 2
+        # More events than the recall window must not crowd out ordinary turns.
+        for number in range(2, 8):
+            repeated = {**payload, "request_id": f"event-{number}"}
+            assert "fortify Vega" in client.post(route, headers=HEADERS, json=repeated).text
+        assert companion._conversations._sessions == memory
+        for number in [1, 2]:
+            follow_up = {
+                **payload,
+                "message": "And the second option?",
+                "request_id": f"follow-up-{number}",
+                "chronicle_event": None,
+            }
+            assert "fortify Vega" in client.post(route, headers=HEADERS, json=follow_up).text
+            assert "treaty of 2208" in generator.prompts[-1]
+            assert "Why was that significant?" not in generator.prompts[-1]
+        transcript = db.get_advisor_turns(save_id, conversation)
+        assert len(transcript) == 10
+        assert [turn["game_date"] for turn in transcript[1:8]] == [event_date] * 7
+    companion.close()
+    db.close()

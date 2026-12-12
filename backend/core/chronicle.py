@@ -275,6 +275,13 @@ def normalize_chronicle_refresh_mode(value: Any) -> str:
     return DEFAULT_CHRONICLE_REFRESH_MODE
 
 
+def _chapter_continuity(chapter: dict[str, Any]) -> str:
+    # An edit intentionally clears the previous generated summary. The corrected
+    # prose can guide style and continuity, but is never new event evidence.
+    text = chapter.get("summary") or chapter.get("narrative") or ""
+    return str(text).strip()[:2000]
+
+
 def get_current_era_regen_min_new_events(refresh_mode: Any) -> int:
     """Return the routine-event threshold for the selected refresh mode."""
     normalized = normalize_chronicle_refresh_mode(refresh_mode)
@@ -583,6 +590,19 @@ class ChronicleGenerator:
             )
             return response
 
+        # Hold generated prose for review. A manually locked era is already
+        # preserved across chapter boundaries below, even on forced refresh,
+        # so waiting for it to regenerate would block future chapters forever.
+        era_cache = chapters_data.get("current_era_cache")
+        prior_era = era_cache.get("current_era") if isinstance(era_cache, dict) else None
+        if (
+            not force_refresh
+            and isinstance(prior_era, dict)
+            and prior_era.get("context_stale")
+            and not prior_era.get("manual_edit_locked")
+        ):
+            return cached_chronicle_response(cached)
+
         # Defer loading and transforming the historical briefing until a cache miss
         # actually requires generation. Later ingestion still belongs to the next
         # refresh because current_snapshot_id is already frozen above.
@@ -757,7 +777,12 @@ class ChronicleGenerator:
                     language=output_language,
                 )
 
-                if current_era and current_snapshot_id is not None:
+                if not current_era and cached_current_era and cache_matches_era:
+                    # Incomplete evidence is not a replacement for a readable draft.
+                    chapters_data["current_era_cache"] = current_era_cache
+                    current_era = cached_current_era
+                    used_cached_current_era = True
+                elif current_era and current_snapshot_id is not None:
                     chapters_data["current_era_cache"] = {
                         "start_date": era_start_date,
                         "start_snapshot_id": era_start_snapshot_id,
@@ -1078,6 +1103,9 @@ class ChronicleGenerator:
         # Mark downstream chapters as stale
         for i in range(chapter_number, len(chapters)):
             chapters[i]["context_stale"] = True
+        era = (chapters_data.get("current_era_cache") or {}).get("current_era")
+        if isinstance(era, dict):
+            era["context_stale"] = True
 
         saved = self.db.commit_chronicle(
             save_id=save_id,
@@ -1806,7 +1834,7 @@ class ChronicleGenerator:
         for ch in previous_chapters[-8:]:
             context_lines.append(
                 f'- Chapter {ch["number"]} "{ch.get("title", "Untitled")}" '
-                f"({ch.get('start_date', '?')} - {ch.get('end_date', '?')}): {str(ch.get('summary', ''))[:2000]}"
+                f"({ch.get('start_date', '?')} - {ch.get('end_date', '?')}): {_chapter_continuity(ch)}"
             )
         previous_context = (
             "\n".join(context_lines) if context_lines else "This is the first chapter."
@@ -1966,7 +1994,7 @@ than a factual claim. When a reason is not present in the event list, leave it u
         context_lines = []
         for ch in chapters[-8:]:
             context_lines.append(
-                f'- Chapter {ch["number"]} "{ch.get("title", "Untitled")}": {ch.get("summary", "")}'
+                f'- Chapter {ch["number"]} "{ch.get("title", "Untitled")}": {_chapter_continuity(ch)}'
             )
         previous_context = "\n".join(context_lines) if context_lines else "No previous chapters."
 

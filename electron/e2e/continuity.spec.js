@@ -216,3 +216,199 @@ for (const action of ['edit', 'undo']) {
     })
   })
 }
+
+test('an earlier edit and undo pause automatic era updates until explicit refresh', async () => {
+  const backend = createMockChronicleBackend({ chapters: [chapters[0]] })
+  await withApp(backend, async page => {
+    await page.getByRole('button', { name: /Chronicle/i }).click()
+    const first = page.locator('#chapter-1')
+    const era = page.locator('#current-era')
+    const review = era.getByText(/An earlier chapter changed/)
+    await backend.waitForChronicleRequest(() => true)
+    await first.locator('summary').click()
+    await first.getByRole('button', { name: 'Edit text', exact: true }).click()
+    await first.getByRole('textbox', { name: 'Chapter text' }).fill('The survey ships took a different route.')
+    await first.getByRole('button', { name: 'Save changes' }).click()
+    await expect(review).toBeVisible()
+    if (!(await first.getByRole('button', { name: 'Undo latest change' }).isVisible())) await first.locator('summary').click()
+    await first.getByRole('button', { name: 'Undo latest change' }).click()
+    await expect(first).toContainText('The first survey ships')
+    await expect(review).toBeVisible()
+    const before = backend.getChronicleRequests().length
+    backend.setHealth({ chronicle_configured: false })
+    await page.reload()
+    await page.getByRole('button', { name: /Chronicle/i }).click()
+    await expect(review).toBeVisible()
+    const refresh = era.getByRole('button', { name: 'Refresh with AI' })
+    await expect(refresh).toHaveCount(0)
+    await expect(era).toContainText('Old teaser.')
+    backend.setHealth({ chronicle_configured: true })
+    await expect(refresh).toBeEnabled({ timeout: 12000 })
+    await page.locator('button[aria-controls="page-chat"]').click()
+    backend.advanceCampaign()
+    await expect(page.locator('.status-bar')).toContainText('2208.01.01')
+    await page.getByRole('button', { name: /Chronicle/i }).click()
+    await expect(review).toBeVisible()
+    await expect(era).toContainText('Old teaser.')
+    expect(backend.getChronicleRequests()).toHaveLength(before)
+    await refresh.click()
+    await expect(era).toContainText('Updated after visible refresh.')
+    await expect(review).toHaveCount(0)
+    expect(backend.getChronicleRequests().slice(before)).toEqual([expect.objectContaining({ force_refresh: true })])
+  })
+})
+
+test('a manually protected era explains review without offering to overwrite it', async () => {
+  const backend = createMockChronicleBackend({
+    chapters, currentEra: { context_stale: true, manual_edit_locked: true },
+  })
+  await withApp(backend, async page => {
+    await page.getByRole('button', { name: /Chronicle/i }).click()
+    const era = page.locator('#current-era')
+    await expect(era).toContainText('Your edits to this era are protected.')
+    await expect(era.getByRole('button', { name: 'Refresh with AI' })).toHaveCount(0)
+    await era.getByRole('button', { name: 'Dismiss', exact: true }).click()
+    await expect(era).not.toContainText('earlier chapter changed')
+    await expect(era).toContainText('Old teaser.')
+    expect(backend.getChronicleRequests()).toHaveLength(0)
+  })
+})
+
+test('event questions are editable drafts that stay with the source campaign through retry', async () => {
+  const event = { id: 12, game_date: '2200.03.20', summary: 'Recorded first contact.' }
+  const backend = createMockChronicleBackend({
+    chapters: [chapters[0]],
+    chapterEvents: [event, { game_date: null, summary: 'Undated event.' }],
+    partialEventCoverage: true,
+    onChatStream(res, _body, count) {
+      if (count !== 1) return false
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+      res.end('event: delta\ndata: {"delta":"A new contact."}\n\n')
+      return true
+    },
+  })
+  await withApp(backend, async page => {
+    const input = page.locator('#page-chat textarea')
+    const prior = 'Can I afford another colony?'
+    await input.fill(prior)
+    await page.getByRole('button', { name: /Chronicle/i }).click()
+    const first = page.locator('#chapter-1')
+    await first.locator('button[aria-expanded]').last().click()
+    const ask = first.locator('[data-ask-event]')
+    await expect(ask).toHaveCount(1)
+    await ask.click()
+    const context = page.locator('[data-event-draft]')
+    await expect(context).toContainText('United Nations of Earth · 2200.03.20')
+    await expect(input).toBeFocused()
+    await expect(input).toHaveValue(/Recorded first contact/)
+    await context.getByRole('button', { name: 'Back to draft' }).click()
+    await expect(input).toHaveValue(prior)
+    await page.getByRole('button', { name: /Chronicle/i }).click()
+    await ask.click()
+    const question = 'What was known at first contact?'
+    await input.fill(question)
+    await page.getByRole('button', { name: /Chronicle/i }).click()
+    await ask.click()
+    await expect(input).toHaveValue(question)
+    backend.setHealth({ save_id: 'save-2', empire_name: 'Second nation' })
+    await expect(context).toContainText('Return to this campaign to send', { timeout: 12000 })
+    await expect(page.locator('.composer-send')).toBeDisabled()
+    await input.press('Enter')
+    await expect(input).toHaveValue(question)
+    backend.setHealth({ save_id: 'save-1', empire_name: 'United Nations of Earth' })
+    await expect(context).toContainText('Using only this event', { timeout: 12000 })
+    await expect(page.locator('.composer-send')).toBeEnabled()
+    expect(backend.getChatRequests()).toHaveLength(0)
+    await input.press('Enter')
+    await expect(page.getByText('A new contact.', { exact: true })).toBeVisible()
+    await expect(input).toHaveValue(question)
+    await page.getByRole('button', { name: 'Retry', exact: true }).click()
+    await expect(page.getByText('Mock strategic response.')).toBeVisible()
+    await expect(input).toHaveValue(prior)
+    await expect(context).toHaveCount(0)
+    await expect(page.getByText('Recorded event · 2200.03.20')).toBeVisible()
+    await page.reload()
+    await expect(page.getByText('Recorded event · 2200.03.20')).toBeVisible()
+    const requests = backend.getChatRequests()
+    expect(requests).toHaveLength(2)
+    for (const request of requests) expect(request).toMatchObject({
+      save_id: 'save-1', request_id: requests[0].request_id, message: question,
+      chronicle_event: {
+        save_id: 'save-1', chapter_number: 1, chapter_id: chapters[0].id, game_date: event.game_date, summary: event.summary, language: 'en',
+      },
+    })
+  })
+})
+
+
+test('reopening an event preserves edits and Stop keeps both event drafts above ordinary text', async () => {
+  const backend = createMockChronicleBackend({
+    chapters: [chapters[0]],
+    chapterEvents: [
+      { id: 1, game_date: '2200.03.20', summary: 'First signal.' },
+      { id: 2, game_date: '2200.04.03', summary: 'Second signal.' },
+    ],
+    onChatStream(res, _body, count) {
+      if (count !== 1) return false
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+      res.write('event: delta\ndata: {"delta":"Reviewing the first signal."}\n\n')
+      return true
+    },
+  })
+  await withApp(backend, async page => {
+    const input = page.locator('#page-chat textarea')
+    const tab = page.locator('button[aria-controls="page-chronicle"]')
+    const chapter = page.locator('#chapter-1')
+    const open = index => chapter.locator('[data-ask-event]').nth(index).click()
+    const context = page.locator('[data-event-draft]')
+    await input.fill('An ordinary draft')
+    await tab.click()
+    await chapter.locator('button[aria-expanded]').last().click()
+    await open(0)
+    await input.fill('Edited first question')
+    await tab.click()
+    await open(1)
+    await input.fill('Edited second question')
+    await tab.click()
+    await open(0)
+    await expect(input).toHaveValue('Edited first question')
+    await input.press('Enter')
+    await expect(page.getByText('Reviewing the first signal.', { exact: true })).toBeVisible()
+    await page.locator('.composer-stop').click()
+    await expect(input).toBeEnabled()
+    await expect(input).toHaveValue('Edited first question')
+    await input.fill('Revised after stopping')
+    await input.press('Enter')
+    await expect(page.getByText('Mock strategic response.')).toBeVisible()
+    await expect(input).toHaveValue('Edited second question')
+    await expect(context).toContainText('2200.04.03')
+    await context.getByRole('button', { name: 'Back to draft' }).click()
+    await expect(context).toHaveCount(0)
+    await expect(input).toHaveValue('An ordinary draft')
+    expect(backend.getChatRequests().map(req => req.message)).toEqual(['Edited first question', 'Revised after stopping'])
+  })
+})
+
+test('an archived Chronicle shows its source events without an unusable Ask action', async () => {
+  const backend = createMockChronicleBackend({
+    chapters: [chapters[0]],
+    campaigns: [
+      { saveId: 'save-1', empireName: 'United Nations of Earth', current: true, hasChronicle: true, snapshotCount: 3, eventCount: 2 },
+      { saveId: 'save-2', empireName: 'Frontier Union', current: false, hasChronicle: true, snapshotCount: 3, eventCount: 2, narrative: 'Archived narrative.' },
+    ],
+  })
+  await withApp(backend, async page => {
+    await manual(page)
+    await page.locator('button[aria-controls="page-chronicle"]').click()
+    await expect(page.getByText('Old teaser.')).toBeVisible()
+    const sidebar = await openChapterNavigation(page)
+    await sidebar.getByRole('button', { name: 'Choose a campaign' }).click()
+    await sidebar.getByRole('option', { name: /Frontier Union/ }).click()
+    await expect(page.getByText('Archived narrative.')).toBeVisible()
+    const chapter = page.locator('#chapter-1')
+    await chapter.locator('button[aria-expanded]').last().click()
+    await expect(chapter.getByText('Mock recorded event.')).toBeVisible()
+    await expect(chapter.locator('[data-ask-event]')).toHaveCount(0)
+    expect(backend.getChatRequests()).toHaveLength(0)
+  })
+})

@@ -14,6 +14,7 @@ interface ChatMessageProps {
   content: string
   timestamp?: Date
   gameDate?: string | null
+  fromEvent?: boolean
   historySaved?: boolean
   responseTimeMs?: number
   modelDisplay?: string
@@ -130,6 +131,7 @@ const ChatMessage = forwardRef<HTMLDivElement, ChatMessageProps>(function ChatMe
     content,
     timestamp,
     gameDate,
+    fromEvent,
     historySaved,
     responseTimeMs,
     modelDisplay,
@@ -324,7 +326,7 @@ const ChatMessage = forwardRef<HTMLDivElement, ChatMessageProps>(function ChatMe
               </button>
               <span role="status" className="sr-only">{copyState === 'copied' ? t('visualQuality.copied') : copyState === 'failed' ? t('visualQuality.copyFailed') : ''}</span>
               <div className="flex flex-col gap-1">
-                {gameDate && <span className="font-mono text-[10px] text-text-muted">{t('continuity.basedOnSave', { date: gameDate })}</span>}
+                {gameDate && <span className="font-mono text-[10px] text-text-muted">{t(fromEvent ? 'continuity.basedOnEvent' : 'continuity.basedOnSave', { date: gameDate })}</span>}
                 {historySaved === false && <span className="text-xs text-accent-yellow">{t('continuity.historyNotSaved')}</span>}
               </div>
               {onReport && (

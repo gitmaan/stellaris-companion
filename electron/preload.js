@@ -112,8 +112,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   revealHistoryData: () => ipcRenderer.invoke('history:reveal-data'),
   backupHistory: () => ipcRenderer.invoke('history:backup'),
   chroniclePublishing: {
+    preview: (publication) => ipcRenderer.invoke('chronicle-publishing:preview', publication),
     publish: (publication) => ipcRenderer.invoke('chronicle-publishing:publish', publication),
-    status: (saveId) => ipcRenderer.invoke('chronicle-publishing:status', { saveId }),
+    status: (saveId, localOnly = false) => ipcRenderer.invoke('chronicle-publishing:status', { saveId, localOnly }),
     delete: (saveId) => ipcRenderer.invoke('chronicle-publishing:delete', { saveId }),
     list: () => ipcRenderer.invoke('chronicle-publishing:list'),
   },
