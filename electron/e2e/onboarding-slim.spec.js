@@ -547,6 +547,32 @@ for (const bootstrap of ['delayed', 'failed']) {
   })
 }
 
+test('OpenRouter browser cancellation, timeout and failure leave sign-in and key entry available', async () => {
+  const f = await fixture()
+  try {
+    const { app, page } = f
+    await app.evaluate(({ ipcMain }) => {
+      const failures = ['CONNECTION_CANCELLED', 'CONNECTION_TIMEOUT', 'CONNECTION_FAILED']
+      ipcMain.removeHandler('advisor-provider:connect-openrouter')
+      ipcMain.handle('advisor-provider:connect-openrouter', () => ({ ok: false, errorCode: failures.shift() }))
+    })
+    await start(page)
+    await page.getByRole('button', { name: /OpenRouter Browser sign-in/ }).click()
+    const free = page.getByRole('button', { name: 'Sign in and use a free model' })
+    await free.click()
+    await expect(free).toBeFocused()
+    await expect(page.getByRole('alert')).toHaveCount(0)
+    await page.getByRole('button', { name: 'Sign in with OpenRouter', exact: true }).click()
+    await expect(page.getByRole('alert')).toContainText('Sign-in timed out')
+    await free.click()
+    await expect(page.getByRole('alert')).toContainText('Could not complete sign-in')
+    await page.getByRole('button', { name: 'Use an API key instead' }).click()
+    await expect(page.locator('#onboarding-api-key')).toBeFocused()
+    await expect(page.getByRole('alert')).toHaveCount(0)
+    expect((await page.evaluate(() => window.electronAPI.getSettings())).openRouterApiKeySet).toBe(false)
+  } finally { await f.close() }
+})
+
 test('OpenRouter free sign-in ignores paid defaults and retries without ever probing a paid model', async () => {
   const f = await fixture({ saves: 1, settings: { advisorProvider: 'openrouter', advisorModel: 'fixture/paid' } })
   try {

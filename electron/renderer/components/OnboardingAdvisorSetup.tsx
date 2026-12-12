@@ -263,19 +263,24 @@ export function useOnboardingAdvisor(onConnected: (provider: AdvisorProvider, in
   async function connectBrowser(freeOnly = false) {
     if (settingsState !== 'ready') return
     const id = ++request.current
-    returnView.current = 'routerStart'
-    retry.current = () => void connectBrowser(freeOnly)
+    function returnToSignIn(code?: string) {
+      if (id !== request.current) return
+      setView('routerStart')
+      if (code !== 'CONNECTION_CANCELLED') {
+        setError(t(code === 'CONNECTION_TIMEOUT' ? 'settings.aiSetup.browserTimeout' : 'settings.aiSetup.browserFailed'))
+      }
+    }
     setModels([]); setError(''); setView('connecting')
     browserPending.current = true; setBrowserConnecting(true)
     try {
       const result = await window.electronAPI?.advisorProviders.connectOpenRouter()
       if (id !== request.current) return
       browserPending.current = false; setBrowserConnecting(false)
-      if (!result?.ok || !result.credentialId) { fail(id, t('onboarding.slim.connectionHelp')); return }
+      if (!result?.ok || !result.credentialId) { returnToSignIn(result?.errorCode); return }
       const draft = { ...drafts.openrouter, apiKey: '', credentialId: result.credentialId }
       setDrafts(current => ({ ...current, openrouter: draft }))
       await connect('openrouter', 'routerStart', draft, { freeOnly })
-    } catch { fail(id, t('onboarding.slim.connectionHelp')) }
+    } catch { returnToSignIn() }
     finally { if (id === request.current) { browserPending.current = false; setBrowserConnecting(false) } }
   }
   return { view, provider, draft: drafts[provider], storedKey: storedKeys[provider], models, catalogLoaded, error, failureCode, pendingAdvisorOnly, status,
@@ -409,6 +414,7 @@ export function OnboardingAdvisorContent({ controller: c, onSkip }: { controller
     <button type="button" className={linkClass} onClick={() => void c.connect(provider, providerOrigin(provider), draft, { refreshOnly: true })}>{t('onboarding.slim.refreshModels')}</button>
   </div>
   if (view === 'routerStart') return <div className="my-auto space-y-5 px-1 py-2">
+    {c.error && <p role="alert" className="text-sm text-accent-red">{c.error}</p>}
     <div className="space-y-3 rounded-lg border border-accent-cyan/30 bg-accent-cyan/[0.04] p-4 text-center">
       <HUDButton data-onboarding-primary="true" className="min-h-11 w-full" onClick={() => void c.connectBrowser(true)}>
         {t('onboarding.slim.tryFree')}

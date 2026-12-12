@@ -45,7 +45,7 @@ test('OpenRouter browser authorization uses PKCE and exposes only a temporary cr
     const response = await fetch(callback)
     assert.equal(response.status, 200)
     assert.equal(response.headers.get('cache-control'), 'no-store')
-    assert.equal((await response.text()).includes('private-test-key'), false)
+    assert.equal(await response.text(), 'OpenRouter sign-in complete. Return to Stellaris Companion.')
     assert.equal(body.code, 'one-time-code')
     assert.equal(
       crypto.createHash('sha256').update(body.code_verifier).digest('base64url'),
