@@ -795,6 +795,8 @@
       "advisorOnly": "Enregistré pour le conseiller. La Chronique peut nécessiter un autre modèle.",
       "saveFailed": "Impossible d’enregistrer la configuration IA. Réessayez.",
       "cancelled": "Connexion annulée. La configuration enregistrée est inchangée.",
+      "detachedKey": "Votre clé enregistrée est liée à un autre serveur. Elle ne sera pas envoyée ici.",
+      "resumeChronicle": "Réactiver les mises à jour automatiques de la chronique ({{mode}})",
       "browserTimeout": "Délai de connexion dépassé. Reconnectez OpenRouter.",
       "browserFailed": "Impossible de terminer la connexion. Réessayez ou utilisez une clé API.",
       "details": "Détails techniques",
@@ -828,8 +830,8 @@
       "latestStableModel": "{{name}} (dernière version stable)",
       "latestStableDetails": "Actuellement {{model}}. Suit automatiquement les versions stables de cette famille ; les tarifs peuvent changer.",
       "geminiStableUpdates": "Gemini utilise automatiquement les derniers modèles stables Flash et Flash-Lite disponibles pour votre clé. Flash est recommandé pour les conseils ; choisissez Flash-Lite dans les paramètres pour des réponses plus rapides.",
-      "customUrlKeyHint": "Les clés API enregistrées sont liées à cette adresse serveur. Changer de serveur efface la clé enregistrée.",
-      "customUrlKeyCleared": "Adresse serveur modifiée. La clé API enregistrée a été effacée — saisissez une clé pour ce serveur si nécessaire.",
+      "customUrlKeyHint": "Les clés enregistrées fonctionnent uniquement sur le serveur où elles ont été vérifiées.",
+      "customUrlKeyCleared": "Serveur modifié. Saisissez une clé pour ce serveur si nécessaire.",
       "customKeyNeedsReentry": "Votre clé API personnalisée enregistrée doit être saisie de nouveau pour la lier à cette adresse serveur."
     },
     "textSizeHint": "CMD/CTRL +/-/0",
@@ -1037,7 +1039,7 @@
       "loadingSettings": "Chargement de votre connexion enregistrée…",
       "settingsLoadError": "Impossible de charger votre connexion enregistrée. Réessayez ou configurez-la plus tard pour conserver vos paramètres actuels.",
       "advisorOnlyTitle": "Conseiller prêt, Chronique limitée",
-      "advisorOnlyHint": "Vous pouvez utiliser ce modèle dès maintenant pour le Conseiller et choisir un modèle à sortie structurée pour la Chronique plus tard dans les Paramètres.",
+      "advisorOnlyHint": "Ce modèle permet de discuter. La Chronique passera en mise à jour manuelle et pourrait nécessiter un autre modèle.",
       "useForAdvisorOnly": "Utiliser uniquement pour le Conseiller"
     }
   },

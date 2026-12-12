@@ -572,7 +572,7 @@ test('bound custom API keys are isolated from local providers and destination or
   }), '')
 })
 
-test('custom key persistence binds origin, preserves keys on switch/locked keychain, and clears only on origin change for bound provider', () => {
+test('custom key persistence binds origin, preserves keys on switch/locked keychain, and detaches on origin change', () => {
   assert.deepEqual(computeCustomApiKeyUpdate({
     settings: {
       advisorProvider: 'custom',
@@ -609,7 +609,7 @@ test('custom key persistence binds origin, preserves keys on switch/locked keych
     prevKeyProvider: 'custom',
   }), { action: 'keep' })
 
-  // Changing custom base URL origin while staying on bound provider clears stored key
+  // Changing custom base URL origin while staying on bound provider preserves the original binding
   assert.deepEqual(computeCustomApiKeyUpdate({
     settings: {
       advisorProvider: 'custom',
@@ -620,7 +620,7 @@ test('custom key persistence binds origin, preserves keys on switch/locked keych
     prevBaseUrl: 'https://api.openai.com/v1',
     prevOrigin: 'https://api.openai.com',
     prevKeyProvider: 'custom',
-  }), { action: 'clear' })
+  }), { action: 'keep' })
 
   // Switching provider from custom to ollama preserves ciphertext (isolation prevents cross-provider leak)
   assert.deepEqual(computeCustomApiKeyUpdate({
@@ -735,7 +735,7 @@ test('custom key survives saving settings after switching to a non-custom provid
     settings: { advisorProvider: 'custom', customProviderApiKey: '' },
     prevProvider: 'custom',
     ...stored,
-  }), { action: 'clear' })
+  }), { action: 'keep' })
 
   // Removing a locked key (shown as '...') still clears it.
   assert.deepEqual(computeCustomApiKeyUpdate({
@@ -745,6 +745,19 @@ test('custom key survives saving settings after switching to a non-custom provid
     prevOrigin: '',
     storedKeyUnreadable: true,
   }), { action: 'clear' })
+})
+
+test('only key-only removal clears a detached secret and a missing origin cannot take a key', () => {
+  for (const prevProvider of ['custom', 'gemini', 'lm_studio']) {
+    const previous = { prevProvider, prevBaseUrl: 'https://new.example/v1', prevOrigin: 'https://old.example' }
+    assert.deepEqual(computeCustomApiKeyUpdate({ ...previous, settings: { customProviderApiKey: '' } }), { action: 'clear' })
+    assert.deepEqual(computeCustomApiKeyUpdate({
+      ...previous, settings: { advisorBaseUrl: 'https://new.example/v1', customProviderApiKey: '' },
+    }), { action: 'keep' })
+  }
+  assert.throws(() => computeCustomApiKeyUpdate({
+    settings: { advisorProvider: 'custom', advisorBaseUrl: '', customProviderApiKey: 'fixture' },
+  }), /valid server address/)
 })
 
 test('DeepSeek preset normalizes aliases and pins the base URL against overrides', () => {

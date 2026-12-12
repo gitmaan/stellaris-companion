@@ -788,6 +788,8 @@
       "advisorOnly": "Für den Berater gespeichert. Chronik benötigt möglicherweise ein anderes Modell.",
       "saveFailed": "KI-Einrichtung konnte nicht gespeichert werden. Bitte erneut versuchen.",
       "cancelled": "Verbindung abgebrochen. Die gespeicherte Einrichtung bleibt unverändert.",
+      "detachedKey": "Dein gespeicherter Schlüssel gehört zu einem anderen Server und wird hier nicht verwendet.",
+      "resumeChronicle": "Chronik wieder automatisch aktualisieren ({{mode}})",
       "browserTimeout": "Anmeldung abgelaufen. OpenRouter erneut verbinden.",
       "browserFailed": "Anmeldung fehlgeschlagen. Erneut verbinden oder einen API-Schlüssel verwenden.",
       "details": "Technische Details",
@@ -821,8 +823,8 @@
       "latestStableModel": "{{name}} (neueste stabile Version)",
       "latestStableDetails": "Derzeit {{model}}. Folgt automatisch stabilen Versionen dieser Modellfamilie; Preise können sich ändern.",
       "geminiStableUpdates": "Gemini nutzt automatisch die neuesten stabilen Flash- und Flash-Lite-Modelle, die deinem Schlüssel zur Verfügung stehen. Flash wird für Beratung empfohlen; wähle Flash-Lite in den Einstellungen für schnellere Antworten.",
-      "customUrlKeyHint": "Gespeicherte API-Schlüssel sind an diese Serveradresse gebunden. Ein Serverwechsel löscht den gespeicherten Schlüssel.",
-      "customUrlKeyCleared": "Serveradresse geändert. Der gespeicherte API-Schlüssel wurde entfernt — gib bei Bedarf einen Schlüssel für diesen Server ein.",
+      "customUrlKeyHint": "Gespeicherte Schlüssel gelten nur auf dem Server, auf dem sie geprüft wurden.",
+      "customUrlKeyCleared": "Server geändert. Gib bei Bedarf einen Schlüssel für diesen Server ein.",
       "customKeyNeedsReentry": "Dein gespeicherter benutzerdefinierter API-Schlüssel muss erneut eingegeben werden, um ihn an diese Serveradresse zu binden."
     },
     "textSizeHint": "STRG/CMD +/-/0",
@@ -1027,7 +1029,7 @@
       "loadingSettings": "Gespeicherte Verbindung wird geladen…",
       "settingsLoadError": "Die gespeicherte Verbindung konnte nicht geladen werden. Versuche es erneut oder richte sie später ein, um deine bisherigen Einstellungen zu behalten.",
       "advisorOnlyTitle": "Berater bereit, Chronik eingeschränkt",
-      "advisorOnlyHint": "Du kannst dieses Modell jetzt für den Berater-Chat nutzen und später in den Einstellungen ein Modell mit strukturierter Ausgabe für die Chronik wählen.",
+      "advisorOnlyHint": "Der Berater kann dieses Modell nutzen. Die Chronik wird auf manuelle Aktualisierungen umgestellt und benötigt eventuell ein anderes Modell.",
       "useForAdvisorOnly": "Nur für Berater verwenden"
     }
   },

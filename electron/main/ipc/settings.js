@@ -26,8 +26,23 @@ function registerSettingsIpcHandlers({
 
   ipcMain.handle('save-settings', async (event, settings) => {
     validateSender(event)
-    const pendingCredential = settings?.openRouterCredentialId
     const values = { ...settings }
+    // Older renderers submitted every form field on provider switch. Ignore
+    // hidden drafts here as well. Key-only patches handle explicit removal.
+    const provider = settings.advisorProvider === undefined
+      ? null : normalizeAdvisorProvider(settings.advisorProvider)
+    if (provider) {
+      const credentialFields = {
+        googleApiKey: ['gemini'], openRouterApiKey: ['openrouter'],
+        deepSeekApiKey: ['deepseek'], customProviderApiKey: ['custom', 'ollama', 'lm_studio'],
+      }
+      for (const [field, allowed] of Object.entries(credentialFields)) {
+        const key = values[field]
+        if (!allowed.includes(provider) || !key?.trim() || key.includes('...')) delete values[field]
+        else values[field] = key.trim()
+      }
+    }
+    const pendingCredential = !provider || provider === 'openrouter' ? values.openRouterCredentialId : null
     delete values.openRouterCredentialId
     if (pendingCredential) {
       values.openRouterApiKey = openRouterOAuth.getKey(pendingCredential)

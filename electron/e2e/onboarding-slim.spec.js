@@ -239,9 +239,23 @@ test('local models use real discovery and verification; custom endpoints preserv
     await shot(page, '10-local-details.png')
     await page.getByLabel('Server URL').fill(server.baseUrl)
     await page.getByLabel('API key (optional)', { exact: true }).fill('fixture-local-key')
+    // Move to the model as soon as it appears. A deferred autofocus must not
+    // move the next arrow key back into the search box.
+    await page.evaluate(() => {
+      const observer = new MutationObserver(() => {
+        const selected = document.querySelector('input[name="onboarding-model"]:checked')
+        if (!selected) return
+        observer.disconnect()
+        selected.focus()
+      })
+      observer.observe(document.body, { childList: true, subtree: true })
+    })
     await page.getByRole('button', { name: 'Save & connect' }).click()
-    await expect(page.getByRole('radio', { name: 'local-small' })).toBeChecked()
-    await page.getByRole('radio', { name: 'local-small' }).focus(); await page.keyboard.press('ArrowRight')
+    const first = page.getByRole('radio', { name: 'local-small' })
+    await expect(first).toBeChecked()
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    await expect(first).toBeFocused()
+    await page.keyboard.press('ArrowRight')
     await expect(page.getByRole('radio', { name: 'local-large' })).toBeChecked()
     await shot(page, '09-local-model.png')
     await page.getByRole('button', { name: 'Use this model' }).click()
@@ -676,7 +690,8 @@ test('OpenRouter browser credentials stay opaque and late sign-in cannot save af
     await expect(page.getByRole('heading', { name: 'Find your saves' })).toBeVisible()
     const first = await app.evaluate(() => ({ saved: globalThis.__browserSaves, requests: globalThis.__browserConfigs }))
     expect(first.saved).toHaveLength(1)
-    expect(first.saved[0]).toMatchObject({ advisorProvider: 'openrouter', advisorModel: 'browser-model', openRouterCredentialId: 'opaque-fixture-id', openRouterApiKey: '' })
+    expect(first.saved[0]).toMatchObject({ advisorProvider: 'openrouter', advisorModel: 'browser-model', openRouterCredentialId: 'opaque-fixture-id' })
+    expect(first.saved[0]).not.toHaveProperty('openRouterApiKey')
     expect(first.requests).toHaveLength(2)
     for (const request of first.requests) expect(request).toMatchObject({ provider: 'openrouter', credentialId: 'opaque-fixture-id' })
     await page.getByRole('button', { name: 'Back', exact: true }).click()

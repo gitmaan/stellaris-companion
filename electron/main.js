@@ -1098,16 +1098,8 @@ function getSettings() {
     && parsedCustomKey.provider === advisorProvider
     && Boolean(currentCustomOrigin)
     && parsedCustomKey.origin === currentCustomOrigin
-  const customApiKeyNeedsReentry = isOriginBoundProvider
-    && (
-      parsedCustomKey.state === 'legacy_unbound'
-      || (
-        parsedCustomKey.state === 'bound'
-        && parsedCustomKey.provider === advisorProvider
-        && Boolean(currentCustomOrigin)
-        && parsedCustomKey.origin !== currentCustomOrigin
-      )
-    )
+  const customApiKeyNeedsReentry = parsedCustomKey.state === 'legacy_unbound'
+  const customApiKeyDetached = parsedCustomKey.state === 'bound' && !boundCustomKeyMatches
   const updateChannel = getUpdateChannelSetting()
 
   return {
@@ -1122,6 +1114,7 @@ function getSettings() {
       : (!customProviderApiKey && store.get(SECRET_STORE_KEYS.customProviderApiKey) ? '...' : ''),
     customProviderApiKeySet: boundCustomKeyMatches,
     customApiKeyNeedsReentry,
+    customApiKeyDetached,
     secretStorageAvailable: secretStorageStatus.persistentEncryptionAvailable,
     secretStorageReadFailed: secretStorageStatus.decryptionFailed,
     secretStorageBackend: secretStorageStatus.backend,
@@ -1141,6 +1134,8 @@ function getSettings() {
     uiScale,
     uiTheme,
     chronicleRefreshMode,
+    pausedChronicleMode: chronicleRefreshMode === 'manual'
+      ? store.get('pausedChronicleMode', null) : null,
     modelRoutingMode,
     language,
     resolvedLanguage,
@@ -1240,12 +1235,6 @@ function saveSettings(settings) {
     store.get('advisorProvider', DEFAULT_ADVISOR_PROVIDER),
   )
   const prevBaseUrl = String(store.get('advisorBaseUrl', '') || '')
-  const rawStoredCustomKey = getSecret(SECRET_STORE_KEYS.customProviderApiKey)
-  const parsedStoredCustomKey = parseStoredCustomApiKey(rawStoredCustomKey)
-  const storedKeyUnreadable = !rawStoredCustomKey
-    && Boolean(store.get(SECRET_STORE_KEYS.customProviderApiKey))
-  const prevOrigin = parsedStoredCustomKey.origin
-  const prevKeyProvider = parsedStoredCustomKey.provider || 'custom'
   const nextProvider = settings.advisorProvider !== undefined
     ? normalizeAdvisorProvider(settings.advisorProvider)
     : prevProvider
@@ -1258,9 +1247,6 @@ function saveSettings(settings) {
     settings,
     prevProvider,
     prevBaseUrl,
-    prevOrigin,
-    prevKeyProvider,
-    storedKeyUnreadable,
   })
 
   if (settings.googleApiKey !== undefined && !settings.googleApiKey.includes('...')) {
@@ -1346,10 +1332,16 @@ function saveSettings(settings) {
   }
 
   if (settings.chronicleRefreshMode !== undefined) {
-    store.set(
-      'chronicleRefreshMode',
-      normalizeChronicleRefreshMode(settings.chronicleRefreshMode),
-    )
+    const mode = normalizeChronicleRefreshMode(settings.chronicleRefreshMode)
+    // Only a provider check can pause automatic updates. A player's explicit
+    // mode choice supersedes the previous preference, including Manual.
+    if (settings.advisorProvider && mode === 'manual') {
+      const previous = getChronicleRefreshModeSetting()
+      if (previous !== 'manual') store.set('pausedChronicleMode', previous)
+    } else {
+      store.delete('pausedChronicleMode')
+    }
+    store.set('chronicleRefreshMode', mode)
   }
 
   if (settings.modelRoutingMode !== undefined) {

@@ -15,8 +15,10 @@ function startProviderServer() {
   let server
   let lastAuthorization = ''
   let lastCompletionModel = ''
+  const authorizations = []
   return new Promise((resolve, reject) => {
     server = http.createServer((req, res) => {
+      authorizations.push(req.headers.authorization || '')
       if (req.method === 'GET' && req.url === '/v1/models') {
         lastAuthorization = req.headers.authorization || ''
         res.writeHead(200, { 'Content-Type': 'application/json' })
@@ -59,6 +61,7 @@ function startProviderServer() {
       const address = server.address()
       resolve({
         port: address.port,
+        authorizations,
         getLastAuthorization: () => lastAuthorization,
         getLastCompletionModel: () => lastCompletionModel,
         stop: () => new Promise((done) => server.close(done)),
@@ -163,10 +166,13 @@ test('configures a compatible Advisor provider and discovers its models', async 
     expect(provider.getLastCompletionModel()).toBe('local/strategist-large')
 
     // Failed checks must not replace a working provider.
+    await page.evaluate(() => window.electronAPI.saveSettings({ deepSeekApiKey: 'unrelated-test-key' }))
+    const beforeFailure = await page.evaluate(() => window.electronAPI.getSettings())
     await page.getByPlaceholder('https://provider.example/v1').fill(`http://127.0.0.1:${provider.port}/unavailable`)
     await page.getByRole('button', { name: 'Check and save', exact: true }).click()
     await expect(page.getByRole('alert')).toContainText('model is unavailable')
     const saved = await page.evaluate(() => window.electronAPI.getSettings())
+    expect(saved).toEqual(beforeFailure)
     expect(saved.advisorBaseUrl).toBe(`http://127.0.0.1:${provider.port}/v1`)
     expect(saved.advisorModel).toBe('local/strategist-large')
 
@@ -370,11 +376,23 @@ test('cancels browser sign-in and shows model costs before saving OpenRouter', a
     const page = await app.firstWindow()
     await page.getByRole('button', { name: /Config/i }).click()
     await page.getByRole('button', { name: /Online provider/i }).click()
+    await page.evaluate(() => window.electronAPI.saveSettings({ deepSeekApiKey: 'preserve-through-cancel' }))
+    const beforeCancel = await page.evaluate(() => window.electronAPI.getSettings())
     await page.getByRole('button', { name: 'Connect OpenRouter', exact: true }).click()
     await expect(page.getByText('Finish connecting in your browser, then return here.')).toBeVisible()
     await page.getByRole('button', { name: /^Cancel$/i }).click()
     await expect(page.getByText('Connection cancelled. Your saved setup is unchanged.')).toBeVisible()
-    expect((await page.evaluate(() => window.electronAPI.getSettings())).advisorProvider).toBe('gemini')
+    expect(await page.evaluate(() => window.electronAPI.getSettings())).toEqual(beforeCancel)
+    // An expired approval cannot replace the working setup. The real model
+    // discovery handler must reject the missing handle before making a request.
+    await app.evaluate(({ ipcMain }) => {
+      ipcMain.removeHandler('advisor-provider:connect-openrouter')
+      ipcMain.handle('advisor-provider:connect-openrouter', () => ({ ok: true, credentialId: 'expired' }))
+    })
+    await page.getByRole('button', { name: 'Connect OpenRouter', exact: true }).click()
+    await expect(page.getByRole('alert')).toContainText('Could not complete sign-in')
+    await expect(page.getByText(/Account connected/)).toHaveCount(0)
+    expect(await page.evaluate(() => window.electronAPI.getSettings())).toEqual(beforeCancel)
     await page.getByText('Use an API key instead', { exact: true }).click()
     await page.getByLabel('OPENROUTER API KEY', { exact: true }).fill('fictional-router-key')
     await expect(page.getByText('Account connected.', { exact: false })).toHaveCount(0)
@@ -647,6 +665,218 @@ test('configures DeepSeek in Settings, persists across reload, and shows zh-Hans
   } finally {
     await app?.close()
     await backend.stop()
+    await fs.rm(profile, { recursive: true, force: true })
+  }
+})
+
+test('Config verifies only the selected provider and preserves saved keys across a restart', async () => {
+  const backend = createMockChronicleBackend()
+  const port = await backend.start()
+  const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'provider-switch-'))
+  let app
+  async function start() {
+    app = await launchApp(port, profile)
+    await app.evaluate(({ safeStorage }) => {
+      // Use the real settings file with a deterministic test-only storage backend.
+      safeStorage.isEncryptionAvailable = () => true
+      safeStorage.getSelectedStorageBackend = () => 'gnome_libsecret'
+      safeStorage.encryptString = value => Buffer.from('fixture:' + value)
+      safeStorage.decryptString = bytes => bytes.toString().slice('fixture:'.length)
+      globalThis.probes = []
+      const original = globalThis.fetch
+      globalThis.fetch = async (url, options) => {
+        const host = new URL(url).hostname
+        if (host === 'api.deepseek.com') {
+          globalThis.probes.push([host, options.headers.Authorization])
+          if (String(url).endsWith('/models')) return Response.json({ data: [{ id: 'deepseek-flash' }] })
+          return Response.json({ choices: [{ message: { content: '{"status":"ok"}' } }] })
+        }
+        if (host === 'generativelanguage.googleapis.com') {
+          globalThis.probes.push([host, options.headers['x-goog-api-key']])
+          if (String(url).includes(':generateContent')) {
+            return Response.json({ candidates: [{ content: { parts: [{ text: '{"status":"ok"}' }] } }] })
+          }
+          return Response.json({ models: [{ name: 'models/gemini-3.1-flash-lite', supportedGenerationMethods: ['generateContent'] }] })
+        }
+        return original(url, options)
+      }
+    })
+    return app.firstWindow()
+  }
+  try {
+    let page = await start()
+    await page.evaluate(() => window.electronAPI.saveSettings({ googleApiKey: 'fixture-original-gemini' }))
+    await page.getByRole('button', { name: /Config/i }).click()
+    const key = page.getByLabel('GEMINI KEY', { exact: true })
+    await expect(key).toHaveValue('fixt...mini')
+    await key.fill('unverified-draft')
+    await page.getByRole('button', { name: /Online provider/i }).click()
+    await page.getByLabel('PROVIDER').selectOption('deepseek')
+    await page.getByLabel('DEEPSEEK API KEY', { exact: true }).fill('fixture-deepseek')
+    await page.getByRole('button', { name: 'Find models' }).click()
+    await page.getByRole('button', { name: 'Check and save' }).click()
+    await expect(page.getByText('AI setup saved. Connection verified.')).toBeVisible()
+    const probes = await app.evaluate(() => globalThis.probes)
+    expect(probes.length).toBeGreaterThanOrEqual(2)
+    for (const probe of probes) expect(probe).toEqual(['api.deepseek.com', 'Bearer fixture-deepseek'])
+    await app.close()
+    page = await start()
+    await page.getByRole('button', { name: /Config/i }).click()
+    await page.getByRole('button', { name: /Gemini.*API key/i }).click()
+    await expect(page.getByLabel('GEMINI KEY', { exact: true })).toHaveValue('fixt...mini')
+    await page.getByRole('button', { name: 'Check and save' }).click()
+    await expect(page.getByText('AI setup saved. Connection verified.')).toBeVisible()
+    const gemini = await app.evaluate(() => globalThis.probes)
+    expect(gemini.length).toBeGreaterThan(0)
+    for (const probe of gemini) expect(probe).toEqual(['generativelanguage.googleapis.com', 'fixture-original-gemini'])
+    expect(await page.evaluate(() => window.electronAPI.getSettings())).toMatchObject({
+      advisorProvider: 'gemini', deepSeekApiKeySet: true,
+    })
+  } finally {
+    await app?.close()
+    await backend.stop()
+    await fs.rm(profile, { recursive: true, force: true })
+  }
+})
+
+test('Config free setup fails closed, asks before Advisor-only use and never repeats a check on confirmation', async () => {
+  const backend = createMockChronicleBackend()
+  const port = await backend.start()
+  const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'provider-free-'))
+  const app = await launchApp(port, profile)
+  try {
+    await app.evaluate(({ ipcMain }) => {
+      let count = 0
+      globalThis.checks = []
+      ipcMain.removeHandler('advisor-provider:list-models')
+      ipcMain.removeHandler('advisor-provider:test-model')
+      ipcMain.handle('advisor-provider:list-models', () => {
+        const model = { id: 'text:free', name: 'Free text', contextLength: 32768, outputModalities: ['text'],
+          pricing: { inputPerMillion: 0, outputPerMillion: 0 } }
+        return { ok: true, suggestedModel: 'paid', models: [
+          { ...model, id: 'paid', recommended: true },
+          { ...model, id: 'unknown:free', pricing: undefined },
+          ...(count++ ? [model] : []),
+        ] }
+      })
+      ipcMain.handle('advisor-provider:test-model', (_, { model }) => {
+        globalThis.checks.push(model)
+        return { ok: true, advisorReady: true, chronicleReady: model === 'paid' }
+      })
+    })
+    const page = await app.firstWindow()
+    const settings = () => page.evaluate(() => window.electronAPI.getSettings())
+    const original = await settings()
+    await page.getByRole('button', { name: /Config/i }).click()
+    await page.getByRole('button', { name: /Online provider/i }).click()
+    await page.getByText('Use an API key instead', { exact: true }).click()
+    await page.getByLabel('OPENROUTER API KEY').fill('fixture-free')
+    await page.getByRole('button', { name: 'Try a free model with OpenRouter' }).click()
+    await expect(page.getByRole('alert')).toContainText('No free text model')
+    expect(await app.evaluate(() => globalThis.checks)).toEqual([])
+    await page.getByRole('button', { name: 'Find models' }).click()
+    await expect(page.getByLabel('MODEL', { exact: true })).toHaveValue('text:free')
+    const check = page.getByRole('button', { name: 'Check and save' })
+    await check.click()
+    await expect(page.getByText('Advisor ready, Chronicle limited')).toBeVisible()
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+    expect(await settings()).toEqual(original)
+    await check.click()
+    await page.getByRole('button', { name: 'Use for Advisor only' }).click()
+    await expect(page.getByText(/Saved for Advisor/)).toBeVisible()
+    expect(await settings()).toMatchObject({ advisorProvider: 'openrouter', advisorModel: 'text:free', chronicleRefreshMode: 'manual' })
+    expect(await app.evaluate(() => globalThis.checks)).toEqual(['text:free', 'text:free'])
+    await page.getByRole('button', { name: /Choose your own model/ }).click()
+    await page.getByRole('button', { name: 'Find models' }).click()
+    const model = page.getByLabel('MODEL', { exact: true })
+    await model.selectOption('paid')
+    await check.click()
+    const resume = page.getByRole('button', { name: /Resume automatic updates/ })
+    await expect(resume).toBeVisible()
+    expect((await settings()).chronicleRefreshMode).toBe('manual')
+    await resume.click()
+    await expect.poll(async () => (await settings()).chronicleRefreshMode).toBe(original.chronicleRefreshMode)
+    await expect(resume).toHaveCount(0)
+    await page.evaluate(() => window.electronAPI.saveSettings({ chronicleRefreshMode: 'manual' }))
+    await model.selectOption('text:free')
+    await check.click()
+    await page.getByRole('button', { name: 'Use for Advisor only' }).click()
+    await expect(page.getByText(/Saved for Advisor/)).toBeVisible()
+    await model.selectOption('paid')
+    await check.click()
+    await expect(page.getByText('AI setup saved. Connection verified.')).toBeVisible()
+    await expect(resume).toHaveCount(0)
+    expect((await settings()).chronicleRefreshMode).toBe('manual')
+  } finally {
+    await app.close()
+    await backend.stop()
+    await fs.rm(profile, { recursive: true, force: true })
+  }
+})
+
+test('a verified keyless custom server keeps the previous key isolated and removable after restart', async () => {
+  const backend = createMockChronicleBackend({ advisorProvider: 'custom' })
+  const port = await backend.start()
+  const a = await startProviderServer()
+  const b = await startProviderServer()
+  const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'custom-key-'))
+  let app
+  async function start() {
+    app = await launchApp(port, profile)
+    await app.evaluate(({ safeStorage }) => {
+      safeStorage.isEncryptionAvailable = () => true
+      safeStorage.getSelectedStorageBackend = () => 'gnome_libsecret'
+      safeStorage.encryptString = value => Buffer.from('fixture:' + value)
+      safeStorage.decryptString = bytes => bytes.toString().slice('fixture:'.length)
+    })
+    return app.firstWindow()
+  }
+  try {
+    let page = await start()
+    await page.getByRole('button', { name: /Config/i }).click()
+    await page.getByRole('button', { name: /Online provider/i }).click()
+    await page.getByLabel('PROVIDER').selectOption('custom')
+    const url = page.getByPlaceholder('https://provider.example/v1')
+    const check = page.getByRole('button', { name: 'Check and save' })
+    const verified = page.getByText('AI setup saved. Connection verified.')
+    await url.fill(`http://127.0.0.1:${a.port}/v1`)
+    await page.getByLabel('API KEY', { exact: true }).fill('fixture-key-A')
+    await page.getByRole('button', { name: 'Find models', exact: true }).click()
+    await page.getByLabel('MODEL', { exact: true }).selectOption('local/strategist-large')
+    await check.click()
+    await expect(verified).toBeVisible()
+    expect(a.getLastAuthorization()).toBe('Bearer fixture-key-A')
+    await url.fill(`http://127.0.0.1:${b.port}/v1`)
+    await expect(page.getByLabel('API KEY', { exact: true })).toHaveValue('')
+    await check.click()
+    await expect(verified).toBeVisible()
+    expect(b.authorizations.length).toBeGreaterThan(0)
+    expect(b.authorizations.every(header => header === '')).toBe(true)
+    await app.close()
+    page = await start()
+    await page.getByRole('button', { name: /Config/i }).click()
+    const summary = page.getByTestId('provider-summary')
+    await expect(summary.or(page.getByLabel('PROVIDER', { exact: true }))).toBeVisible()
+    if (await summary.isVisible()) {
+      await expect(summary).toContainText('Configured')
+      await summary.getByRole('button', { name: 'Change' }).click()
+    }
+    await expect(page.getByText(/saved key belongs to a different server/i)).toBeVisible()
+    await page.getByRole('button', { name: 'Remove saved key' }).click()
+    await expect(page.getByText('Saved key removed.')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Remove saved key' })).toHaveCount(0)
+    await app.close()
+    page = await start()
+    expect(await page.evaluate(() => window.electronAPI.getSettings())).toMatchObject({
+      advisorProvider: 'custom', advisorBaseUrl: `http://127.0.0.1:${b.port}/v1`,
+      customProviderApiKey: '', customProviderApiKeySet: false, customApiKeyDetached: false,
+      customApiKeyNeedsReentry: false,
+    })
+    const persisted = JSON.parse(await fs.readFile(path.join(profile, 'settings.json'), 'utf8'))
+    expect(persisted.secrets?.['custom-provider-api-key']).toBeFalsy()
+  } finally {
+    await app?.close()
+    await Promise.all([backend.stop(), a.stop(), b.stop()])
     await fs.rm(profile, { recursive: true, force: true })
   }
 })

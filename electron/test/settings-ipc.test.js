@@ -216,3 +216,31 @@ test('provider IPC binds stored custom keys to origin, isolates local providers,
     )
   }
 })
+
+test('provider saves ignore unrelated drafts, empty fields, masks and inactive OAuth handles', async () => {
+  for (const googleApiKey of ['typed-and-unverified', '', '****...****']) {
+    const app = setup()
+    const original = { ...app.state }
+    await app.invoke('save-settings', {
+      advisorProvider: 'deepseek', deepSeekApiKey: ' verified ',
+      googleApiKey, customProviderApiKey: 'stale', openRouterApiKey: '',
+      openRouterCredentialId: 'expired',
+    })
+    assert.deepEqual(app.state, { ...original, advisorProvider: 'deepseek', deepSeekApiKey: 'verified' })
+    const checked = await app.invoke('advisor-provider:test-model', { provider: 'gemini' })
+    assert.equal(checked.apiKey, original.googleApiKey)
+    await app.invoke('save-settings', { advisorProvider: 'gemini', googleApiKey: '' })
+    assert.equal(app.state.googleApiKey, original.googleApiKey)
+    await app.invoke('save-settings', { googleApiKey: '' })
+    assert.equal(app.state.googleApiKey, '')
+  }
+})
+
+test('an expired browser approval cannot change the working provider or model', async () => {
+  const app = setup()
+  const original = { ...app.state }
+  await assert.rejects(app.invoke('save-settings', {
+    advisorProvider: 'openrouter', openRouterCredentialId: 'expired', advisorModel: 'test:free',
+  }), /Expired/)
+  assert.deepEqual(app.state, original)
+})

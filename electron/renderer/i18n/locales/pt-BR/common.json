@@ -795,6 +795,8 @@
       "advisorOnly": "Salvo para o conselheiro. A Crônica pode precisar de outro modelo.",
       "saveFailed": "Não foi possível salvar a configuração de IA. Tente novamente.",
       "cancelled": "Conexão cancelada. A configuração salva não mudou.",
+      "detachedKey": "Sua chave salva pertence a outro servidor. Ela não será enviada para cá.",
+      "resumeChronicle": "Retomar as atualizações automáticas da Crônica ({{mode}})",
       "browserTimeout": "O tempo de login expirou. Conecte o OpenRouter novamente.",
       "browserFailed": "Não foi possível concluir o login. Tente novamente ou use uma chave de API.",
       "details": "Detalhes técnicos",
@@ -828,8 +830,8 @@
       "latestStableModel": "{{name}} (versão estável mais recente)",
       "latestStableDetails": "Atualmente {{model}}. Acompanha automaticamente as versões estáveis desta família; os preços podem mudar.",
       "geminiStableUpdates": "O Gemini usa automaticamente os modelos estáveis mais recentes Flash e Flash-Lite disponíveis para sua chave. Flash é recomendado para conselhos; escolha Flash-Lite nas Configurações para respostas mais rápidas.",
-      "customUrlKeyHint": "Chaves de API salvas ficam vinculadas a este endereço do servidor. Alterar o servidor limpa a chave salva.",
-      "customUrlKeyCleared": "Endereço do servidor alterado. A chave de API salva foi limpa — informe uma chave para este servidor, se necessário.",
+      "customUrlKeyHint": "As chaves salvas só funcionam no servidor em que foram verificadas.",
+      "customUrlKeyCleared": "O servidor mudou. Insira uma chave para este servidor se necessário.",
       "customKeyNeedsReentry": "Sua chave de API personalizada salva precisa ser informada novamente para vinculá-la a este endereço do servidor."
     },
     "textSizeHint": "CMD/CTRL +/-/0",
@@ -1037,7 +1039,7 @@
       "loadingSettings": "Carregando sua conexão salva…",
       "settingsLoadError": "Não foi possível carregar sua conexão salva. Tente novamente ou configure depois para manter suas configurações atuais.",
       "advisorOnlyTitle": "Conselheiro pronto, Crônica limitada",
-      "advisorOnlyHint": "Você pode continuar usando este modelo para o chat do Conselheiro agora e escolher um modelo com saída estruturada para a Crônica depois nas Configurações.",
+      "advisorOnlyHint": "O chat funciona com este modelo. A Crônica passará para atualizações manuais e pode precisar de outro modelo.",
       "useForAdvisorOnly": "Usar apenas no Conselheiro"
     }
   },

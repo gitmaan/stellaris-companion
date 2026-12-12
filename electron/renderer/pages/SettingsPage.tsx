@@ -385,7 +385,7 @@ function SettingsPage({
 
   const handleChronicleRefreshModeChange = async (rawValue: string) => {
     const nextMode = normalizeChronicleRefreshMode(rawValue)
-    if (nextMode === chronicleRefreshMode) return
+    if (nextMode === chronicleRefreshMode && !settings?.pausedChronicleMode) return
 
     const previousMode = chronicleRefreshMode
     setChronicleRefreshMode(nextMode)
@@ -686,7 +686,14 @@ function SettingsPage({
                       )}
                       <AISetupForm
                         initialSettings={settings}
-                        onSave={saveSettings}
+                        onSave={async values => {
+                          const saved = await saveSettings(values)
+                          if (saved && values.chronicleRefreshMode) {
+                            setChronicleRefreshMode(values.chronicleRefreshMode)
+                            onChronicleRefreshModeChange?.(values.chronicleRefreshMode)
+                          }
+                          return saved
+                        }}
                         onProviderChange={setAdvisorProvider}
                         onChatGPTActivated={reload}
                       />

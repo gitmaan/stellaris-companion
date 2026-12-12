@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { AdvisorProvider, Settings } from '../hooks/useSettings'
+import {
+  freeTextModel, providerOrigin as serverOrigin, requiresManualChronicle,
+  verifiedProviderSettings, type ProviderModel as Model,
+} from '../lib/providerSetup'
 import { useChatGPT } from '../hooks/useChatGPT'
 import { HUDButton } from './hud/HUDButton'
 import { OnboardingIcon, OnboardingSpinner } from './OnboardingFrame'
@@ -9,15 +13,7 @@ import modelCatalog from '../../../stellaris_companion/model_catalog.json'
 
 type View = 'choice' | 'routerStart' | 'gemini' | 'openrouter' | 'deepseek' | 'local' | 'models' | 'details' | 'custom' | 'connecting' | 'error'
 type Draft = { apiKey: string; baseUrl: string; model: string; credentialId?: string }
-type ListModels = NonNullable<Window['electronAPI']>['advisorProviders']['listModels']
-type Model = NonNullable<Awaited<ReturnType<ListModels>>['models']>[number]
 
-// Keep the concrete free ID. A paid alias or router can change destination later.
-function freeTextModel(models: Model[]) {
-  return models.find(model => model.id.endsWith(':free') && !model.updatePolicy
-    && model.pricing?.inputPerMillion === 0 && model.pricing.outputPerMillion === 0
-    && (model.contextLength ?? 0) >= 32768 && model.outputModalities?.includes('text'))
-}
 const presets = { ollama: 'http://127.0.0.1:11434/v1', lm_studio: 'http://127.0.0.1:1234/v1' }
 const customUrlHint = 'http://127.0.0.1:8080/v1'
 const isOpenAI = (url: string) => url.trim().replace(/\/+$/, '') === modelCatalog.openai.baseUrl
@@ -97,7 +93,14 @@ export function useOnboardingAdvisor(onConnected: (provider: AdvisorProvider, in
   }, [settingsAttempt])
   function update(field: keyof Draft, value: string) {
     if (field === 'apiKey') setError('')
-    setDrafts(current => ({ ...current, [provider]: { ...current[provider], [field]: value, ...(field === 'apiKey' ? { credentialId: undefined } : {}) } }))
+    setDrafts(current => {
+      const draft = { ...current[provider], [field]: value }
+      if (field === 'apiKey') draft.credentialId = undefined
+      if (field === 'baseUrl' && serverOrigin(value) !== serverOrigin(current[provider].baseUrl)) {
+        draft.apiKey = ''
+      }
+      return { ...current, [provider]: draft }
+    })
   }
   function choose(next: AdvisorProvider, nextView: View) {
     request.current++
@@ -136,21 +139,9 @@ export function useOnboardingAdvisor(onConnected: (provider: AdvisorProvider, in
     if (id !== request.current) return
     setSaving(true)
     try {
-      const key = credentialId ? '' : drafts[selected].apiKey.trim()
-      const values: Partial<Settings> & { openRouterCredentialId?: string } = {
-        advisorProvider: selected,
-        advisorModel: model,
-        advisorBaseUrl: baseUrl,
-        // Keep free requests for the player and avoid background work on prose-only models.
-        ...(info?.advisorOnly || info?.manualChronicle ? { chronicleRefreshMode: 'manual' } : {}),
-      }
-      if (key) {
-        if (selected === 'gemini') values.googleApiKey = key
-        else if (selected === 'openrouter') values.openRouterApiKey = key
-        else if (selected === 'deepseek') values.deepSeekApiKey = key
-        else values.customProviderApiKey = key
-      }
-      if (selected === 'openrouter' && credentialId) { values.openRouterCredentialId = credentialId; values.openRouterApiKey = '' }
+      const values = verifiedProviderSettings(selected, {
+        model, baseUrl, apiKey: drafts[selected].apiKey, credentialId,
+      }, info?.advisorOnly)
       const result = await window.electronAPI?.saveSettings(values)
       if (!result?.success) throw new Error('save')
       if (id === request.current) {
@@ -178,28 +169,19 @@ export function useOnboardingAdvisor(onConnected: (provider: AdvisorProvider, in
       else fail(id, t(`chatgpt.errors.${result.code || 'CHATGPT_UNAVAILABLE'}`), result.code)
     } catch { fail(id, t('chatgpt.errors.CHATGPT_UNAVAILABLE')) }
   }
-  async function connectModel(id: number, selected: AdvisorProvider, model: string, baseUrl: string, credentialId = drafts[selected].credentialId, manualChronicle = false) {
+  async function connectModel(id: number, selected: AdvisorProvider, model: string, baseUrl: string, credentialId = drafts[selected].credentialId) {
     const result = await window.electronAPI?.advisorProviders.testModel({ provider: selected, model, baseUrl, apiKey: credentialId ? undefined : drafts[selected].apiKey.trim() || undefined, credentialId })
     if (id !== request.current) return
-    if (!result?.ok) { setPendingAdvisorOnly(null); fail(id, providerError(selected, result), result?.errorCode); return }
+    if (!result?.ok || result.advisorReady === false) { setPendingAdvisorOnly(null); fail(id, providerError(selected, result), result?.errorCode); return }
     if (!result.chronicleReady) {
-      if (result.advisorReady !== false) {
-        setPendingAdvisorOnly({
-          selected,
-          model: selected === 'gemini' ? '' : model,
-          baseUrl: result.baseUrl || baseUrl,
-          credentialId,
-        })
-      } else {
-        setPendingAdvisorOnly(null)
-      }
+      setPendingAdvisorOnly({ selected, model, baseUrl: result.baseUrl || baseUrl, credentialId })
       fail(id, t('onboarding.slim.modelLimited'))
       return
     }
     setPendingAdvisorOnly(null)
     // A provider may report a resolved snapshot or routing ID. Keep the user's
     // requested model/alias; a connection check must not change their selection.
-    await persist(id, selected, selected === 'gemini' ? '' : model, result.baseUrl || baseUrl, credentialId, { manualChronicle })
+    await persist(id, selected, selected === 'gemini' ? '' : model, result.baseUrl || baseUrl, credentialId, { manualChronicle: requiresManualChronicle(selected, model) })
   }
   async function continueAdvisorOnly() {
     if (!pendingAdvisorOnly || saving) return
@@ -238,7 +220,7 @@ export function useOnboardingAdvisor(onConnected: (provider: AdvisorProvider, in
       if (selected === 'openrouter' && options?.freeOnly) {
         const model = freeTextModel(found)
         if (!model) { fail(id, t('onboarding.slim.freeUnavailable')); return }
-        await connectModel(id, selected, model.id, result.baseUrl || draft.baseUrl, draft.credentialId, true)
+        await connectModel(id, selected, model.id, result.baseUrl || draft.baseUrl, draft.credentialId)
         return
       }
       setModels(found)

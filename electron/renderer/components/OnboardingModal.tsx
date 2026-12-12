@@ -1,5 +1,5 @@
 import { useModalFocus } from '../hooks/useModalFocus'
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { motion, useReducedMotion } from 'framer-motion'
 import { ProviderLogo } from './ProviderLogo'
@@ -88,17 +88,16 @@ export default function OnboardingModal({ onComplete, language, onLanguageSelect
   }, [step, scanning, saveResult, detectSaves])
   // Finishing a background scan must not take focus from a key or language field.
   const folderState = step === 1 ? null : scanning ? 'scanning' : saveResult?.found ? 'found' : 'missing'
-  useEffect(() => {
+  // Set the default before the new view becomes interactive. A later animation
+  // frame can otherwise override a player's first click or keyboard action.
+  useLayoutEffect(() => {
     const dialog = dialogRef.current
     if (!dialog) return
-    const frame = requestAnimationFrame(() => {
-      // Focus the action or form, rather than making keyboard users pass language first.
-      const target = dialog.querySelector<HTMLElement>('[data-onboarding-content] input, [data-onboarding-primary]:not(:disabled)')
-        || dialog.querySelector<HTMLElement>('[data-onboarding-content] button')
-      ;(target || dialog).focus()
-      if (target instanceof HTMLInputElement && target.getAttribute('aria-invalid') === 'true') target.select()
-    })
-    return () => cancelAnimationFrame(frame)
+    const target = dialog.querySelector<HTMLElement>('[data-onboarding-content] input:enabled, [data-onboarding-primary]:enabled')
+      || dialog.querySelector<HTMLElement>('[data-onboarding-content] button:enabled')
+      || dialog
+    target.focus()
+    if (target instanceof HTMLInputElement && target.getAttribute('aria-invalid') === 'true') target.select()
   }, [step, advisor.view, advisor.settingsState, aiApps, folderState])
   async function selectLanguage(value: string) {
     setLanguageSaving(true); setLanguageError(false)

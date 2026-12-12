@@ -788,6 +788,8 @@
       "advisorOnly": "已保存，可用于顾问。编年史可能需要其他模型。",
       "saveFailed": "无法保存 AI 设置，请重试。",
       "cancelled": "连接已取消，已保存的设置未更改。",
+      "detachedKey": "已保存的密钥属于其他服务器，不会发送到这里。",
+      "resumeChronicle": "恢复编年史自动更新（{{mode}}）",
       "browserTimeout": "登录超时，请重新连接 OpenRouter。",
       "browserFailed": "无法完成登录。请重试或使用 API 密钥。",
       "details": "技术详情",
@@ -821,8 +823,8 @@
       "latestStableModel": "{{name}}（最新稳定版）",
       "latestStableDetails": "当前为 {{model}}。自动更新至此系列的稳定版本；价格可能变化。",
       "geminiStableUpdates": "Gemini 会自动使用你的密钥可用的最新稳定版 Flash 和 Flash-Lite。建议咨询首选 Flash；如需更快的响应，可在设置中选择 Flash-Lite。",
-      "customUrlKeyHint": "已保存的 API 密钥与此服务器地址绑定。更改服务器地址会清除已保存的密钥。",
-      "customUrlKeyCleared": "服务器地址已更改，已保存的 API 密钥已清除。如有需要，请为此服务器输入密钥。",
+      "customUrlKeyHint": "已保存的密钥仅适用于验证时使用的服务器。",
+      "customUrlKeyCleared": "服务器已更改。如有需要，请输入此服务器的密钥。",
       "customKeyNeedsReentry": "需要重新输入已保存的自定义 API 密钥，以便将其绑定到此服务器地址。"
     },
     "textSizeHint": "CMD/CTRL +/-/0",
@@ -1027,7 +1029,7 @@
       "loadingSettings": "正在加载已保存的连接…",
       "settingsLoadError": "无法加载已保存的连接。请重试，或选择稍后设置以保留当前设置。",
       "advisorOnlyTitle": "顾问就绪，编年史受限",
-      "advisorOnlyHint": "你可以先用此模型进行顾问对话，稍后在设置中为编年史选择支持结构化输出的模型。",
+      "advisorOnlyHint": "此模型可用于聊天。编年史将改为手动更新，可能需要其他模型。",
       "useForAdvisorOnly": "仅用于顾问"
     }
   },

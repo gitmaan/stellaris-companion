@@ -170,7 +170,7 @@
       "loadingSettings": "Loading your saved connection…",
       "settingsLoadError": "Could not load your saved connection. Try again, or set up later to keep your current settings.",
       "advisorOnlyTitle": "Advisor ready, Chronicle limited",
-      "advisorOnlyHint": "You can continue using this model for Advisor chat now, and choose a structured-output model for Chronicle later in Settings.",
+      "advisorOnlyHint": "Chat works with this model. Chronicle will switch to manual updates and may need another model.",
       "useForAdvisorOnly": "Use for Advisor only"
     }
   },
@@ -967,6 +967,8 @@
       "advisorOnly": "Saved for Advisor. Chronicle may need a different model.",
       "saveFailed": "Could not save AI setup. Please try again.",
       "cancelled": "Connection cancelled. Your saved setup is unchanged.",
+      "detachedKey": "Your saved key belongs to a different server. It won’t be sent here.",
+      "resumeChronicle": "Resume automatic updates for Chronicle ({{mode}})",
       "browserTimeout": "Sign-in timed out. Connect OpenRouter again.",
       "browserFailed": "Could not complete sign-in. Try connecting again, or use an API key.",
       "details": "Technical details",
@@ -1000,8 +1002,8 @@
       "latestStableModel": "{{name}} (latest stable)",
       "latestStableDetails": "Currently {{model}}. Automatically follows stable releases in this family; pricing can change.",
       "geminiStableUpdates": "Gemini automatically uses the latest stable Flash and Flash-Lite models available to your key. Flash is recommended for advice; choose Flash-Lite in Settings for faster responses.",
-      "customUrlKeyHint": "Saved API keys are bound to this server address. Changing the server clears the saved key.",
-      "customUrlKeyCleared": "Server address changed. Saved API key was cleared — enter a key for this server if required.",
+      "customUrlKeyHint": "Saved keys work only on the server where you verified them.",
+      "customUrlKeyCleared": "Server changed. Enter a key for this server if required.",
       "customKeyNeedsReentry": "Your saved custom API key needs to be re-entered to bind it to this server address."
     },
     "textSizeHint": "CMD/CTRL +/-/0",

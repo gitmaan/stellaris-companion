@@ -214,14 +214,15 @@ function computeCustomApiKeyUpdate({
   settings = {},
   prevProvider = DEFAULT_ADVISOR_PROVIDER,
   prevBaseUrl = '',
-  prevOrigin = '',
-  prevKeyProvider = 'custom',
-  storedKeyUnreadable = false,
 }) {
+  const rawKey = settings.customProviderApiKey
+  if (typeof rawKey !== 'string' || rawKey.includes('...')) return { action: 'keep' }
+  const trimmed = rawKey.trim()
+  // Explicit removal addresses the single saved secret even when its server
+  // no longer exists. A blank field in a larger form is never a deletion.
+  if (!trimmed) return { action: Object.keys(settings).length === 1 ? 'clear' : 'keep' }
+
   const normalizedPrevProvider = normalizeAdvisorProvider(prevProvider)
-  const normalizedPrevKeyProvider = BINDABLE_KEY_PROVIDERS.has(normalizeAdvisorProvider(prevKeyProvider))
-    ? normalizeAdvisorProvider(prevKeyProvider)
-    : 'custom'
   const nextProvider = settings.advisorProvider !== undefined
     ? normalizeAdvisorProvider(settings.advisorProvider)
     : normalizedPrevProvider
@@ -231,55 +232,9 @@ function computeCustomApiKeyUpdate({
   const nextOrigin = BINDABLE_KEY_PROVIDERS.has(nextProvider)
     ? safeProviderOrigin(nextProvider, nextBaseUrl)
     : ''
-  const effectivePrevOrigin = prevOrigin ? getProviderUrlOrigin(prevOrigin) : ''
-
-  const rawKey = settings.customProviderApiKey
-  const explicitKeySubmitted = typeof rawKey === 'string' && !rawKey.includes('...')
-
-  // The custom key field only exists for origin-bound providers. When the user saves
-  // while Gemini/OpenRouter/ChatGPT is selected, whatever the form carries for it is
-  // stale state, so it can never replace or delete the stored key.
-  if (explicitKeySubmitted && BINDABLE_KEY_PROVIDERS.has(nextProvider)) {
-    const trimmed = rawKey.trim()
-    if (!trimmed) {
-      // getSettings() hides a stored key (returns '') unless it is bound to the stored
-      // provider and origin, so an empty field only means "remove it" when the key was
-      // actually shown to the user. Otherwise the form never had it and keeps it.
-      const prevOriginForProvider = BINDABLE_KEY_PROVIDERS.has(normalizedPrevProvider)
-        ? safeProviderOrigin(normalizedPrevProvider, prevBaseUrl)
-        : ''
-      // A locked (unreadable) key is always shown as the '...' placeholder.
-      const storedKeyWasShown = storedKeyUnreadable || (
-        Boolean(effectivePrevOrigin)
-        && normalizedPrevKeyProvider === normalizedPrevProvider
-        && prevOriginForProvider === effectivePrevOrigin
-      )
-      return storedKeyWasShown ? { action: 'clear' } : { action: 'keep' }
-    }
-    if (nextOrigin) {
-      return { action: 'set', apiKey: trimmed, origin: nextOrigin, provider: nextProvider }
-    }
-    return { action: 'clear' }
-  }
-
-  if (storedKeyUnreadable) {
-    return { action: 'keep' }
-  }
-
-  const providerChanged = settings.advisorProvider !== undefined && nextProvider !== normalizedPrevProvider
-  if (providerChanged) {
-    return { action: 'keep' }
-  }
-
-  const baseUrlOriginChanged = nextProvider === normalizedPrevKeyProvider
-    && settings.advisorBaseUrl !== undefined
-    && Boolean(effectivePrevOrigin)
-    && nextOrigin !== effectivePrevOrigin
-  if (baseUrlOriginChanged) {
-    return { action: 'clear' }
-  }
-
-  return { action: 'keep' }
+  if (!BINDABLE_KEY_PROVIDERS.has(nextProvider)) return { action: 'keep' }
+  if (!nextOrigin) throw new Error('A valid server address is required to save this API key.')
+  return { action: 'set', apiKey: trimmed, origin: nextOrigin, provider: nextProvider }
 }
 
 function isOfficialDeepSeek(selected, resolvedBaseUrl) {

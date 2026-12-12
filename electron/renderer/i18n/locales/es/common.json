@@ -795,6 +795,8 @@
       "advisorOnly": "Guardado para el asesor. La Crónica puede necesitar otro modelo.",
       "saveFailed": "No se pudo guardar la configuración de IA. Inténtalo de nuevo.",
       "cancelled": "Conexión cancelada. La configuración guardada no ha cambiado.",
+      "detachedKey": "La clave guardada pertenece a otro servidor. No se enviará aquí.",
+      "resumeChronicle": "Reanudar las actualizaciones automáticas de la Crónica ({{mode}})",
       "browserTimeout": "Se agotó el tiempo de inicio de sesión. Vuelve a conectar OpenRouter.",
       "browserFailed": "No se pudo completar el inicio de sesión. Inténtalo de nuevo o usa una clave API.",
       "details": "Detalles técnicos",
@@ -828,8 +830,8 @@
       "latestStableModel": "{{name}} (última versión estable)",
       "latestStableDetails": "Actualmente {{model}}. Se actualiza automáticamente a versiones estables de esta familia; los precios pueden cambiar.",
       "geminiStableUpdates": "Gemini usa automáticamente los últimos modelos estables Flash y Flash-Lite disponibles para tu clave. Se recomienda Flash para consejos; elige Flash-Lite en Ajustes para respuestas más rápidas.",
-      "customUrlKeyHint": "Las claves API guardadas están vinculadas a esta dirección del servidor. Cambiar de servidor borra la clave guardada.",
-      "customUrlKeyCleared": "Se cambió la dirección del servidor. Se borró la clave API guardada; introduce una clave para este servidor si es necesaria.",
+      "customUrlKeyHint": "Las claves guardadas solo funcionan en el servidor donde las verificaste.",
+      "customUrlKeyCleared": "El servidor ha cambiado. Introduce una clave para este servidor si hace falta.",
       "customKeyNeedsReentry": "Debes volver a introducir tu clave API personalizada guardada para vincularla a esta dirección del servidor."
     },
     "textSizeHint": "CMD/CTRL +/-/0",
@@ -1037,7 +1039,7 @@
       "loadingSettings": "Cargando tu conexión guardada…",
       "settingsLoadError": "No se pudo cargar tu conexión guardada. Inténtalo de nuevo o configúrala más tarde para conservar los ajustes actuales.",
       "advisorOnlyTitle": "Asesor listo, Crónica limitada",
-      "advisorOnlyHint": "Puedes usar este modelo ahora para el chat del Asesor y elegir más adelante en Ajustes un modelo con salida estructurada para la Crónica.",
+      "advisorOnlyHint": "Puedes chatear con este modelo. La Crónica pasará a actualizarse manualmente y puede necesitar otro modelo.",
       "useForAdvisorOnly": "Usar solo para el Asesor"
     }
   },
