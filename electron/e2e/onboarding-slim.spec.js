@@ -109,6 +109,25 @@ test('ChatGPT leads, completes automatically, saves the folder, and shows one br
   } finally { await f.close() }
 })
 
+for (const [language, label, priorities] of [
+  ['es', 'Pedir mi primer informe', 'tres prioridades'],
+  ['fr', 'Demander mon premier bilan', 'trois priorités'],
+]) {
+  test(`first briefing button and submitted question stay in ${language}`, async () => {
+    const copy = require(`../renderer/i18n/locales/${language}/common.json`)
+    const f = await fixture({ saves: 1, settings: { language }, backend: { advisorProvider: 'chatgpt' } })
+    try {
+      const { page, backend } = f
+      await page.getByRole('button', { name: /ChatGPT/ }).click()
+      await page.getByRole('button', { name: copy.onboarding.slim.openCompanion }).click()
+      await page.getByRole('button', { name: copy.chatgpt.gotIt }).click()
+      await page.getByRole('button', { name: label }).click()
+      await expect.poll(() => backend.getChatRequests()).toHaveLength(1)
+      expect(backend.getChatRequests()[0]).toMatchObject({ language, message: expect.stringContaining(priorities) })
+    } finally { await f.close() }
+  })
+}
+
 test('browser sign-in can reopen, cancellation ignores late work, and skipping keeps prior settings', async () => {
   const f = await fixture({ env: { E2E_CHATGPT_HOLD_SIGNIN: '1', E2E_CHATGPT_HOLD_CHECK: '1' }, settings: { saveDir: '/previous/save games' } })
   try {
