@@ -209,7 +209,9 @@ class Companion:
         self._briefing_last_error: str | None = None
         self._precompute_generation = 0
         self._parsed_briefing_cache: dict[str, dict[str, Any]] = {}
-        self._model_briefing_cache: dict[tuple[str, str, str], tuple[dict[str, Any], str]] = {}
+        self._model_briefing_cache: dict[
+            tuple[str, str, str], tuple[dict[str, Any], str, list[dict[str, Any]]]
+        ] = {}
 
         # Phase 4: sliding-window conversation memory (per session key)
         self._conversations = ConversationManager(
@@ -1172,22 +1174,25 @@ class Companion:
         briefing_json: str,
         source_hash: str,
         output_language: str,
-    ) -> tuple[dict[str, Any], str]:
+    ) -> tuple[dict[str, Any], str, list[dict[str, Any]]]:
         cache_key = (source_hash, output_language, names_source())
         with self._briefing_lock:
             cached = self._model_briefing_cache.get(cache_key)
             if cached is not None:
                 return cached
         parsed = self._get_parsed_briefing(briefing_json, source_hash)
+        estimates = []
         if parsed:
-            model_briefing_json = json_dumps(build_model_briefing(parsed), default=str)
+            model_view = build_model_briefing(parsed)
+            estimates = model_view["model_context"].get("economy", {}).get("resource_estimates", [])
+            model_briefing_json = json_dumps(model_view, default=str)
         else:
             model_briefing_json = build_model_briefing_json(briefing_json)
         with self._briefing_lock:
             if len(self._model_briefing_cache) >= 4:
                 self._model_briefing_cache.pop(next(iter(self._model_briefing_cache)))
-            self._model_briefing_cache[cache_key] = (parsed, model_briefing_json)
-        return parsed, model_briefing_json
+            self._model_briefing_cache[cache_key] = (parsed, model_briefing_json, estimates)
+        return parsed, model_briefing_json, estimates
 
     def capture_advisor_source(self, *, save_id: str | None = None) -> AdvisorSource:
         """Capture campaign, date and full-content hash together, before any model I/O."""
@@ -1315,7 +1320,7 @@ class Companion:
         if data_note:
             data_note = localized_text("loaded_from_cache", output_language)
 
-        parsed_briefing, model_briefing_json = self._get_memoized_model_briefing(
+        parsed_briefing, model_briefing_json, estimates = self._get_memoized_model_briefing(
             briefing_json,
             source.source_hash,
             output_language,
@@ -1431,6 +1436,7 @@ class Companion:
             "cleaned_question": cleaned_question,
             "source": source,
             "briefing_json": briefing_json,
+            "resource_estimates": estimates,
             "game_date": game_date,
             "data_note": data_note,
             "save_id": save_id,
@@ -1475,6 +1481,7 @@ class Companion:
             or 1,
             "diagnostics": generation.diagnostics,
             "completion": generation.completion,
+            "resource_estimates": ctx["resource_estimates"],
             "tools_used": ["ask_precomputed_no_tools"],
             "wall_time_ms": wall_time_ms,
             "response_length": len(response_text),

@@ -236,7 +236,8 @@
       "streaming": "Streaming",
       "stopped": "Response stopped — not saved to conversation history.",
       "stoppedEmpty": "Response stopped before any text was received.",
-      "interrupted": "Reply interrupted. Retry to ask again."
+      "interrupted": "Reply interrupted. Retry to ask again.",
+      "resourceEstimate": "{{resource}} at this rate · {{stock}} ÷ {{deficit}}/mo ≈ {{duration}}"
     },
     "errors": {
       "briefingNotReady": "The advisor is still analyzing your save file. Please try again in {{seconds}} seconds.",

@@ -22,7 +22,7 @@ player={ { name="Synthetic Commander" country=0 } }
 country={
   0={ name="Aurora Union" type=default capital=0
       government={ authority=auth_democratic civics={} }
-      owned_planets={} resources={energy=300 minerals=100 trade=100}
+      owned_planets={} modules={ standard_economy_module={ resources={ energy=300 minerals=100 trade=100 } } }
       budget={current_month={income={ planet_jobs={ energy=200 alloys=40 } }
                              expenses={ ships={ energy=260 alloys=15 } }}}
   }
@@ -92,13 +92,21 @@ test('packaged Advisor connects, briefs a synthetic campaign once and remembers 
     const prompt = requests[1].messages.map(message => message.content).join('\n')
     expect(prompt).toContain('Aurora Union')
     expect(prompt).toMatch(/"energy_net":\s*-60\b/)
+    expect(prompt).toMatch(/"stockpiles":\s*\{[^}]*"energy":\s*300\b/)
+    expect(prompt).toMatch(/"top_expenses":\s*\[\s*\{[^}]*"source":\s*"ships"[^}]*"amount":\s*260\b/)
+    expect(prompt).toMatch(/"months_at_current_rate":\s*5\b/)
     expect(prompt).toContain('Rank three priorities')
     expect(prompt).toContain('Energy deficit')
+    await page.getByText('Response details', { exact: true }).click()
+    await expect(page.getByTestId('resource-estimate')).toContainText('300 ÷ 60')
+    await expect(page.getByTestId('resource-estimate')).toContainText('5 months')
     await page.screenshot({ path: testInfo.outputPath('first-briefing.png') })
     await app.close()
     app = undefined
     const reopened = await launch()
     await expect(reopened.locator('.markdown-content')).toContainText(answer, { timeout: 30000 })
+    await reopened.getByText('Response details', { exact: true }).click()
+    await expect(reopened.getByTestId('resource-estimate')).toContainText('5 months')
     expect(await reopened.evaluate(() => window.electronAPI.getSettings())).toMatchObject({
       advisorProvider: 'custom', advisorModel: model, advisorBaseUrl: baseUrl, saveDir: saves,
     })

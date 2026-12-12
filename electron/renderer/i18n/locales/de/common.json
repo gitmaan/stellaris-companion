@@ -87,7 +87,8 @@
       "streaming": "Antwort wird gestreamt",
       "stopped": "Antwort gestoppt — nicht im Gesprächsverlauf gespeichert.",
       "stoppedEmpty": "Antwort gestoppt, bevor Text empfangen wurde.",
-      "interrupted": "Antwort unterbrochen. Versuche es erneut."
+      "interrupted": "Antwort unterbrochen. Versuche es erneut.",
+      "resourceEstimate": "{{resource}} bei gleichem Verbrauch · {{stock}} ÷ {{deficit}}/Monat ≈ {{duration}}"
     },
     "errors": {
       "briefingNotReady": "Der Berater analysiert deine Speicherdatei noch. Bitte versuche es in {{seconds}} Sekunden erneut.",

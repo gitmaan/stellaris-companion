@@ -87,7 +87,8 @@
       "streaming": "Transmitindo",
       "stopped": "Resposta interrompida — não salva no histórico.",
       "stoppedEmpty": "Resposta interrompida antes de receber qualquer texto.",
-      "interrupted": "Resposta interrompida. Tente novamente para repetir a pergunta."
+      "interrupted": "Resposta interrompida. Tente novamente para repetir a pergunta.",
+      "resourceEstimate": "{{resource}} neste ritmo · {{stock}} ÷ {{deficit}}/mês ≈ {{duration}}"
     },
     "errors": {
       "briefingNotReady": "O conselheiro ainda esta analisando seu arquivo de salvamento. Tente novamente em {{seconds}} segundos.",

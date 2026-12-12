@@ -190,6 +190,7 @@ interface Message {
   modelDisplay?: string
   modelRouting?: ChatResponse['model_routing']
   completion?: ChatResponse['completion']
+  resourceEstimates?: ChatResponse['resource_estimates']
   retryQuestion?: string
   retryRequest?: { text: string; requestId: string }
   isError?: boolean
@@ -202,7 +203,7 @@ interface Message {
 function restoreMessages(turns: AdvisorTurn[]): Message[] {
   return capMessages(turns.flatMap(turn => [
     { id: `${turn.id}-question`, role: 'user' as const, content: turn.question, timestamp: new Date(turn.created_at * 1000) },
-    { id: turn.id, role: 'assistant' as const, content: turn.answer, timestamp: new Date(turn.created_at * 1000), gameDate: turn.game_date, historySaved: true, responseTimeMs: turn.response_time_ms, model: turn.model, modelDisplay: turn.model_display, modelRouting: turn.model_routing, completion: turn.completion, retryQuestion: turn.completion?.status === 'truncated' ? turn.question : undefined },
+    { id: turn.id, role: 'assistant' as const, content: turn.answer, timestamp: new Date(turn.created_at * 1000), gameDate: turn.game_date, historySaved: true, responseTimeMs: turn.response_time_ms, model: turn.model, modelDisplay: turn.model_display, modelRouting: turn.model_routing, completion: turn.completion, resourceEstimates: turn.resource_estimates, retryQuestion: turn.completion?.status === 'truncated' ? turn.question : undefined },
   ]))
 }
 
@@ -784,6 +785,7 @@ function ChatPage({
           modelDisplay: chatResponse.model_display,
           modelRouting: chatResponse.model_routing,
           completion: chatResponse.completion,
+          resourceEstimates: chatResponse.resource_estimates,
           retryQuestion: chatResponse.completion?.status === 'truncated' ? text : undefined,
         }
         setMessages(prev => capMessages([...prev, assistantMessage]))
@@ -961,6 +963,7 @@ function ChatPage({
             modelDisplay={message.modelDisplay}
             modelRouting={message.modelRouting}
             completion={message.completion}
+            resourceEstimates={message.resourceEstimates}
             isError={message.isError}
             isStopped={message.isStopped}
             interrupted={message.interrupted}

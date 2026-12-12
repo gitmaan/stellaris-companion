@@ -87,7 +87,8 @@
       "streaming": "Diffusion en cours",
       "stopped": "Réponse arrêtée — non enregistrée dans l'historique.",
       "stoppedEmpty": "Réponse arrêtée avant la réception du texte.",
-      "interrupted": "Réponse interrompue. Réessayez pour poser à nouveau la question."
+      "interrupted": "Réponse interrompue. Réessayez pour poser à nouveau la question.",
+      "resourceEstimate": "{{resource}} à ce rythme · {{stock}} ÷ {{deficit}}/mois ≈ {{duration}}"
     },
     "errors": {
       "briefingNotReady": "Le conseiller analyse encore votre sauvegarde. Reessayez dans {{seconds}} secondes.",

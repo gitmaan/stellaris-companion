@@ -87,7 +87,8 @@
       "streaming": "Transmitiendo",
       "stopped": "Respuesta detenida: no se guardó en el historial.",
       "stoppedEmpty": "Respuesta detenida antes de recibir texto.",
-      "interrupted": "Respuesta interrumpida. Vuelve a intentarlo para repetir la pregunta."
+      "interrupted": "Respuesta interrumpida. Vuelve a intentarlo para repetir la pregunta.",
+      "resourceEstimate": "{{resource}} a este ritmo · {{stock}} ÷ {{deficit}}/mes ≈ {{duration}}"
     },
     "errors": {
       "briefingNotReady": "El asesor aun esta analizando tu archivo de guardado. Intentalo de nuevo en {{seconds}} segundos.",

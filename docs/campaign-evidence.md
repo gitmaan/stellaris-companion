@@ -586,3 +586,9 @@ commit; this follow-up changes only this report.
 These are ten targeted scenarios, not twenty independent gameplay situations or
 a production error-rate estimate. Six use historical saves; four retain known
 regressions. Live Claude and direct OpenAI coverage was not added in this pass.
+
+## Advisor resource estimates
+
+For ordinary empires, the model sees the current stockpile divided by the magnitude of the monthly deficit for Energy, Minerals, Food, Consumer Goods and Alloys. The calculation uses the same captured player snapshot as the question. A missing balance, missing stockpile, surplus, flat balance or nomadic economy produces no projection. These estimates assume a constant rate. The largest recorded expense is evidence of spending, and a single snapshot cannot establish why spending changed.
+
+The same numbers are saved with the reply and shown in Response details. Reopening an older reply never recalculates it from the latest campaign. The synthetic packaged journey checks the provider request and restored metadata. Use [the local briefing benchmark](../scripts/benchmark_first_briefing.py) with two loopback model servers to compare the resulting advice separately. Score the answers before opening the model key. Small samples are useful for spotting errors, but are insufficient to choose a default model.

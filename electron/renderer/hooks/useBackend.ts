@@ -164,7 +164,15 @@ export interface GenerationCompletion {
   recovery_error?: string
 }
 
+export interface ResourceEstimate {
+  resource: 'energy' | 'minerals' | 'alloys' | 'consumer_goods' | 'food'
+  stockpile: number
+  net_monthly: number
+  months_at_current_rate: number
+}
+
 export interface ChatResponse {
+  resource_estimates?: ResourceEstimate[] | null
   save_id?: string
   conversation_id?: string
   turn_id?: string | null

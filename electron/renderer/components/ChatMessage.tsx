@@ -5,7 +5,7 @@ import ReactMarkdown from 'react-markdown'
 import type { Components } from 'react-markdown'
 import { useTranslation } from 'react-i18next'
 import { HUDMicro } from './hud/HUDText'
-import type { ModelRoutingEvent, GenerationCompletion } from '../hooks/useBackend'
+import type { ModelRoutingEvent, GenerationCompletion, ResourceEstimate } from '../hooks/useBackend'
 import { motionTiming } from '../lib/motion'
 
 interface ChatMessageProps {
@@ -19,6 +19,7 @@ interface ChatMessageProps {
   modelDisplay?: string
   modelRouting?: ModelRoutingEvent | null
   completion?: GenerationCompletion | null
+  resourceEstimates?: ResourceEstimate[] | null
   isError?: boolean
   isStreaming?: boolean
   isStopped?: boolean
@@ -98,6 +99,25 @@ function createMarkdownComponents(blockedLinkTitle: string): Components {
 /**
  * ChatMessage - Data Log Style
  */
+function ResourceCalculation({ estimate }: { estimate: ResourceEstimate }) {
+  const { t, i18n } = useTranslation()
+  const language = i18n.resolvedLanguage || i18n.language
+  const amount = new Intl.NumberFormat(language, { maximumFractionDigits: 2 })
+  const duration = new Intl.NumberFormat(language, {
+    style: 'unit', unit: 'month', unitDisplay: 'long', maximumSignificantDigits: 4,
+  })
+  return (
+    <span data-testid="resource-estimate" className="text-xs text-text-secondary">
+      {t('chat.message.resourceEstimate', {
+        resource: t(`chat.suggestions.resources.${estimate.resource}`),
+        stock: amount.format(estimate.stockpile),
+        deficit: amount.format(-estimate.net_monthly),
+        duration: duration.format(estimate.months_at_current_rate),
+      })}
+    </span>
+  )
+}
+
 const MessageMarkdown = memo(function MessageMarkdown({ content, blockedLinkTitle }: { content: string; blockedLinkTitle: string }) {
   const components = useMemo(() => createMarkdownComponents(blockedLinkTitle), [blockedLinkTitle])
   return <ReactMarkdown skipHtml components={components}>{content}</ReactMarkdown>
@@ -115,6 +135,7 @@ const ChatMessage = forwardRef<HTMLDivElement, ChatMessageProps>(function ChatMe
     modelDisplay,
     modelRouting,
     completion,
+    resourceEstimates,
     isError,
     isStreaming = false,
     isStopped = false,
@@ -316,12 +337,15 @@ const ChatMessage = forwardRef<HTMLDivElement, ChatMessageProps>(function ChatMe
                   {t('chat.message.report')}
                 </button>
               )}
-              {(responseTimeMs !== undefined || modelReadout || tokenReadout) && (
+              {(responseTimeMs !== undefined || modelReadout || tokenReadout || Boolean(resourceEstimates?.length)) && (
                 <details className="group/details ml-auto text-right">
                   <summary className="cursor-pointer list-none font-mono text-[10px] uppercase tracking-wide text-text-muted transition-colors hover:text-text-secondary">
                     {t('chat.message.details')}
                   </summary>
                   <div className="mt-2 flex max-w-sm flex-col items-end gap-1">
+                    {resourceEstimates?.map(estimate => (
+                      <ResourceCalculation key={estimate.resource} estimate={estimate} />
+                    ))}
                     {responseTimeMs !== undefined && (
                       <HUDMicro>{t('chat.message.responseTime', { seconds: (responseTimeMs / 1000).toFixed(2) })}</HUDMicro>
                     )}

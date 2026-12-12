@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from copy import deepcopy
 from typing import Any
@@ -48,6 +49,42 @@ def get_briefing_metadata(briefing: dict[str, Any]) -> dict[str, Any]:
         if isinstance(version, str) and version.strip():
             result["version"] = version
     return result
+
+
+def _resource_estimates(briefing: dict[str, Any]) -> list[dict[str, Any]]:
+    """Estimate only stock-backed deficits observed together in this player snapshot."""
+    economy = briefing.get("economy")
+    if not isinstance(economy, dict):
+        return []
+    resources = economy.get("resources")
+    if not isinstance(resources, dict):
+        return []
+    stocks = resources.get("stockpiles")
+    balances = resources.get("net_monthly", economy.get("net_monthly"))
+    if not isinstance(stocks, dict) or not isinstance(balances, dict):
+        return []
+
+    estimates = []
+    for resource in ("energy", "minerals", "food", "consumer_goods", "alloys"):
+        stock, net = stocks.get(resource), balances.get(resource)
+        if any(type(x) not in (int, float) or not -math.inf < x < math.inf for x in (stock, net)):
+            continue
+        if stock < 0 or net >= 0:
+            continue
+        try:
+            months = stock / -net
+        except OverflowError:
+            continue
+        if math.isfinite(months):
+            estimates.append(
+                {
+                    "resource": resource,
+                    "stockpile": stock,
+                    "net_monthly": net,
+                    "months_at_current_rate": float(f"{months:.4g}"),
+                }
+            )
+    return sorted(estimates, key=lambda row: row["months_at_current_rate"])
 
 
 def build_model_briefing(briefing: dict[str, Any]) -> dict[str, Any]:
@@ -153,6 +190,17 @@ def build_model_briefing(briefing: dict[str, Any]) -> dict[str, Any]:
     nomad = result.get("nomad")
     if isinstance(nomad, dict) and nomad.get("is_nomadic") is True:
         result["model_context"]["nomad_economy"] = _nomad_economy_rules(version)
+    elif isinstance(result.get("economy"), dict):
+        result["model_context"]["economy"] = {
+            # Read raw IDs before display-name localization changes resource keys.
+            "resource_estimates": _resource_estimates(briefing),
+            "instruction": (
+                "Use months_at_current_rate only as an estimate if the monthly balance holds. "
+                "Do not infer depletion from missing reserves. For a deficit, check "
+                "budget_breakdown.by_resource and name the largest recorded expense when relevant. "
+                "A large expense alone does not prove what changed. Suggest a concrete next action."
+            ),
+        }
     return result
 
 

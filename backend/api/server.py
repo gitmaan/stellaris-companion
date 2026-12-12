@@ -1317,6 +1317,7 @@ def create_app() -> FastAPI:
                                     "requested_model_display",
                                     "model_routing",
                                     "completion",
+                                    "resource_estimates",
                                     "provider",
                                 )
                             },
@@ -1425,6 +1426,9 @@ def create_app() -> FastAPI:
                 "requested_model_display": call_stats.get("requested_model_display"),
                 "model_routing": call_stats.get("routing"),
                 "completion": call_stats.get("completion"),
+                "resource_estimates": []
+                if stateless_public
+                else call_stats.get("resource_estimates", []),
                 "provider": call_stats.get("provider")
                 or getattr(companion, "get_advisor_provider", lambda: "gemini")(),
             }
@@ -1441,6 +1445,7 @@ def create_app() -> FastAPI:
                             "requested_model_display",
                             "model_routing",
                             "completion",
+                            "resource_estimates",
                             "provider",
                             "story_revision",
                         )
@@ -1496,6 +1501,7 @@ def create_app() -> FastAPI:
                         "requested_model_display",
                         "model_routing",
                         "completion",
+                        "resource_estimates",
                         "provider",
                     )
                 },
@@ -1873,6 +1879,7 @@ def create_app() -> FastAPI:
                             "requested_model_display": call_stats.get("requested_model_display"),
                             "model_routing": call_stats.get("routing"),
                             "completion": call_stats.get("completion"),
+                            "resource_estimates": call_stats.get("resource_estimates", []),
                             "provider": call_stats.get("provider")
                             or getattr(companion, "get_advisor_provider", lambda: "gemini")(),
                         }
@@ -1888,6 +1895,7 @@ def create_app() -> FastAPI:
                                         "requested_model_display",
                                         "model_routing",
                                         "completion",
+                                        "resource_estimates",
                                         "provider",
                                         "story_revision",
                                     )

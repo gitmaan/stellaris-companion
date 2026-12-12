@@ -195,3 +195,45 @@ def test_model_briefing_omits_technology_naming_without_technologies() -> None:
     for technology in (None, {}, {"researched_techs": []}, {"error": "x"}):
         result = build_model_briefing({"meta": {}, "technology": technology})
         assert "technology" not in result["model_context"]
+
+
+def test_depletion_estimates_require_both_finite_inputs_and_an_ordinary_deficit() -> None:
+    resources = {
+        "stockpiles": {
+            "energy": 300,
+            "minerals": 0,
+            "food": 40,
+            "alloys": 10,
+            "consumer_goods": 15,
+        },
+        "net_monthly": {
+            "energy": -60,
+            "minerals": -1,
+            "food": 0,
+            "alloys": 1,
+            "trade": -20,
+        },
+    }
+    source = {"economy": {"resources": resources}}
+
+    def estimates():
+        return build_model_briefing(source)["model_context"]["economy"]["resource_estimates"]
+
+    assert estimates() == [
+        {"resource": "minerals", "stockpile": 0, "net_monthly": -1, "months_at_current_rate": 0},
+        {"resource": "energy", "stockpile": 300, "net_monthly": -60, "months_at_current_rate": 5},
+    ]
+    for missing in (None, -1, False, "300", float("nan"), float("inf"), 10**500):
+        resources["stockpiles"] = {"energy": missing}
+        assert estimates() == []
+    resources["stockpiles"] = {"energy": 600}
+    assert estimates()[0]["months_at_current_rate"] == 10
+    for missing in (None, False, "60", float("nan"), -float("inf"), 0, 10):
+        resources["net_monthly"] = {"energy": missing}
+        assert estimates() == []
+    resources["net_monthly"] = {"energy": -60}
+    source["nomad"] = {"is_nomadic": True, "operational_reserves": {"current": 850}}
+    view = build_model_briefing(source)
+    assert "nomad_economy" in view["model_context"]
+    assert "economy" not in view["model_context"]
+    assert view["nomad"]["operational_reserves"]["current"] == 850
