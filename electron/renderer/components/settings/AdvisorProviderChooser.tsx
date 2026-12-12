@@ -1,3 +1,4 @@
+import { ProviderLogo } from '../ProviderLogo'
 import { useTranslation } from 'react-i18next'
 import type { AdvisorProvider } from '../../hooks/useSettings'
 import { HUDSelect } from '../hud/HUDForm'
@@ -24,11 +25,11 @@ export function AdvisorProviderChooser({ provider, onChange }: AdvisorProviderCh
   const { t, i18n } = useTranslation()
   const selectedGroup = providerGroup(provider)
   const groups: ProviderGroup[] = ['chatgpt', 'gemini', 'local', 'other']
-  const groupIcons: Record<ProviderGroup, string> = {
-    chatgpt: '◉',
-    gemini: '✦',
-    local: '▣',
-    other: '◎',
+  const hints = {
+    chatgpt: t('onboarding.slim.planHint'),
+    gemini: t('onboarding.slim.apiKeyHint'),
+    local: t('onboarding.slim.localApps'),
+    other: 'OpenRouter · DeepSeek',
   }
 
   const chooseGroup = (group: ProviderGroup) => {
@@ -56,6 +57,8 @@ export function AdvisorProviderChooser({ provider, onChange }: AdvisorProviderCh
       <div className="grid grid-cols-2 gap-2">
         {groups.map(group => {
           const selected = selectedGroup === group
+          const logo = group === 'chatgpt' || group === 'gemini' ? group
+            : selected && provider !== 'custom' ? provider : null
           return (
             <button
               key={group}
@@ -70,9 +73,8 @@ export function AdvisorProviderChooser({ provider, onChange }: AdvisorProviderCh
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="flex items-center gap-2 font-display text-[11px] uppercase tracking-[0.16em]">
-                  <span aria-hidden="true" className={selected ? 'text-accent-cyan' : 'text-white/35'}>
-                    {groupIcons[group]}
-                  </span>
+                  {logo ? <ProviderLogo provider={logo} className="h-5 w-5" /> :
+                    <span aria-hidden="true" className="w-5 text-center text-base">{group === 'local' ? '▣' : '◎'}</span>}
                   {group === 'chatgpt' ? 'ChatGPT' : t(`settings.advisor.providerGroups.${group}`)}
                 </span>
                 {selected && (
@@ -85,8 +87,8 @@ export function AdvisorProviderChooser({ provider, onChange }: AdvisorProviderCh
                   </span>
                 )}
               </div>
-              <HUDMicro className="mt-1 block text-[9px] text-white/40">
-                {t(group === 'chatgpt' ? 'chatgpt.usingPlan' : `settings.advisor.providerGroups.${group}Tag`)}
+              <HUDMicro className="mt-1 block text-[10px] text-text-primary/70">
+                {hints[group]}
               </HUDMicro>
             </button>
           )

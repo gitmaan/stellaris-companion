@@ -452,7 +452,7 @@ function App() {
               <OnboardingModal
                 onComplete={(openAIApps, info) => {
                   setOnboardingDone(true)
-                  if (info?.advisorOnly) setChronicleRefreshMode('manual')
+                  if (info?.manualChronicle) setChronicleRefreshMode('manual')
                   if (openAIApps) openAISetup('ai-app-connections')
                 }}
                 language={language}

@@ -98,11 +98,10 @@ test('offers simple onboarding and retains another-provider setup', async () => 
   const app = await launch(port, userData, false)
   try {
     const page = await app.firstWindow()
-    await page.getByRole('button', { name: /Get started/i }).click()
     await expect(page.getByRole('button', { name: 'Continue with ChatGPT', exact: true })).toBeVisible()
     await screenshot(page, '05-onboarding.png')
     await page.getByRole('button', { name: /Gemini API key/ }).click()
-    await expect(page.getByPlaceholder('AIza...')).toBeVisible()
+    await expect(page.locator('#onboarding-api-key')).toBeVisible()
     await page.getByRole('button', { name: 'Back', exact: true }).click()
     await page.getByRole('button', { name: 'Continue with ChatGPT', exact: true }).click()
     await expect(page.getByRole('heading', { name: 'Find your saves' })).toBeVisible()

@@ -290,6 +290,8 @@ html, body, #root { height: 100%; overflow: hidden; }
 .chat-toolbar-lead { flex: 1 1 18rem; height: 48px; }
 .chat-toolbar.chat-toolbar-with-history { height: auto; min-height: 48px; flex-wrap: wrap; padding-top: 4px; }
 .chat-history-paging { order: 1; flex-basis: 100%; padding-bottom: 4px; }
+/* Keep the heading anchored when the first campaign finishes loading. */
+.chat-welcome-content { padding-top: clamp(0px, 20dvh - 135px, 100px); }
 /* Keep the original title hierarchy and generous controls at compact sizes. */
 .chronicle-header { padding-top: 4px; }
 .chronicle-display-title { text-wrap: balance; }
@@ -357,6 +359,24 @@ html, body, #root { height: 100%; overflow: hidden; }
     flex-wrap: wrap;
     gap: 6px;
   }
+}
+@media (max-height: 540px) {
+  .onboarding-options { gap: 8px; }
+  .onboarding-options > p { display: none; }
+  .onboarding-feature { padding: 8px; }
+  .onboarding-options .grid button { min-height: 44px; padding-block: 4px; }
+  .onboarding-options .grid button span { line-height: 1.1; }
+  .onboarding-frame-body header h1 { font-size: 1rem; letter-spacing: 0.06em; }
+}
+@media (max-height: 540px) and (max-width: 700px) {
+  .onboarding-frame-body header { column-gap: 12px; }
+  #onboarding-language { width: 120px; }
+  .onboarding-links { flex: 1; column-gap: 12px; }
+  .onboarding-frame-body .onboarding-links button { min-height: 30px; }
+  .onboarding-links + button { padding-inline: 8px; }
+}
+@media (max-height: 480px) {
+  .onboarding-frame-body { padding: 16px; gap: 12px; }
 }
 @media (max-width: 560px), (max-height: 400px) {
   .onboarding-frame-body {

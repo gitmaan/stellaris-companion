@@ -35,7 +35,7 @@ test('Windows Electron first run, language persistence, and native folder label'
     app = await launch()
     let page = await app.firstWindow()
     await expect(page.locator('html')).toHaveAttribute('lang', 'ja')
-    await expect(page.getByText(japanese.onboarding.welcome.title)).toBeVisible()
+    await expect(page.getByText(japanese.onboarding.slim.connectAdvisor)).toBeVisible()
     await page.screenshot({ path: testInfo.outputPath('windows-ja-onboarding-1000x700-scale100.png') })
 
     await app.evaluate(({ dialog }) => {
@@ -44,7 +44,6 @@ test('Windows Electron first run, language persistence, and native folder label'
         return { canceled: true, filePaths: [] }
       }
     })
-    await page.getByRole('button', { name: japanese.onboarding.actions.initialize }).click()
     await page.getByRole('button', { name: japanese.onboarding.actions.setUpLater }).click()
     await page.getByRole('button', { name: japanese.onboarding.slim.chooseFolder }).click()
     expect((await app.evaluate(() => globalThis.__windowsFolderOptions)).title).toBe(japanese.native.dialogs.selectSaveFolder)

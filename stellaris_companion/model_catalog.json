@@ -43,6 +43,11 @@
   },
   "openrouterRecommendations": ["gemini-flash-lite", "deepseek-flash", "claude-sonnet"],
   "families": {
+    "gemini-hydrogen": {
+      "name": "Gemini 4 Hydrogen",
+      "patterns": { "gemini": "^gemini-(4)-hydrogen$" },
+      "source": "https://aistudio.google.com/docs/whats-new-gemini-4-hydrogen"
+    },
     "gemini-flash-lite": {
       "name": "Gemini Flash-Lite",
       "patterns": {

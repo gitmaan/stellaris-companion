@@ -589,11 +589,8 @@
       "otherProviderLabel": "ANBIETER",
       "providerGroups": {
         "gemini": "Gemini",
-        "geminiTag": "EINFACHSTE EINRICHTUNG",
         "local": "Auf diesem Gerät",
-        "localTag": "STANDARDMÄßIG PRIVAT",
-        "other": "Online-Anbieter",
-        "otherTag": "MEHR AUSWAHL"
+        "other": "Online-Anbieter"
       },
       "selected": "AUSGEWÄHLT",
       "apiKeyLabel": "OPENROUTER API SCHLÜSSEL",
@@ -908,7 +905,7 @@
       "title": "Willkommen bei Stellaris Companion",
       "body": "Wählen Sie Ihren KI-Anbieter und verbinden Sie anschließend Ihre Stellaris-Spielstände.",
       "stepTitle": "Erster Kontakt",
-      "description": "Verbinde deinen Berater. Finde deine Spielstände."
+      "description": "Erhalte Tipps zu deinem letzten Spielstand."
     },
     "ai": {
       "frameTitle": "KI-ANBIETER WÄHLEN",
@@ -966,12 +963,23 @@
     },
     "completionError": "Die Einrichtung konnte nicht abgeschlossen werden. Bitte erneut versuchen.",
     "slim": {
+      "keyRejected": "{{provider}} hat den Schlüssel abgelehnt. Prüfe ihn oder erstelle einen neuen.",
+      "nextMove": "Was ist dein nächster Zug?",
+      "hydrogen": "Falls Flash und Flash-Lite fehlen, kann Companion Gemini 4 Hydrogen nutzen. Es gelten Googles Limits und Preise.",
+      "freeAlternative": "Kostenloses Modell mit OpenRouter testen",
+      "priorities": "Was sollte ich als Nächstes tun? Nenne drei Prioritäten für mein Reich in der Reihenfolge ihrer Dringlichkeit und jeweils den ersten Schritt.",
+      "briefing": "Erstes Briefing anfordern",
+      "latestSave": "Neuester Spielstand",
+      "routerPrivacy": "OpenRouter leitet relevante Kampagnendaten an den Modellanbieter weiter.",
+      "chooseOwn": "Modell selbst wählen · Kosten möglich",
+      "freeUnavailable": "Kein kostenloses Textmodell mit genug Kontext verfügbar. Versuche es später erneut oder wähle einen anderen Anbieter.",
+      "freeDetails": "Es gelten Nutzungslimits. Die Chronik wird manuell aktualisiert.",
+      "tryFree": "Anmelden und Gratismodell nutzen",
       "connectAdvisor": "Verbinde deinen Berater",
       "connectProvider": "{{provider}} verbinden",
-      "recommended": "Empfohlen",
-      "planHint": "ChatGPT-Tarif · Kein API-Schlüssel",
-      "chatgptDisclosure": "Relevante Kampagnendaten werden bei Anfragen an OpenAI gesendet.",
-      "otherOptions": "Weitere Optionen",
+      "chatgptDisclosure": "Nutzt deinen Tarif oder dein Guthaben. OpenAI erhält relevante Kampagnendaten.",
+      "planHint": "Kein API-Schlüssel nötig",
+      "browserHintShort": "Browser-Anmeldung · Gratisoptionen",
       "customEndpoint": "Eigener Endpunkt",
       "localModels": "Lokale Modelle",
       "localApps": "Ollama · LM Studio",
@@ -1014,7 +1022,7 @@
       "noSavesHint": "Wähle deinen Stellaris-Spielstandordner oder richte ihn später ein.",
       "chooseFolder": "Ordner wählen",
       "browseError": "Ordnerauswahl konnte nicht geöffnet werden. Versuche es erneut.",
-      "cloudDisclosure": "Relevante Kampagnendaten werden bei Anfragen an {{provider}} gesendet.",
+      "cloudDisclosure": "Der Schlüsseltest kann Guthaben kosten. {{provider}} erhält Kampagnendaten für Tipps und die Chronik.",
       "openRouterSignIn": "Mit OpenRouter anmelden",
       "loadingSettings": "Gespeicherte Verbindung wird geladen…",
       "settingsLoadError": "Die gespeicherte Verbindung konnte nicht geladen werden. Versuche es erneut oder richte sie später ein, um deine bisherigen Einstellungen zu behalten.",

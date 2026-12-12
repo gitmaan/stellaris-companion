@@ -25,6 +25,7 @@ from backend.core.model_routing import (
     GEMINI_FLASH_LITE_MODEL,
     GEMINI_FLASH_LITE_RESERVE_MODEL,
     GEMINI_FLASH_MODEL,
+    GEMINI_HYDROGEN_MODEL,
     classify_model_error,
     fallback_notice,
     get_model_unavailable_event,
@@ -353,6 +354,7 @@ def generation_output_limits(
     ceiling = 4096
     if config.provider == ADVISOR_PROVIDER_GEMINI and model in {
         GEMINI_FLASH_MODEL,
+        GEMINI_HYDROGEN_MODEL,
         GEMINI_FLASH_LITE_MODEL,
         GEMINI_FLASH_LITE_RESERVE_MODEL,
     }:
@@ -663,6 +665,27 @@ class AdvisorGenerator(Protocol):
     def close(self) -> None: ...
 
 
+def _gemini_generation_config(
+    model: str, purpose: str, level: str, output_limit: int, options: dict[str, Any]
+) -> tuple[types.GenerateContentConfig, str]:
+    if model == GEMINI_HYDROGEN_MODEL:
+        options = {key: value for key, value in options.items() if key != "temperature"}
+        # Hydrogen defaults to high and rejects minimal. Keep interactive calls fast.
+        if level.lower() in {"dynamic", "minimal", "none"}:
+            level = "low"
+    elif (
+        level == "dynamic"
+        and purpose == "chronicle"
+        and model.startswith("gemini-3")
+        and "flash-lite" not in model
+    ):
+        level = "low"
+    cfg = types.GenerateContentConfig(**options, max_output_tokens=output_limit)
+    if level != "dynamic":
+        cfg.thinking_config = types.ThinkingConfig(thinking_level=level)
+    return cfg, level
+
+
 class GeminiAdvisorGenerator:
     """Native Gemini adapter retaining the existing quota fallback behavior."""
 
@@ -700,10 +723,15 @@ class GeminiAdvisorGenerator:
         flash = [entry["id"] for entry in stable_family_models(entries, "gemini", "gemini-flash")][
             :1
         ]
+        # Do not change existing routes or spend Hydrogen quota after a Flash failure.
+        if not flash and not lite:
+            hydrogen = stable_family_models(entries, "gemini", "gemini-hydrogen")
+            if hydrogen:
+                return [hydrogen[0]["id"]]
         models = lite if fallback[0] == GEMINI_FLASH_LITE_MODEL else [*flash, *lite]
         if not models:
             raise AdvisorProviderError(
-                "No stable Gemini Flash or Flash-Lite model is available for this key.",
+                "No stable Gemini model is available for this routing mode.",
                 code="PROVIDER_MODEL_NOT_FOUND",
             )
         return models
@@ -791,18 +819,9 @@ class GeminiAdvisorGenerator:
             )
             if expand_output:
                 output_limit = min(output_limit * 2, ceiling)
-            cfg = types.GenerateContentConfig(**config_kwargs, max_output_tokens=output_limit)
-            level = thinking_level
-            # Lite already defaults to minimal thinking. Unknown/custom models keep their defaults.
-            if (
-                level == "dynamic"
-                and purpose == "chronicle"
-                and candidate_model.startswith("gemini-3")
-                and "flash-lite" not in candidate_model
-            ):
-                level = "low"
-            if level != "dynamic":
-                cfg.thinking_config = types.ThinkingConfig(thinking_level=level)
+            cfg, level = _gemini_generation_config(
+                candidate_model, purpose, thinking_level, output_limit, config_kwargs
+            )
             call = {
                 "requested_model": candidate_model,
                 "output_limit": output_limit,
@@ -1039,17 +1058,9 @@ class GeminiAdvisorGenerator:
             )
             if expand_output:
                 output_limit = min(output_limit * 2, ceiling)
-            cfg = types.GenerateContentConfig(**config_kwargs, max_output_tokens=output_limit)
-            level = thinking_level
-            if (
-                level == "dynamic"
-                and purpose == "chronicle"
-                and candidate_model.startswith("gemini-3")
-                and "flash-lite" not in candidate_model
-            ):
-                level = "low"
-            if level != "dynamic":
-                cfg.thinking_config = types.ThinkingConfig(thinking_level=level)
+            cfg, level = _gemini_generation_config(
+                candidate_model, purpose, thinking_level, output_limit, config_kwargs
+            )
             call: dict[str, Any] = {
                 "requested_model": candidate_model,
                 "output_limit": output_limit,

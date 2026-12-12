@@ -6,6 +6,7 @@ import type { TFunction } from 'i18next'
 import ChatMessage from '../components/ChatMessage'
 import ChatInput from '../components/ChatInput'
 import { CHAT_MESSAGE_MAX_LENGTH } from '../lib/chatLimits'
+import { ProviderLogo, hasProviderLogo } from '../components/ProviderLogo'
 import ChatGPTUsage from '../components/ChatGPTUsage'
 import { manageChatGPTUsage } from '../hooks/useChatGPT'
 import VirtualChatList from '../components/VirtualChatList'
@@ -114,14 +115,7 @@ function getSituationSignature(situation: LiveSituationSummary | null): string {
   ])
 }
 
-// Generate suggestions: prioritize up to 3 live-situation inquiries, fill randomly from pools, roast always last
-function generateSuggestions(
-  pools: SuggestionPools,
-  roastSuggestion: string,
-  liveSituation: LiveSituationSummary | null,
-  t: TFunction,
-  language: string,
-): string[] {
+function liveQuestions(liveSituation: LiveSituationSummary | null, t: TFunction, language: string): string[] {
   const contextual: string[] = []
   if (liveSituation) {
     if (liveSituation.crisis_active) {
@@ -147,7 +141,18 @@ function generateSuggestions(
     }
   }
 
-  const livePicks = contextual.slice(0, 3)
+  return contextual
+}
+
+// Generate suggestions: prioritize up to 3 live-situation inquiries, fill randomly from pools, roast always last
+function generateSuggestions(
+  pools: SuggestionPools,
+  roastSuggestion: string,
+  liveSituation: LiveSituationSummary | null,
+  t: TFunction,
+  language: string,
+): string[] {
+  const livePicks = liveQuestions(liveSituation, t, language).slice(0, 3)
   const remaining = Math.max(0, 5 - livePicks.length)
   const fallbackPool = [
     ...pickRandom(pools.strategic, 2),
@@ -635,6 +640,13 @@ function ChatPage({
     return roast ? [...base, roast] : suggestions.slice(0, 4)
   }, [isWelcomeCompact, roastSuggestion, suggestions])
 
+  const firstBriefing = Boolean(activeCampaignId) && conversations.length === 0 && !historyError
+    && !historyLoading && !viewingEarlier && !conversationId
+  const readyToAsk = backendConnected && saveLoaded && precomputeReady && advisorConfigured !== false
+  const showBriefing = readyToAsk && firstBriefing
+  const briefingPrompt = [t('onboarding.slim.priorities'), liveQuestions(liveSituation, t, i18n.language)[0]]
+    .filter(Boolean).join(' ')
+
   const handleStop = useCallback(() => {
     const streamId = activeStreamIdRef.current
     if (!streamId) return
@@ -1120,6 +1132,7 @@ function ChatPage({
                 title={t('chat.toolbar.activeModelTitle', { provider: getAdvisorProviderName(advisorProvider, t) })}
                 className="inline-flex max-w-[260px] items-center gap-1.5 rounded border border-white/15 bg-bg-secondary/60 px-2.5 py-1 font-mono text-[10px] tracking-wide text-text-secondary transition-colors hover:border-accent-cyan/40 hover:text-accent-cyan disabled:cursor-default disabled:hover:border-white/15 disabled:hover:text-text-secondary"
               >
+                {hasProviderLogo(advisorProvider) && <ProviderLogo provider={advisorProvider} className="h-4 w-4" />}
                 <span className="shrink-0 uppercase text-accent-cyan/80">{getAdvisorProviderName(advisorProvider, t)}</span>
                 {advisorModelDisplay && (
                   <>
@@ -1159,19 +1172,19 @@ function ChatPage({
               </div>}
             </div>
           )}
-          <button type="button" onClick={() => void handleNewChat()} disabled={isLoading || historyLoading} className="shrink-0 whitespace-nowrap px-4 py-2 border border-white/20 font-display text-[10px] tracking-[0.18em] uppercase text-accent-cyan/80 hover:border-accent-cyan/60 hover:bg-accent-cyan/10 disabled:opacity-40">{t('chat.newChat')}</button>
+          {(!firstBriefing || messages.length > 0) && <button type="button" onClick={() => void handleNewChat()} disabled={isLoading || historyLoading} className="shrink-0 whitespace-nowrap px-4 py-2 border border-white/20 font-display text-[10px] tracking-[0.18em] uppercase text-accent-cyan/80 hover:border-accent-cyan/60 hover:bg-accent-cyan/10 disabled:opacity-40">{t('chat.newChat')}</button>}
           </div>
         </div>
 
       {messages.length === 0 ? (
         <div className="chat-welcome flex-1 min-h-0 overflow-y-auto custom-scrollbar px-3 pt-4 pb-6">
           <div className="chat-welcome-content w-full max-w-2xl mx-auto flex flex-col items-center gap-6">
-            <header className="text-center space-y-3">
+            <header className="w-full text-center space-y-3">
               <FolderIconG className="chat-welcome-folder text-accent-cyan mx-auto" size={36} />
               <HUDHeader size="xl" className="tracking-wide text-accent-cyan text-glow">
-                {t('chat.welcome.title')}
+                {t(showBriefing ? 'onboarding.slim.nextMove' : 'chat.welcome.title')}
               </HUDHeader>
-              <p className="min-h-10 text-text-secondary font-mono text-sm" role="status">
+              {!showBriefing && <p className="min-h-10 text-text-secondary font-mono text-sm" role="status">
                 {t(
                   backendConnected === null
                     ? 'status.connecting'
@@ -1187,13 +1200,21 @@ function ChatPage({
                               ? 'chat.providerSetup.title'
                               : 'chat.welcome.ready',
                 )}
-              </p>
+              </p>}
             </header>
             <div className="w-full min-h-48">
-              {backendConnected && saveLoaded && precomputeReady && advisorConfigured !== false ? (
+              {readyToAsk ? (
                 <HUDPanel title={t('chat.welcome.suggested')} variant="primary">
+                  {showBriefing && (
+                    <button type="button" onClick={() => void handleSend(briefingPrompt)}
+                      disabled={isLoading} title={briefingPrompt}
+                      className="mb-2 flex w-full flex-wrap items-center justify-between gap-2 rounded border border-accent-cyan/40 bg-accent-cyan/10 px-4 py-3 text-left hover:bg-accent-cyan/20 focus-visible:outline focus-visible:outline-accent-cyan">
+                      <span className="min-w-0 flex-1 truncate text-base font-medium text-text-primary" dir="auto">{empireName}</span>
+                      <span className="font-display text-xs uppercase tracking-wider text-accent-cyan">{t('onboarding.slim.briefing')} <span aria-hidden="true">→</span></span>
+                    </button>
+                  )}
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                    {visibleSuggestions.map((suggestion, idx) => (
+                    {(showBriefing ? visibleSuggestions.slice(0, 4) : visibleSuggestions).map((suggestion, idx) => (
                       <button key={suggestion} onClick={() => void handleSend(suggestion)} disabled={historyLoading}
                         className="flex items-start gap-3 p-3 text-left border border-transparent rounded hover:border-accent-cyan/20 hover:bg-accent-cyan/5 transition-colors disabled:opacity-50">
                         <span aria-hidden="true" className="font-mono text-xs text-accent-cyan/70">{String(idx + 1).padStart(2, '0')}</span>

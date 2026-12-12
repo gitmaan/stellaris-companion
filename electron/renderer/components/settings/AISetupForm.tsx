@@ -414,14 +414,14 @@ export function AISetupForm({
         </p>
         {provider === 'gemini' && (
           <>
-            <p className="text-sm text-text-secondary">{t('settings.aiSetup.geminiStableUpdates')}</p>
+            <p className="text-sm text-text-secondary">{t('settings.aiSetup.geminiStableUpdates')} {t('onboarding.slim.hydrogen')}</p>
             <HUDInput
               label={t('onboarding.ai.geminiKey')}
               type="password"
               autoComplete="off"
               value={values.googleApiKey}
               onChange={(event) => change({ googleApiKey: event.target.value })}
-              placeholder="AIza…"
+              placeholder={t('onboarding.provider.keyLabel')}
             />
             <a
               className="inline-block text-sm text-accent-cyan underline"

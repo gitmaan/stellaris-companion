@@ -48,7 +48,7 @@
       "title": "Welcome to Stellaris Companion",
       "body": "Choose how Advisor and Chronicle work, then connect your Stellaris saves.",
       "stepTitle": "First contact",
-      "description": "Connect your advisor. Find your saves."
+      "description": "Get advice based on your latest save."
     },
     "ai": {
       "frameTitle": "CHOOSE YOUR AI",
@@ -106,12 +106,23 @@
     },
     "completionError": "Could not finish setup. Try again.",
     "slim": {
+      "keyRejected": "{{provider}} rejected this key. Check it or get a new one.",
+      "nextMove": "What’s your next move?",
+      "hydrogen": "If neither Flash nor Flash-Lite is available, Companion can use Gemini 4 Hydrogen. Google’s usage limits and pricing apply.",
+      "freeAlternative": "Try a free model with OpenRouter",
+      "priorities": "What should I do next? Rank three priorities for my empire and explain the first step for each.",
+      "briefing": "Get my first briefing",
+      "latestSave": "Latest save",
+      "routerPrivacy": "OpenRouter shares relevant campaign details with the model provider.",
+      "chooseOwn": "Choose your own model · Charges may apply",
+      "freeUnavailable": "No free text model with enough context is available. Try again later or choose another provider.",
+      "freeDetails": "Usage limits apply. Chronicle updates are manual.",
+      "tryFree": "Sign in and use a free model",
       "connectAdvisor": "Connect your advisor",
       "connectProvider": "Connect {{provider}}",
-      "recommended": "Recommended",
-      "planHint": "ChatGPT plan · No API key",
-      "chatgptDisclosure": "Relevant campaign details are sent to OpenAI when you ask.",
-      "otherOptions": "Other options",
+      "chatgptDisclosure": "Uses your plan or credits. OpenAI receives relevant campaign details.",
+      "planHint": "No API key needed",
+      "browserHintShort": "Browser sign-in · Free options",
       "customEndpoint": "Custom endpoint",
       "localModels": "Local models",
       "localApps": "Ollama · LM Studio",
@@ -154,7 +165,7 @@
       "noSavesHint": "Choose your Stellaris save folder, or set it up later.",
       "chooseFolder": "Choose folder",
       "browseError": "Could not open the folder picker. Try again.",
-      "cloudDisclosure": "Relevant campaign details are sent to {{provider}} when you ask.",
+      "cloudDisclosure": "The key check may cost credits. {{provider}} receives campaign details for advice and Chronicle updates.",
       "openRouterSignIn": "Sign in with OpenRouter",
       "loadingSettings": "Loading your saved connection…",
       "settingsLoadError": "Could not load your saved connection. Try again, or set up later to keep your current settings.",
@@ -654,11 +665,8 @@
       "otherProviderLabel": "PROVIDER",
       "providerGroups": {
         "gemini": "Gemini",
-        "geminiTag": "EASIEST SETUP",
         "local": "On this device",
-        "localTag": "PRIVATE BY DEFAULT",
-        "other": "Online provider",
-        "otherTag": "MORE CHOICE"
+        "other": "Online provider"
       },
       "selected": "SELECTED",
       "apiKeyLabel": "OPENROUTER API KEY",

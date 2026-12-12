@@ -596,11 +596,8 @@
       "otherProviderLabel": "PIÈCES THERMIQUES",
       "providerGroups": {
         "gemini": "Gemini",
-        "geminiTag": "CONFIGURATION LA PLUS FACILE",
         "local": "SUR CE PERIPHERIQUE",
-        "localTag": "PRIVÉ PAR DÉFAUT",
-        "other": "Prestataire en ligne",
-        "otherTag": "plus de choix"
+        "other": "Prestataire en ligne"
       },
       "selected": "SELECTIONNE",
       "apiKeyLabel": "CLÉ API OPENROUTER",
@@ -915,7 +912,7 @@
       "title": "Bienvenue dans Stellaris Companion",
       "body": "Choisissez votre fournisseur d’IA, puis associez vos sauvegardes Stellaris.",
       "stepTitle": "Premier contact",
-      "description": "Connectez votre conseiller. Trouvez vos sauvegardes."
+      "description": "Obtenez des conseils pour votre dernière sauvegarde."
     },
     "ai": {
       "frameTitle": "CHOISIR VOTRE IA",
@@ -975,12 +972,23 @@
     },
     "completionError": "Impossible de terminer la configuration. Réessayez.",
     "slim": {
+      "keyRejected": "{{provider}} a refusé cette clé. Vérifiez-la ou créez-en une autre.",
+      "nextMove": "Quel est votre prochain coup ?",
+      "hydrogen": "Si no hay Flash ni Flash-Lite, Companion puede usar Gemini 4 Hydrogen. Se aplican los límites y precios de Google.",
+      "freeAlternative": "Probar un modelo gratis con OpenRouter",
+      "priorities": "¿Qué hago ahora? Ordena tres prioridades para mi imperio y explica el primer paso de cada una.",
+      "briefing": "Pedir mi primer informe",
+      "latestSave": "Última partida guardada",
+      "routerPrivacy": "OpenRouter transmet les données utiles de votre campagne au fournisseur du modèle.",
+      "chooseOwn": "Choisir un modèle · Frais possibles",
+      "freeUnavailable": "Aucun modèle gratuit ne dispose du contexte nécessaire. Réessayez plus tard ou changez de fournisseur.",
+      "freeDetails": "Utilisation limitée. La Chronique se met à jour manuellement.",
+      "tryFree": "Se connecter et utiliser un modèle gratuit",
       "connectAdvisor": "Connectez votre conseiller",
       "connectProvider": "Connecter {{provider}}",
-      "recommended": "Recommandé",
-      "planHint": "Abonnement ChatGPT · Sans clé API",
-      "chatgptDisclosure": "Les données pertinentes de votre campagne sont envoyées à OpenAI lors de vos demandes.",
-      "otherOptions": "Autres options",
+      "chatgptDisclosure": "Utilise votre forfait ou vos crédits. OpenAI reçoit les données utiles de votre campagne.",
+      "planHint": "Sans clé API",
+      "browserHintShort": "Connexion par navigateur · Modèles gratuits",
       "customEndpoint": "Point de terminaison personnalisé",
       "localModels": "Modèles locaux",
       "localApps": "Ollama · LM Studio",
@@ -1023,7 +1031,7 @@
       "noSavesHint": "Choisissez votre dossier de sauvegardes Stellaris ou configurez-le plus tard.",
       "chooseFolder": "Choisir un dossier",
       "browseError": "Impossible d’ouvrir le sélecteur de dossier. Réessayez.",
-      "cloudDisclosure": "Les données pertinentes de votre campagne sont envoyées à {{provider}} lors de vos demandes.",
+      "cloudDisclosure": "Le test de la clé peut coûter des crédits. {{provider}} reçoit des données de campagne pour les conseils et la Chronique.",
       "foundCount_many": "{{count}} sauvegardes trouvées",
       "openRouterSignIn": "Se connecter avec OpenRouter",
       "loadingSettings": "Chargement de votre connexion enregistrée…",

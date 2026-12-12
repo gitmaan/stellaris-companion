@@ -9,7 +9,7 @@ const zhHans = require('../renderer/i18n/locales/zh-Hans/common.json')
 const dir = path.resolve(__dirname, '..')
 const artifacts = path.resolve(dir, '..', 'artifacts/onboarding-slim-2026-10-02')
 async function fixture(options = {}) {
-  const backend = createMockChronicleBackend()
+  const backend = createMockChronicleBackend(options.backend)
   const port = await backend.start()
   const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'stellaris-slim-wizard-'))
   const saves = path.join(profile, 'Stellaris/save games')
@@ -25,7 +25,7 @@ async function fixture(options = {}) {
     } })
     const page = await app.firstWindow()
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1000, 700))
-    return { app, page, saves, profile, close: async () => { await app.close(); await backend.stop(); await fs.rm(profile, { recursive: true, force: true }) } }
+    return { app, page, saves, profile, backend, close: async () => { await app.close(); await backend.stop(); await fs.rm(profile, { recursive: true, force: true }) } }
   } catch (error) { await app?.close(); await backend.stop(); await fs.rm(profile, { recursive: true, force: true }); throw error }
 }
 async function shot(page, name) {
@@ -39,7 +39,7 @@ async function shot(page, name) {
   })
   await page.screenshot({ path: path.join(artifacts, name), animations: 'disabled' })
 }
-async function start(page) { await page.getByRole('button', { name: 'Get started', exact: true }).click() }
+async function start(page) { await expect(page.getByRole('heading', { name: 'Connect your advisor' })).toBeVisible() }
 async function modelServer(models) {
   const requests = []
   const server = http.createServer(async (req, res) => {
@@ -53,27 +53,34 @@ async function modelServer(models) {
 }
 
 test('ChatGPT leads, completes automatically, saves the folder, and shows one brief first-use notice', async () => {
-  const f = await fixture({ saves: 3 })
+  const f = await fixture({ saves: 3, backend: { advisorProvider: 'chatgpt' } })
   try {
     const { page } = f
-    await expect(page.getByRole('heading', { name: 'First contact' })).toBeVisible()
-    await expect(page.getByText('Welcome to Stellaris Companion', { exact: true })).toBeVisible()
-    await shot(page, '01-first-contact.png')
     await start(page)
-    await expect(page.getByRole('button', { name: /Gemini API key/ })).toBeVisible()
-    await expect(page.getByRole('button', { name: /OpenRouter API key/ })).toBeVisible()
+    for (const name of [/Continue with ChatGPT/, /Gemini API key/, /DeepSeek API key/, /OpenRouter Browser sign-in/]) {
+      const button = page.getByRole('button', { name })
+      await expect(button).toBeInViewport()
+      const logo = button.locator('img:visible')
+      await expect(logo).toHaveAttribute('alt', '')
+      await expect.poll(() => logo.evaluate(img => img.naturalWidth)).toBeGreaterThan(0)
+    }
     await expect(page.getByRole('button', { name: /Local models Ollama/ })).toBeVisible()
+    await expect(page.getByRole('button', { name: /Connect your AI app/ })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Continue with ChatGPT', exact: true })).toBeFocused()
+    await expect(page.getByText('STEP 1 / 2', { exact: true })).toBeVisible()
     await shot(page, '02-choose-advisor.png')
     const language = page.getByTestId('onboarding-language')
     await language.focus(); await page.keyboard.press('Shift+Tab')
     await expect(page.getByRole('button', { name: 'Set up later' })).toBeFocused()
     await page.getByRole('button', { name: 'Continue with ChatGPT', exact: true }).click()
-    await expect(page.getByRole('heading', { name: 'Find your saves' })).toBeVisible()
-    await expect(page.getByText('3 saves found', { exact: true })).toBeVisible()
+    await expect(page.getByRole('heading', { name: '3 saves found' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Open Companion' })).toBeFocused()
+    await expect(page.getByText('Stellaris / save games')).toBeVisible()
+    await expect(page.getByText(f.saves)).toHaveCount(0)
     await expect(page.getByText('ChatGPT connected', { exact: true })).toBeVisible()
     await shot(page, '13-saves-found.png')
     await page.getByRole('button', { name: 'Show full location' }).click()
-    await expect(page.getByText(f.saves, { exact: true })).toHaveCount(2)
+    await expect(page.locator('[data-onboarding-content] p.break-all')).toHaveText(f.saves)
     await page.getByRole('button', { name: 'Hide full location' }).click()
     await page.getByRole('button', { name: 'Open Companion' }).click()
     const notice = page.getByRole('dialog', { name: 'Using your ChatGPT plan' })
@@ -84,6 +91,21 @@ test('ChatGPT leads, completes automatically, saves the folder, and shows one br
     const settings = await page.evaluate(() => window.electronAPI.getSettings())
     expect(settings.advisorProvider).toBe('chatgpt'); expect(settings.saveDir).toBe(f.saves)
     expect((await page.evaluate(() => window.electronAPI.chatgpt.status())).status.welcomePending).toBe(false)
+    expect(f.backend.getChatRequests()).toHaveLength(0)
+    f.backend.setHealth({ live_situation: { at_war: true } })
+    const welcome = page.locator('.chat-welcome')
+    const briefing = welcome.getByRole('button', { name: 'Get my first briefing' })
+    await expect(briefing).toContainText('United Nations of Earth')
+    await expect(welcome.getByRole('button')).toHaveCount(5)
+    await expect(page.getByRole('button', { name: 'New Chat', exact: true })).toHaveCount(0)
+    await expect(briefing).toHaveAttribute('title', /active wars/)
+    await expect(briefing).toBeInViewport()
+    await briefing.click()
+    await expect(page.getByText('Mock strategic response.', { exact: true })).toBeVisible()
+    expect(f.backend.getChatRequests()).toHaveLength(1)
+    expect(f.backend.getChatRequests()[0]).toMatchObject({ save_id: 'save-1', message: expect.stringContaining('Rank three priorities') })
+    await expect(briefing).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'New Chat', exact: true })).toBeVisible()
   } finally { await f.close() }
 })
 
@@ -115,6 +137,25 @@ test('browser sign-in can reopen, cancellation ignores late work, and skipping k
   } finally { await f.close() }
 })
 
+test('an ineligible ChatGPT account can review OpenRouter without starting a second sign-in', async () => {
+  const f = await fixture()
+  try {
+    const { page, app } = f
+    await start(page)
+    await app.evaluate(({ ipcMain }) => {
+      ipcMain.removeHandler('chatgpt:connect')
+      ipcMain.handle('chatgpt:connect', () => ({ ok: false, code: 'CHATGPT_INELIGIBLE', status: { ready: false } }))
+      globalThis.__routerStarts = 0
+      ipcMain.removeHandler('advisor-provider:connect-openrouter')
+      ipcMain.handle('advisor-provider:connect-openrouter', () => { globalThis.__routerStarts++; return { ok: false } })
+    })
+    await page.getByRole('button', { name: 'Continue with ChatGPT' }).click()
+    await page.getByRole('button', { name: 'Try a free model with OpenRouter' }).click()
+    await expect(page.getByRole('button', { name: 'Sign in and use a free model' })).toBeVisible()
+    expect(await app.evaluate(() => globalThis.__routerStarts)).toBe(0)
+  } finally { await f.close() }
+})
+
 test('cloud key errors recover, drafts survive Back, and failed storage does not advance', async () => {
   const f = await fixture()
   try {
@@ -124,32 +165,42 @@ test('cloud key errors recover, drafts survive Back, and failed storage does not
       ipcMain.removeHandler('advisor-provider:list-models')
       ipcMain.handle('advisor-provider:list-models', (_event, config) => {
         globalThis.__cloudRequests.push(config)
-        return config.apiKey === 'valid-fixture-key' ? { ok: true, models: [{ id: 'fixture-model', name: 'Fixture model', recommended: true }] } : { ok: false, error: 'Invalid API key. Try another key.' }
+        return config.apiKey === 'valid-fixture-key' ? { ok: true, models: [{ id: 'fixture-model', name: 'Fixture model', recommended: true }] } : { ok: false, errorCode: 'PROVIDER_AUTH_FAILED' }
       })
       ipcMain.removeHandler('advisor-provider:test-model')
       ipcMain.handle('advisor-provider:test-model', (_event, config) => ({ ok: true, chronicleReady: true, model: config.model }))
     })
-    await start(page); await page.getByRole('button', { name: /Gemini API key/ }).click()
+    await start(page)
+    await page.getByRole('button', { name: /Gemini API key/ }).click()
     await expect(page.getByRole('button', { name: 'Connect Gemini', exact: true })).toBeDisabled()
     await shot(page, '06-gemini-key.png')
     await page.getByLabel('API key', { exact: true }).fill('invalid-fixture-key')
     await page.getByLabel('API key', { exact: true }).press('Enter')
-    await expect(page.getByText('We couldn’t connect.', { exact: true })).toBeVisible()
+    await expect(page.getByRole('alert')).toContainText('Gemini')
+    await expect(page.locator('#onboarding-api-key')).toBeFocused()
+    await expect(page.locator('#onboarding-api-key')).toHaveAttribute('aria-invalid', 'true')
     await shot(page, '05-connection-error.png')
-    await page.getByRole('button', { name: 'Edit connection details' }).click()
-    await expect(page.getByLabel('API key', { exact: true })).toHaveValue('invalid-fixture-key')
+    await expect(page.getByRole('button', { name: 'Try again', exact: true })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Try a free model with OpenRouter' })).toBeVisible()
+    const key = page.getByLabel('API key', { exact: true })
+    await expect(key).toHaveValue('invalid-fixture-key')
+    await page.keyboard.insertText('replacement-key')
+    await expect(key).toHaveValue('replacement-key')
+    await expect(page.getByRole('alert')).toHaveCount(0)
     await page.getByRole('button', { name: 'Back', exact: true }).click()
-    await page.getByRole('button', { name: /OpenRouter API key/ }).click()
-    await shot(page, '07-openrouter-key.png')
+    await expect(page.getByRole('button', { name: 'Continue with ChatGPT' })).toBeFocused()
+    await page.getByRole('button', { name: /OpenRouter Browser sign-in/ }).click()
+    await expect(page.getByRole('button', { name: 'Use an API key instead' })).toBeVisible()
+    await shot(page, '07-openrouter.png')
     await page.getByRole('button', { name: 'Back', exact: true }).click()
     await page.getByRole('button', { name: /Gemini API key/ }).click()
-    await expect(page.getByLabel('API key', { exact: true })).toHaveValue('invalid-fixture-key')
+    await expect(key).toHaveValue('replacement-key')
     await page.getByLabel('API key', { exact: true }).fill('valid-fixture-key')
     // Override storage only after language and onboarding have finished loading.
     await app.evaluate(({ ipcMain }) => { ipcMain.removeHandler('save-settings'); ipcMain.handle('save-settings', () => ({ success: false })) })
     await page.getByRole('button', { name: 'Connect Gemini', exact: true }).click()
     await expect(page.getByRole('alert')).toHaveText('Could not save your connection. Try again.')
-    await expect(page.locator('[data-onboarding-frame-step="2"]')).toBeVisible()
+    await expect(page.locator('[data-onboarding-frame-step="1"]')).toBeVisible()
     await page.getByRole('button', { name: 'Edit connection details' }).click()
     await expect(page.getByLabel('API key', { exact: true })).toHaveValue('valid-fixture-key')
   } finally { await f.close() }
@@ -160,7 +211,8 @@ test('local models use real discovery and verification; custom endpoints preserv
   const f = await fixture()
   try {
     const { page } = f
-    await start(page); await page.getByRole('button', { name: /Local models Ollama/ }).click()
+    await start(page)
+    await page.getByRole('button', { name: /Local models Ollama/ }).click()
     await shot(page, '08-local-app.png')
     await page.getByRole('radio', { name: 'LM Studio' }).check()
     await page.getByRole('button', { name: 'Connection details' }).click()
@@ -249,7 +301,8 @@ test('a late cloud discovery result cannot activate a provider after skipping', 
       ipcMain.removeHandler('advisor-provider:list-models')
       ipcMain.handle('advisor-provider:list-models', () => new Promise(resolve => { globalThis.__finishDiscovery = () => resolve({ ok: true, models: [{ id: 'fixture' }] }) }))
     })
-    await start(page); await page.getByRole('button', { name: /Gemini API key/ }).click()
+    await start(page)
+    await page.getByRole('button', { name: /Gemini API key/ }).click()
     await page.getByLabel('API key', { exact: true }).fill('fixture-key')
     await page.getByRole('button', { name: 'Connect Gemini', exact: true }).click()
     await expect.poll(() => app.evaluate(() => typeof globalThis.__finishDiscovery)).toBe('function')
@@ -271,7 +324,8 @@ test('one local model advances directly; an empty catalog can recover after load
       ipcMain.removeHandler('advisor-provider:list-models')
       ipcMain.handle('advisor-provider:list-models', (_event, config) => ({ ok: true, models: globalThis.__localModels, baseUrl: config.baseUrl }))
     })
-    await start(page); await page.getByRole('button', { name: /Local models Ollama/ }).click()
+    await start(page)
+    await page.getByRole('button', { name: /Local models Ollama/ }).click()
     await page.getByRole('button', { name: 'Connection details' }).click()
     await page.getByLabel('Server URL').fill(server.baseUrl)
     await page.getByRole('button', { name: 'Save & connect' }).click()
@@ -283,14 +337,46 @@ test('one local model advances directly; an empty catalog can recover after load
   } finally { await f.close(); await server.close() }
 })
 
+test('save discovery overlaps provider setup without changing focus or saving the folder', async () => {
+  const f = await fixture()
+  try {
+    const { page, app } = f
+    await expect(page.getByRole('button', { name: 'Continue with ChatGPT', exact: true })).toBeFocused()
+    await app.evaluate(({ ipcMain }) => {
+      ipcMain.removeHandler('onboarding:detect-saves')
+      globalThis.__scans = 0
+      ipcMain.handle('onboarding:detect-saves', () => new Promise(resolve => {
+        globalThis.__scans++
+        globalThis.__finishScan = () => resolve({ found: true, directory: '/fictional', saveCount: 1, latest: { name: 'test.sav' } })
+      }))
+    })
+    await page.reload()
+    await start(page)
+    await expect.poll(() => app.evaluate(() => globalThis.__scans)).toBe(1)
+    await page.getByRole('button', { name: /Gemini API key/ }).click()
+    await expect(page.locator('#onboarding-api-key')).toBeFocused()
+    await page.locator('#onboarding-language').focus()
+    await app.evaluate(() => globalThis.__finishScan())
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    await expect(page.locator('#onboarding-language')).toBeFocused()
+    await page.getByRole('button', { name: 'Back', exact: true }).click()
+    await page.getByRole('button', { name: 'Set up later' }).click()
+    await expect(page.getByText('test.sav')).toBeVisible()
+    expect(await app.evaluate(() => globalThis.__scans)).toBe(1)
+    expect((await page.evaluate(() => window.electronAPI.getSettings())).saveDir).not.toBe('/fictional')
+  } finally { await f.close() }
+})
+
 test('save scanning can go Back safely, choose a folder, and recover a failed completion', async () => {
   const f = await fixture()
   try {
     const { page, app } = f
+    await expect(page.getByRole('button', { name: 'Continue with ChatGPT', exact: true })).toBeFocused()
     await app.evaluate(({ ipcMain }) => {
       ipcMain.removeHandler('onboarding:detect-saves')
       ipcMain.handle('onboarding:detect-saves', () => new Promise(resolve => { globalThis.__finishScan = () => resolve({ found: false, directory: null, saveCount: 0, latest: null }) }))
     })
+    await page.reload()
     await start(page); await page.getByRole('button', { name: 'Set up later' }).click()
     await expect(page.getByText('Finding Stellaris saves…', { exact: true })).toBeVisible()
     await shot(page, '12-saves-scanning.png')
@@ -333,7 +419,8 @@ test('OpenRouter can recover by choosing another model, and Gemini saves only af
       ipcMain.removeHandler('advisor-provider:test-model')
       ipcMain.handle('advisor-provider:test-model', (_event, config) => ({ ok: true, chronicleReady: config.provider === 'gemini' || config.model === 'compatible-model', model: config.model }))
     })
-    await start(page); await page.getByRole('button', { name: /OpenRouter API key/ }).click()
+    await start(page); await page.getByRole('button', { name: /OpenRouter Browser sign-in/ }).click()
+    await page.getByRole('button', { name: 'Use an API key instead' }).click()
     await page.getByLabel('API key', { exact: true }).fill('valid-fixture-key')
     await page.getByRole('button', { name: 'Connect OpenRouter', exact: true }).click()
     await expect(page.getByRole('radio', { name: 'Limited model' })).toBeChecked()
@@ -377,7 +464,8 @@ test('OpenRouter onboarding preserves an unlisted saved alias through discovery 
       })
     })
     await start(page)
-    await page.getByRole('button', { name: /OpenRouter API key/ }).click()
+    await page.getByRole('button', { name: /OpenRouter Browser sign-in/ }).click()
+    await page.getByRole('button', { name: 'Use an API key instead' }).click()
     await page.getByLabel('API key', { exact: true }).fill('fixture-key')
     await page.getByRole('button', { name: 'Connect OpenRouter', exact: true }).click()
     await expect(page.getByRole('radio', { name: 'provider/saved-alias', exact: true })).toBeChecked()
@@ -437,7 +525,7 @@ for (const bootstrap of ['delayed', 'failed']) {
       } else {
         await expect(page.getByRole('alert')).toHaveText('Could not load your saved connection. Try again, or set up later to keep your current settings.')
       }
-      await expect(page.getByRole('button', { name: /OpenRouter API key/ })).toHaveCount(0)
+      await expect(page.getByRole('button', { name: /OpenRouter Browser sign-in/ })).toHaveCount(0)
       expect(await app.evaluate(() => globalThis.__catalogCalls)).toBe(0)
       expect(await app.evaluate(() => globalThis.__testedModels)).toEqual([])
       expect(JSON.parse(await fs.readFile(path.join(f.profile, 'settings.json'), 'utf8')).advisorModel).toBe('provider/saved-alias')
@@ -446,7 +534,8 @@ for (const bootstrap of ['delayed', 'failed']) {
         for (const resolve of globalThis.__pendingSettings) resolve()
       })
       if (bootstrap === 'failed') await page.getByRole('button', { name: 'Try again', exact: true }).click()
-      await page.getByRole('button', { name: /OpenRouter API key/ }).click()
+      await page.getByRole('button', { name: /OpenRouter Browser sign-in/ }).click()
+      await page.getByRole('button', { name: 'Use an API key instead' }).click()
       await page.getByLabel('API key', { exact: true }).fill('fixture-key')
       await page.getByRole('button', { name: 'Connect OpenRouter', exact: true }).click()
       await expect(page.getByRole('radio', { name: 'provider/saved-alias', exact: true })).toBeChecked()
@@ -457,6 +546,57 @@ for (const bootstrap of ['delayed', 'failed']) {
     } finally { await f.close() }
   })
 }
+
+test('OpenRouter free sign-in ignores paid defaults and retries without ever probing a paid model', async () => {
+  const f = await fixture({ saves: 1, settings: { advisorProvider: 'openrouter', advisorModel: 'fixture/paid' } })
+  try {
+    const { app, page } = f
+    await app.evaluate(({ ipcMain }) => {
+      const free = {
+        id: 'fixture/text:free', name: 'Free text', contextLength: 32768, outputModalities: ['text'],
+        pricing: { inputPerMillion: 0, outputPerMillion: 0 },
+      }
+      let attempts = 0
+      globalThis.__probes = []
+      globalThis.__saved = []
+      const handlers = {
+        'advisor-provider:connect-openrouter': () => ({ ok: true, credentialId: 'opaque-id' }),
+        'advisor-provider:list-models': () => ({
+          ok: true, suggestedModel: 'fixture/paid', models: [
+            { ...free, id: 'fixture/paid', recommended: true },
+            { ...free, id: 'fixture/unknown:free', pricing: undefined },
+            { ...free, id: 'fixture/small:free', contextLength: 8192 },
+            { ...free, id: 'fixture/image:free', outputModalities: ['image'] },
+            { ...free, id: 'fixture/costly:free', pricing: { inputPerMillion: 0, outputPerMillion: 1 } },
+            ...(attempts++ ? [free] : []),
+          ],
+        }),
+        'advisor-provider:test-model': (_event, config) => {
+          globalThis.__probes.push(config)
+          return { ok: true, chronicleReady: true, model: 'fixture/resolved' }
+        },
+        'save-settings': (_event, settings) => { globalThis.__saved.push(settings); return { success: true } },
+      }
+      for (const [channel, handler] of Object.entries(handlers)) {
+        ipcMain.removeHandler(channel)
+        ipcMain.handle(channel, handler)
+      }
+    })
+    await start(page)
+    await page.getByRole('button', { name: /OpenRouter Browser sign-in/ }).click()
+    await page.getByRole('button', { name: 'Sign in and use a free model' }).click()
+    await expect(page.getByRole('alert')).toContainText('No free text model')
+    expect(await app.evaluate(() => [globalThis.__probes, globalThis.__saved])).toEqual([[], []])
+    await page.getByRole('button', { name: 'Try again', exact: true }).click()
+    await expect(page.getByText('OpenRouter connected', { exact: true })).toBeVisible()
+    const [probes, saved] = await app.evaluate(() => [globalThis.__probes, globalThis.__saved])
+    expect(probes).toHaveLength(1)
+    expect(probes[0]).toMatchObject({ credentialId: 'opaque-id', model: 'fixture/text:free' })
+    expect(saved).toHaveLength(1)
+    expect(saved[0]).toMatchObject({ advisorProvider: 'openrouter', advisorModel: 'fixture/text:free',
+      openRouterCredentialId: 'opaque-id', chronicleRefreshMode: 'manual' })
+  } finally { await f.close() }
+})
 
 test('OpenRouter browser credentials stay opaque and late sign-in cannot save after cancellation', async () => {
   const f = await fixture()
@@ -476,15 +616,18 @@ test('OpenRouter browser credentials stay opaque and late sign-in cannot save af
         ipcMain.removeHandler(channel)
         ipcMain.handle(channel, (_event, config) => {
           globalThis.__browserConfigs.push(config)
-          return { ok: true, models: [{ id: 'browser-model', name: 'Browser model' }], chronicleReady: true, model: 'browser-model' }
+          return { ok: true, models: [{ id: 'browser-model', name: 'Browser model', pricing: { inputPerMillion: 1, outputPerMillion: 3 } }], chronicleReady: true, model: 'browser-model' }
         })
       }
       ipcMain.removeHandler('save-settings')
       ipcMain.handle('save-settings', (_event, values) => { globalThis.__browserSaves.push(values); return { success: true } })
     })
     await start(page)
-    await page.getByRole('button', { name: /OpenRouter API key/ }).click()
+    await page.getByRole('button', { name: /OpenRouter Browser sign-in/ }).click()
     await page.getByRole('button', { name: 'Sign in with OpenRouter', exact: true }).click()
+    await expect(page.getByText(/Per million tokens/)).toBeVisible()
+    expect(await app.evaluate(() => globalThis.__browserConfigs.length)).toBe(1)
+    await page.getByRole('button', { name: 'Use this model' }).click()
     await expect(page.getByRole('heading', { name: 'Find your saves' })).toBeVisible()
     const first = await app.evaluate(() => ({ saved: globalThis.__browserSaves, requests: globalThis.__browserConfigs }))
     expect(first.saved).toHaveLength(1)
@@ -492,7 +635,7 @@ test('OpenRouter browser credentials stay opaque and late sign-in cannot save af
     expect(first.requests).toHaveLength(2)
     for (const request of first.requests) expect(request).toMatchObject({ provider: 'openrouter', credentialId: 'opaque-fixture-id' })
     await page.getByRole('button', { name: 'Back', exact: true }).click()
-    await page.getByRole('button', { name: /OpenRouter API key/ }).click()
+    await page.getByRole('button', { name: /OpenRouter Browser sign-in/ }).click()
     await app.evaluate(() => { globalThis.__holdRouterSignIn = true })
     await page.getByRole('button', { name: 'Sign in with OpenRouter', exact: true }).click()
     await expect(page.getByText('Finish signing in in your browser', { exact: true })).toBeVisible()
@@ -557,7 +700,7 @@ test('DeepSeek onboarding prioritizes zh-Hans card order, supports Back from mod
     })
     await expect(connectDeepSeek).toBeDisabled()
     await page.locator('#onboarding-api-key').fill('sk-deepseek-onboarding')
-    await connectDeepSeek.click()
+    await page.getByRole('button', { name: zhHans.onboarding.ai.chooseModel, exact: true }).click()
 
     await expect(page.getByRole('radio', { name: 'deepseek-flash', exact: true })).toBeChecked()
     await expect(page.getByRole('radio', { name: 'deepseek-v4-pro', exact: true })).toBeVisible()
@@ -565,7 +708,7 @@ test('DeepSeek onboarding prioritizes zh-Hans card order, supports Back from mod
     // Back from the DeepSeek model picker must return to DeepSeek key entry with the draft intact.
     await page.getByRole('button', { name: zhHans.onboarding.actions.back, exact: true }).click()
     await expect(page.locator('#onboarding-api-key')).toHaveValue('sk-deepseek-onboarding')
-    await connectDeepSeek.click()
+    await page.getByRole('button', { name: zhHans.onboarding.ai.chooseModel, exact: true }).click()
 
     await expect(page.getByRole('radio', { name: 'deepseek-flash', exact: true })).toBeChecked()
     await page.getByRole('button', { name: zhHans.onboarding.slim.refreshModels, exact: true }).click()
@@ -606,5 +749,41 @@ test('DeepSeek onboarding prioritizes zh-Hans card order, supports Back from mod
     expect(settings.advisorProvider).toBe('deepseek')
     expect(settings.advisorModel).toBe('deepseek-flash')
     expect(settings.deepSeekApiKeySet).toBe(true)
+  } finally { await f.close() }
+})
+
+test('DeepSeek quick connect checks only the advertised default and asks before using an alternative', async () => {
+  const f = await fixture()
+  try {
+    const { app, page } = f
+    await app.evaluate(({ ipcMain }) => {
+      globalThis.__deepProbes = []
+      let count = 0
+      ipcMain.removeHandler('advisor-provider:list-models')
+      ipcMain.handle('advisor-provider:list-models', () => {
+        const other = { id: 'deepseek-v4-pro', name: 'Pro' }
+        return count++ ? { ok: true, suggestedModel: 'deepseek-flash', models: [other, { id: 'deepseek-flash', name: 'Flash' }] }
+          : { ok: true, suggestedModel: other.id, models: [other] }
+      })
+      ipcMain.removeHandler('advisor-provider:test-model')
+      ipcMain.handle('advisor-provider:test-model', (_event, config) => {
+        globalThis.__deepProbes.push(config.model)
+        return { ok: true, chronicleReady: true }
+      })
+    })
+    await start(page)
+    await page.getByRole('button', { name: /DeepSeek API key/ }).click()
+    await page.locator('#onboarding-api-key').fill('fixture')
+    await page.getByRole('button', { name: 'Connect DeepSeek' }).click()
+    await expect(page.getByRole('radio', { name: 'Pro' })).toBeVisible()
+    expect(await app.evaluate(() => globalThis.__deepProbes)).toEqual([])
+    await page.getByRole('button', { name: 'Back', exact: true }).click()
+    await page.reload()
+    await page.getByRole('button', { name: /DeepSeek API key/ }).click()
+    await page.locator('#onboarding-api-key').fill('fixture')
+    await page.getByRole('button', { name: 'Connect DeepSeek' }).click()
+    await expect(page.getByText('DeepSeek connected', { exact: true })).toBeVisible()
+    expect(await app.evaluate(() => globalThis.__deepProbes)).toEqual(['deepseek-flash'])
+    expect((await page.evaluate(() => window.electronAPI.getSettings())).advisorModel).toBe('deepseek-flash')
   } finally { await f.close() }
 })

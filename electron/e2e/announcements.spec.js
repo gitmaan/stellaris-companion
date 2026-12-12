@@ -187,7 +187,6 @@ test('first-run onboarding finishes before transmissions are opened or marked re
     await expect(page.getByRole('button', { name: /Transmissions/ })).toBeAttached()
     await expect(page.getByRole('heading', { name: item.title })).toHaveCount(0)
     expect(await readIds(page)).toEqual([])
-    await page.getByRole('button', { name: 'Get started', exact: true }).click()
     await page.getByRole('button', { name: 'Set up later', exact: true }).click()
     await page.getByRole('heading', { name: 'Find your saves', exact: true }).waitFor()
     expect(await readIds(page)).toEqual([])

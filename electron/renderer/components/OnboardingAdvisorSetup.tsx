@@ -4,12 +4,20 @@ import type { AdvisorProvider, Settings } from '../hooks/useSettings'
 import { useChatGPT } from '../hooks/useChatGPT'
 import { HUDButton } from './hud/HUDButton'
 import { OnboardingIcon, OnboardingSpinner } from './OnboardingFrame'
-import chatgptLogo from '../assets/chatgpt-logo-white.svg'
+import { ProviderLogo } from './ProviderLogo'
 import modelCatalog from '../../../stellaris_companion/model_catalog.json'
 
-type View = 'choice' | 'gemini' | 'openrouter' | 'deepseek' | 'local' | 'models' | 'details' | 'custom' | 'connecting' | 'error'
+type View = 'choice' | 'routerStart' | 'gemini' | 'openrouter' | 'deepseek' | 'local' | 'models' | 'details' | 'custom' | 'connecting' | 'error'
 type Draft = { apiKey: string; baseUrl: string; model: string; credentialId?: string }
-type Model = { id: string; name: string; recommended?: boolean; updatePolicy?: 'latest_stable'; resolvedModel?: string; resolvedName?: string }
+type ListModels = NonNullable<Window['electronAPI']>['advisorProviders']['listModels']
+type Model = NonNullable<Awaited<ReturnType<ListModels>>['models']>[number]
+
+// Keep the concrete free ID. A paid alias or router can change destination later.
+function freeTextModel(models: Model[]) {
+  return models.find(model => model.id.endsWith(':free') && !model.updatePolicy
+    && model.pricing?.inputPerMillion === 0 && model.pricing.outputPerMillion === 0
+    && (model.contextLength ?? 0) >= 32768 && model.outputModalities?.includes('text'))
+}
 const presets = { ollama: 'http://127.0.0.1:11434/v1', lm_studio: 'http://127.0.0.1:1234/v1' }
 const customUrlHint = 'http://127.0.0.1:8080/v1'
 const isOpenAI = (url: string) => url.trim().replace(/\/+$/, '') === modelCatalog.openai.baseUrl
@@ -38,7 +46,7 @@ const errorKeys: Record<string, string> = {
 }
 
 // The controller lives in the wizard, so navigating to saves and back keeps drafts.
-export function useOnboardingAdvisor(onConnected: (provider: AdvisorProvider, info?: { advisorOnly?: boolean }) => void) {
+export function useOnboardingAdvisor(onConnected: (provider: AdvisorProvider, info?: { advisorOnly?: boolean; manualChronicle?: boolean }) => void) {
   const { t } = useTranslation()
   const { status, accept } = useChatGPT()
   const [view, setView] = useState<View>('choice')
@@ -52,6 +60,7 @@ export function useOnboardingAdvisor(onConnected: (provider: AdvisorProvider, in
   const [models, setModels] = useState<Model[]>([])
   const [catalogLoaded, setCatalogLoaded] = useState(false)
   const [error, setError] = useState('')
+  const [failureCode, setFailureCode] = useState<string>()
   const [pendingAdvisorOnly, setPendingAdvisorOnly] = useState<{
     selected: AdvisorProvider
     model: string
@@ -87,15 +96,21 @@ export function useOnboardingAdvisor(onConnected: (provider: AdvisorProvider, in
     return () => { live = false; request.current++; if (browserPending.current) void window.electronAPI?.advisorProviders.cancelOpenRouter() }
   }, [settingsAttempt])
   function update(field: keyof Draft, value: string) {
+    if (field === 'apiKey') setError('')
     setDrafts(current => ({ ...current, [provider]: { ...current[provider], [field]: value, ...(field === 'apiKey' ? { credentialId: undefined } : {}) } }))
   }
   function choose(next: AdvisorProvider, nextView: View) {
     request.current++
+    if (nextView === 'openrouter' && drafts.openrouter.credentialId) {
+      update('credentialId', '')
+      void window.electronAPI?.advisorProviders.cancelOpenRouter()
+    }
     setProvider(next); setView(nextView); setError(''); setPendingAdvisorOnly(null); setModels([]); setCatalogLoaded(false)
   }
   async function cancel() {
     request.current++
-    if (browserPending.current) {
+    if (browserPending.current || (provider === 'openrouter' && drafts.openrouter.credentialId)) {
+      update('credentialId', '')
       browserPending.current = false; setBrowserConnecting(false)
       await window.electronAPI?.advisorProviders.cancelOpenRouter()
     }
@@ -106,25 +121,28 @@ export function useOnboardingAdvisor(onConnected: (provider: AdvisorProvider, in
     }
     setView('choice'); setError(''); setPendingAdvisorOnly(null)
   }
-  function fail(id: number, message: string) {
+  function fail(id: number, message: string, code?: string) {
     if (id !== request.current) return
-    setError(message); setView('error')
+    setFailureCode(code)
+    setError(message)
+    const keyEntry = ['gemini', 'deepseek', 'openrouter'].includes(returnView.current)
+    setView(code === 'PROVIDER_AUTH_FAILED' && keyEntry ? returnView.current : 'error')
   }
   function providerError(selected: AdvisorProvider, result?: { errorCode?: string; error?: string } | null) {
     const key = result?.errorCode ? errorKeys[result.errorCode] : undefined
     return key ? t(`chat.errors.${key}`, { provider: providerName(selected) }) : result?.error || t('onboarding.slim.connectionHelp')
   }
-  async function persist(id: number, selected: AdvisorProvider, model: string, baseUrl: string, credentialId?: string, info?: { advisorOnly?: boolean }) {
+  async function persist(id: number, selected: AdvisorProvider, model: string, baseUrl: string, credentialId?: string, info?: { advisorOnly?: boolean; manualChronicle?: boolean }) {
     if (id !== request.current) return
     setSaving(true)
     try {
-      const key = drafts[selected].apiKey.trim()
+      const key = credentialId ? '' : drafts[selected].apiKey.trim()
       const values: Partial<Settings> & { openRouterCredentialId?: string } = {
         advisorProvider: selected,
         advisorModel: model,
         advisorBaseUrl: baseUrl,
-        // Disable automatic background Chronicle generation when opting into a prose-only model.
-        ...(info?.advisorOnly ? { chronicleRefreshMode: 'manual' } : {}),
+        // Keep free requests for the player and avoid background work on prose-only models.
+        ...(info?.advisorOnly || info?.manualChronicle ? { chronicleRefreshMode: 'manual' } : {}),
       }
       if (key) {
         if (selected === 'gemini') values.googleApiKey = key
@@ -135,14 +153,20 @@ export function useOnboardingAdvisor(onConnected: (provider: AdvisorProvider, in
       if (selected === 'openrouter' && credentialId) { values.openRouterCredentialId = credentialId; values.openRouterApiKey = '' }
       const result = await window.electronAPI?.saveSettings(values)
       if (!result?.success) throw new Error('save')
-      if (id === request.current) { setPendingAdvisorOnly(null); setView('choice'); connected.current(selected, info) }
+      if (id === request.current) {
+        if (selected === 'openrouter' && credentialId) {
+          setStoredKeys(current => ({ ...current, openrouter: true }))
+          setDrafts(current => ({ ...current, openrouter: { ...current.openrouter, credentialId: undefined, model } }))
+        }
+        setPendingAdvisorOnly(null); setView('choice'); connected.current(selected, info)
+      }
     } catch { setPendingAdvisorOnly(null); fail(id, t('onboarding.slim.saveError')) }
     finally { setSaving(false) }
   }
   async function startChatGPT() {
     if (settingsState !== 'ready') return
     const id = ++request.current
-    setProvider('chatgpt'); setView('connecting'); setError(''); setPendingAdvisorOnly(null); returnView.current = 'choice'
+    setModels([]); setProvider('chatgpt'); setView('connecting'); setError(''); setPendingAdvisorOnly(null); returnView.current = 'choice'
     retry.current = () => void startChatGPT()
     try {
       const api = window.electronAPI?.chatgpt
@@ -151,13 +175,13 @@ export function useOnboardingAdvisor(onConnected: (provider: AdvisorProvider, in
       if (id !== request.current) return
       accept(result)
       if (result.ok && result.status.ready) { setView('choice'); connected.current('chatgpt') }
-      else fail(id, t(`chatgpt.errors.${result.code || 'CHATGPT_UNAVAILABLE'}`))
+      else fail(id, t(`chatgpt.errors.${result.code || 'CHATGPT_UNAVAILABLE'}`), result.code)
     } catch { fail(id, t('chatgpt.errors.CHATGPT_UNAVAILABLE')) }
   }
-  async function connectModel(id: number, selected: AdvisorProvider, model: string, baseUrl: string, credentialId = drafts[selected].credentialId) {
-    const result = await window.electronAPI?.advisorProviders.testModel({ provider: selected, model, baseUrl, apiKey: drafts[selected].apiKey.trim() || undefined, credentialId })
+  async function connectModel(id: number, selected: AdvisorProvider, model: string, baseUrl: string, credentialId = drafts[selected].credentialId, manualChronicle = false) {
+    const result = await window.electronAPI?.advisorProviders.testModel({ provider: selected, model, baseUrl, apiKey: credentialId ? undefined : drafts[selected].apiKey.trim() || undefined, credentialId })
     if (id !== request.current) return
-    if (!result?.ok) { setPendingAdvisorOnly(null); fail(id, providerError(selected, result)); return }
+    if (!result?.ok) { setPendingAdvisorOnly(null); fail(id, providerError(selected, result), result?.errorCode); return }
     if (!result.chronicleReady) {
       if (result.advisorReady !== false) {
         setPendingAdvisorOnly({
@@ -175,7 +199,7 @@ export function useOnboardingAdvisor(onConnected: (provider: AdvisorProvider, in
     setPendingAdvisorOnly(null)
     // A provider may report a resolved snapshot or routing ID. Keep the user's
     // requested model/alias; a connection check must not change their selection.
-    await persist(id, selected, selected === 'gemini' ? '' : model, result.baseUrl || baseUrl, credentialId)
+    await persist(id, selected, selected === 'gemini' ? '' : model, result.baseUrl || baseUrl, credentialId, { manualChronicle })
   }
   async function continueAdvisorOnly() {
     if (!pendingAdvisorOnly || saving) return
@@ -188,14 +212,16 @@ export function useOnboardingAdvisor(onConnected: (provider: AdvisorProvider, in
     selected = provider,
     origin: View = view,
     draft = drafts[selected],
-    options?: { refreshOnly?: boolean },
+    options?: { refreshOnly?: boolean; freeOnly?: boolean },
   ) {
     // Do not capture an empty draft while the saved selection is still loading.
     if (settingsState !== 'ready') return
     if ((selected === 'gemini' || selected === 'openrouter' || selected === 'deepseek') && !draft.apiKey.trim() && !storedKeys[selected] && !draft.credentialId) return
     if (selected === 'custom' && (!draft.baseUrl.trim() || (!draft.model.trim() && !isOpenAI(draft.baseUrl)))) return
     const id = ++request.current
-    returnView.current = origin === 'models' ? providerOrigin(selected) : origin
+    returnView.current = selected === 'openrouter' && draft.credentialId
+      ? 'routerStart'
+      : origin === 'models' ? providerOrigin(selected) : origin
     setError(''); setPendingAdvisorOnly(null); setView('connecting')
     retry.current = () => void connect(selected, origin, draft, options)
     try {
@@ -206,9 +232,15 @@ export function useOnboardingAdvisor(onConnected: (provider: AdvisorProvider, in
       const result = await window.electronAPI?.advisorProviders.listModels({ provider: selected,
         baseUrl: draft.baseUrl.trim() || undefined, apiKey: draft.apiKey.trim() || undefined, credentialId: draft.credentialId })
       if (id !== request.current) return
-      if (!result?.ok) { fail(id, providerError(selected, result)); return }
+      if (!result?.ok) { fail(id, providerError(selected, result), result?.errorCode); return }
       if (selected === 'gemini') { await connectModel(id, selected, '', ''); return }
       const found = result.models || []
+      if (selected === 'openrouter' && options?.freeOnly) {
+        const model = freeTextModel(found)
+        if (!model) { fail(id, t('onboarding.slim.freeUnavailable')); return }
+        await connectModel(id, selected, model.id, result.baseUrl || draft.baseUrl, draft.credentialId, true)
+        return
+      }
       setModels(found)
       setCatalogLoaded(true)
       if (!found.length && !draft.model) { fail(id, t('onboarding.slim.noModels')); return }
@@ -217,14 +249,23 @@ export function useOnboardingAdvisor(onConnected: (provider: AdvisorProvider, in
       const model = draft.model || suggested?.id || ''
       const baseUrl = result.baseUrl || draft.baseUrl
       setDrafts(current => ({ ...current, [selected]: { ...current[selected], model, baseUrl } }))
-      if (options?.refreshOnly || found.length > 1 || !found.some(item => item.id === model)) { setView('models'); return }
+      // Only auto-check the advertised Flash alias. Preserve saved choices for review.
+      const autoCheck = selected === 'deepseek'
+        ? model === modelCatalog.deepseek.defaultModel && model === result.suggestedModel
+        : selected !== 'openrouter' && found.length === 1
+      if (options?.refreshOnly || !autoCheck || !found.some(item => item.id === model)) {
+        setView('models')
+        return
+      }
       await connectModel(id, selected, model, baseUrl, draft.credentialId)
     } catch { fail(id, t('onboarding.slim.connectionHelp')) }
   }
-  async function connectBrowser() {
+  async function connectBrowser(freeOnly = false) {
     if (settingsState !== 'ready') return
     const id = ++request.current
-    returnView.current = 'openrouter'; setError(''); setView('connecting')
+    returnView.current = 'routerStart'
+    retry.current = () => void connectBrowser(freeOnly)
+    setModels([]); setError(''); setView('connecting')
     browserPending.current = true; setBrowserConnecting(true)
     try {
       const result = await window.electronAPI?.advisorProviders.connectOpenRouter()
@@ -233,11 +274,11 @@ export function useOnboardingAdvisor(onConnected: (provider: AdvisorProvider, in
       if (!result?.ok || !result.credentialId) { fail(id, t('onboarding.slim.connectionHelp')); return }
       const draft = { ...drafts.openrouter, apiKey: '', credentialId: result.credentialId }
       setDrafts(current => ({ ...current, openrouter: draft }))
-      await connect('openrouter', 'openrouter', draft)
+      await connect('openrouter', 'routerStart', draft, { freeOnly })
     } catch { fail(id, t('onboarding.slim.connectionHelp')) }
     finally { if (id === request.current) { browserPending.current = false; setBrowserConnecting(false) } }
   }
-  return { view, provider, draft: drafts[provider], storedKey: storedKeys[provider], models, catalogLoaded, error, pendingAdvisorOnly, status,
+  return { view, provider, draft: drafts[provider], storedKey: storedKeys[provider], models, catalogLoaded, error, failureCode, pendingAdvisorOnly, status,
     saving, cancelling, browserConnecting, settingsState, update, choose, cancel, startChatGPT, connect, connectBrowser, continueAdvisorOnly,
     retrySettings: () => setSettingsAttempt(current => current + 1),
     retry: () => retry.current(),
@@ -263,23 +304,22 @@ export function onboardingAdvisorTitle(controller: Controller, t: (key: string, 
       : provider === 'custom' ? t('onboarding.slim.customEndpoint')
         : t('onboarding.slim.connectProvider', { provider: providerName(provider) })
 }
-export function OnboardingAdvisorContent({ controller: c, onSkip, onConnectAIApps }: { controller: Controller; onSkip: () => void; onConnectAIApps?: () => void }) {
+export function OnboardingAdvisorContent({ controller: c, onSkip }: { controller: Controller; onSkip: () => void }) {
   const { t, i18n } = useTranslation()
   const { view, provider, draft } = c
   const [modelSearch, setModelSearch] = useState('')
   const [recommendedOnly, setRecommendedOnly] = useState(false)
   useEffect(() => { setModelSearch(''); setRecommendedOnly(false) }, [provider])
+  const price = (value: number) => value.toLocaleString(i18n.language, { style: 'currency', currency: 'USD', maximumSignificantDigits: 6 })
   const listedSelection = c.models.find(model => model.id === draft.model)
   const modelPool = recommendedOnly ? c.models.filter(model => model.recommended) : c.models
   const modelChoices = modelPool.filter(model => `${model.name} ${model.id}`.toLowerCase().includes(modelSearch.toLowerCase())).slice(0, 60)
   if (draft.model && !modelChoices.some(model => model.id === draft.model))
     modelChoices.unshift(listedSelection || { id: draft.model, name: draft.model })
   const cloud = provider === 'gemini' || provider === 'openrouter' || provider === 'deepseek'
-  const otherOptions: readonly (readonly [AdvisorProvider, View])[] = (i18n.resolvedLanguage || i18n.language) === 'zh-Hans'
-    ? [['deepseek', 'deepseek'], ['gemini', 'gemini'], ['openrouter', 'openrouter'], ['ollama', 'local']]
-    : [['gemini', 'gemini'], ['deepseek', 'deepseek'], ['openrouter', 'openrouter'], ['ollama', 'local']]
-  const keyField = <Field label={t('onboarding.provider.keyLabel')} id="onboarding-api-key" type="password" value={draft.apiKey}
-    placeholder={c.storedKey ? t('onboarding.slim.savedKey') : provider === 'gemini' ? 'AIza...' : provider === 'deepseek' ? 'sk-…' : 'sk-or-…'} onChange={value => c.update('apiKey', value)} />
+  const keyProviders = (i18n.resolvedLanguage || i18n.language) === 'zh-Hans'
+    ? ['deepseek', 'gemini'] as const : ['gemini', 'deepseek'] as const
+  const optionClass = 'flex min-h-14 min-w-0 items-center gap-3 rounded-lg border border-white/15 bg-bg-tertiary/35 px-3 py-2 text-left outline-none hover:border-accent-cyan/50 focus-visible:ring-2 focus-visible:ring-accent-cyan'
   if (c.settingsState === 'loading') return <div role="status" className="flex flex-1 items-center justify-center gap-3 text-sm text-text-secondary">
     <OnboardingSpinner />{t('onboarding.slim.loadingSettings')}
   </div>
@@ -287,35 +327,44 @@ export function OnboardingAdvisorContent({ controller: c, onSkip, onConnectAIApp
     <p role="alert" className="text-sm text-text-secondary">{t('onboarding.slim.settingsLoadError')}</p>
     <button type="button" className={linkClass} onClick={c.retrySettings}>{t('chatgpt.tryAgain')}</button>
   </div>
-  if (view === 'choice') return <div className="my-auto flex flex-col gap-3 py-0.5">
-    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-accent-cyan/35 bg-accent-cyan/[0.04] p-3">
-      <div className="flex min-w-0 items-center gap-3">
-        <img src={chatgptLogo} alt="" className="h-8 w-8 shrink-0" />
-        <div><div className="flex flex-wrap items-center gap-2.5"><p className="text-lg font-semibold leading-6">{providerName('chatgpt')}</p>
-          <span className="rounded border border-accent-cyan/30 bg-accent-cyan/10 px-2 py-0.5 font-mono text-xs text-accent-cyan">{t('onboarding.slim.recommended')}</span></div>
-          <p className="mt-0.5 text-sm leading-5 text-text-secondary">{t('onboarding.slim.planHint')}</p></div>
+  if (view === 'choice') return <div className="onboarding-options my-auto flex flex-col gap-4 p-1">
+    <p className="text-base leading-6 text-text-primary">{t('onboarding.welcome.description')}</p>
+    <div className="space-y-2">
+      <div className="onboarding-feature flex flex-wrap items-center justify-between gap-3 rounded-lg border border-accent-cyan/35 bg-accent-cyan/[0.05] p-3">
+        <div className="flex items-center gap-3">
+          <ProviderLogo provider="chatgpt" className="hidden h-8 w-8 min-[650px]:block" />
+          <div>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="text-lg font-semibold">{providerName('chatgpt')}</span>
+              <span className="rounded border border-accent-cyan/30 bg-accent-cyan/10 px-2 py-0.5 font-mono text-xs text-accent-cyan">{t('chatgpt.recommended')}</span>
+            </div>
+            <p className="text-sm text-text-primary/75">{t('onboarding.slim.planHint')}</p>
+          </div>
+        </div>
+        <button data-onboarding-primary="true" type="button" onClick={() => void c.startChatGPT()} aria-describedby="chatgpt-disclosure"
+          className="flex min-h-11 w-full items-center justify-center gap-2.5 rounded-lg bg-black px-4 py-2 text-base font-medium text-white ring-1 ring-white/20 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan min-[520px]:w-auto">
+          <ProviderLogo provider="chatgpt" className="h-5 w-5" />{t('chatgpt.continue')}
+        </button>
       </div>
-      <button type="button" onClick={() => void c.startChatGPT()} className="flex min-h-10 w-full items-center justify-center gap-2.5 rounded-lg bg-black px-4 py-2 font-sans text-sm font-medium text-white outline-none ring-1 ring-white/20 hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-accent-cyan min-[700px]:w-[252px]">
-        <img src={chatgptLogo} alt="" className="h-5 w-5" />{t('chatgpt.continue')}
-      </button>
+      <p id="chatgpt-disclosure" className="text-sm leading-5 text-text-primary/75">{t('onboarding.slim.chatgptDisclosure')}</p>
     </div>
-    <p className="text-xs leading-4 text-text-secondary">{t('onboarding.slim.chatgptDisclosure')}</p>
-    <div className="space-y-2"><p className="font-mono text-xs leading-4 tracking-widest text-text-secondary uppercase">{t('onboarding.slim.otherOptions')}</p>
-      <div className="grid grid-cols-1 gap-2 min-[600px]:grid-cols-2">
-        {otherOptions.map(([id, next]) => <button key={id} type="button" onClick={() => c.choose(id, next)}
-          className="flex min-h-[54px] min-w-0 items-center gap-3 rounded-lg border border-white/[0.14] bg-bg-tertiary/35 px-3 py-2 text-left outline-none hover:border-accent-cyan/50 focus-visible:ring-2 focus-visible:ring-accent-cyan">
-          <OnboardingIcon kind={id} className="h-5 w-5 text-text-primary" /><div className="min-w-0"><p className="text-sm font-medium leading-5">{id === 'ollama' ? t('onboarding.slim.localModels') : providerName(id)}</p>
-            <p className="text-xs leading-4 text-text-secondary">{id === 'ollama' ? t('onboarding.slim.localApps') : t('onboarding.slim.apiKeyHint')}</p></div>
-        </button>)}
-      </div>
-      <div className="flex flex-wrap justify-between gap-3">
-        <button type="button" className={`${linkClass} text-text-secondary`} onClick={() => c.choose('custom', 'custom')}>{t('onboarding.slim.customEndpoint')}</button>
-        {onConnectAIApps && <button type="button" className={`${linkClass} text-text-secondary`} onClick={onConnectAIApps}>{t('settings.aiSetup.routes.relay.title')}</button>}
-      </div>
+    <div className="grid grid-cols-1 gap-2 min-[480px]:grid-cols-2">
+      {keyProviders.map(id => <button key={id} type="button" onClick={() => c.choose(id, id)} className={optionClass}>
+        <ProviderLogo provider={id} />
+        <span>{providerName(id)}<span className="block text-sm leading-4 text-text-primary/70">{t('onboarding.slim.apiKeyHint')}</span></span>
+      </button>)}
+      <button type="button" onClick={() => c.choose('openrouter', 'routerStart')} className={optionClass}>
+        <ProviderLogo provider="openrouter" />
+        <span>{providerName('openrouter')}<span className="block text-sm leading-4 text-text-primary/70">{t('onboarding.slim.browserHintShort')}</span></span>
+      </button>
+      <button type="button" onClick={() => c.choose('ollama', 'local')} className={optionClass}>
+        <OnboardingIcon kind="chip" className="h-6 w-6 text-text-primary" />
+        <span>{t('onboarding.slim.localModels')}<span className="block text-sm leading-4 text-text-primary/70">{t('onboarding.slim.localApps')}</span></span>
+      </button>
     </div>
   </div>
   if (view === 'connecting') return <div role="status" aria-live="polite" className="flex flex-1 flex-col items-center justify-center gap-4 py-3 text-center [&_button]:self-center">
-    {provider === 'chatgpt' ? <img src={chatgptLogo} alt="" className="h-12 w-12" /> : <OnboardingIcon kind={provider} className="h-12 w-12 text-accent-cyan" />}
+    {provider === 'custom' ? <OnboardingIcon kind="chip" className="h-12 w-12 text-accent-cyan" /> : <ProviderLogo provider={provider} className="h-12 w-12" />}
     {(provider === 'chatgpt' && c.status?.connecting) || c.browserConnecting ? <><p className="text-xl leading-7">{t('onboarding.slim.browserTitle')}</p><p className="text-sm text-text-secondary">{t('onboarding.slim.browserHint')}</p>
       {provider === 'chatgpt' && <button type="button" onClick={() => void c.reopen()} className={linkClass}>{t('onboarding.slim.reopen')}</button>}</>
       : <p className="flex items-center justify-center gap-3 text-xl leading-7"><OnboardingSpinner />{t('chatgpt.checking')}</p>}
@@ -325,7 +374,10 @@ export function OnboardingAdvisorContent({ controller: c, onSkip, onConnectAIApp
     <OnboardingIcon kind="error" className="h-12 w-12 text-accent-cyan" /><p className="text-xl leading-7">{t(c.pendingAdvisorOnly ? 'onboarding.slim.advisorOnlyTitle' : 'onboarding.slim.connectionError')}</p>
     <p role="alert" className="max-w-lg break-words text-sm leading-5 text-text-secondary">{c.error}</p>
     {c.pendingAdvisorOnly && <p className="max-w-lg text-xs leading-5 text-accent-yellow">{t('onboarding.slim.advisorOnlyHint')}</p>}
-    {provider !== 'chatgpt' && <button type="button" className={linkClass} onClick={c.edit}>{t('onboarding.slim.editDetails')}</button>}
+    {provider !== 'openrouter' && ['gemini', 'deepseek', 'chatgpt'].includes(provider)
+      && ['PROVIDER_AUTH_FAILED', 'PROVIDER_BILLING_FAILED', 'PROVIDER_RATE_LIMITED', 'CHATGPT_LIMIT', 'CHATGPT_INELIGIBLE', 'CHATGPT_PERMISSION'].includes(c.failureCode || '') &&
+      <button type="button" className={linkClass} onClick={() => c.choose('openrouter', 'routerStart')}>{t('onboarding.slim.freeAlternative')}</button>}
+    {provider !== 'chatgpt' && c.failureCode !== 'PROVIDER_AUTH_FAILED' && <button type="button" className={linkClass} onClick={c.edit}>{t('onboarding.slim.editDetails')}</button>}
     {c.models.length > 1 && <button type="button" className={linkClass} onClick={c.selectModel}>{t('onboarding.slim.chooseModel')}</button>}
     <button type="button" className={linkClass} onClick={() => void c.cancel().then(onSkip)}>{t('onboarding.actions.setUpLater')}</button>
   </div>
@@ -338,6 +390,12 @@ export function OnboardingAdvisorContent({ controller: c, onSkip, onConnectAIApp
       {t(recommendedOnly ? 'settings.advisor.showAllModels' : 'settings.advisor.showRecommendedModels')}
     </button>}
     {c.catalogLoaded && draft.model && !listedSelection && <p role="status" className="text-sm text-text-secondary">{t('settings.aiSetup.selectedNotListed')}</p>}
+    {provider === 'openrouter' && <p role="status" className="text-sm text-text-secondary">
+      {listedSelection?.pricing ? t('settings.aiSetup.prices', {
+        input: price(listedSelection.pricing.inputPerMillion),
+        output: price(listedSelection.pricing.outputPerMillion),
+      }) : t('settings.aiSetup.billing')}
+    </p>}
     <div role="radiogroup" aria-label={t('onboarding.slim.chooseModel')} className="grid max-h-64 grid-cols-1 gap-3 overflow-y-auto min-[600px]:grid-cols-2">
       {modelChoices.map(model => <label key={model.id} className={`flex min-h-[84px] min-w-0 cursor-pointer items-center gap-3 rounded-lg border p-4 ${draft.model === model.id ? 'border-accent-cyan/50 bg-accent-cyan/[0.06]' : 'border-white/[0.14] bg-bg-tertiary/35'}`}>
         <input type="radio" name="onboarding-model" value={model.id} checked={draft.model === model.id} onChange={() => c.update('model', model.id)} className="shrink-0 accent-accent-cyan focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-bg-secondary" />
@@ -350,58 +408,103 @@ export function OnboardingAdvisorContent({ controller: c, onSkip, onConnectAIApp
     </p>}
     <button type="button" className={linkClass} onClick={() => void c.connect(provider, providerOrigin(provider), draft, { refreshOnly: true })}>{t('onboarding.slim.refreshModels')}</button>
   </div>
+  if (view === 'routerStart') return <div className="my-auto space-y-5 px-1 py-2">
+    <div className="space-y-3 rounded-lg border border-accent-cyan/30 bg-accent-cyan/[0.04] p-4 text-center">
+      <HUDButton data-onboarding-primary="true" className="min-h-11 w-full" onClick={() => void c.connectBrowser(true)}>
+        {t('onboarding.slim.tryFree')}
+      </HUDButton>
+      <p className="text-sm text-text-primary/80">{t('onboarding.slim.freeDetails')}</p>
+    </div>
+    <div className="space-y-2">
+      <p className="text-sm text-text-secondary">{t('onboarding.slim.chooseOwn')}</p>
+      <div className="flex flex-wrap gap-x-6 gap-y-2">
+        <button type="button" className={linkClass} onClick={() => void c.connectBrowser()}>{t('onboarding.slim.openRouterSignIn')}</button>
+        <button type="button" className={linkClass} onClick={() => c.choose('openrouter', 'openrouter')}>{t('settings.aiSetup.manualKey')}</button>
+      </div>
+    </div>
+    <p className="border-t border-white/10 pt-3 text-sm text-text-primary/75">{t('onboarding.slim.routerPrivacy')}</p>
+  </div>
   if (view === 'local') return <div className="flex flex-1 flex-col justify-center gap-4 py-2">
-    <p className="text-sm text-text-secondary">{t('onboarding.slim.chooseApp')}</p>
     <div role="radiogroup" aria-label={t('onboarding.slim.chooseApp')} className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-2">
       {(['ollama', 'lm_studio'] as const).map(id => <label key={id} className={`flex min-h-[84px] cursor-pointer items-center gap-3 rounded-lg border p-4 ${provider === id ? 'border-accent-cyan/50 bg-accent-cyan/[0.06]' : 'border-white/[0.14] bg-bg-tertiary/35'}`}>
         <input type="radio" name="onboarding-local-app" checked={provider === id} onChange={() => c.choose(id, 'local')} className="accent-accent-cyan focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-bg-secondary" />
-        <OnboardingIcon kind="chip" /><span className="text-lg">{providerName(id)}</span>
+        <ProviderLogo provider={id} className="h-7 w-7" /><span className="text-lg">{providerName(id)}</span>
       </label>)}
     </div><button type="button" className={linkClass} onClick={c.details}>{t('onboarding.slim.connectionDetails')}</button>
   </div>
   return <form id="onboarding-provider-form" onSubmit={event => { event.preventDefault(); void c.connect() }} className="flex flex-1 flex-col justify-center gap-4 py-2">
-    {cloud ? <>{provider === 'openrouter' && <button type="button" className={linkClass} onClick={() => void c.connectBrowser()}>{t('onboarding.slim.openRouterSignIn')}</button>}{keyField}<button type="button" className={linkClass} onClick={() => void window.electronAPI?.openExternal(provider === 'gemini' ? 'https://aistudio.google.com/apikey' : provider === 'deepseek' ? 'https://platform.deepseek.com/api_keys' : 'https://openrouter.ai/settings/keys')}>{t('onboarding.provider.generateKey')} ↗</button>
-      <p className="text-sm leading-5 text-text-secondary">{t('onboarding.slim.cloudDisclosure', { provider: providerName(provider) })}</p></>
+    {cloud ? <div className="w-full space-y-3 px-1">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <label htmlFor="onboarding-api-key" className="text-base font-medium">{t('onboarding.provider.keyLabel')}</label>
+        <button type="button" className={linkClass} onClick={() => void window.electronAPI?.openExternal(provider === 'gemini' ? 'https://aistudio.google.com/apikey' : provider === 'deepseek' ? 'https://platform.deepseek.com/api_keys' : 'https://openrouter.ai/settings/keys')}>{t('onboarding.provider.generateKey')} ↗</button>
+      </div>
+      <input id="onboarding-api-key" data-onboarding-primary="true" type="password" value={draft.apiKey}
+        autoComplete="off" spellCheck={false} aria-invalid={!!c.error} aria-describedby={c.error ? 'key-error key-info' : 'key-info'}
+        placeholder={c.storedKey ? t('onboarding.slim.savedKey') : undefined}
+        onChange={event => c.update('apiKey', event.target.value)} className={inputClass} />
+      {c.error && <p id="key-error" role="alert" className="text-sm text-accent-red">{t('onboarding.slim.keyRejected', { provider: providerName(provider) })}</p>}
+      <p id="key-info" className="text-sm leading-5 text-text-primary/75">{t('onboarding.slim.cloudDisclosure', { provider: providerName(provider) })}</p>
+      {c.error && provider !== 'openrouter' && <button type="button" className={linkClass} onClick={() => c.choose('openrouter', 'routerStart')}>{t('onboarding.slim.freeAlternative')}</button>}
+    </div>
       : <><Field id="onboarding-server-url" label={t('onboarding.slim.serverUrl')} value={draft.baseUrl} placeholder={customUrlHint} onChange={value => c.update('baseUrl', value)} />
         {view === 'custom' && <Field id="onboarding-custom-model" label={t('onboarding.slim.model')} value={draft.model} placeholder={t('onboarding.slim.modelPlaceholder')} onChange={value => c.update('model', value)} />}
         <Field id="onboarding-optional-key" label={t('onboarding.slim.keyOptional')} type="password" value={draft.apiKey} placeholder={c.storedKey ? t('onboarding.slim.savedKey') : t('onboarding.slim.keyOptionalPlaceholder')} onChange={value => c.update('apiKey', value)} />
         {view === 'details' && <button type="button" className={linkClass} onClick={c.restore}>{t('onboarding.slim.restoreDefault')}</button>}</>}
   </form>
 }
-export function OnboardingAdvisorActions({ controller: c, onBack, onSkip }: { controller: Controller; onBack: () => void; onSkip: () => void }) {
+export function OnboardingAdvisorActions({ controller: c, onSkip, onConnectAIApps }: { controller: Controller; onSkip: () => void; onConnectAIApps: () => void }) {
   const { t } = useTranslation()
   const busy = c.saving || c.cancelling
   const skip = async () => { await c.cancel(); onSkip() }
   const back = async () => {
+    if (c.view === 'openrouter') { c.choose('openrouter', 'routerStart'); return }
     if (c.view === 'models') {
+      if (c.provider === 'openrouter' && c.draft.credentialId) { c.choose('openrouter', 'routerStart'); return }
       if (c.provider === 'openrouter' || c.provider === 'deepseek') { c.choose(c.provider, c.provider); return }
       if (c.provider === 'custom') { c.choose('custom', 'custom'); return }
       c.local(); return
     }
     if (c.view === 'details') { c.local(); return }
-    await c.cancel(); if (c.view === 'choice') onBack()
+    await c.cancel()
   }
   const disabled = (c.view === 'gemini' || c.view === 'openrouter' || c.view === 'deepseek') ? !c.draft.apiKey.trim() && !c.storedKey && !c.draft.credentialId
     : c.view === 'custom' ? !c.draft.baseUrl.trim() || (!c.draft.model.trim() && !isOpenAI(c.draft.baseUrl))
       : c.view === 'details' ? !c.draft.baseUrl.trim() : c.view === 'models' ? !c.draft.model : false
   const formView = ['gemini', 'openrouter', 'deepseek', 'custom', 'details'].includes(c.view)
   let right: ReactNode
-  if (c.settingsState !== 'ready' || c.view === 'choice' || c.view === 'connecting') right = <HUDButton variant="ghost" disabled={busy} onClick={() => void skip()}>{t('onboarding.actions.setUpLater')}</HUDButton>
+  if (c.settingsState !== 'ready' || c.view === 'choice' || c.view === 'routerStart' || c.view === 'connecting') right = <HUDButton variant="ghost" disabled={busy} onClick={() => void skip()}>{t('onboarding.actions.setUpLater')}</HUDButton>
+  else if (c.view === 'error' && c.failureCode === 'PROVIDER_AUTH_FAILED' && c.provider !== 'chatgpt') {
+    right = <HUDButton data-onboarding-primary="true" disabled={busy} onClick={c.edit}>{t('onboarding.slim.editDetails')}</HUDButton>
+  }
   else if (c.view === 'error' && c.pendingAdvisorOnly) right = <div className="ml-auto flex flex-wrap justify-end gap-2">
     <HUDButton variant="secondary" disabled={busy} onClick={() => void c.continueAdvisorOnly()}>{t('onboarding.slim.useForAdvisorOnly')}</HUDButton>
     <HUDButton data-onboarding-primary="true" disabled={busy} onClick={() => c.retry()}>{t('chatgpt.tryAgain')}</HUDButton>
   </div>
   else right = <div className="ml-auto flex flex-wrap justify-end gap-2">
+    {c.view === 'deepseek' && <HUDButton variant="secondary" disabled={busy || disabled}
+      onClick={() => void c.connect('deepseek', 'deepseek', c.draft, { refreshOnly: true })}>
+      {t('onboarding.ai.chooseModel')}
+    </HUDButton>}
     <HUDButton data-onboarding-primary="true" disabled={busy || disabled} type={formView ? 'submit' : 'button'} form={formView ? 'onboarding-provider-form' : undefined}
       onClick={formView ? undefined : () => c.view === 'error' ? c.retry() : void c.connect()}>
       {c.view === 'error' ? t('chatgpt.tryAgain') : c.view === 'models' ? t('onboarding.slim.useModel') : c.view === 'details' ? t('onboarding.slim.saveAndConnect')
         : c.view === 'gemini' || c.view === 'openrouter' || c.view === 'deepseek' ? t('onboarding.slim.connectProvider', { provider: providerName(c.provider) }) : t('onboarding.slim.connect')}
     </HUDButton>
   </div>
+  if (c.view === 'choice') return <>
+    <div className="onboarding-links flex flex-wrap items-center gap-x-5">
+      {c.settingsState === 'ready' && <>
+        <button type="button" className={linkClass} onClick={onConnectAIApps}>{t('settings.aiSetup.routes.relay.title')} <span aria-hidden="true">→</span></button>
+        <button type="button" className={linkClass} onClick={() => c.choose('custom', 'custom')}>{t('onboarding.slim.customEndpoint')}</button>
+      </>}
+    </div>
+    {right}
+  </>
   return <><HUDButton variant="secondary" disabled={busy} onClick={() => void back()}>{c.view === 'connecting' ? t('chatgpt.cancel') : c.view === 'error' ? t('onboarding.slim.chooseProvider') : t('onboarding.actions.back')}</HUDButton>{right}</>
 }
+const inputClass = 'h-11 w-full rounded border border-accent-cyan/25 bg-bg-primary px-3 py-2.5 text-sm text-text-primary outline-none placeholder:text-text-secondary/60 focus:border-accent-cyan focus:ring-1 focus:ring-accent-cyan'
 function Field({ label, id, value, placeholder, type = 'text', onChange }: { label: string; id: string; value: string; placeholder: string; type?: string; onChange: (value: string) => void }) {
   return <div className="space-y-2"><label htmlFor={id} className="block font-mono text-xs leading-4 tracking-widest uppercase text-text-secondary">{label}</label>
     <input id={id} type={type} value={value} placeholder={placeholder} onChange={event => onChange(event.target.value)} autoComplete="off" spellCheck={false}
-      className="h-11 w-full rounded border border-accent-cyan/25 bg-bg-primary px-3 py-2.5 text-sm text-text-primary outline-none placeholder:text-text-secondary/60 focus:border-accent-cyan focus:ring-1 focus:ring-accent-cyan" /></div>
+      className={inputClass} /></div>
 }

@@ -354,6 +354,12 @@ async function readJsonResponse(response) {
   }
 }
 
+function catalogPrice(value) {
+  if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) return undefined
+  const price = Number(value)
+  return Number.isFinite(price) && price >= 0 ? price : undefined
+}
+
 async function discoverAdvisorModels({
   provider,
   baseUrl,
@@ -380,7 +386,9 @@ async function discoverAdvisorModels({
         .map(entry => ({ id: String(entry.name).replace(/^models\//, ''), name: entry.displayName || entry.name, contextLength: entry.inputTokenLimit }))
       if (!models.length) return { ok: false, error: 'No Gemini text models are available for this key.' }
       return { ok: true, models, baseUrl: '', provider: selected,
-        suggestedModel: stableFamilyModels(payload.models, 'gemini', 'gemini-flash-lite')[0]?.id }
+        suggestedModel: stableFamilyModels(payload.models, 'gemini', 'gemini-flash-lite')[0]?.id
+          || stableFamilyModels(payload.models, 'gemini', 'gemini-flash')[0]?.id
+          || stableFamilyModels(payload.models, 'gemini', 'gemini-hydrogen')[0]?.id }
     } catch {
       return { ok: false, error: 'Could not connect to Gemini. Check your API key and connection.' }
     } finally { clearTimeout(timer) }
@@ -454,9 +462,12 @@ async function discoverAdvisorModels({
         name: String(entry?.name || entry?.display_name || id),
         contextLength: Number.isFinite(contextLength) && contextLength > 0 ? contextLength : undefined,
       }
-      const inputPrice = entry?.pricing?.prompt == null || entry.pricing.prompt === '' ? NaN : Number(entry.pricing.prompt)
-      const outputPrice = entry?.pricing?.completion == null || entry.pricing.completion === '' ? NaN : Number(entry.pricing.completion)
-      if (Number.isFinite(inputPrice) && inputPrice >= 0 && Number.isFinite(outputPrice) && outputPrice >= 0) {
+      const inputPrice = catalogPrice(entry?.pricing?.prompt)
+      const outputPrice = catalogPrice(entry?.pricing?.completion)
+      // A token-only price would hide a per-request or reasoning fee.
+      const extraFees = ['request', 'internal_reasoning'].some(field =>
+        entry?.pricing?.[field] !== undefined && catalogPrice(entry.pricing[field]) !== 0)
+      if (!extraFees && inputPrice !== undefined && outputPrice !== undefined) {
         modelEntry.pricing = { inputPerMillion: inputPrice * 1_000_000, outputPerMillion: outputPrice * 1_000_000 }
       }
       if (Array.isArray(entry?.supported_parameters)) {
@@ -526,13 +537,18 @@ async function testGeminiConnection({ apiKey, timeoutMs, fetchImpl }) {
     const catalog = await discoverAdvisorModels({ provider: 'gemini', apiKey, timeoutMs, fetchImpl })
     if (!catalog.ok) return catalog
     const model = catalog.suggestedModel
-    if (!model) return { ok: false, errorCode: 'PROVIDER_MODEL_NOT_FOUND', error: 'No stable Gemini Flash-Lite model is available.' }
+    if (!model) return { ok: false, errorCode: 'PROVIDER_MODEL_NOT_FOUND', error: 'No supported stable Gemini model is available.' }
     const response = await fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey.trim() },
       body: JSON.stringify({
         contents: [{ parts: [{ text: 'Return only a JSON object with status set to ok.' }] }],
-        generationConfig: { maxOutputTokens: 512, responseMimeType: 'application/json' },
+        generationConfig: {
+          responseMimeType: 'application/json',
+          ...(model === 'gemini-4-hydrogen'
+            ? { maxOutputTokens: 2048, thinkingConfig: { thinkingLevel: 'LOW' } }
+            : { maxOutputTokens: 512 }),
+        },
       }),
       signal: controller.signal,
       redirect: 'error',

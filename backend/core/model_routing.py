@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 
 from stellaris_companion.model_catalog import MODEL_CATALOG, SELECTION_PREFIX
 
+GEMINI_HYDROGEN_MODEL = "gemini-4-hydrogen"
 GEMINI_FLASH_MODEL = "gemini-3.8-flash"
 GEMINI_FLASH_LITE_MODEL = "gemini-3.5-flash-lite"
 # Reserve only; Google currently lists May 7, 2027 as its earliest shutdown.
@@ -30,6 +31,7 @@ ModelPurpose = Literal["advisor", "chronicle"]
 ModelRoutingMode = Literal["quality_first", "conserve"]
 
 _MODEL_DISPLAY_NAMES = {
+    GEMINI_HYDROGEN_MODEL: "Gemini 4 Hydrogen",
     GEMINI_FLASH_MODEL: "Gemini 3.8 Flash",
     GEMINI_FLASH_LITE_MODEL: "Gemini 3.5 Flash-Lite",
     GEMINI_FLASH_LITE_RESERVE_MODEL: "Gemini 3.1 Flash-Lite",

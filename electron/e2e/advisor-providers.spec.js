@@ -137,7 +137,7 @@ test('configures a compatible Advisor provider and discovers its models', async 
     await page.waitForLoadState('domcontentloaded')
     await page.getByRole('button', { name: /Config/i }).click()
 
-    await expect(page.getByRole('button', { name: /Gemini.*EASIEST SETUP/i })).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.getByRole('button', { name: /Gemini.*API key/i })).toHaveAttribute('aria-pressed', 'true')
     await page.getByRole('button', { name: /Online provider/i }).click()
     const providerSelect = page.getByLabel('PROVIDER')
     await expect(providerSelect).toHaveValue('openrouter')

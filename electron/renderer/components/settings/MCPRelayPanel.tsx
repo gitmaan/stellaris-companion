@@ -1,3 +1,4 @@
+import { ProviderLogo } from '../ProviderLogo'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { McpRelayHealthResult, McpRelayStatus } from '../../global'
@@ -40,7 +41,13 @@ export function MCPRelayPanel({ onChooseCampaign, active = true }: {
       setStatus(nextStatus)
       setHealth(nextHealth)
       if (!selectedOnce.current) {
-        setClient(clients.find(id => nextStatus.clients[id]?.configured) || 'claude')
+        // Existing app configuration is a hint, not proof that an app is installed.
+        const usable = clients.filter(id => nextStatus.clients[id]?.available !== false)
+        setClient(usable.find(id => nextStatus.clients[id]?.current)
+          || usable.find(id => nextStatus.clients[id]?.configured)
+          || usable.find(id => nextStatus.clients[id]?.configExists)
+          || usable.find(id => nextStatus.clients[id]?.available)
+          || 'claude')
         selectedOnce.current = true
       }
     } catch (error) {
@@ -104,12 +111,10 @@ export function MCPRelayPanel({ onChooseCampaign, active = true }: {
   }
 
   return (
-    <section id="ai-app-connections" className="space-y-5" aria-label={t('settings.sections.mcpRelay')}>
+    <section id="ai-app-connections" className="space-y-3" aria-label={t('settings.sections.mcpRelay')}>
       <div className="space-y-2">
-        <h2 className="font-display text-lg tracking-wider text-accent-cyan">{t('settings.sections.mcpRelay')}</h2>
-        <p className="text-sm text-text-primary">{t('settings.mcpRelay.intro')}</p>
-        <p className="text-sm leading-relaxed text-text-secondary">{t('settings.mcpRelay.benefits')}</p>
-        <p className="text-xs leading-relaxed text-text-secondary">{t('settings.mcpRelay.plan')}</p>
+        <h2 className="font-display text-lg tracking-wider text-accent-cyan">{t('settings.aiSetup.routes.relay.title')}</h2>
+        <p className="text-sm leading-relaxed text-text-primary">{t('settings.mcpRelay.plan')}</p>
       </div>
 
       <div role="group" aria-label={t('settings.mcpRelay.chooseApp')} className="space-y-2">
@@ -118,7 +123,8 @@ export function MCPRelayPanel({ onChooseCampaign, active = true }: {
           {clients.map(id => (
             <button key={id} type="button" disabled={busy} aria-pressed={client === id}
               onClick={() => { selectedOnce.current = true; setClient(id); setConfirmDisconnect(false); setSetupError(null); setCopyState(null) }}
-              className={`rounded border px-3 py-2 text-sm ${client === id ? 'border-accent-cyan bg-accent-cyan/10 text-accent-cyan' : 'border-white/20 text-text-secondary hover:border-white/40'}`}>
+              className={`inline-flex items-center gap-2 rounded border px-3 py-2 text-sm ${client === id ? 'border-accent-cyan bg-accent-cyan/10 text-accent-cyan' : 'border-white/20 text-text-secondary hover:border-white/40'}`}>
+              <ProviderLogo provider={id === 'codex' ? 'chatgpt' : id} className="h-5 w-5" />
               {t(`settings.mcpRelay.clients.${id}.name`)}
             </button>
           ))}
@@ -158,8 +164,11 @@ export function MCPRelayPanel({ onChooseCampaign, active = true }: {
             </HUDButton>}
           </div>
         </li>
-        <li className="space-y-3 rounded border border-white/10 bg-white/5 p-4 md:col-span-2">
-          <h3 className="font-display text-sm text-text-primary">3. {t('settings.mcpRelay.startChatting')}</h3>
+        <li className="space-y-2 rounded border border-white/10 bg-white/5 p-4 md:col-span-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="font-display text-sm text-text-primary">3. {t('settings.mcpRelay.startChatting')}</h3>
+            <HUDButton type="button" variant={current?.current && ready ? 'primary' : 'secondary'} onClick={() => void copy(prompt)}>{t('settings.mcpRelay.copyQuestion')}</HUDButton>
+          </div>
           <p className="text-sm leading-relaxed text-text-secondary">{t('settings.mcpRelay.restart', { target })}</p>
           <div className="flex flex-wrap gap-2" role="group" aria-label={t('settings.mcpRelay.firstQuestion')}>
             {(['priorities', 'economy', 'chronicle'] as const).map(id => <button key={id} type="button" aria-pressed={question === id}
@@ -169,7 +178,6 @@ export function MCPRelayPanel({ onChooseCampaign, active = true }: {
             </button>)}
           </div>
           <p className="text-sm leading-relaxed text-text-primary">{prompt}</p>
-          <HUDButton type="button" variant="secondary" onClick={() => void copy(prompt)}>{t('settings.mcpRelay.copyQuestion')}</HUDButton>
           {question === 'chronicle' && <p className="text-xs text-text-secondary">{t('settings.mcpRelay.chronicleSave')}</p>}
           <p className="text-xs leading-relaxed text-text-secondary">{t('settings.mcpRelay.keepOpen')}</p>
         </li>

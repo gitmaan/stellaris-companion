@@ -129,6 +129,16 @@ choices for Gemini Flash-Lite, DeepSeek Flash, and Claude Sonnet. Each request r
 the selected family to the newest compatible stable version in the provider catalog.
 The built-in Gemini route similarly follows stable Flash and Flash-Lite releases while
 preserving its quality/conserve preference and quota fallback behavior.
+If the catalog offers neither stable family, the app can use the exact stable
+`gemini-4-hydrogen` ID with GenerateContent support. A failed Flash request never
+switches to Hydrogen. Following [Google’s Hydrogen migration guidance](https://aistudio.google.com/docs/whats-new-gemini-4-hydrogen),
+the adapter omits temperature and uses low thinking for dynamic or minimal requests.
+
+The OpenRouter free sign-in option checks the first concrete `:free` text model
+with at least 32,768 context tokens and confirmed zero input and output prices.
+It excludes extra request and reasoning fees, stores the checked ID, and sets
+Chronicle updates to manual. Failure leaves the previous settings in place.
+Choosing a paid model requires a separate selection and confirmation.
 
 Catalogs are cached per configured generator for one hour. A failed refresh retries
 after one minute and can reuse previously observed, still-eligible entries. OpenRouter

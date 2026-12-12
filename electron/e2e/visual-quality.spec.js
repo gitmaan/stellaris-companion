@@ -234,7 +234,7 @@ test('readiness and long status changes keep shell, welcome heading, and compose
     const before = await geometry(page)
     backend.setHealth({ precompute_ready: true, empire_name: 'The United Interstellar Confederation of the Democratic Outer Rim and Associated Frontier Territories', ingestion: { stage: 'extracting', updated_at: 2000 } })
     await expect(page.locator('#page-chat textarea')).toBeEnabled()
-    await expect(page.getByText(catalog('en').chat.welcome.suggested)).toBeVisible()
+    await expect(page.getByRole('button', { name: catalog('en').onboarding.slim.briefing })).toBeInViewport()
     const after = await geometry(page)
     stable(before, after)
     await screenshot(page, app, 'advisor-ready-1400.png')

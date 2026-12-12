@@ -589,11 +589,8 @@
       "otherProviderLabel": "提供商",
       "providerGroups": {
         "gemini": "Gemini",
-        "geminiTag": "最简单的设置",
         "local": "在此设备上",
-        "localTag": "默认为私有",
-        "other": "在线提供商",
-        "otherTag": "更多选择"
+        "other": "在线提供商"
       },
       "selected": "已选择",
       "apiKeyLabel": "OpenRouter API 密钥",
@@ -908,7 +905,7 @@
       "title": "欢迎使用 Stellaris Companion",
       "body": "选择 AI 服务提供方，然后连接 Stellaris 存档。",
       "stepTitle": "首次接触",
-      "description": "连接你的顾问。查找你的存档。"
+      "description": "根据最新存档获取建议。"
     },
     "ai": {
       "frameTitle": "选择 AI 服务",
@@ -966,12 +963,23 @@
     },
     "completionError": "无法完成设置。请重试。",
     "slim": {
+      "keyRejected": "{{provider}} 拒绝了此密钥。请检查或获取新密钥。",
+      "nextMove": "下一步怎么走？",
+      "hydrogen": "如 Flash 和 Flash-Lite 均不可用，助手可使用 Gemini 4 Hydrogen。适用 Google 的用量限制和价格。",
+      "freeAlternative": "尝试 OpenRouter 免费模型",
+      "priorities": "我接下来该做什么？请为我的帝国列出三项优先任务，按重要性排序，并说明每项任务的第一步。",
+      "briefing": "获取首份简报",
+      "latestSave": "最新存档",
+      "routerPrivacy": "OpenRouter 会向模型提供商发送相关战役信息。",
+      "chooseOwn": "自行选择模型 · 可能收费",
+      "freeUnavailable": "暂无上下文足够的免费文本模型。请稍后重试或选择其他提供商。",
+      "freeDetails": "有用量限制。编年史需手动更新。",
+      "tryFree": "登录并使用免费模型",
       "connectAdvisor": "连接你的顾问",
       "connectProvider": "连接 {{provider}}",
-      "recommended": "推荐",
-      "planHint": "ChatGPT 套餐 · 无需 API 密钥",
-      "chatgptDisclosure": "提问时，相关的战役信息会发送给 OpenAI。",
-      "otherOptions": "其他选项",
+      "chatgptDisclosure": "使用你的套餐或额度。OpenAI 会收到相关战役信息。",
+      "planHint": "无需 API 密钥",
+      "browserHintShort": "浏览器登录 · 有免费选项",
       "customEndpoint": "自定义端点",
       "localModels": "本地模型",
       "localApps": "Ollama · LM Studio",
@@ -1014,7 +1022,7 @@
       "noSavesHint": "选择你的 Stellaris 存档文件夹，或稍后设置。",
       "chooseFolder": "选择文件夹",
       "browseError": "无法打开文件夹选择器。请重试。",
-      "cloudDisclosure": "提问时，相关的战役信息会发送给 {{provider}}。",
+      "cloudDisclosure": "验证密钥可能消耗额度。{{provider}} 会收到用于提供建议和更新编年史的战役信息。",
       "openRouterSignIn": "使用 OpenRouter 登录",
       "loadingSettings": "正在加载已保存的连接…",
       "settingsLoadError": "无法加载已保存的连接。请重试，或选择稍后设置以保留当前设置。",

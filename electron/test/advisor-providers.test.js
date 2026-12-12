@@ -448,11 +448,15 @@ test('empty model responses never pass the setup check', async () => {
 test('model discovery preserves prices without treating unknown pricing as free', async () => {
   const result = await discoverAdvisorModels({ provider: 'openrouter', apiKey: 'secret', fetchImpl: async () => ({ ok: true, text: async () => JSON.stringify({ data: [
     { id: 'paid', pricing: { prompt: '0.00000025', completion: '0.0000015' } },
-    { id: 'unknown' }, { id: 'free', pricing: { prompt: '0', completion: '0' } },
+    { id: 'unknown' }, { id: 'free', pricing: { prompt: '0', completion: '0', request: '0' } },
+    { id: 'flat:free', pricing: { prompt: '0', completion: '0', request: '0.1' } },
+    { id: 'reasoning:free', pricing: { prompt: '0', completion: '0', internal_reasoning: '0.1' } },
+    { id: 'blank:free', pricing: { prompt: ' ', completion: false } },
   ] }) }) })
   assert.deepEqual(result.models[0].pricing, { inputPerMillion: 0.25, outputPerMillion: 1.5 })
   assert.equal(result.models[1].pricing, undefined)
   assert.deepEqual(result.models[2].pricing, { inputPerMillion: 0, outputPerMillion: 0 })
+  for (const model of result.models.slice(3)) assert.equal(model.pricing, undefined)
 })
 
 
@@ -1050,4 +1054,23 @@ test('DeepSeek auth and billing errors map to error codes and redact echoed keys
     assert.equal(testResult.error.includes('ds-super-secret'), false)
     assert.match(testResult.error, /\[redacted\]/)
   }
+})
+
+test('Gemini checks a Hydrogen-only key and excludes preview, deprecated and non-text models', async () => {
+  const calls = []
+  const fetchImpl = async (url, options) => {
+    if (url.includes('?pageSize=')) return Response.json({ models: [
+      { name: 'models/gemini-4-hydrogen-preview', supportedGenerationMethods: ['generateContent'] },
+      { name: 'models/gemini-4-hydrogen', displayName: 'Deprecated', supportedGenerationMethods: ['generateContent'] },
+      { name: 'models/gemini-4-flash', supportedGenerationMethods: ['embedContent'] },
+      { name: 'models/gemini-4-hydrogen', supportedGenerationMethods: ['generateContent'] },
+    ] })
+    calls.push({ url, body: JSON.parse(options.body) })
+    return Response.json({ candidates: [{ content: { parts: [{ text: '{"status":"ok"}' }] } }] })
+  }
+  const result = await testAdvisorModel({ provider: 'gemini', apiKey: 'fixture', fetchImpl })
+  assert.equal(result.chronicleReady, true)
+  assert.equal(calls.length, 1)
+  assert.ok(calls[0].url.endsWith('/gemini-4-hydrogen:generateContent'))
+  assert.equal(calls[0].body.generationConfig.thinkingConfig.thinkingLevel, 'LOW')
 })

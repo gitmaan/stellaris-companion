@@ -44,7 +44,7 @@ test('shared picker switches in place, retains provider drafts and conversation,
     ])
     await expect(picker(page).locator('optgroup')).toHaveAttribute('label', 'More models')
     await expect(page.getByText('Advisor and Chronicle are ready to use your ChatGPT plan.', { exact: true })).not.toBeVisible()
-    await page.getByRole('button', { name: /Gemini.*easiest setup/i }).click()
+    await page.getByRole('button', { name: /Gemini.*API key/i }).click()
     await page.getByLabel('GEMINI KEY', { exact: true }).fill('unsaved-provider-key')
     await page.getByRole('button', { name: /◈\s*Advisor/i }).click()
     const input = page.getByPlaceholder('HOW CAN WE HELP?')

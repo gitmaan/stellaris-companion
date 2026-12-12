@@ -589,11 +589,8 @@
       "otherProviderLabel": "プロバイダー",
       "providerGroups": {
         "gemini": "Gemini",
-        "geminiTag": "最も簡単なセットアップ",
         "local": "このデバイス上",
-        "localTag": "デフォルトでプライベート",
-        "other": "オンラインプロバイダー",
-        "otherTag": "さらなる選択肢"
+        "other": "オンラインプロバイダー"
       },
       "selected": "が選択されました",
       "apiKeyLabel": "OPENROUTER API キー",
@@ -908,7 +905,7 @@
       "title": "Stellaris Companionへようこそ",
       "body": "AIプロバイダーを選び、Stellarisのセーブデータを接続します。",
       "stepTitle": "ファーストコンタクト",
-      "description": "アドバイザーに接続。セーブデータを検索。"
+      "description": "最新のセーブデータに基づくアドバイスを受けられます。"
     },
     "ai": {
       "frameTitle": "AIを選ぶ",
@@ -966,12 +963,23 @@
     },
     "completionError": "設定を完了できませんでした。もう一度お試しください。",
     "slim": {
+      "keyRejected": "{{provider}} に拒否されました。キーを確認するか、新しく発行してください。",
+      "nextMove": "次の一手は？",
+      "hydrogen": "Flash も Flash-Lite も利用できない場合は Gemini 4 Hydrogen を使用できます。Google の料金と利用制限が適用されます。",
+      "freeAlternative": "OpenRouter の無料モデルを試す",
+      "priorities": "今の帝国に必要な行動を優先順に3つ挙げ、それぞれの最初の一歩を教えてください。",
+      "briefing": "最初の状況報告を依頼",
+      "latestSave": "最新のセーブ",
+      "routerPrivacy": "OpenRouter は必要なキャンペーン情報をモデル提供元に送信します。",
+      "chooseOwn": "自分でモデルを選択・料金が発生する場合があります",
+      "freeUnavailable": "十分なコンテキストを持つ無料のテキストモデルがありません。後で再試行するか、別のプロバイダーを選んでください。",
+      "freeDetails": "利用制限があります。年代記は手動で更新します。",
+      "tryFree": "ログインして無料モデルを使う",
       "connectAdvisor": "アドバイザーに接続",
       "connectProvider": "{{provider}} に接続",
-      "recommended": "おすすめ",
-      "planHint": "ChatGPT プラン · API キー不要",
-      "chatgptDisclosure": "質問すると、関連するキャンペーン情報が OpenAI に送信されます。",
-      "otherOptions": "その他の選択肢",
+      "chatgptDisclosure": "プランまたはクレジットを使用し、必要なキャンペーン情報を OpenAI に送信します。",
+      "planHint": "API キー不要",
+      "browserHintShort": "ブラウザでログイン・無料モデルあり",
       "customEndpoint": "カスタムエンドポイント",
       "localModels": "ローカルモデル",
       "localApps": "Ollama · LM Studio",
@@ -1014,7 +1022,7 @@
       "noSavesHint": "Stellaris のセーブフォルダーを選択するか、後で設定してください。",
       "chooseFolder": "フォルダーを選択",
       "browseError": "フォルダー選択画面を開けませんでした。再試行してください。",
-      "cloudDisclosure": "質問すると、関連するキャンペーン情報が {{provider}} に送信されます。",
+      "cloudDisclosure": "キーの確認にクレジットを消費する場合があります。アドバイスや年代記の更新に必要な情報を {{provider}} に送信します。",
       "openRouterSignIn": "OpenRouterでログイン",
       "loadingSettings": "保存された接続を読み込んでいます…",
       "settingsLoadError": "保存された接続を読み込めませんでした。再試行するか、現在の設定を保持するには後で設定してください。",

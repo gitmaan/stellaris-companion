@@ -8,7 +8,7 @@ On explicit `MAX_TOKENS` / `length`, the second attempt asks for a concise, comp
 
 | Selected endpoint/model | Initial default | Recovery ceiling |
 | --- | ---: | ---: |
-| Native shipped Gemini models (3.8 Flash, 3.5 Flash-Lite, 3.1 Flash-Lite) | 8,192 | 16,384 |
+| Native supported Gemini models (4 Hydrogen, 3.8 Flash, 3.5 Flash-Lite, 3.1 Flash-Lite) | 8,192 | 16,384 |
 | Official DeepSeek active models (`deepseek-flash`, `deepseek-v4-flash`, `deepseek-v4-pro`) and legacy `deepseek-reasoner` | 8,192 | 16,384 |
 | Official legacy DeepSeek `deepseek-chat` | 8,192 | 8,192 |
 | Official OpenAI reasoning models (`gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6-astra`, `gpt-6-luna`) | 8,192 | 16,384 |
