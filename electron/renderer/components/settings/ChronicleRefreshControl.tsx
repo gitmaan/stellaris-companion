@@ -25,7 +25,7 @@ export function ChronicleRefreshControl({
         <HUDLabel>{t('settings.chronicleRefresh.label')}</HUDLabel>
         <PreferenceFeedback saving={saving} saved={saved} />
       </div>
-      <div className="grid grid-cols-3 gap-2 rounded-sm border border-white/10 bg-black/20 p-1">
+      <div className="grid grid-cols-1 min-[560px]:grid-cols-3 gap-2 rounded-sm border border-white/10 bg-black/20 p-1">
         {options.map(option => {
           const selected = mode === option
           return (

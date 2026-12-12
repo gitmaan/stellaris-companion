@@ -8,17 +8,17 @@ export function AISetupChoice({ value, onChange }: {
 }) {
   const { t } = useTranslation()
   return (
-    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2" role="group" aria-label={t('settings.aiSetup.chooseRoute')}>
+    <div className="setup-routes grid grid-cols-2 gap-2" role="group" aria-label={t('settings.aiSetup.chooseRoute')}>
       {(['companion', 'relay'] as const).map(route => (
         <button
           key={route}
           type="button"
           aria-pressed={value === route}
           onClick={() => onChange(route)}
-          className={`rounded border p-4 text-left transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-cyan ${value === route ? 'border-accent-cyan bg-accent-cyan/10' : 'border-white/20 bg-white/5 hover:border-accent-cyan/60'}`}
+          className={`rounded border px-2 py-2 text-center transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-cyan ${value === route ? 'border-accent-cyan bg-accent-cyan/10' : 'border-white/20 bg-white/5 hover:border-accent-cyan/60'}`}
         >
-          <span className="block font-display text-sm text-text-primary">{t(`settings.aiSetup.routes.${route}.title`)}</span>
-          <span className="mt-2 block text-xs leading-relaxed text-text-secondary">{t(`settings.aiSetup.routes.${route}.description`)}</span>
+          <span className="block font-display text-xs">{t(`settings.aiSetup.routes.${route}.title`)}</span>
+          <span className="setup-route-description mt-1 block text-xs leading-snug text-text-secondary">{t(`settings.aiSetup.routes.${route}.description`)}</span>
         </button>
       ))}
     </div>

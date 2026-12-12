@@ -35,7 +35,9 @@ import { ChronicleRefreshControl } from '../components/settings/ChronicleRefresh
 import { PreferenceFeedback } from '../components/settings/PreferenceFeedback'
 import { AISetupChoice, type AISetupRoute } from '../components/settings/AISetupChoice'
 import { MCPRelayPanel } from '../components/settings/MCPRelayPanel'
-import type { HistoryStorageResponse } from '../hooks/useBackend'
+import ProviderSummary from '../components/settings/ProviderSummary'
+import { hasProviderSelection, observeProviderHealth } from '../lib/providerSetup'
+import type { HealthResponse, HistoryStorageResponse } from '../hooks/useBackend'
 
 /**
  * DISC-017: Convert technical error messages to user-friendly messages.
@@ -126,7 +128,13 @@ function SettingsPage({
 }: SettingsPageProps) {
   const { t } = useTranslation()
   const { settings, loading, saving, error, saveSettings, showFolderDialog, reload } = useSettings()
-  const { modelRevision } = useChatGPT()
+  const { modelRevision, modelSaving, status: chatgpt } = useChatGPT()
+  const [editingProvider, setEditingProvider] = useState(false)
+  const [health, setHealth] = useState<HealthResponse | null>(null)
+  useEffect(() => {
+    if (!isActive || !window.electronAPI) return
+    return observeProviderHealth(window.electronAPI, setHealth)
+  }, [isActive, settings?.advisorProvider])
   useEffect(() => {
     if (modelRevision) void reload()
   }, [modelRevision, reload])
@@ -136,6 +144,7 @@ function SettingsPage({
 
   useEffect(() => {
     if (loading || !openTarget?.request) return
+    if (openTarget.id === 'ai-setup') setEditingProvider(true)
     setAIRoute(openTarget.id === 'ai-app-connections' ? 'relay' : 'companion')
     const frame = requestAnimationFrame(() => revealSettingsSection(openTarget.id))
     return () => cancelAnimationFrame(frame)
@@ -152,6 +161,13 @@ function SettingsPage({
   } = useDiscord()
 
   const [advisorProvider, setAdvisorProvider] = useState<AdvisorProvider>(DEFAULT_ADVISOR_PROVIDER)
+  const closeProviderEditor = () => {
+    setEditingProvider(false)
+    setAdvisorProvider(normalizeAdvisorProvider(settings?.advisorProvider))
+    if (isActive) {
+      requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('#ai-setup .provider-summary button')?.focus())
+    }
+  }
   const [saveDir, setSaveDir] = useState('')
   const [playerName, setPlayerName] = useState('')
   const [multiplayerOpen, setMultiplayerOpen] = useState(false)
@@ -602,7 +618,7 @@ function SettingsPage({
       <div className="max-w-4xl mx-auto pt-2">
         
         {/* Header Area */}
-        <header className="settings-header mb-8 space-y-6">
+        <header className="settings-header mb-5">
           <div className="settings-heading-row flex flex-wrap items-end justify-between gap-4">
             <div className="min-w-0">
                 <HUDMicro className="mb-1 text-accent-cyan">{t('settings.eyebrow')}</HUDMicro>
@@ -615,44 +631,11 @@ function SettingsPage({
                 onChange={event => revealSettingsSection(event.target.value)}
                 options={[
                   { value: '', label: t('visualQuality.jumpToSection') },
-                  ...[['ai-setup', 'intelligence'], ['save-data', 'data'], ['communications', 'communications'], ['window-controls', 'window'], ['updates', 'updates'], ['diagnostics', 'diagnostics']].map(([value, label]) => ({ value, label: t(`settings.sections.${label}`) })),
+                  ...[['ai-setup', 'intelligence'], ['appearance', 'appearance'], ['save-data', 'data'], ['communications', 'communications'], ['window-controls', 'window'], ['updates', 'updates'], ['diagnostics', 'diagnostics']].map(([value, label]) => ({ value, label: t(`settings.sections.${label}`) })),
                 ]}
               />
             </nav>
           </div>
-            <div className="settings-preferences grid grid-cols-1 gap-x-5 gap-y-4">
-              <div>
-                <HUDSelect
-                  label={t('settings.textSize')}
-                  value={String(uiScale)}
-                  disabled={uiScaleSaving}
-                  onChange={(e) => void handleUiScaleChange(e.target.value)}
-                  options={UI_SCALE_OPTIONS}
-                />
-                <div className="mt-1"><PreferenceFeedback saving={uiScaleSaving} saved={savedPreferences.uiScale} hint={t('settings.textSizeHint')} /></div>
-              </div>
-              <div>
-                <HUDSelect
-                  label={t('settings.colorTheme')}
-                  value={uiTheme}
-                  disabled={uiThemeSaving}
-                  onChange={(e) => void handleUiThemeChange(e.target.value)}
-                  options={uiThemeOptions}
-                />
-                <div className="mt-1"><PreferenceFeedback saving={uiThemeSaving} saved={savedPreferences.uiTheme} hint={t('settings.themePreset')} /></div>
-              </div>
-              <div>
-                <HUDSelect
-                  label={t('settings.language')}
-                  value={language}
-                  disabled={languageSaving}
-                  onChange={(e) => void handleLanguageChange(e.target.value)}
-                  options={languageOptions}
-                />
-                <div className="mt-1"><PreferenceFeedback saving={languageSaving} saved={savedPreferences.language} hint={t('settings.languageHint')} /></div>
-              </div>
-            </div>
-            <p className="text-xs text-text-secondary">{t('visualQuality.settingsSaveHelp')}</p>
         </header>
 
         {/* Top Status Messages */}
@@ -666,188 +649,219 @@ function SettingsPage({
             </HUDPanel>
         )}
         
-        {/* Main Grid Layout */}
-        <div className="grid grid-cols-1 gap-8 md:grid-cols-2">
-            
-            {/* Column 1: Core Systems */}
-            <div className={`space-y-8 ${aiRoute === 'relay' ? 'md:col-span-2' : ''}`}>
-                
-                <section id="ai-setup" tabIndex={-1}>
-                  <HUDSectionTitle number="01">{t('settings.sections.intelligence')}</HUDSectionTitle>
-                  <HUDPanel decoration="tech" title={t('settings.aiSetup.chooseRoute')} quiet>
-                    <div className="space-y-4 pt-2">
-                      <AISetupChoice value={aiRoute} onChange={route => {
-                        setAIRoute(route)
-                        requestAnimationFrame(() => revealSettingsSection(route === 'relay' ? 'ai-app-connections' : 'ai-setup'))
-                      }} />
-                      {aiRoute === 'relay' ? <MCPRelayPanel active={isActive} onChooseCampaign={handleBrowse} /> : <>
-                      {(settings?.secretStorageReadFailed || settings?.secretStorageAvailable === false) && (
-                        <HUDMicro className="block text-accent-yellow">{t(settings.secretStorageReadFailed ? (advisorProvider === 'chatgpt' ? 'chatgpt.lockedSecrets' : 'settings.advisor.lockedSecrets') : (advisorProvider === 'chatgpt' ? 'chatgpt.sessionOnly' : 'settings.advisor.sessionOnlySecrets'))}</HUDMicro>
-                      )}
-                      <AISetupForm
-                        initialSettings={settings}
-                        onSave={async values => {
-                          const saved = await saveSettings(values)
-                          if (saved && values.chronicleRefreshMode) {
-                            setChronicleRefreshMode(values.chronicleRefreshMode)
-                            onChronicleRefreshModeChange?.(values.chronicleRefreshMode)
-                          }
-                          return saved
-                        }}
-                        onProviderChange={setAdvisorProvider}
-                        onChatGPTActivated={reload}
-                      />
-                      {advisorProvider === 'gemini' && <div className="space-y-3 border-t border-white/10 pt-4">
-                        <div className="flex items-center justify-between gap-3">
-                          <HUDLabel>{t('settings.geminiQuota.label')}</HUDLabel>
-                          <PreferenceFeedback saving={modelRoutingModeSaving} saved={savedPreferences.modelRoutingMode} />
-                        </div>
-                        <div className="grid grid-cols-2 gap-2">
-                          {GEMINI_QUOTA_MODES.map(mode => <button key={mode} type="button" disabled={modelRoutingModeSaving} aria-pressed={geminiQuotaMode === mode} aria-label={t('settings.geminiQuota.aria', { mode: geminiQuotaLabel(mode) })} onClick={() => void handleGeminiQuotaModeChange(mode)} className={`rounded border p-3 text-left ${geminiQuotaMode === mode ? 'border-accent-cyan text-accent-cyan' : 'border-white/20 text-text-secondary'}`}>
-                            <span className="block text-sm">{geminiQuotaLabel(mode)}</span>
-                            <span className="mt-1 block text-xs">{geminiQuotaTag(mode)}</span>
-                          </button>)}
-                        </div>
-                        <p className="text-xs text-text-secondary">{geminiQuotaHelper(geminiQuotaMode)}</p>
-                      </div>}
-                      <ChronicleRefreshControl mode={chronicleRefreshMode} saving={chronicleRefreshModeSaving} saved={savedPreferences.chronicleRefreshMode} onChange={mode => void handleChronicleRefreshModeChange(mode)} />
-                      </>}
-                    </div>
-                  </HUDPanel>
-                </section>
+        <section id="ai-setup" tabIndex={-1}>
+          <HUDSectionTitle className="setup-title" number="01">{t('settings.sections.intelligence')}</HUDSectionTitle>
+          <HUDPanel decoration="tech" quiet>
+            <div className="space-y-4">
+              <AISetupChoice value={aiRoute} onChange={route => {
+                setAIRoute(route)
+                requestAnimationFrame(() => revealSettingsSection(route === 'relay' ? 'ai-app-connections' : 'ai-setup'))
+              }} />
+              {aiRoute === 'relay' && <MCPRelayPanel active={isActive} onChooseCampaign={handleBrowse} />}
+              <div hidden={aiRoute !== 'companion'} className="space-y-4">
+                {settings && hasProviderSelection(settings) && !editingProvider ? (
+                  <ProviderSummary settings={settings} health={health} chatgpt={chatgpt} onEdit={() => {
+                    setEditingProvider(true)
+                    requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('#ai-setup .provider-options [aria-pressed=true]')?.focus())
+                  }} />
+                ) : (
+                  <AISetupForm
+                    active={isActive}
+                    onBack={settings && hasProviderSelection(settings) && !modelSaving ? closeProviderEditor : undefined}
+                    initialSettings={settings}
+                    onSave={async values => {
+                      setEditingProvider(true)
+                      const saved = await saveSettings(values)
+                      if (saved && values.chronicleRefreshMode) {
+                        setChronicleRefreshMode(values.chronicleRefreshMode)
+                        onChronicleRefreshModeChange?.(values.chronicleRefreshMode)
+                      }
+                      return saved
+                    }}
+                    onProviderChange={setAdvisorProvider}
+                    onChatGPTActivated={async () => { setEditingProvider(true); await reload() }}
+                  />
+                )}
+                {advisorProvider === 'gemini' && <div className="space-y-3 border-t border-white/10 pt-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <HUDLabel>{t('settings.geminiQuota.label')}</HUDLabel>
+                    <PreferenceFeedback saving={modelRoutingModeSaving} saved={savedPreferences.modelRoutingMode} />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {GEMINI_QUOTA_MODES.map(mode => <button key={mode} type="button" disabled={modelRoutingModeSaving} aria-pressed={geminiQuotaMode === mode} aria-label={t('settings.geminiQuota.aria', { mode: geminiQuotaLabel(mode) })} onClick={() => void handleGeminiQuotaModeChange(mode)} className={`rounded border p-3 text-left ${geminiQuotaMode === mode ? 'border-accent-cyan text-accent-cyan' : 'border-white/20 text-text-secondary'}`}>
+                      <span className="block text-sm">{geminiQuotaLabel(mode)}</span>
+                      <span className="mt-1 block text-xs">{geminiQuotaTag(mode)}</span>
+                    </button>)}
+                  </div>
+                  <p className="text-xs text-text-secondary">{geminiQuotaHelper(geminiQuotaMode)}</p>
+                </div>}
+                <ChronicleRefreshControl mode={chronicleRefreshMode} saving={chronicleRefreshModeSaving} saved={savedPreferences.chronicleRefreshMode} onChange={mode => void handleChronicleRefreshModeChange(mode)} />
+              </div>
             </div>
+          </HUDPanel>
+        </section>
 
-            {/* Column 2: Game and campaign essentials */}
-            <div className="space-y-8">
-
-                {/* Save Data Section */}
-                <section id="save-data" tabIndex={-1}>
-                    <HUDSectionTitle number="02">{t('settings.sections.data')}</HUDSectionTitle>
-                    <div className="space-y-4">
-                      <HUDPanel decoration="brackets" title={t('settings.panels.saveSource')} quiet>
-                        <div className="space-y-4 pt-2">
-                          <HUDInput
-                            label={t('settings.saveData.directoryLabel')}
-                            value={saveDir}
-                            onChange={(e) => setSaveDir(e.target.value)}
-                            placeholder={t('settings.saveData.placeholder')}
-                            readOnly
-                          />
-                          <div className="flex flex-wrap gap-2">
-                            <HUDButton
-                              type="button"
-                              variant="secondary"
-                              onClick={handleBrowse}
-                              className="px-3 py-1.5 text-[10px]"
-                            >
-                              {t('settings.saveData.changeFolder')}
-                            </HUDButton>
-                            {saveDir && (
-                              <HUDButton
-                                type="button"
-                                variant="ghost"
-                                onClick={() => void handleUseAutomaticSaveFolder()}
-                                className="px-3 py-1.5 text-[10px]"
-                              >
-                                {t('settings.saveData.useAutomatic')}
-                              </HUDButton>
-                            )}
-                          </div>
-                          <HUDMicro className="block normal-case tracking-[0.02em] text-white/45">
-                            {t('settings.saveData.target')}
-                          </HUDMicro>
-
-                          <div className="border-t border-white/10 pt-4">
-                            <button
-                              type="button"
-                              aria-expanded={multiplayerOpen}
-                              onClick={() => setMultiplayerOpen(open => !open)}
-                              className="flex w-full items-center justify-between gap-3 text-left"
-                            >
-                              <HUDLabel>{t('settings.saveData.multiplayerSettings')}</HUDLabel>
-                              <span
-                                aria-hidden="true"
-                                className={`text-xs text-text-secondary transition-transform ${multiplayerOpen ? 'rotate-90' : ''}`}
-                              >
-                                ›
-                              </span>
-                            </button>
-                            {multiplayerOpen && (
-                              <div className="mt-4">
-                                <HUDInput
-                                  label={t('settings.saveData.playerNameLabel')}
-                                  value={playerName}
-                                  onChange={(e) => setPlayerName(e.target.value)}
-                                  placeholder={t('settings.saveData.playerNamePlaceholder')}
-                                />
-                                <HUDMicro className="mt-2 block normal-case tracking-[0.02em] text-white/45">
-                                  {t('settings.saveData.playerNameHelp')}
-                                </HUDMicro>
-                                <div className="mt-3 flex justify-end">
-                                  <HUDButton
-                                    type="button"
-                                    variant="secondary"
-                                    onClick={() => void handleSavePlayerName()}
-                                    disabled={saving || !hasPlayerNameChange}
-                                    className="px-3 py-1.5 text-[10px]"
-                                  >
-                                    {saving ? t('common.applying') : t('settings.saveData.savePlayerName')}
-                                  </HUDButton>
-                                </div>
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      </HUDPanel>
-
-                      <HUDPanel decoration="brackets" title={t('settings.panels.campaignHistory')} quiet>
-                        <div className="space-y-4 pt-2">
-                          <div>
-                            <p className="font-mono text-sm text-text-primary">
-                              {historyStorage
-                                ? t('settings.saveData.historySize', { size: formatBytes(historyStorage.bytes) })
-                                : t('settings.saveData.historyLoading')}
-                            </p>
-                            <p className="mt-2 text-xs leading-relaxed text-text-secondary">
-                              {t('settings.saveData.historyHelp')}
-                            </p>
-                          </div>
-                          <div className="grid max-w-lg grid-cols-1 gap-2 xl:grid-cols-2">
-                            <HUDButton
-                              type="button"
-                              onClick={onOpenCampaignHistory}
-                              aria-label={t('settings.saveData.manageCampaignsAria')}
-                              className="w-full px-3 py-1.5 text-[10px] xl:col-span-2"
-                            >
-                              {t('chronicle.sidebar.manageCampaigns')}
-                            </HUDButton>
-                            <HUDButton
-                              type="button"
-                              variant="secondary"
-                              onClick={() => void handleBackupHistory()}
-                              disabled={historyBackupRunning}
-                              className="w-full px-3 py-1.5 text-[10px]"
-                            >
-                              {historyBackupRunning ? t('settings.saveData.backingUp') : t('settings.saveData.backupHistory')}
-                            </HUDButton>
-                            <HUDButton
-                              type="button"
-                              variant="ghost"
-                              onClick={() => void handleRevealHistory()}
-                              className="w-full px-3 py-1.5 text-[10px]"
-                              title={historyStorage?.path}
-                            >
-                              {t('settings.saveData.revealHistory')}
-                            </HUDButton>
-                          </div>
-                        </div>
-                      </HUDPanel>
-                    </div>
-                </section>
-
+        <section id="appearance" tabIndex={-1} className="my-8 space-y-3">
+          <HUDSectionTitle number="02">{t('settings.sections.appearance')}</HUDSectionTitle>
+          <div className="settings-preferences grid grid-cols-1 gap-x-5 gap-y-4">
+            <div>
+              <HUDSelect
+                label={t('settings.textSize')}
+                value={String(uiScale)}
+                disabled={uiScaleSaving}
+                onChange={(e) => void handleUiScaleChange(e.target.value)}
+                options={UI_SCALE_OPTIONS}
+              />
+              <div className="mt-1"><PreferenceFeedback saving={uiScaleSaving} saved={savedPreferences.uiScale} hint={t('settings.textSizeHint')} /></div>
             </div>
+            <div>
+              <HUDSelect
+                label={t('settings.colorTheme')}
+                value={uiTheme}
+                disabled={uiThemeSaving}
+                onChange={(e) => void handleUiThemeChange(e.target.value)}
+                options={uiThemeOptions}
+              />
+              <div className="mt-1"><PreferenceFeedback saving={uiThemeSaving} saved={savedPreferences.uiTheme} hint={t('settings.themePreset')} /></div>
+            </div>
+            <div>
+              <HUDSelect
+                label={t('settings.language')}
+                value={language}
+                disabled={languageSaving}
+                onChange={(e) => void handleLanguageChange(e.target.value)}
+                options={languageOptions}
+              />
+              <div className="mt-1"><PreferenceFeedback saving={languageSaving} saved={savedPreferences.language} hint={t('settings.languageHint')} /></div>
+            </div>
+          </div>
+          <p className="text-xs text-text-secondary">{t('visualQuality.settingsSaveHelp')}</p>
+        </section>
 
-        </div>
+        {/* Save Data Section */}
+        <section id="save-data" tabIndex={-1}>
+            <HUDSectionTitle number="03">{t('settings.sections.data')}</HUDSectionTitle>
+            <div className="space-y-4">
+              <HUDPanel decoration="brackets" title={t('settings.panels.saveSource')} quiet>
+                <div className="space-y-4 pt-2">
+                  <HUDInput
+                    label={t('settings.saveData.directoryLabel')}
+                    value={saveDir}
+                    onChange={(e) => setSaveDir(e.target.value)}
+                    placeholder={t('settings.saveData.placeholder')}
+                    readOnly
+                  />
+                  <div className="flex flex-wrap gap-2">
+                    <HUDButton
+                      type="button"
+                      variant="secondary"
+                      onClick={handleBrowse}
+                      className="px-3 py-1.5 text-[10px]"
+                    >
+                      {t('settings.saveData.changeFolder')}
+                    </HUDButton>
+                    {saveDir && (
+                      <HUDButton
+                        type="button"
+                        variant="ghost"
+                        onClick={() => void handleUseAutomaticSaveFolder()}
+                        className="px-3 py-1.5 text-[10px]"
+                      >
+                        {t('settings.saveData.useAutomatic')}
+                      </HUDButton>
+                    )}
+                  </div>
+                  <HUDMicro className="block normal-case tracking-[0.02em] text-white/45">
+                    {t('settings.saveData.target')}
+                  </HUDMicro>
+
+                  <div className="border-t border-white/10 pt-4">
+                    <button
+                      type="button"
+                      aria-expanded={multiplayerOpen}
+                      onClick={() => setMultiplayerOpen(open => !open)}
+                      className="flex w-full items-center justify-between gap-3 text-left"
+                    >
+                      <HUDLabel>{t('settings.saveData.multiplayerSettings')}</HUDLabel>
+                      <span
+                        aria-hidden="true"
+                        className={`text-xs text-text-secondary transition-transform ${multiplayerOpen ? 'rotate-90' : ''}`}
+                      >
+                        ›
+                      </span>
+                    </button>
+                    {multiplayerOpen && (
+                      <div className="mt-4">
+                        <HUDInput
+                          label={t('settings.saveData.playerNameLabel')}
+                          value={playerName}
+                          onChange={(e) => setPlayerName(e.target.value)}
+                          placeholder={t('settings.saveData.playerNamePlaceholder')}
+                        />
+                        <HUDMicro className="mt-2 block normal-case tracking-[0.02em] text-white/45">
+                          {t('settings.saveData.playerNameHelp')}
+                        </HUDMicro>
+                        <div className="mt-3 flex justify-end">
+                          <HUDButton
+                            type="button"
+                            variant="secondary"
+                            onClick={() => void handleSavePlayerName()}
+                            disabled={saving || !hasPlayerNameChange}
+                            className="px-3 py-1.5 text-[10px]"
+                          >
+                            {saving ? t('common.applying') : t('settings.saveData.savePlayerName')}
+                          </HUDButton>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </HUDPanel>
+
+              <HUDPanel decoration="brackets" title={t('settings.panels.campaignHistory')} quiet>
+                <div className="space-y-4 pt-2">
+                  <div>
+                    <p className="font-mono text-sm text-text-primary">
+                      {historyStorage
+                        ? t('settings.saveData.historySize', { size: formatBytes(historyStorage.bytes) })
+                        : t('settings.saveData.historyLoading')}
+                    </p>
+                    <p className="mt-2 text-xs leading-relaxed text-text-secondary">
+                      {t('settings.saveData.historyHelp')}
+                    </p>
+                  </div>
+                  <div className="grid max-w-lg grid-cols-1 gap-2 xl:grid-cols-2">
+                    <HUDButton
+                      type="button"
+                      onClick={onOpenCampaignHistory}
+                      aria-label={t('settings.saveData.manageCampaignsAria')}
+                      className="w-full px-3 py-1.5 text-[10px] xl:col-span-2"
+                    >
+                      {t('chronicle.sidebar.manageCampaigns')}
+                    </HUDButton>
+                    <HUDButton
+                      type="button"
+                      variant="secondary"
+                      onClick={() => void handleBackupHistory()}
+                      disabled={historyBackupRunning}
+                      className="w-full px-3 py-1.5 text-[10px]"
+                    >
+                      {historyBackupRunning ? t('settings.saveData.backingUp') : t('settings.saveData.backupHistory')}
+                    </HUDButton>
+                    <HUDButton
+                      type="button"
+                      variant="ghost"
+                      onClick={() => void handleRevealHistory()}
+                      className="w-full px-3 py-1.5 text-[10px]"
+                      title={historyStorage?.path}
+                    >
+                      {t('settings.saveData.revealHistory')}
+                    </HUDButton>
+                  </div>
+                </div>
+              </HUDPanel>
+            </div>
+        </section>
 
         <details className="group mt-8 rounded-sm border border-white/10 bg-black/15">
           <summary className="flex cursor-pointer list-none items-center justify-between gap-4 px-4 py-4 transition-colors hover:bg-white/5">
@@ -869,7 +883,7 @@ function SettingsPage({
             <div className="space-y-8">
                 {/* Discord Section */}
                 <section id="communications" tabIndex={-1}>
-                    <HUDSectionTitle number="03">{t('settings.sections.communications')}</HUDSectionTitle>
+                    <HUDSectionTitle number="04">{t('settings.sections.communications')}</HUDSectionTitle>
                     <HUDPanel decoration="scanline" variant={discordStatus?.connected ? 'primary' : 'secondary'} title={t('settings.panels.discordLink')} quiet>
                         <div className="space-y-4 pt-2">
                             {discordLoading ? (
@@ -943,7 +957,7 @@ function SettingsPage({
 
                 {/* Window & Shortcuts Section */}
                 <section id="window-controls" tabIndex={-1}>
-                    <HUDSectionTitle number="04">{t('settings.sections.window')}</HUDSectionTitle>
+                    <HUDSectionTitle number="05">{t('settings.sections.window')}</HUDSectionTitle>
                     <HUDPanel decoration="brackets" title={t('settings.panels.windowControls')} quiet>
                         <div className="space-y-4 pt-2">
                             <div className="flex items-center justify-between gap-3">
@@ -1047,7 +1061,7 @@ function SettingsPage({
 
                 {/* Software Updates Section */}
                 <section id="updates" tabIndex={-1}>
-                    <HUDSectionTitle number="05">{t('settings.sections.updates')}</HUDSectionTitle>
+                    <HUDSectionTitle number="06">{t('settings.sections.updates')}</HUDSectionTitle>
                     <HUDPanel decoration="brackets" title={t('settings.panels.updateChannel')} quiet>
                         <div className="space-y-3 pt-2">
                             <div className="flex items-center justify-between gap-3">
@@ -1100,7 +1114,7 @@ function SettingsPage({
 
                 {/* Feedback Section */}
                 <section id="diagnostics" tabIndex={-1}>
-                    <HUDSectionTitle number="06">{t('settings.sections.diagnostics')}</HUDSectionTitle>
+                    <HUDSectionTitle number="07">{t('settings.sections.diagnostics')}</HUDSectionTitle>
                     <div className="flex gap-4 items-center p-4 border border-white/5 bg-black/15 rounded-sm">
                         <div className="flex-1">
                              <HUDLabel className="block mb-1">{t('settings.feedback.label')}</HUDLabel>

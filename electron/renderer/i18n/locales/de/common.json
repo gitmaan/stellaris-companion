@@ -64,7 +64,8 @@
       "send": "SENDEN",
       "label": "Berater fragen",
       "stop": "Stopp",
-      "stopGenerating": "Antwortgenerierung stoppen"
+      "stopGenerating": "Antwortgenerierung stoppen",
+      "compact": "Frage stellen…"
     },
     "message": {
       "latency": "LATENZ: {{seconds}}s",
@@ -454,7 +455,8 @@
       "updates": "SOFTWARE-UPDATES",
       "diagnostics": "DIAGNOSE",
       "mcpRelay": "MCP-RELAIS",
-      "window": "FENSTER & KURZBEFEHLE"
+      "window": "FENSTER & KURZBEFEHLE",
+      "appearance": "ANZEIGE & SPRACHE"
     },
     "panels": {
       "geminiAccess": "GEMINI-MODELLZUGRIFF",
@@ -813,11 +815,11 @@
       "routes": {
         "companion": {
           "title": "In Companion chatten",
-          "description": "Richte den integrierten Berater ein. Wir helfen dir bei der Wahl eines KI-Anbieters."
+          "description": "Mit Konto, API-Schlüssel oder lokalem Modell."
         },
         "relay": {
           "title": "Deine KI-App verbinden",
-          "description": "Besprich deine Kampagne über MCP Relay in Claude Desktop, ChatGPT Desktop oder einer anderen unterstützten App. Kein API-Schlüssel in Companion nötig."
+          "description": "Kein API-Schlüssel in Companion nötig."
         }
       },
       "selectedNotListed": "Dieses Modell wurde im aktuellen Katalog nicht aufgeführt. Deine Auswahl bleibt erhalten. Prüfe das Modell, bevor du ein anderes auswählst.",
@@ -827,7 +829,15 @@
       "geminiStableUpdates": "Gemini nutzt automatisch die neuesten stabilen Flash- und Flash-Lite-Modelle, die deinem Schlüssel zur Verfügung stehen. Flash wird für Beratung empfohlen; wähle Flash-Lite in den Einstellungen für schnellere Antworten.",
       "customUrlKeyHint": "Gespeicherte Schlüssel gelten nur auf dem Server, auf dem sie geprüft wurden.",
       "customUrlKeyCleared": "Server geändert. Gib bei Bedarf einen Schlüssel für diesen Server ein.",
-      "customKeyNeedsReentry": "Dein gespeicherter benutzerdefinierter API-Schlüssel muss erneut eingegeben werden, um ihn an diese Serveradresse zu binden."
+      "customKeyNeedsReentry": "Dein gespeicherter benutzerdefinierter API-Schlüssel muss erneut eingegeben werden, um ihn an diese Serveradresse zu binden.",
+      "automatic": "Automatische Modellwahl",
+      "configured": "Eingerichtet",
+      "needsAttention": "Verbindung prüfen",
+      "change": "Ändern",
+      "reconnect": "Neu verbinden",
+      "geminiModels": "So wählt Gemini das Modell aus",
+      "backToSummary": "Zur Übersicht",
+      "discardChanges": "Änderungen verwerfen"
     },
     "textSizeHint": "STRG/CMD +/-/0",
     "themes": {

@@ -79,6 +79,10 @@ test('connects, automatically verifies, saves the shared provider, and restores 
     await app.close(); app = await launch(port, userData)
     page = await app.firstWindow()
     await page.getByRole('button', { name: /Config/i }).click()
+    const summary = page.getByTestId('provider-summary')
+    await expect(summary).toContainText('ChatGPT')
+    await expect(summary).toContainText(/fixture-strategist-fast|Strategist Fast/i)
+    await summary.getByRole('button', { name: settings.secretStorageAvailable ? 'Change' : 'Reconnect' }).click()
     await expect(page.getByRole('button', { name: /^ChatGPT/ })).toHaveAttribute('aria-pressed', 'true')
     if (settings.secretStorageAvailable) {
       await expect(page.getByText('ChatGPT connected', { exact: true })).toBeVisible()

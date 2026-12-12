@@ -213,7 +213,8 @@
       "send": "SEND",
       "label": "Ask your advisor",
       "stop": "Stop",
-      "stopGenerating": "Stop generating response"
+      "stopGenerating": "Stop generating response",
+      "compact": "Ask Advisor…"
     },
     "message": {
       "latency": "LATENCY: {{seconds}}s",
@@ -633,7 +634,8 @@
       "communications": "COMMUNICATIONS RELAY",
       "updates": "SOFTWARE UPDATES",
       "diagnostics": "DIAGNOSTICS",
-      "window": "WINDOW & SHORTCUTS"
+      "window": "WINDOW & SHORTCUTS",
+      "appearance": "DISPLAY & LANGUAGE"
     },
     "panels": {
       "advisorAccess": "AI SETUP",
@@ -992,11 +994,11 @@
       "routes": {
         "companion": {
           "title": "Chat in Companion",
-          "description": "Set up the built-in advisor. We’ll help you choose an AI provider."
+          "description": "Use your account, API key or local model."
         },
         "relay": {
           "title": "Connect your AI app",
-          "description": "Use MCP Relay to discuss your campaign in Claude Desktop, ChatGPT desktop, or another supported app. No API key needed in Companion."
+          "description": "No API key needed in Companion."
         }
       },
       "selectedNotListed": "This model was not returned by the latest catalog. Your selection is unchanged. Check the model before choosing a replacement.",
@@ -1006,7 +1008,15 @@
       "geminiStableUpdates": "Gemini automatically uses the latest stable Flash and Flash-Lite models available to your key. Flash is recommended for advice; choose Flash-Lite in Settings for faster responses.",
       "customUrlKeyHint": "Saved keys work only on the server where you verified them.",
       "customUrlKeyCleared": "Server changed. Enter a key for this server if required.",
-      "customKeyNeedsReentry": "Your saved custom API key needs to be re-entered to bind it to this server address."
+      "customKeyNeedsReentry": "Your saved custom API key needs to be re-entered to bind it to this server address.",
+      "automatic": "Automatic model",
+      "configured": "Configured",
+      "needsAttention": "Connection needs attention",
+      "change": "Change",
+      "reconnect": "Reconnect",
+      "geminiModels": "How Gemini chooses a model",
+      "backToSummary": "Back to summary",
+      "discardChanges": "Discard changes"
     },
     "textSizeHint": "CMD/CTRL +/-/0",
     "themes": {

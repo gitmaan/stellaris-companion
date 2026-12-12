@@ -64,7 +64,8 @@
       "send": "ENVOYER",
       "label": "Poser une question au conseiller",
       "stop": "Arrêter",
-      "stopGenerating": "Arrêter la génération de la réponse"
+      "stopGenerating": "Arrêter la génération de la réponse",
+      "compact": "Votre question…"
     },
     "message": {
       "latency": "LATENCE : {{seconds}}s",
@@ -461,7 +462,8 @@
       "updates": "MISES A JOUR LOGICIELLES",
       "diagnostics": "DIAGNOSTIC",
       "mcpRelay": "RELAIS MCP",
-      "window": "FENÊTRE ET RACCOURCIS"
+      "window": "FENÊTRE ET RACCOURCIS",
+      "appearance": "AFFICHAGE ET LANGUE"
     },
     "panels": {
       "geminiAccess": "ACCES AU MODELE GEMINI",
@@ -820,11 +822,11 @@
       "routes": {
         "companion": {
           "title": "Discuter dans Companion",
-          "description": "Configurez le conseiller intégré. Nous vous aidons à choisir un fournisseur d’IA."
+          "description": "Avec votre compte, clé API ou modèle local."
         },
         "relay": {
           "title": "Connecter votre application d’IA",
-          "description": "Utilisez MCP Relay pour discuter de votre campagne dans Claude Desktop, ChatGPT pour ordinateur ou une autre application compatible. Aucune clé API requise dans Companion."
+          "description": "Pas besoin de clé API dans Companion."
         }
       },
       "selectedNotListed": "Ce modèle ne figure pas dans le dernier catalogue reçu. Votre sélection est conservée. Testez le modèle avant de le remplacer.",
@@ -834,7 +836,15 @@
       "geminiStableUpdates": "Gemini utilise automatiquement les derniers modèles stables Flash et Flash-Lite disponibles pour votre clé. Flash est recommandé pour les conseils ; choisissez Flash-Lite dans les paramètres pour des réponses plus rapides.",
       "customUrlKeyHint": "Les clés enregistrées fonctionnent uniquement sur le serveur où elles ont été vérifiées.",
       "customUrlKeyCleared": "Serveur modifié. Saisissez une clé pour ce serveur si nécessaire.",
-      "customKeyNeedsReentry": "Votre clé API personnalisée enregistrée doit être saisie de nouveau pour la lier à cette adresse serveur."
+      "customKeyNeedsReentry": "Votre clé API personnalisée enregistrée doit être saisie de nouveau pour la lier à cette adresse serveur.",
+      "automatic": "Modèle automatique",
+      "configured": "Configuré",
+      "needsAttention": "Connexion à vérifier",
+      "change": "Modifier",
+      "reconnect": "Reconnecter",
+      "geminiModels": "Comment Gemini choisit le modèle",
+      "backToSummary": "Retour au résumé",
+      "discardChanges": "Annuler les modifications"
     },
     "textSizeHint": "CMD/CTRL +/-/0",
     "themes": {

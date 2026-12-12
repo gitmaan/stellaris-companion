@@ -14,8 +14,9 @@ when readiness, connection, or provider state changes. ChatGPT controls share th
 existing toolbar; providers without those controls do not leave an empty footer.
 The conversation and composer share a maximum 1000px column. The single-line
 composer is 56px tall with aligned 40px controls, including the person icon that
-opens advisor customization. Send keeps its idle width and shows a spinner while
-waiting, with a localized accessible label. Longer drafts expand upward, including
+opens advisor customization. On wider windows Send keeps its width and shows a spinner while
+waiting. Below 561 CSS pixels the composer uses a send arrow and replaces it
+with Stop while a reply is in progress. Both actions have localized labels. Longer drafts expand upward, including
 when window width or language changes reflow an existing draft.
 
 Chronicle keeps a 280px chapter rail above 1100 CSS pixels. At narrower widths,
@@ -31,7 +32,10 @@ localized titles wrap rather than truncate. Short or narrow windows reduce chrom
 padding while preserving the title hierarchy and narrative text size. Large text
 may need vertical scrolling; do not flatten the header just to show more prose.
 
-Settings retains its large HUD heading and generous display controls. A quiet
+Settings leads with the AI connection. Show provider choices on first use and
+the configured provider, model and change or recovery action on return. Saved
+settings alone do not establish live connectivity. Display and language
+preferences are a separate section below setup. A quiet
 section picker beside the heading opens the target section and moves keyboard
 focus there, including sections in a closed disclosure. Display preferences stack
 below 960 CSS pixels and use three columns when there is space. Keep helper text
@@ -98,7 +102,8 @@ Linux CI exercises visible windows inside Xvfb. See [Development workflow](dev-w
 
 - At most one CSS pixel of shell, welcome-heading, or composer movement during
   readiness and long status/provider changes.
-- The minimum 800×600 window at every supported text scale, all seven production
+- The 420×500 minimum at 100% and 140% with the briefing, draft and Stop in view.
+- The 800×600 window at every supported text scale, all seven production
   languages, and the expansion pseudo-locale.
 - Pending drafts and focus, retry identity, copy feedback, long virtualized chat,
   and reading anchors across a Chronicle rail breakpoint.

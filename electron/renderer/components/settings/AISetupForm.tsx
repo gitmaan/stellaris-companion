@@ -10,6 +10,7 @@ import { HUDInput } from '../hud/HUDInput'
 import { HUDSelect } from '../hud/HUDForm'
 import { HUDMicro } from '../hud/HUDText'
 import { AdvisorProviderChooser } from './AdvisorProviderChooser'
+import { ProviderStorageNotice } from './ProviderStorageNotice'
 import ChatGPTConnection from '../ChatGPTConnection'
 
 export type AISetupValues = Pick<
@@ -23,6 +24,8 @@ export type AISetupValues = Pick<
   | 'customProviderApiKey'
 > & { openRouterCredentialId?: string }
 interface Props {
+  active: boolean
+  onBack?: () => void
   initialSettings?: Partial<Settings> | null
   onSave: (values: ProviderSettings) => Promise<boolean>
   onSaved?: () => void
@@ -64,6 +67,8 @@ const errorKeys: Record<string, string> = {
 }
 
 export function AISetupForm({
+  active,
+  onBack,
   initialSettings,
   onSave,
   onSaved,
@@ -72,6 +77,8 @@ export function AISetupForm({
 }: Props) {
   const { t, i18n } = useTranslation()
   const [values, setValues] = useState(() => initialValues(initialSettings))
+  const [dirty, setDirty] = useState(false)
+  const [chatGPTBusy, setChatGPTBusy] = useState(false)
   const [models, setModels] = useState<Model[]>([])
   const [freeMode, setFreeMode] = useState(false)
   const [allModels, setAllModels] = useState(true)
@@ -124,7 +131,12 @@ export function AISetupForm({
     }
   }, [])
 
+  useEffect(() => {
+    if (!active && !busy && !chatGPTBusy && !dirty) onBack?.()
+  }, [active, busy, chatGPTBusy, dirty, onBack])
+
   const change = (next: Partial<AISetupValues>) => {
+    setDirty(true)
     request.current += 1
     setResult(null)
     setLimited(null)
@@ -234,6 +246,7 @@ export function AISetupForm({
           return
         }
         setModels([free])
+        setDirty(true)
         setValues(current => ({ ...current, advisorModel: free.id }))
         setCatalogStatus('loaded')
         return
@@ -243,8 +256,10 @@ export function AISetupForm({
       // The main process resolves the shared recommendations against this catalog.
       const suggested = available.find((model) => model.id === found.suggestedModel)
         || (available.length === 1 ? available[0] : null)
-      if (suggested && !draft.advisorModel)
+      if (suggested && !draft.advisorModel) {
+        setDirty(true)
         setValues((current) => ({ ...current, advisorModel: suggested.id }))
+      }
       setNotice(available.length ? 'chooseModel' : 'noModels')
     } catch {
       if (mounted.current && id === request.current) {
@@ -278,6 +293,7 @@ export function AISetupForm({
         openRouterApiKey: '',
         advisorModel: freeOnly ? '' : values.advisorModel,
       }
+      setDirty(true)
       setValues(draft)
       await findModels(draft, freeOnly)
     } catch {
@@ -334,6 +350,7 @@ export function AISetupForm({
       const settings = (await window.electronAPI?.getSettings()) as Settings
       if (!mounted.current || id !== request.current) return
       setValues(initialValues(settings))
+      setDirty(false)
       setSavedCustomOrigin(
         settings?.advisorProvider === 'custom' ? getUrlOrigin(settings.advisorBaseUrl || '') : null,
       )
@@ -434,20 +451,33 @@ export function AISetupForm({
     <div className="space-y-4" data-testid="ai-setup-form">
       <fieldset disabled={Boolean(busy)} className="min-w-0 space-y-4 disabled:opacity-70">
         <AdvisorProviderChooser
+          disabled={chatGPTBusy}
+          onBack={onBack}
+          dirty={dirty}
           provider={provider}
           onChange={(advisorProvider) => change({ advisorProvider })}
         />
-        {provider === 'chatgpt' ? <ChatGPTConnection active={initialSettings?.advisorProvider === 'chatgpt'} onActivated={async status => {
-          setValues(current => ({ ...current, advisorModel: status.model, advisorBaseUrl: '' }))
-          await onChatGPTActivated?.()
-          onSaved?.()
-        }} /> : <>
+        {provider === 'chatgpt' ? (
+          <ChatGPTConnection
+            onBusyChange={setChatGPTBusy}
+            active={initialSettings?.advisorProvider === 'chatgpt'}
+            onActivated={async status => {
+              setValues(current => ({ ...current, advisorModel: status.model, advisorBaseUrl: '' }))
+              await onChatGPTActivated?.()
+              setDirty(false)
+              onSaved?.()
+            }}
+          />
+        ) : <>
         <p className="text-sm leading-relaxed text-text-secondary">
           {t(`settings.aiSetup.help.${provider}`)}
         </p>
         {provider === 'gemini' && (
           <>
-            <p className="text-sm text-text-secondary">{t('settings.aiSetup.geminiStableUpdates')} {t('onboarding.slim.hydrogen')}</p>
+            <details className="text-sm text-text-secondary">
+              <summary className="cursor-pointer text-accent-cyan">{t('settings.aiSetup.geminiModels')}</summary>
+              <p className="pt-2">{t('settings.aiSetup.geminiStableUpdates')} {t('onboarding.slim.hydrogen')}</p>
+            </details>
             <HUDInput
               label={t('onboarding.ai.geminiKey')}
               type="password"
@@ -717,6 +747,7 @@ export function AISetupForm({
         )}
         </>}
       </fieldset>
+      <ProviderStorageNotice provider={provider} settings={initialSettings} />
       {provider !== 'chatgpt' && (
         busy === 'browser' ? (
           <div className="space-y-2" role="status">

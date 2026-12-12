@@ -1,3 +1,4 @@
+import { getAdvisorProviderName } from '../lib/providerName'
 import { lazy, Suspense, useMemo, useState, useCallback, useRef, useEffect } from 'react'
 
 import { useTranslation } from 'react-i18next'
@@ -242,25 +243,6 @@ function isStaleBriefingError(stage: string | null, lastError: string | null): b
   if (stage === 'error') return true
   if (!lastError) return false
   return /\b(t2 failed|tier 2|activation failed|extraction failed)\b/i.test(lastError)
-}
-
-function getAdvisorProviderName(provider: string | null, t: TFunction): string {
-  switch (provider) {
-    case 'chatgpt':
-      return 'ChatGPT'
-    case 'ollama':
-      return 'Ollama'
-    case 'lm_studio':
-      return 'LM Studio'
-    case 'openrouter':
-      return 'OpenRouter'
-    case 'deepseek':
-      return 'DeepSeek'
-    case 'custom':
-      return String(t('chat.providers.custom'))
-    default:
-      return 'Gemini'
-  }
 }
 
 function getProviderErrorMessage({
@@ -1140,7 +1122,7 @@ function ChatPage({
                 onClick={onOpenSettings}
                 disabled={!onOpenSettings}
                 title={t('chat.toolbar.activeModelTitle', { provider: getAdvisorProviderName(advisorProvider, t) })}
-                className="inline-flex max-w-[260px] items-center gap-1.5 rounded border border-white/15 bg-bg-secondary/60 px-2.5 py-1 font-mono text-[10px] tracking-wide text-text-secondary transition-colors hover:border-accent-cyan/40 hover:text-accent-cyan disabled:cursor-default disabled:hover:border-white/15 disabled:hover:text-text-secondary"
+                className="inline-flex min-w-0 max-w-[260px] items-center gap-1.5 rounded border border-white/15 bg-bg-secondary/60 px-2.5 py-1 font-mono text-[10px] tracking-wide text-text-secondary transition-colors hover:border-accent-cyan/40 hover:text-accent-cyan disabled:cursor-default disabled:hover:border-white/15 disabled:hover:text-text-secondary"
               >
                 {hasProviderLogo(advisorProvider) && <ProviderLogo provider={advisorProvider} className="h-4 w-4" />}
                 <span className="shrink-0 uppercase text-accent-cyan/80">{getAdvisorProviderName(advisorProvider, t)}</span>
@@ -1165,24 +1147,24 @@ function ChatPage({
             <button
               type="button"
               onClick={() => setInsightsOpen(true)}
-              className="shrink-0 whitespace-nowrap px-3 py-2 font-display text-[10px] uppercase tracking-[0.12em] text-text-secondary hover:text-accent-cyan"
+              className="chat-brief-button min-w-0 px-3 py-2 font-display text-[10px] uppercase tracking-[0.12em] text-text-secondary hover:text-accent-cyan"
             >
               {t('insights.openButton')}
             </button>
           )}
           {conversations.length > 0 && (
-            <div className="relative" onBlur={event => {
+            <div className="chat-history-button relative" onBlur={event => {
               if (!event.currentTarget.contains(event.relatedTarget)) setHistoryOpen(false)
             }} onKeyDown={event => { if (event.key === 'Escape' && !event.nativeEvent.isComposing) { setHistoryOpen(false); event.currentTarget.querySelector<HTMLButtonElement>('[aria-expanded]')?.focus() } }}>
               <button type="button" aria-haspopup="menu" disabled={isLoading || historyLoading} aria-expanded={historyOpen} onClick={() => setHistoryOpen(open => !open)} className="whitespace-nowrap px-3 py-2 font-display text-[10px] uppercase tracking-[0.12em] text-text-secondary hover:text-accent-cyan disabled:opacity-40">{t('continuity.chats')} ▾</button>
-              {historyOpen && <div className="absolute right-0 top-full z-30 mt-1 w-72 max-h-64 overflow-y-auto rounded border border-border bg-bg-secondary p-1 shadow-xl" role="menu">
+              {historyOpen && <div className="chat-history-menu absolute right-0 top-full z-30 mt-1 w-72 max-h-64 overflow-y-auto rounded border border-border bg-bg-secondary p-1 shadow-xl" role="menu">
                 {conversations.map(item => <button key={item.id} type="button" role="menuitem" disabled={isLoading || historyLoading} title={item.title} onClick={() => activeCampaignId && void restoreConversation(activeCampaignId, item.id)} className={`block w-full truncate rounded px-3 py-2 text-left text-xs hover:bg-white/5 disabled:opacity-40 ${item.id === conversationId ? 'text-accent-cyan' : 'text-text-secondary'}`}>
                   {item.title || t('chat.newChat')}<span className="block text-[10px] text-text-muted">{item.last_game_date ?? new Date(item.created_at * 1000).toLocaleDateString()}</span>
                 </button>)}
               </div>}
             </div>
           )}
-          {(!firstBriefing || messages.length > 0) && <button type="button" onClick={() => void handleNewChat()} disabled={isLoading || historyLoading} className="shrink-0 whitespace-nowrap px-4 py-2 border border-white/20 font-display text-[10px] tracking-[0.18em] uppercase text-accent-cyan/80 hover:border-accent-cyan/60 hover:bg-accent-cyan/10 disabled:opacity-40">{t('chat.newChat')}</button>}
+          {(!firstBriefing || messages.length > 0) && <button type="button" onClick={() => void handleNewChat()} disabled={isLoading || historyLoading} aria-label={t('chat.newChat')} title={t('chat.newChat')} className="chat-new-button shrink-0 whitespace-nowrap px-4 py-2 border border-white/20 font-display text-[10px] tracking-[0.18em] uppercase text-accent-cyan/80 hover:border-accent-cyan/60 hover:bg-accent-cyan/10 disabled:opacity-40"><span>{t('chat.newChat')}</span><span className="hidden" aria-hidden="true">＋</span></button>}
           </div>
         </div>
 
@@ -1218,7 +1200,7 @@ function ChatPage({
                   {showBriefing && (
                     <button type="button" onClick={() => void handleSend(briefingPrompt)}
                       disabled={isLoading} title={briefingPrompt}
-                      className="mb-2 flex w-full flex-wrap items-center justify-between gap-2 rounded border border-accent-cyan/40 bg-accent-cyan/10 px-4 py-3 text-left hover:bg-accent-cyan/20 focus-visible:outline focus-visible:outline-accent-cyan">
+                      className="first-briefing mb-2 flex w-full flex-wrap items-center justify-between gap-2 rounded border border-accent-cyan/40 bg-accent-cyan/10 px-4 py-3 text-left hover:bg-accent-cyan/20 focus-visible:outline focus-visible:outline-accent-cyan">
                       <span className="min-w-0 flex-1 truncate text-base font-medium text-text-primary" dir="auto">{empireName}</span>
                       <span className="font-display text-xs uppercase tracking-wider text-accent-cyan">{t('onboarding.slim.briefing')} <span aria-hidden="true">→</span></span>
                     </button>

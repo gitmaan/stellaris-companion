@@ -7,6 +7,9 @@ import { HUDLabel, HUDMicro } from '../hud/HUDText'
 type ProviderGroup = 'chatgpt' | 'gemini' | 'local' | 'other'
 
 interface AdvisorProviderChooserProps {
+  onBack?: () => void
+  dirty: boolean
+  disabled: boolean
   provider: AdvisorProvider
   onChange: (provider: AdvisorProvider) => void
 }
@@ -21,7 +24,7 @@ function providerGroup(provider: AdvisorProvider): ProviderGroup {
   return OTHER_PROVIDERS.includes(provider) ? 'other' : 'gemini'
 }
 
-export function AdvisorProviderChooser({ provider, onChange }: AdvisorProviderChooserProps) {
+export function AdvisorProviderChooser({ provider, onChange, onBack, dirty, disabled }: AdvisorProviderChooserProps) {
   const { t, i18n } = useTranslation()
   const selectedGroup = providerGroup(provider)
   const groups: ProviderGroup[] = ['chatgpt', 'gemini', 'local', 'other']
@@ -52,18 +55,27 @@ export function AdvisorProviderChooser({ provider, onChange }: AdvisorProviderCh
     ]
 
   return (
-    <div className="space-y-3">
-      <HUDLabel>{t('settings.advisor.providerChoiceLabel')}</HUDLabel>
-      <div className="grid grid-cols-2 gap-2">
+    <div className="provider-chooser space-y-3">
+      <div className="provider-chooser-heading flex flex-wrap items-center justify-between gap-1">
+        <HUDLabel>{t('settings.advisor.providerChoiceLabel')}</HUDLabel>
+        {onBack && (
+          <button type="button" disabled={disabled} onClick={onBack} className="ml-auto text-xs text-accent-cyan hover:underline">
+            {t(dirty ? 'settings.aiSetup.discardChanges' : 'settings.aiSetup.backToSummary')}
+          </button>
+        )}
+      </div>
+      <div className="provider-options grid grid-cols-2 gap-2 min-[960px]:grid-cols-4">
         {groups.map(group => {
           const selected = selectedGroup === group
-          const logo = group === 'chatgpt' || group === 'gemini' ? group
-            : selected && provider !== 'custom' ? provider : null
+          const logos = group === 'local' ? (['ollama', 'lm_studio'] as const)
+            : group === 'other' ? (['openrouter', 'deepseek'] as const)
+              : [group]
           return (
             <button
               key={group}
               type="button"
               aria-pressed={selected}
+              disabled={disabled}
               onClick={() => chooseGroup(group)}
               className={`relative rounded-sm border px-3 py-2 text-left transition-all duration-200 ${
                 selected
@@ -72,9 +84,10 @@ export function AdvisorProviderChooser({ provider, onChange }: AdvisorProviderCh
               }`}
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="flex items-center gap-2 font-display text-[11px] uppercase tracking-[0.16em]">
-                  {logo ? <ProviderLogo provider={logo} className="h-5 w-5" /> :
-                    <span aria-hidden="true" className="w-5 text-center text-base">{group === 'local' ? '▣' : '◎'}</span>}
+                <span className="provider-option-name flex flex-wrap items-center gap-2 font-display text-[11px] uppercase tracking-wide">
+                  <span className="flex shrink-0 gap-1" aria-hidden="true">
+                    {logos.map(logo => <ProviderLogo key={logo} provider={logo} className="h-5 w-5" />)}
+                  </span>
                   {group === 'chatgpt' ? 'ChatGPT' : t(`settings.advisor.providerGroups.${group}`)}
                 </span>
                 {selected && (

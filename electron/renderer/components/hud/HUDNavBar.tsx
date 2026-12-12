@@ -29,9 +29,10 @@ export const HUDNavBar: React.FC<HUDNavBarProps> = ({ tabs, activeTab, onTabChan
                 variant={activeTab === tab.id ? 'primary' : 'ghost'}
                 onClick={() => onTabChange(tab.id)}
                 className="w-full min-w-0 px-2 tracking-wide"
+                title={tab.label}
                 aria-current={activeTab === tab.id ? 'page' : undefined}
                 aria-controls={`page-${tab.id}`}
-                icon={<span className="text-lg leading-none mb-0.5">{tab.icon}</span>}
+                icon={<span className="nav-symbol text-lg leading-none mb-0.5">{tab.icon}</span>}
               >
                 {tab.label}
               </HUDButton>

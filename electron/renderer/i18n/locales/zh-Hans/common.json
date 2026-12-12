@@ -64,7 +64,8 @@
       "send": "发送",
       "label": "向顾问提问",
       "stop": "停止",
-      "stopGenerating": "停止生成回复"
+      "stopGenerating": "停止生成回复",
+      "compact": "向顾问提问…"
     },
     "message": {
       "latency": "延迟：{{seconds}}s",
@@ -454,7 +455,8 @@
       "updates": "软件更新",
       "diagnostics": "诊断",
       "mcpRelay": "MCP 继电器",
-      "window": "窗口与快捷键"
+      "window": "窗口与快捷键",
+      "appearance": "显示与语言"
     },
     "panels": {
       "geminiAccess": "Gemini 模型访问",
@@ -813,11 +815,11 @@
       "routes": {
         "companion": {
           "title": "在 Companion 中聊天",
-          "description": "设置内置顾问。我们会帮助你选择 AI 提供商。"
+          "description": "使用账号、API 密钥或本地模型。"
         },
         "relay": {
           "title": "连接你的 AI 应用",
-          "description": "通过 MCP Relay 在 Claude Desktop、ChatGPT 桌面版或其他支持的应用中讨论战役。Companion 无需 API 密钥。"
+          "description": "无需在 Companion 中设置 API 密钥。"
         }
       },
       "selectedNotListed": "最新返回的目录中没有此模型。你的选择未更改。请在选择替代模型之前先测试当前模型。",
@@ -827,7 +829,15 @@
       "geminiStableUpdates": "Gemini 会自动使用你的密钥可用的最新稳定版 Flash 和 Flash-Lite。建议咨询首选 Flash；如需更快的响应，可在设置中选择 Flash-Lite。",
       "customUrlKeyHint": "已保存的密钥仅适用于验证时使用的服务器。",
       "customUrlKeyCleared": "服务器已更改。如有需要，请输入此服务器的密钥。",
-      "customKeyNeedsReentry": "需要重新输入已保存的自定义 API 密钥，以便将其绑定到此服务器地址。"
+      "customKeyNeedsReentry": "需要重新输入已保存的自定义 API 密钥，以便将其绑定到此服务器地址。",
+      "automatic": "自动选择模型",
+      "configured": "已配置",
+      "needsAttention": "请检查连接",
+      "change": "更改",
+      "reconnect": "重新连接",
+      "geminiModels": "Gemini 如何选择模型",
+      "backToSummary": "返回概览",
+      "discardChanges": "放弃更改"
     },
     "textSizeHint": "CMD/CTRL +/-/0",
     "themes": {

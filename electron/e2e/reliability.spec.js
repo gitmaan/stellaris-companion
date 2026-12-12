@@ -93,7 +93,10 @@ test('a locked credential stays masked and intact when settings are saved', asyn
     await fs.writeFile(settingsPath, JSON.stringify(stored))
     await page.reload()
     await page.getByRole('button', { name: /Config/ }).click()
-    await expect(page.getByText(/Saved credentials could not be read/)).toBeVisible()
+    const summary = page.getByTestId('provider-summary')
+    await expect(summary.getByText(/Saved credentials could not be read/)).toBeVisible()
+    await expect(summary.getByRole('button', { name: 'Reconnect' })).toBeVisible()
+    await expect(summary.getByText('Configured', { exact: true })).toHaveCount(0)
     const settings = await page.evaluate(() => window.electronAPI.getSettings())
     expect(settings.googleApiKey).toBe('...')
     expect(settings.googleApiKeySet).toBe(true)
@@ -101,6 +104,36 @@ test('a locked credential stays masked and intact when settings are saved', asyn
     await page.evaluate(masked => window.electronAPI.saveSettings({ googleApiKey: masked }), settings.googleApiKey)
     const preserved = JSON.parse(await fs.readFile(settingsPath, 'utf8')).secrets['google-api-key']
     expect(preserved).toBe(ciphertext)
+  })
+})
+
+test('local providers ignore an unrelated locked custom key', async () => {
+  const backend = createMockChronicleBackend({ advisorProvider: 'ollama' })
+  await withApp(backend, async (page, app, profile) => {
+    await app.evaluate(({ safeStorage }) => {
+      safeStorage.isEncryptionAvailable = () => true
+      safeStorage.decryptString = () => { throw new Error('Keychain locked for test') }
+    })
+    const settingsPath = path.join(profile, 'settings.json')
+    const stored = JSON.parse(await fs.readFile(settingsPath, 'utf8'))
+    const ciphertext = Buffer.from('unreadable-placeholder').toString('base64')
+    stored.secrets = { ...stored.secrets, 'custom-provider-api-key': ciphertext }
+    for (const provider of ['ollama', 'lm_studio']) {
+      backend.setHealth({ advisor_provider: provider, advisor_configured: true })
+      await fs.writeFile(settingsPath, JSON.stringify({ ...stored, advisorProvider: provider, advisorModel: 'local-model' }))
+      await page.reload()
+      await page.locator('button[aria-controls="page-settings"]').click()
+      expect(await page.evaluate(() => window.electronAPI.getSettings())).toMatchObject({
+        secretStorageReadFailed: true, customProviderApiKey: '...', advisorProvider: provider,
+      })
+      const summary = page.getByTestId('provider-summary')
+      await expect(summary.getByText('Configured', { exact: true })).toBeVisible()
+      await expect(summary.getByRole('button', { name: 'Change' })).toBeVisible()
+      await expect(page.getByText(/Saved credentials could not be read/)).toHaveCount(0)
+      await summary.getByRole('button', { name: 'Change' }).click()
+      await expect(page.getByText(/Saved credentials could not be read/)).toHaveCount(0)
+      expect(JSON.parse(await fs.readFile(settingsPath, 'utf8')).secrets['custom-provider-api-key']).toBe(ciphertext)
+    }
   })
 })
 

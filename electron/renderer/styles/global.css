@@ -360,6 +360,111 @@ html, body, #root { height: 100%; overflow: hidden; }
     gap: 6px;
   }
 }
+/* Keep the entry point and the draft in view at 420 × 500, including at 140% zoom. */
+@media (max-width: 560px) {
+  .hud-corner { width: 36px; height: 36px; inset-block: auto; }
+  .hud-corner-top { top: 4px; }
+  .hud-corner:not(.hud-corner-top) { bottom: 4px; }
+  .hud-corner.left-4 { left: 4px; }
+  .hud-corner.right-4 { right: 4px; }
+  .hud-nav button { height: 100%; padding-inline: 2px; line-height: 1.25; }
+  .hud-nav button > span:has(.nav-symbol) { display: none; }
+  .hud-nav button > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+  .chat-toolbar-actions { max-width: 100%; }
+  .chat-toolbar-actions button { padding: 6px 8px; letter-spacing: 0.04em; }
+  .chat-toolbar-actions:has(.chat-history-button) .chat-new-button span:first-child { display: none; }
+  .chat-toolbar-actions:has(.chat-history-button) .chat-new-button span:last-child {
+    display: inline;
+    font: 18px/1 sans-serif;
+  }
+  .chat-history-button { position: static; }
+  .chat-history-menu { max-width: 100%; max-height: min(16rem, 42dvh); }
+  .chat-toolbar:has(.chat-history-menu) { z-index: 20; }
+  .chat-toolbar .chatgpt-usage:has([data-testid="chatgpt-model-picker"]) .chatgpt-plan {
+    position: absolute;
+    width: 1px;
+    clip-path: inset(50%);
+  }
+  .chat-toolbar .chatgpt-usage > button { max-width: 45%; }
+  .chat-composer, .composer-actions { gap: 4px; }
+  .chat-composer { padding: 4px; }
+  .chat-composer textarea { padding-inline: 8px; }
+  .composer-actions:has(.composer-stop) .composer-send { display: none; }
+  .composer-stop { padding-inline: 8px; }
+  .composer-send { min-width: 40px; padding-inline: 0; }
+  .composer-send:not([aria-busy=true]) span { display: none; }
+  .composer-send svg { display: block; }
+}
+@media (max-width: 560px), (max-height: 500px) {
+  .settings-heading-row { align-items: center; gap: 6px; }
+  .settings-heading-row h1 { font-size: 1.25rem; }
+  .settings-heading-row > div > :first-child { display: none; }
+  .settings-sections { flex: 1 1 128px; max-width: 208px; }
+  .settings-sections > div > span { display: none; }
+  .settings-sections select { padding-left: 6px; font-size: 12px; }
+  .settings-header { margin-bottom: 12px; }
+  .settings-scroll { padding-right: 0; overflow-wrap: anywhere; }
+  .settings-scroll .provider-options button { padding: 8px; }
+  .provider-option-name { gap: 5px; }
+  .setup-routes button { padding: 6px; }
+  #ai-setup > div > .p-4 { padding: 10px; }
+}
+@media (max-width: 380px) {
+  .hud-nav button { font-size: 10px; letter-spacing: 0; }
+  .chat-toolbar-actions .chat-new-button span:first-child { display: none; }
+  .chat-toolbar-actions .chat-new-button span:last-child { display: inline; font: 18px/1 sans-serif; }
+  .composer-stop { width: 40px; }
+  .composer-stop span:last-child { display: none; }
+  .provider-option-name { font-size: 10px; letter-spacing: 0; }
+  .settings-sections { max-width: 100%; }
+  .settings-header { margin-bottom: 6px; }
+  .settings-heading-row > div:first-child, #ai-setup > .setup-title, .provider-chooser-heading > span:first-child {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  #ai-setup > div > .p-4 { padding: 6px; }
+  #ai-setup .provider-chooser-heading:not(:has(button)) + .provider-options { margin-top: 0; }
+  #ai-setup .setup-routes + div { margin-top: 8px; }
+  .provider-options button { line-height: 1.1; }
+  .provider-options button > div { gap: 2px; }
+  .provider-options button > span { font-size: 9px; }
+  .provider-option-name img { width: 16px; height: 16px; }
+  .setup-routes button span { font-size: 11px; }
+  .setup-routes:has(:focus-visible, button:last-child[aria-pressed="true"]) button { padding-block: 4px; }
+  .setup-routes .setup-route-description { margin-top: 2px; line-height: 1.2; }
+  /* Keep the provider grid in view. Keyboard focus and selecting the
+     external-app route both reveal the extra context at maximum zoom. */
+  .setup-routes:not(:has(:focus-visible, button:last-child[aria-pressed="true"])) .setup-route-description {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .chat-composer textarea { padding-inline: 6px; }
+}
+@media (max-width: 560px), (max-height: 500px) {
+  .chat-welcome { padding-inline: 0; }
+  .chat-welcome-folder { display: none; }
+  .chat-welcome header h1 { margin: 0; font-size: 1.125rem; }
+  .chat-welcome-content { gap: 8px; }
+  .chat-welcome-content:has(.first-briefing) div:has(> h3) { display: none; }
+  .chat-welcome-content:has(.first-briefing) .p-4 { padding: 8px; }
+  .first-briefing { justify-content: center; padding: 10px; text-align: center; }
+  .first-briefing > span:first-child { display: none; }
+}
+@media (max-height: 500px) {
+  .status-bar { height: 34px; }
+  .app-navigation { padding-block: 2px; }
+  .hud-nav-track { padding: 2px; }
+  .chat-toolbar, .chat-toolbar:has(.chat-toolbar-lead) { min-height: 30px; gap: 2px; }
+  .chat-toolbar-lead { height: 30px; }
+  .chat-welcome { padding-top: 4px; }
+  .chat-transcript { margin-bottom: 4px; }
+}
 @media (max-height: 540px) {
   .onboarding-options { gap: 8px; }
   .onboarding-options > p { display: none; }

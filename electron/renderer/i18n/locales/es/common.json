@@ -64,7 +64,8 @@
       "send": "ENVIAR",
       "label": "Preguntar al asesor",
       "stop": "Detener",
-      "stopGenerating": "Detener generación de respuesta"
+      "stopGenerating": "Detener generación de respuesta",
+      "compact": "Pregunta…"
     },
     "message": {
       "latency": "LATENCIA: {{seconds}}s",
@@ -461,7 +462,8 @@
       "updates": "ACTUALIZACIONES DE SOFTWARE",
       "diagnostics": "DIAGNOSTICO",
       "mcpRelay": "RELÉ MCP",
-      "window": "VENTANA Y ATAJOS"
+      "window": "VENTANA Y ATAJOS",
+      "appearance": "PANTALLA E IDIOMA"
     },
     "panels": {
       "geminiAccess": "ACCESO AL MODELO GEMINI",
@@ -820,11 +822,11 @@
       "routes": {
         "companion": {
           "title": "Conversar en Companion",
-          "description": "Configura el asesor integrado. Te ayudaremos a elegir un proveedor de IA."
+          "description": "Usa tu cuenta, clave de API o modelo local."
         },
         "relay": {
           "title": "Conectar tu app de IA",
-          "description": "Usa MCP Relay para hablar de tu campaña en Claude Desktop, ChatGPT de escritorio u otra app compatible. No necesitas una clave API en Companion."
+          "description": "No necesitas una clave de API en Companion."
         }
       },
       "selectedNotListed": "Este modelo no aparece en el último catálogo recibido. Tu selección se mantiene. Comprueba el modelo antes de elegir otro.",
@@ -834,7 +836,15 @@
       "geminiStableUpdates": "Gemini usa automáticamente los últimos modelos estables Flash y Flash-Lite disponibles para tu clave. Se recomienda Flash para consejos; elige Flash-Lite en Ajustes para respuestas más rápidas.",
       "customUrlKeyHint": "Las claves guardadas solo funcionan en el servidor donde las verificaste.",
       "customUrlKeyCleared": "El servidor ha cambiado. Introduce una clave para este servidor si hace falta.",
-      "customKeyNeedsReentry": "Debes volver a introducir tu clave API personalizada guardada para vincularla a esta dirección del servidor."
+      "customKeyNeedsReentry": "Debes volver a introducir tu clave API personalizada guardada para vincularla a esta dirección del servidor.",
+      "automatic": "Modelo automático",
+      "configured": "Configurado",
+      "needsAttention": "Revisa la conexión",
+      "change": "Cambiar",
+      "reconnect": "Reconectar",
+      "geminiModels": "Cómo elige Gemini el modelo",
+      "backToSummary": "Volver al resumen",
+      "discardChanges": "Descartar cambios"
     },
     "textSizeHint": "CMD/CTRL +/-/0",
     "themes": {

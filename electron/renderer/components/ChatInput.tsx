@@ -1,3 +1,4 @@
+import { useMediaQuery } from '../hooks/useMediaQuery'
 import { useState, useCallback, useLayoutEffect, useEffect, useRef, KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import Tooltip from './Tooltip'
@@ -17,11 +18,11 @@ interface ChatInputProps {
 
 const MIN_TEXTAREA_HEIGHT = 40
 const BASE_MAX_TEXTAREA_HEIGHT = 220
-const MIN_MAX_TEXTAREA_HEIGHT = 120
+const MIN_MAX_TEXTAREA_HEIGHT = 64
 
 function getViewportAwareMaxHeight() {
   if (typeof window === 'undefined') return BASE_MAX_TEXTAREA_HEIGHT
-  const viewportCap = Math.floor(window.innerHeight * 0.32)
+  const viewportCap = Math.floor(window.innerHeight * (window.innerHeight < 500 && window.innerWidth <= 560 ? 0.2 : 0.32))
   return Math.max(MIN_MAX_TEXTAREA_HEIGHT, Math.min(BASE_MAX_TEXTAREA_HEIGHT, viewportCap))
 }
 
@@ -30,6 +31,7 @@ function getViewportAwareMaxHeight() {
  */
 function ChatInput({ identityKey, consumedDraft, onSend, onStop, onOpenAdvisorPanel, disabled, loading }: ChatInputProps) {
   const { t } = useTranslation()
+  const narrow = useMediaQuery('(max-width: 420px)')
   const [message, setMessage] = useState('')
   const [maxTextareaHeight, setMaxTextareaHeight] = useState(() => getViewportAwareMaxHeight())
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -46,9 +48,9 @@ function ChatInput({ identityKey, consumedDraft, onSend, onStop, onOpenAdvisorPa
     if (!textarea) return
 
     textarea.style.height = 'auto'
-    const nextHeight = Math.min(Math.max(textarea.scrollHeight, MIN_TEXTAREA_HEIGHT), maxTextareaHeight)
+    const nextHeight = Math.min(Math.max(textarea.value ? textarea.scrollHeight : 0, MIN_TEXTAREA_HEIGHT), maxTextareaHeight)
     textarea.style.height = `${nextHeight}px`
-    textarea.style.overflowY = textarea.scrollHeight > maxTextareaHeight ? 'auto' : 'hidden'
+    textarea.style.overflowY = textarea.value && textarea.scrollHeight > maxTextareaHeight ? 'auto' : 'hidden'
   }, [maxTextareaHeight])
 
   useEffect(() => {
@@ -119,7 +121,7 @@ function ChatInput({ identityKey, consumedDraft, onSend, onStop, onOpenAdvisorPa
           onChange={(e) => setMessage(e.target.value)}
           onKeyDown={handleKeyDown}
           maxLength={CHAT_MESSAGE_MAX_LENGTH}
-          placeholder={loading ? t('visualQuality.nextQuestion') : t('chat.input.placeholder')}
+          placeholder={narrow ? t('chat.input.compact') : loading ? t('visualQuality.nextQuestion') : t('chat.input.placeholder')}
           aria-label={t('chat.input.label')}
           disabled={disabled}
           autoFocus
@@ -128,7 +130,7 @@ function ChatInput({ identityKey, consumedDraft, onSend, onStop, onOpenAdvisorPa
         />
       </div>
 
-      <div className="shrink-0 flex items-center gap-2">
+      <div className="composer-actions shrink-0 flex items-center gap-2">
         <Tooltip content={t('chat.input.advisorInfo')} position="top">
           <button
             type="button"
@@ -148,7 +150,8 @@ function ChatInput({ identityKey, consumedDraft, onSend, onStop, onOpenAdvisorPa
             type="button"
             onClick={onStop}
             aria-label={t('chat.input.stopGenerating')}
-            className="relative h-10 px-3 inline-flex items-center justify-center gap-1.5 rounded-sm border border-accent-red/60 bg-accent-red/10 text-accent-red font-display text-xs tracking-wide uppercase transition-colors duration-150 hover:bg-accent-red/20 hover:border-accent-red"
+            title={t('chat.input.stopGenerating')}
+            className="composer-stop relative h-10 px-3 inline-flex items-center justify-center gap-1.5 rounded-sm border border-accent-red/60 bg-accent-red/10 text-accent-red font-display text-xs tracking-wide uppercase transition-colors duration-150 hover:bg-accent-red/20 hover:border-accent-red"
           >
             <span aria-hidden="true" className="h-2.5 w-2.5 rounded-[1px] bg-current" />
             <span>{t('chat.input.stop')}</span>
@@ -159,13 +162,16 @@ function ChatInput({ identityKey, consumedDraft, onSend, onStop, onOpenAdvisorPa
           disabled={!canSend}
           aria-label={loading ? t('chat.input.sending') : t('chat.input.send')}
           aria-busy={loading}
-          className={`relative h-10 min-w-16 px-3 grid place-items-center rounded-sm border font-display text-xs tracking-wide uppercase transition-colors duration-150 ${
+          className={`composer-send relative h-10 min-w-16 px-3 grid place-items-center rounded-sm border font-display text-xs tracking-wide uppercase transition-colors duration-150 ${
             canSend
               ? 'border-accent-cyan/45 text-accent-cyan hover:bg-accent-cyan/12 hover:shadow-glow-sm'
               : 'border-white/10 text-white/25 cursor-not-allowed'
           }`}
         >
           <span className={loading ? 'invisible' : ''} aria-hidden="true">{t('chat.input.send')}</span>
+          {!loading && <svg aria-hidden="true" className="hidden" width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
+            <path d="M10 17V3m-6 6 6-6 6 6" />
+          </svg>}
           {loading && <span aria-hidden="true" className="absolute h-4 w-4 rounded-full border-2 border-current border-t-transparent animate-spin-loader" />}
         </button>
       </div>
