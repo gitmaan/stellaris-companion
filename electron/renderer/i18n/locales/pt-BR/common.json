@@ -548,7 +548,10 @@
       "signalConnecting": "SINAL: CONECTANDO",
       "signalReconnecting": "SINAL: RECONECTANDO",
       "signalDisconnected": "SINAL: DESCONECTADO",
-      "signalError": "SINAL: ERRO"
+      "signalError": "SINAL: ERRO",
+      "relayReady": "Discord conectado",
+      "aiReady": "Conselheiro configurado · Campanha pronta",
+      "aiNeeded": "Conecte um provedor de IA para usar /ask."
     },
     "feedback": {
       "label": "RELATORIOS DO SISTEMA",
@@ -868,7 +871,10 @@
       "hotkeyConflict": "Não foi possível registrar este atalho. Outro aplicativo pode já estar usando essa combinação.",
       "inAppShortcuts": "ATALHOS NO APLICATIVO",
       "inAppShortcutsHelp": "Ctrl/Cmd+1 Conselheiro · Ctrl/Cmd+2 Crônica · Ctrl/Cmd+3 Config · Ctrl/Cmd+N Novo chat · Ctrl/Cmd +/-/0 Tamanho do texto",
-      "hotkeyReserved": "Este atalho conflita com um atalho padrão do sistema ou de digitação. Escolha outra combinação, como Ctrl+Shift+S ou Alt+F9."
+      "hotkeyReserved": "Este atalho conflita com um atalho padrão do sistema ou de digitação. Escolha outra combinação, como Ctrl+Shift+S ou Alt+F9.",
+      "askShortcut": "ATALHO DO CONSELHEIRO",
+      "askHelp": "Volte ao rascunho de qualquer aplicativo. A pergunta só é enviada quando você escolhe Enviar.",
+      "hotkeyInUse": "Este atalho já está em uso no Companion. Escolha outro."
     },
     "donate": {
       "label": "DOAR UM SAVE",
@@ -1093,7 +1099,8 @@
       "disconnected": "Desconectado",
       "notConfigured": "Não configurado",
       "quit": "Sair",
-      "alwaysOnTop": "Sempre no topo"
+      "alwaysOnTop": "Sempre no topo",
+      "askAdvisor": "Perguntar ao conselheiro"
     },
     "dialogs": {
       "selectSaveFolder": "Escolher pasta de arquivos salvos do Stellaris",
@@ -1107,6 +1114,18 @@
     "crash": {
       "title": "O Stellaris Companion falhou",
       "message": "Ocorreu um erro inesperado no aplicativo."
+    },
+    "discord": {
+      "generic": "Verifique o Stellaris Companion no computador e tente novamente.",
+      "expired": "A solicitação expirou antes de chegar ao conselheiro. Tente de novo.",
+      "noSave": "Carregue ou salve o jogo no Stellaris e pergunte de novo.",
+      "starting": "O Companion está preparando a campanha. Tente novamente em alguns segundos.",
+      "setup": "Abra a configuração de IA no Stellaris Companion e verifique a conexão com o provedor.",
+      "limit": "O limite de uso de IA foi atingido. Aguarde ou verifique o uso no Companion.",
+      "timeout": "O conselheiro demorou demais. Faça uma pergunta mais curta ou verifique o aplicativo.",
+      "long": "Encurte a pergunta e tente novamente.",
+      "changed": "A campanha ou história mudou. Confira a campanha ativa e pergunte novamente.",
+      "unavailable": "Seu provedor de IA está temporariamente indisponível. Tente novamente mais tarde."
     }
   },
   "recovery": {

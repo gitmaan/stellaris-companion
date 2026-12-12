@@ -49,6 +49,14 @@ createManagedListener('backend-status', (status) => {
   latestBackendStatus = status
 })
 
+// A newly created window can receive the tray command before React subscribes.
+let pendingAdvisorFocus = false
+let focusAdvisor
+ipcRenderer.on('window-ask-advisor', () => {
+  if (focusAdvisor) focusAdvisor()
+  else pendingAdvisorFocus = true
+})
+
 contextBridge.exposeInMainWorld('electronAPI', {
   // Settings
   getSettings: () => ipcRenderer.invoke('load-settings'),
@@ -317,7 +325,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
     getAlwaysOnTop: () => ipcRenderer.invoke('window:get-always-on-top'),
     setAlwaysOnTop: (enabled) => ipcRenderer.invoke('window:set-always-on-top', { enabled: Boolean(enabled) }),
     onAlwaysOnTopChanged: (callback) => createManagedListener('window-always-on-top-changed', callback),
-    getHotkeyStatus: () => ipcRenderer.invoke('window:get-hotkey-status'),
+    getHotkeyStatus: action => ipcRenderer.invoke('window:get-hotkey-status', action),
+    setAskAdvisorHotkey: accelerator => ipcRenderer.invoke('window:set-ask-advisor-hotkey', { accelerator }),
+    onAskAdvisor: callback => {
+      focusAdvisor = callback
+      if (pendingAdvisorFocus) {
+        pendingAdvisorFocus = false
+        callback()
+      }
+      return () => { if (focusAdvisor === callback) focusAdvisor = undefined }
+    },
     setToggleHotkey: (accelerator) => ipcRenderer.invoke('window:set-toggle-hotkey', { accelerator }),
   },
 

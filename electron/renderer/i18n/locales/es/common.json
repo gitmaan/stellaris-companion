@@ -548,7 +548,10 @@
       "signalConnecting": "SEÑAL: CONECTANDO",
       "signalReconnecting": "SEÑAL: RECONECTANDO",
       "signalDisconnected": "SEÑAL: DESCONECTADO",
-      "signalError": "SEÑAL: ERROR"
+      "signalError": "SEÑAL: ERROR",
+      "relayReady": "Discord conectado",
+      "aiReady": "Asesor configurado · Campaña lista",
+      "aiNeeded": "Conecta un proveedor de IA para usar /ask."
     },
     "feedback": {
       "label": "INFORMES DEL SISTEMA",
@@ -868,7 +871,10 @@
       "hotkeyConflict": "No se pudo registrar este atajo. Es posible que otra aplicación ya lo esté usando.",
       "inAppShortcuts": "ATAJOS EN LA APLICACIÓN",
       "inAppShortcutsHelp": "Ctrl/Cmd+1 Asesor · Ctrl/Cmd+2 Crónica · Ctrl/Cmd+3 Ajustes · Ctrl/Cmd+N Nuevo chat · Ctrl/Cmd +/-/0 Tamaño de texto",
-      "hotkeyReserved": "Este atajo entra en conflicto con un atajo estándar del sistema o de escritura. Elige otra combinación como Ctrl+Shift+S o Alt+F9."
+      "hotkeyReserved": "Este atajo entra en conflicto con un atajo estándar del sistema o de escritura. Elige otra combinación como Ctrl+Shift+S o Alt+F9.",
+      "askShortcut": "ATAJO DEL ASESOR",
+      "askHelp": "Vuelve a tu borrador desde cualquier aplicación. Solo se enviará al pulsar Enviar.",
+      "hotkeyInUse": "Este atajo ya está asignado en Companion. Elige otro."
     },
     "donate": {
       "label": "DONAR UNA PARTIDA",
@@ -1093,7 +1099,8 @@
       "disconnected": "Desconectado",
       "notConfigured": "Sin configurar",
       "quit": "Salir",
-      "alwaysOnTop": "Siempre visible"
+      "alwaysOnTop": "Siempre visible",
+      "askAdvisor": "Preguntar al asesor"
     },
     "dialogs": {
       "selectSaveFolder": "Elegir carpeta de partidas de Stellaris",
@@ -1107,6 +1114,18 @@
     "crash": {
       "title": "Stellaris Companion se ha cerrado inesperadamente",
       "message": "Se produjo un error inesperado en la aplicación."
+    },
+    "discord": {
+      "generic": "Revisa Stellaris Companion en tu equipo y vuelve a intentarlo.",
+      "expired": "La solicitud caducó antes de llegar al asesor. Inténtalo de nuevo.",
+      "noSave": "Carga o guarda tu partida en Stellaris y vuelve a preguntar.",
+      "starting": "Companion está preparando la campaña. Inténtalo en unos segundos.",
+      "setup": "Abre la configuración de IA en Stellaris Companion y revisa la conexión con el proveedor.",
+      "limit": "Has llegado al límite de uso de IA. Espera o revisa el uso en Companion.",
+      "timeout": "El asesor tardó demasiado. Haz una pregunta más breve o revisa la aplicación de escritorio.",
+      "long": "Acorta la pregunta y vuelve a intentarlo.",
+      "changed": "La campaña o la historia ha cambiado. Comprueba la campaña activa y vuelve a preguntar.",
+      "unavailable": "Tu proveedor de IA no está disponible temporalmente. Vuelve a intentarlo más tarde."
     }
   },
   "recovery": {

@@ -286,6 +286,7 @@ export const HUDStatusBar: React.FC<HUDStatusBarProps> = ({
         {canRestartBackend && (
           <button
             type="button"
+            data-advisor-recovery="restart"
             onClick={() => void handleRestartBackend()}
             disabled={restarting}
             className="shrink-0 px-2 py-0.5 rounded-sm border border-accent-cyan/40 bg-accent-cyan/10 font-mono text-[10px] uppercase tracking-wider text-accent-cyan hover:bg-accent-cyan/20 disabled:opacity-50 transition-colors"

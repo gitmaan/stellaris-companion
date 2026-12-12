@@ -32,12 +32,13 @@ import { HUDSelect } from '../components/hud/HUDForm'
 import { useToast } from '../components/Toast'
 import { AISetupForm } from '../components/settings/AISetupForm'
 import { ChronicleRefreshControl } from '../components/settings/ChronicleRefreshControl'
+import { GlobalShortcutControl } from '../components/settings/GlobalShortcutControl'
 import { PreferenceFeedback } from '../components/settings/PreferenceFeedback'
 import { AISetupChoice, type AISetupRoute } from '../components/settings/AISetupChoice'
 import { MCPRelayPanel } from '../components/settings/MCPRelayPanel'
 import ProviderSummary from '../components/settings/ProviderSummary'
 import { hasProviderSelection, observeProviderHealth } from '../lib/providerSetup'
-import type { HealthResponse, HistoryStorageResponse } from '../hooks/useBackend'
+import type { BackendStatusEvent, HistoryStorageResponse } from '../hooks/useBackend'
 
 /**
  * DISC-017: Convert technical error messages to user-friendly messages.
@@ -84,17 +85,6 @@ const UI_THEME_VALUES_LIST: { value: UiTheme; labelKey: string }[] = [
   { value: 'command-amber', labelKey: 'settings.themes.commandAmber' },
 ]
 
-const HOTKEY_PRESET_VALUES = [
-  '',
-  'CommandOrControl+Shift+S',
-  'Alt+Shift+S',
-  'CommandOrControl+Alt+S',
-] as const
-
-function isHotkeyPreset(value: string): boolean {
-  return (HOTKEY_PRESET_VALUES as readonly string[]).includes(value)
-}
-
 function formatBytes(bytes: number | null | undefined): string {
   if (typeof bytes !== 'number' || !Number.isFinite(bytes)) return '—'
   if (bytes < 1024) return `${bytes} B`
@@ -130,7 +120,7 @@ function SettingsPage({
   const { settings, loading, saving, error, saveSettings, showFolderDialog, reload } = useSettings()
   const { modelRevision, modelSaving, status: chatgpt } = useChatGPT()
   const [editingProvider, setEditingProvider] = useState(false)
-  const [health, setHealth] = useState<HealthResponse | null>(null)
+  const [health, setHealth] = useState<BackendStatusEvent | null>(null)
   useEffect(() => {
     if (!isActive || !window.electronAPI) return
     return observeProviderHealth(window.electronAPI, setHealth)
@@ -193,15 +183,6 @@ function SettingsPage({
   const [historyBackupRunning, setHistoryBackupRunning] = useState(false)
   const [alwaysOnTop, setAlwaysOnTop] = useState(false)
   const [alwaysOnTopSaving, setAlwaysOnTopSaving] = useState(false)
-  const [hotkeySelectValue, setHotkeySelectValue] = useState('')
-  const [customHotkeyDraft, setCustomHotkeyDraft] = useState('')
-  const [hotkeyStatus, setHotkeyStatus] = useState<{
-    accelerator: string
-    registered: boolean
-    errorCode: string | null
-  }>({ accelerator: '', registered: false, errorCode: null })
-  const [hotkeySaving, setHotkeySaving] = useState(false)
-  const [hotkeyErrorCode, setHotkeyErrorCode] = useState<string | null>(null)
   const settingsHydratedRef = useRef(false)
   useEffect(() => {
     let cancelled = false
@@ -217,17 +198,6 @@ function SettingsPage({
     let active = true
     controls.getAlwaysOnTop().then((enabled) => {
       if (active) setAlwaysOnTop(Boolean(enabled))
-    }).catch(() => {})
-    controls.getHotkeyStatus().then((status) => {
-      if (!active || !status) return
-      setHotkeyStatus(status)
-      setHotkeyErrorCode(status.errorCode)
-      if (isHotkeyPreset(status.accelerator)) {
-        setHotkeySelectValue(status.accelerator)
-      } else {
-        setHotkeySelectValue('custom')
-        setCustomHotkeyDraft(status.accelerator)
-      }
     }).catch(() => {})
     const cleanup = controls.onAlwaysOnTopChanged((enabled) => {
       setAlwaysOnTop(Boolean(enabled))
@@ -516,59 +486,6 @@ function SettingsPage({
     }
   }
 
-  const applyGlobalHotkey = async (accelerator: string, { fromCustomInput = false } = {}) => {
-    const controls = window.electronAPI?.windowControls
-    if (!controls || hotkeySaving) return
-    setHotkeySaving(true)
-    setHotkeyErrorCode(null)
-    markPreferenceSaved('toggleHotkey', false)
-    try {
-      const result = await controls.setToggleHotkey(accelerator)
-      setHotkeyStatus({
-        accelerator: result.accelerator,
-        registered: result.registered,
-        errorCode: result.errorCode,
-      })
-      if (result.ok) {
-        setHotkeyErrorCode(null)
-        if (isHotkeyPreset(result.accelerator)) {
-          setHotkeySelectValue(result.accelerator)
-        } else {
-          setHotkeySelectValue('custom')
-          setCustomHotkeyDraft(result.accelerator)
-        }
-        markPreferenceSaved('toggleHotkey', true)
-      } else {
-        setHotkeyErrorCode(result.errorCode || 'REGISTRATION_FAILED')
-        if (!fromCustomInput) {
-          if (isHotkeyPreset(result.accelerator)) {
-            setHotkeySelectValue(result.accelerator)
-          } else {
-            setHotkeySelectValue('custom')
-            setCustomHotkeyDraft(result.accelerator)
-          }
-        }
-      }
-    } catch {
-      setHotkeyErrorCode('REGISTRATION_FAILED')
-    } finally {
-      setHotkeySaving(false)
-    }
-  }
-
-  const handleHotkeySelectChange = (rawValue: string) => {
-    if (rawValue === 'custom') {
-      setHotkeySelectValue('custom')
-      setHotkeyErrorCode(null)
-      if (!customHotkeyDraft && hotkeyStatus.accelerator) {
-        setCustomHotkeyDraft(hotkeyStatus.accelerator)
-      }
-      return
-    }
-    setHotkeySelectValue(rawValue)
-    void applyGlobalHotkey(rawValue)
-  }
-
   const uiThemeOptions = UI_THEME_VALUES_LIST.map((option) => ({
     value: option.value,
     label: t(option.labelKey),
@@ -577,7 +494,7 @@ function SettingsPage({
   const discordSignal = (() => {
     switch (discordRelayStatus?.state) {
       case 'connected':
-        return { label: t('settings.discord.signalStrong'), className: 'text-accent-green' }
+        return { label: t('settings.discord.relayReady'), className: 'text-accent-green' }
       case 'connecting':
         return { label: t('settings.discord.signalConnecting'), className: 'text-accent-yellow' }
       case 'reconnecting':
@@ -588,6 +505,16 @@ function SettingsPage({
         return { label: t('settings.discord.signalDisconnected'), className: 'text-accent-yellow' }
     }
   })()
+
+  const advisorUnavailable = health?.advisor_configured === false
+    || (settings?.advisorProvider === 'chatgpt' && chatgpt?.ready === false)
+  const advisorStatus = !health || health.connected === false
+    ? 'visualQuality.offline'
+    : advisorUnavailable
+      ? 'settings.discord.aiNeeded'
+      : !health.save_loaded ? 'visualQuality.noSave'
+        : !health.precompute_ready || !health.advisor_configured
+          ? 'chat.welcome.scanningShort' : 'settings.discord.aiReady'
 
   const languageOptions = LANGUAGE_OPTIONS.map((option) => ({
     value: option.value,
@@ -916,19 +843,21 @@ function SettingsPage({
                                         </HUDButton>
                                     </div>
 
-                                    {/* Relay Status */}
-                                    {discordRelayStatus && (
-                                        <div className="flex items-center justify-between border-t border-white/10 pt-3 mt-1">
-                                            <span className="font-mono text-[10px] text-white/50">
-                                              {t('settings.discord.relay', { state: discordRelayStatus.state.toUpperCase() })}
-                                            </span>
-                                            {(discordRelayStatus.state === 'error' || discordRelayStatus.state === 'disconnected') && (
-                                                <button onClick={handleRetryConnection} disabled={retrying} className="text-accent-yellow hover:underline text-[10px] font-mono">
-                                                    {retrying ? t('common.retrying') : t('common.retry')}
-                                                </button>
-                                            )}
-                                        </div>
-                                    )}
+                                    <div className="space-y-2 border-t border-white/10 pt-3 text-xs" data-testid="discord-readiness">
+                                      <p className="text-text-secondary">{t(advisorStatus)}</p>
+                                      {advisorStatus === 'settings.discord.aiNeeded' && (
+                                        <button type="button" className="text-accent-cyan underline" onClick={() => {
+                                          setAIRoute('companion')
+                                          setEditingProvider(true)
+                                          requestAnimationFrame(() => revealSettingsSection('ai-setup'))
+                                        }}>{t('chat.errors.openProviderSettings')}</button>
+                                      )}
+                                      {(discordRelayStatus?.state === 'error' || discordRelayStatus?.state === 'disconnected') && (
+                                        <button type="button" onClick={handleRetryConnection} disabled={retrying} className="block text-accent-yellow underline">
+                                          {retrying ? t('common.retrying') : t('common.retry')}
+                                        </button>
+                                      )}
+                                    </div>
                                 </>
                             ) : (
                                 <>
@@ -982,67 +911,8 @@ function SettingsPage({
                                 </div>
                             </div>
 
-                            <div className="space-y-2 border-t border-white/10 pt-4">
-                                <div className="flex items-center justify-between gap-3">
-                                    <HUDLabel>{t('settings.window.globalHotkey')}</HUDLabel>
-                                    <PreferenceFeedback saving={hotkeySaving} saved={savedPreferences.toggleHotkey} />
-                                </div>
-                                <HUDSelect
-                                    label={t('settings.window.globalHotkey')}
-                                    value={hotkeySelectValue}
-                                    disabled={hotkeySaving}
-                                    onChange={(e) => handleHotkeySelectChange(e.target.value)}
-                                    options={[
-                                        { value: '', label: t('settings.window.hotkeyOff') },
-                                        { value: 'CommandOrControl+Shift+S', label: 'Ctrl/Cmd + Shift + S' },
-                                        { value: 'Alt+Shift+S', label: 'Alt + Shift + S' },
-                                        { value: 'CommandOrControl+Alt+S', label: 'Ctrl/Cmd + Alt + S' },
-                                        { value: 'custom', label: t('settings.window.hotkeyCustom') },
-                                    ]}
-                                />
-                                {hotkeySelectValue === 'custom' && (
-                                    <div className="flex items-end gap-2 pt-1">
-                                        <div className="min-w-0 flex-1">
-                                            <HUDInput
-                                                label={t('settings.window.hotkeyCustomLabel')}
-                                                value={customHotkeyDraft}
-                                                onChange={(e) => setCustomHotkeyDraft(e.target.value)}
-                                                placeholder="Alt+F9"
-                                            />
-                                        </div>
-                                        <HUDButton
-                                            type="button"
-                                            variant="secondary"
-                                            disabled={hotkeySaving}
-                                            onClick={() => void applyGlobalHotkey(customHotkeyDraft, { fromCustomInput: true })}
-                                            className="px-3 py-2 text-[10px]"
-                                        >
-                                            {t('common.apply')}
-                                        </HUDButton>
-                                    </div>
-                                )}
-                                <HUDMicro className="block normal-case tracking-[0.02em] text-white/45">
-                                    {t('settings.window.globalHotkeyHelp')}
-                                </HUDMicro>
-                                {hotkeyStatus.registered && hotkeyStatus.accelerator && (
-                                    <p className="font-mono text-[11px] text-accent-green">
-                                        {t('settings.window.hotkeyActive', { shortcut: hotkeyStatus.accelerator })}
-                                    </p>
-                                )}
-                                {hotkeyErrorCode && (
-                                    <p role="alert" className="border-l-2 border-accent-red pl-2 font-mono text-xs text-accent-red">
-                                        {t(
-                                          hotkeyErrorCode === 'MODIFIER_REQUIRED'
-                                            ? 'settings.window.hotkeyModifierRequired'
-                                            : hotkeyErrorCode === 'RESERVED_SHORTCUT'
-                                              ? 'settings.window.hotkeyReserved'
-                                              : hotkeyErrorCode === 'INVALID_ACCELERATOR'
-                                                ? 'settings.window.hotkeyInvalid'
-                                                : 'settings.window.hotkeyConflict',
-                                        )}
-                                    </p>
-                                )}
-                            </div>
+                            <GlobalShortcutControl action="ask" />
+                            <GlobalShortcutControl action="toggle" />
 
                             <div className="space-y-1.5 border-t border-white/10 pt-4">
                                 <HUDLabel className="block">{t('settings.window.inAppShortcuts')}</HUDLabel>

@@ -541,7 +541,10 @@
       "signalConnecting": "信号：连接中",
       "signalReconnecting": "信号：重连中",
       "signalDisconnected": "信号：已断开",
-      "signalError": "信号：错误"
+      "signalError": "信号：错误",
+      "relayReady": "Discord 已连接",
+      "aiReady": "顾问已配置 · 战役已就绪",
+      "aiNeeded": "连接 AI 提供商后才能使用 /ask。"
     },
     "feedback": {
       "label": "系统报告",
@@ -861,7 +864,10 @@
       "hotkeyConflict": "无法注册此快捷键，可能已被其他应用占用。",
       "inAppShortcuts": "应用内快捷键",
       "inAppShortcutsHelp": "Ctrl/Cmd+1 顾问 · Ctrl/Cmd+2 编年史 · Ctrl/Cmd+3 配置 · Ctrl/Cmd+N 新对话 · Ctrl/Cmd +/-/0 文字大小",
-      "hotkeyReserved": "此快捷键与系统或输入常用快捷键冲突。请选择其他组合，例如 Ctrl+Shift+S 或 Alt+F9。"
+      "hotkeyReserved": "此快捷键与系统或输入常用快捷键冲突。请选择其他组合，例如 Ctrl+Shift+S 或 Alt+F9。",
+      "askShortcut": "询问顾问快捷键",
+      "askHelp": "从任何应用返回草稿。点击发送后才会提交问题。",
+      "hotkeyInUse": "此快捷键已在 Companion 中使用。请选择其他快捷键。"
     },
     "donate": {
       "label": "捐赠存档",
@@ -1083,7 +1089,8 @@
       "disconnected": "未连接",
       "notConfigured": "未配置",
       "quit": "退出",
-      "alwaysOnTop": "窗口置顶"
+      "alwaysOnTop": "窗口置顶",
+      "askAdvisor": "询问顾问"
     },
     "dialogs": {
       "selectSaveFolder": "选择 Stellaris 存档文件夹",
@@ -1097,6 +1104,18 @@
     "crash": {
       "title": "Stellaris Companion 已崩溃",
       "message": "应用发生意外错误。"
+    },
+    "discord": {
+      "generic": "请检查电脑上的 Stellaris Companion，然后重试。",
+      "expired": "请求在到达顾问之前已过期。请重试。",
+      "noSave": "请在群星中载入或保存游戏，然后重新提问。",
+      "starting": "Companion 正在准备战役。请稍后重试。",
+      "setup": "请在 Stellaris Companion 的 AI 设置中检查提供商连接。",
+      "limit": "已达到 AI 使用上限。请稍后再试，或在 Companion 中查看用量。",
+      "timeout": "顾问回复超时。请缩短问题或检查桌面应用。",
+      "long": "请缩短问题后重试。",
+      "changed": "战役或故事已更改。请确认当前战役后重新提问。",
+      "unavailable": "你的 AI 提供商暂时不可用。请稍后重试。"
     }
   },
   "recovery": {

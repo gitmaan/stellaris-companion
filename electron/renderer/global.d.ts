@@ -490,7 +490,14 @@ declare global {
         getAlwaysOnTop: () => Promise<boolean>
         setAlwaysOnTop: (enabled: boolean) => Promise<{ ok: boolean; enabled: boolean }>
         onAlwaysOnTopChanged: (callback: (enabled: boolean) => void) => () => void
-        getHotkeyStatus: () => Promise<{
+        onAskAdvisor: (callback: () => void) => () => void
+        getHotkeyStatus: (action?: 'toggle' | 'ask') => Promise<{
+          accelerator: string
+          registered: boolean
+          errorCode: string | null
+        }>
+        setAskAdvisorHotkey: (accelerator: string) => Promise<{
+          ok: boolean
           accelerator: string
           registered: boolean
           errorCode: string | null

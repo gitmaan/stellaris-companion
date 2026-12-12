@@ -1138,7 +1138,7 @@ function ChatPage({
           ))}
           {(hasEarlierMessages || viewingEarlier) && <div className="chat-history-paging mr-auto flex flex-wrap gap-3 text-xs text-text-secondary">
             {hasEarlierMessages && <button type="button" disabled={isLoading || historyLoading} onClick={() => activeCampaignId && void restoreConversation(activeCampaignId, conversationId, firstTurnId)}>{t('continuity.earlierMessages')}</button>}
-            {viewingEarlier && <button type="button" disabled={historyLoading} onClick={() => activeCampaignId && void restoreConversation(activeCampaignId, conversationId)}>{t('continuity.latestMessages')}</button>}
+            {viewingEarlier && <button data-advisor-recovery type="button" disabled={historyLoading} onClick={() => activeCampaignId && void restoreConversation(activeCampaignId, conversationId)}>{t('continuity.latestMessages')}</button>}
           </div>}
           {historyError && <button type="button" disabled={isLoading || historyLoading} className="min-w-0 truncate text-xs text-accent-yellow" title={t('continuity.historyRetry')} onClick={() => activeCampaignId && void restoreConversation(activeCampaignId, historyTargetRef.current ?? conversationId)}>{t('continuity.historyRetry')}</button>}
           {historyLoading && <span className="min-w-0 truncate text-xs text-text-muted" role="status">{t('continuity.restoring')}</span>}
@@ -1241,6 +1241,7 @@ function ChatPage({
                         <HUDButton
                           type="button"
                           variant="primary"
+                          data-advisor-recovery
                           onClick={() => void handleRetryIngestion()}
                           disabled={retryingIngestion}
                         >
@@ -1257,7 +1258,7 @@ function ChatPage({
                         )}
                       </div>
                     ) : (advisorConfigured === false || !backendConfigured) ? (
-                      <HUDButton type="button" variant="secondary" onClick={onOpenSettings}>
+                      <HUDButton type="button" variant="secondary" data-advisor-recovery="setup" onClick={onOpenSettings}>
                         {t('chat.errors.openProviderSettings')}
                       </HUDButton>
                     ) : backendConnected === false ? (
@@ -1265,6 +1266,7 @@ function ChatPage({
                         <HUDButton
                           type="button"
                           variant="primary"
+                          data-advisor-recovery
                           onClick={() => void handleRestartBackend()}
                           disabled={restartingBackend}
                         >
@@ -1277,7 +1279,7 @@ function ChatPage({
                         )}
                       </div>
                     ) : (backendConnected && !saveLoaded) ? (
-                      <HUDButton type="button" variant="secondary" onClick={onOpenSaveSettings}>
+                      <HUDButton type="button" variant="secondary" data-advisor-recovery onClick={onOpenSaveSettings}>
                         {t('visualQuality.saveSettings')}
                       </HUDButton>
                     ) : null}
@@ -1322,6 +1324,7 @@ function ChatPage({
             <HUDButton
               type="button"
               variant="secondary"
+              data-advisor-recovery
               onClick={() => void handleRetryIngestion()}
               disabled={retryingIngestion}
               className="px-3 py-1.5 text-[10px]"
@@ -1352,7 +1355,7 @@ function ChatPage({
           <HUDButton
             type="button"
             variant="secondary"
-            onClick={onOpenSettings}
+            data-advisor-recovery="setup" onClick={onOpenSettings}
             disabled={!onOpenSettings}
             className="px-3 py-1.5 text-[10px]"
           >

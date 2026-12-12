@@ -538,6 +538,8 @@ test('German Chronicle export translates chapter structure and opens offline', a
     await expect(page.getByRole('heading', { name: 'Ein neuer Horizont' })).toBeVisible()
     await saveScreenshot(page, 'de-chronicle-1000x700-scale100-command-amber.png')
     await (await openChapterNavigation(page)).getByRole('button', { name: 'Exportieren' }).click()
+    // The picker closes before the asynchronous file write has finished.
+    await expect(page.getByText('Chronik exportiert.', { exact: true })).toBeVisible()
     const exported = await fs.readFile(htmlPath, 'utf8')
     expect(exported).toContain('<html lang="de">')
     expect(exported).toContain('Chronik von Sternenbund &amp; &lt;Nova&gt;')

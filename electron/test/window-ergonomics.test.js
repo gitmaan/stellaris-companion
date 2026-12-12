@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict')
 const test = require('node:test')
 
-const { DEFAULT_WINDOW_BOUNDS, sanitizeWindowBounds } = require('../main/windowBounds')
+const { DEFAULT_WINDOW_BOUNDS, sanitizeWindowBounds, recoverWindowBounds } = require('../main/windowBounds')
 const { trayCacheKey } = require('../main/language')
 const {
   normalizeAlwaysOnTop,
@@ -27,6 +27,17 @@ test('windowBounds permits narrow second-monitor dimensions (420x500) and resets
     sanitizeWindowBounds({ x: 100, y: 100, width: 419, height: 499 }, displays),
     { x: 100, y: 100, width: 1000, height: 700 },
   )
+})
+
+test('disconnecting a display rescues only stranded windows and keeps the original size when possible', () => {
+  const primary = { workArea: { x: 8, y: 32, width: 1280, height: 720 } }
+  const left = { workArea: { x: -1920, y: 0, width: 1920, height: 1080 } }
+  const bounds = { x: -1000, y: 80, width: 800, height: 600 }
+  assert.equal(recoverWindowBounds(bounds, [primary, left], primary), null)
+  assert.equal(recoverWindowBounds(bounds, [], primary), null)
+  assert.deepEqual(recoverWindowBounds(bounds, [primary], primary), { x: 248, y: 92, width: 800, height: 600 })
+  const large = { x: -1920, y: 0, width: 1920, height: 1080 }
+  assert.deepEqual(recoverWindowBounds(large, [primary], primary), primary.workArea)
 })
 
 test('validateGlobalShortcutAccelerator canonicalizes valid shortcuts and rejects unsafe/invalid ones', () => {
@@ -98,7 +109,7 @@ test('validateGlobalShortcutAccelerator canonicalizes valid shortcuts and reject
   }
 })
 
-test('createGlobalHotkeyManager registers, rolls back on conflict, handles startup failure, and cleans up', () => {
+test('createGlobalHotkeyManager registers, keeps the active key on conflict, handles startup failure, and cleans up', () => {
   const registered = new Map()
   const unregisterCalls = []
   let failKeys = new Set()
@@ -153,6 +164,7 @@ test('createGlobalHotkeyManager registers, rolls back on conflict, handles start
   })
   assert.equal(registered.has('CommandOrControl+Shift+S'), true)
 
+  assert.equal(unregisterCalls.length, unregisterBefore, 'a conflict must not release the old shortcut')
   // Disabling unregisters cleanly
   const off = manager.applyInteractive('')
   assert.deepEqual(off, { ok: true, accelerator: '', registered: false, errorCode: null })
@@ -176,6 +188,41 @@ test('createGlobalHotkeyManager registers, rolls back on conflict, handles start
   })
   manager.dispose()
   assert.equal(registered.size, 0)
+})
+
+test('equivalent shortcut spellings reuse the active binding on each platform', () => {
+  for (const [platform, modifier] of [['win32', 'Control'], ['linux', 'Control'], ['darwin', 'Command']]) {
+    const calls = []
+    const manager = createGlobalHotkeyManager({
+      platform,
+      globalShortcut: {
+        register: value => { calls.push(value); return calls.length === 1 },
+        unregister: value => calls.push(value),
+      },
+      onTrigger: () => {},
+    })
+    manager.applyOnStartup('CommandOrControl+Shift+A')
+    assert.equal(manager.applyInteractive(`Shift+${modifier}+A`).ok, true)
+    assert.deepEqual(calls, ['CommandOrControl+Shift+A'])
+  }
+})
+
+test('a shortcut belongs to the configured action even if registration failed at startup', () => {
+  const globalShortcut = { register: () => false }
+  const toggle = createGlobalHotkeyManager({ globalShortcut, onTrigger: () => {} })
+  const ask = createGlobalHotkeyManager({
+    globalShortcut, onTrigger: () => {}, platform: 'linux',
+    otherAccelerator: () => toggle.getStatus().accelerator,
+  })
+  assert.equal(toggle.applyOnStartup('CommandOrControl+Shift+S').errorCode, 'REGISTRATION_FAILED')
+  globalShortcut.register = () => true
+  assert.equal(ask.applyOnStartup('Control+Shift+S').errorCode, 'SHORTCUT_IN_USE')
+  assert.equal(ask.applyInteractive('Alt+Shift+A').ok, true)
+  assert.deepEqual(ask.applyInteractive('Shift+Ctrl+S'), {
+    ok: false, accelerator: 'Alt+Shift+A', registered: true, errorCode: 'SHORTCUT_IN_USE',
+  })
+  toggle.applyInteractive('')
+  assert.equal(ask.applyInteractive('Control+Shift+S').ok, true)
 })
 
 test('normalizeAlwaysOnTop and tray formatting handle mnemonics, long names, and cache keys', () => {

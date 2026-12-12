@@ -31,7 +31,7 @@ const {
   getSaveDirCandidates: resolvePlatformSaveDirCandidates,
   selectDefaultSaveDir,
 } = require('./main/savePaths')
-const { DEFAULT_WINDOW_BOUNDS, sanitizeWindowBounds } = require('./main/windowBounds')
+const { DEFAULT_WINDOW_BOUNDS, sanitizeWindowBounds, recoverWindowBounds } = require('./main/windowBounds')
 const {
   normalizeAlwaysOnTop,
   validateGlobalShortcutAccelerator,
@@ -195,6 +195,7 @@ const store = createSettingsStore({
     discordEnabled: false,
     alwaysOnTop: false,
     toggleHotkey: '',
+    askAdvisorHotkey: '',
     uiScale: 1,
     uiTheme: 'stellaris-cyan',
     chronicleRefreshMode: 'balanced',
@@ -298,6 +299,19 @@ let backendReadyPromise = null
 let isQuitting = false
 let isQuittingForUpdate = false
 let tray = null
+let pendingAdvisorFocus = false
+let nativeDialogCount = 0
+
+// Queue a single focus request while a native file picker has control.
+async function withNativeDialog(show) {
+  nativeDialogCount++
+  try {
+    return await show()
+  } finally {
+    nativeDialogCount--
+    if (!nativeDialogCount && !isQuitting) deliverAdvisorFocus()
+  }
+}
 let lastTrayStatus = null // Track last status to avoid rebuilding menu unnecessarily
 let backendConfigured = E2E_BACKEND_CONFIGURED
 let lastBackendConnected = false
@@ -564,10 +578,10 @@ function startPythonBackend(settings) {
         mainWindow.webContents.send('backend-status', statusPayload)
 
         if (historyUpgradeError) {
-          dialog.showMessageBox(
+          withNativeDialog(() => dialog.showMessageBox(
             mainWindow,
             buildHistoryUpgradeFailureDialog(historyUpgradeError),
-          ).catch((error) => {
+          )).catch((error) => {
             console.error('Failed to show campaign-history upgrade error:', error)
           })
         }
@@ -1005,7 +1019,15 @@ function setAlwaysOnTopSetting(enabled) {
 
 const globalHotkeyManager = createGlobalHotkeyManager({
   globalShortcut,
+  otherAccelerator: () => askAdvisorHotkey.getStatus().accelerator,
   onTrigger: () => toggleMainWindowVisibility(),
+  isAvailable: () => !E2E_HIDDEN && Boolean(app?.isReady?.()),
+})
+
+const askAdvisorHotkey = createGlobalHotkeyManager({
+  globalShortcut,
+  otherAccelerator: () => globalHotkeyManager.getStatus().accelerator,
+  onTrigger: askAdvisor,
   isAvailable: () => !E2E_HIDDEN && Boolean(app?.isReady?.()),
 })
 
@@ -1608,6 +1630,10 @@ function updateTrayMenu() {
         revealMainWindow()
       },
     },
+    {
+      label: tNative('tray.askAdvisor'),
+      click: askAdvisor,
+    },
     ...(campaignLabel
       ? [{
           label: campaignLabel,
@@ -1644,6 +1670,29 @@ function updateTrayMenu() {
   if (IS_E2E) globalThis.__e2eTrayLabels = contextMenu.items.map(item => item.label)
 }
 
+function recoverOffscreenWindow() {
+  if (!mainWindow || mainWindow.isDestroyed() || mainWindow.isMinimized()
+      || mainWindow.isMaximized() || mainWindow.isFullScreen()) return
+  const bounds = recoverWindowBounds(mainWindow.getBounds(), screen.getAllDisplays(), screen.getPrimaryDisplay())
+  if (bounds) mainWindow.setBounds(bounds)
+}
+
+function deliverAdvisorFocus() {
+  if (!pendingAdvisorFocus || nativeDialogCount || !mainWindow || mainWindow.isDestroyed()
+      || mainWindow.webContents.isLoadingMainFrame()) return
+  pendingAdvisorFocus = false
+  mainWindow.webContents.send('window-ask-advisor')
+}
+
+function askAdvisor() {
+  if (E2E_HIDDEN || isQuitting) return
+  pendingAdvisorFocus = true
+  // Notify before showing the window, so unread announcements stay in the inbox.
+  // A native picker delays only renderer focus. Bring its window back now.
+  deliverAdvisorFocus()
+  revealMainWindow()
+}
+
 function revealMainWindow() {
   if (E2E_HIDDEN) return
   if (!mainWindow || mainWindow.isDestroyed()) {
@@ -1654,6 +1703,7 @@ function revealMainWindow() {
   if (mainWindow.isMinimized()) {
     mainWindow.restore()
   }
+  recoverOffscreenWindow()
 
   if (!mainWindow.isVisible()) {
     mainWindow.show()
@@ -1735,7 +1785,10 @@ function createWindow() {
     window.on(event, () => publishWindowVisibility(true))
   }
   for (const event of ['hide', 'minimize']) {
-    window.on(event, () => publishWindowVisibility(false))
+    window.on(event, () => {
+      pendingAdvisorFocus = false
+      publishWindowVisibility(false)
+    })
   }
 
   // Remove default menu bar on Windows/Linux (macOS uses system menu bar)
@@ -1839,10 +1892,14 @@ function createWindow() {
     mainWindow = null
   })
 
+  // Includes a reload started between a native invocation and renderer startup.
+  mainWindow.webContents.on('did-stop-loading', deliverAdvisorFocus)
+
   // Ensure the renderer always receives at least one status event.
   mainWindow.webContents.on('did-finish-load', () => {
     if (!mainWindow) return
     applyUiScaleToWindow(mainWindow)
+    deliverAdvisorFocus()
     if (lastBackendStatusPayload) {
       mainWindow.webContents.send('backend-status', lastBackendStatusPayload)
     } else {
@@ -1957,9 +2014,9 @@ ipcMain.handle('window:set-always-on-top', async (event, payload = {}) => {
   return { ok: true, enabled }
 })
 
-ipcMain.handle('window:get-hotkey-status', async (event) => {
+ipcMain.handle('window:get-hotkey-status', async (event, action) => {
   validateSender(event)
-  return globalHotkeyManager.getStatus()
+  return (action === 'ask' ? askAdvisorHotkey : globalHotkeyManager).getStatus()
 })
 
 ipcMain.handle('window:set-toggle-hotkey', async (event, payload = {}) => {
@@ -1968,6 +2025,13 @@ ipcMain.handle('window:set-toggle-hotkey', async (event, payload = {}) => {
   if (result.ok) {
     store.set('toggleHotkey', result.accelerator)
   }
+  return result
+})
+
+ipcMain.handle('window:set-ask-advisor-hotkey', async (event, payload = {}) => {
+  validateSender(event)
+  const result = askAdvisorHotkey.applyInteractive(payload?.accelerator)
+  if (result.ok) store.set('askAdvisorHotkey', result.accelerator)
   return result
 })
 
@@ -2054,7 +2118,7 @@ registerSettingsIpcHandlers({
   openRouterOAuth,
   ipcMain,
   validateSender,
-  dialog,
+  dialog: { showOpenDialog: (...args) => withNativeDialog(() => dialog.showOpenDialog(...args)) },
   getMainWindow: () => mainWindow,
   getSettings,
   saveSettings,
@@ -2068,7 +2132,7 @@ registerSettingsIpcHandlers({
 registerExportIpcHandlers({
   ipcMain,
   validateSender,
-  dialog,
+  dialog: { showSaveDialog: (...args) => withNativeDialog(() => dialog.showSaveDialog(...args)) },
   getMainWindow: () => mainWindow,
   app,
   shell,
@@ -2368,6 +2432,8 @@ app.whenReady().then(async () => {
   phaseStart = logTiming('Create window', phaseStart)
 
   globalHotkeyManager.applyOnStartup(getToggleHotkeySetting())
+  askAdvisorHotkey.applyOnStartup(store.get('askAdvisorHotkey', ''))
+  screen.on('display-removed', recoverOffscreenWindow)
 
   if (!IS_E2E || process.env.E2E_ENABLE_TRAY === '1') {
     createTray()
@@ -2459,6 +2525,7 @@ app.whenReady().then(async () => {
 
 app.on('will-quit', () => {
   globalHotkeyManager.dispose()
+  askAdvisorHotkey.dispose()
 })
 
 let quitCleanupStarted = false
@@ -2467,6 +2534,7 @@ app.on('before-quit', (event) => {
   quitCleanupStarted = true
   clearInterval(reportSaveCleanup)
   globalHotkeyManager.dispose()
+  askAdvisorHotkey.dispose()
   isQuitting = true
   backendCrashRecovery.cancel()
   chatgptService.close()

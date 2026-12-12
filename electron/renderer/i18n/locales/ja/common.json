@@ -541,7 +541,10 @@
       "signalConnecting": "信号: 接続中",
       "signalReconnecting": "信号: 再接続中",
       "signalDisconnected": "信号: 未接続",
-      "signalError": "信号: エラー"
+      "signalError": "信号: エラー",
+      "relayReady": "Discord 接続済み",
+      "aiReady": "顧問設定済み · キャンペーン準備完了",
+      "aiNeeded": "/ask を使うには AI プロバイダーに接続してください。"
     },
     "feedback": {
       "label": "システム報告",
@@ -861,7 +864,10 @@
       "hotkeyConflict": "このショートカットを登録できませんでした。他のアプリが使用中の可能性があります。",
       "inAppShortcuts": "アプリ内ショートカット",
       "inAppShortcutsHelp": "Ctrl/Cmd+1 アドバイザー ・ Ctrl/Cmd+2 クロニクル ・ Ctrl/Cmd+3 設定 ・ Ctrl/Cmd+N 新規チャット ・ Ctrl/Cmd +/-/0 文字サイズ",
-      "hotkeyReserved": "このショートカットは標準のシステム操作や文字入力と競合します。Ctrl+Shift+S や Alt+F9 など別の組み合わせを選択してください。"
+      "hotkeyReserved": "このショートカットは標準のシステム操作や文字入力と競合します。Ctrl+Shift+S や Alt+F9 など別の組み合わせを選択してください。",
+      "askShortcut": "顧問に質問するショートカット",
+      "askHelp": "どのアプリからでも下書きに戻れます。送信するまでは送られません。",
+      "hotkeyInUse": "このショートカットは Companion ですでに使用されています。別の組み合わせを選んでください。"
     },
     "donate": {
       "label": "セーブデータを提供",
@@ -1083,7 +1089,8 @@
       "disconnected": "未接続",
       "notConfigured": "未設定",
       "quit": "終了",
-      "alwaysOnTop": "常に手前に表示"
+      "alwaysOnTop": "常に手前に表示",
+      "askAdvisor": "顧問に質問"
     },
     "dialogs": {
       "selectSaveFolder": "Stellarisのセーブフォルダーを選択",
@@ -1097,6 +1104,18 @@
     "crash": {
       "title": "Stellaris Companionがクラッシュしました",
       "message": "アプリで予期しないエラーが発生しました。"
+    },
+    "discord": {
+      "generic": "PC で Stellaris Companion を確認してから、もう一度お試しください。",
+      "expired": "顧問に届く前にリクエストの期限が切れました。もう一度お試しください。",
+      "noSave": "Stellaris でゲームをロードまたはセーブしてから、もう一度質問してください。",
+      "starting": "キャンペーンを準備中です。数秒後にもう一度お試しください。",
+      "setup": "Stellaris Companion の AI 設定でプロバイダーへの接続を確認してください。",
+      "limit": "AI の利用上限に達しました。しばらく待つか、Companion で利用状況を確認してください。",
+      "timeout": "応答がタイムアウトしました。質問を短くするか、デスクトップアプリを確認してください。",
+      "long": "質問を短くしてから、もう一度お試しください。",
+      "changed": "キャンペーンまたは物語が変わりました。現在のキャンペーンを確認して再度質問してください。",
+      "unavailable": "AI プロバイダーを一時的に利用できません。しばらくしてからもう一度お試しください。"
     }
   },
   "recovery": {

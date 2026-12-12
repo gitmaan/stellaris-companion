@@ -541,7 +541,10 @@
       "signalConnecting": "SIGNAL: VERBINDE",
       "signalReconnecting": "SIGNAL: VERBINDE NEU",
       "signalDisconnected": "SIGNAL: GETRENNT",
-      "signalError": "SIGNAL: FEHLER"
+      "signalError": "SIGNAL: FEHLER",
+      "relayReady": "Discord verbunden",
+      "aiReady": "Berater eingerichtet · Kampagne bereit",
+      "aiNeeded": "Verbinde einen KI-Anbieter, um /ask zu nutzen."
     },
     "feedback": {
       "label": "SYSTEMBERICHTE",
@@ -861,7 +864,10 @@
       "hotkeyConflict": "Dieses Kürzel konnte nicht registriert werden. Möglicherweise nutzt es bereits eine andere Anwendung.",
       "inAppShortcuts": "APP-KURZBEFEHLE",
       "inAppShortcutsHelp": "Strg/Cmd+1 Berater · Strg/Cmd+2 Chronik · Strg/Cmd+3 Einstellungen · Strg/Cmd+N Neuer Chat · Strg/Cmd +/-/0 Textgröße",
-      "hotkeyReserved": "Dieses Kürzel kollidiert mit einem Standard-System- oder Schreibkürzel. Wähle eine andere Kombination wie Ctrl+Shift+S oder Alt+F9."
+      "hotkeyReserved": "Dieses Kürzel kollidiert mit einem Standard-System- oder Schreibkürzel. Wähle eine andere Kombination wie Ctrl+Shift+S oder Alt+F9.",
+      "askShortcut": "TASTENKÜRZEL FÜR BERATER",
+      "askHelp": "Kehre aus jeder App zu deinem Entwurf zurück. Erst mit „Senden“ wird er abgeschickt.",
+      "hotkeyInUse": "Dieses Kürzel ist in Companion bereits belegt. Wähle ein anderes."
     },
     "donate": {
       "label": "SPIELSTAND SPENDEN",
@@ -1083,7 +1089,8 @@
       "disconnected": "Getrennt",
       "notConfigured": "Nicht eingerichtet",
       "quit": "Beenden",
-      "alwaysOnTop": "Immer im Vordergrund"
+      "alwaysOnTop": "Immer im Vordergrund",
+      "askAdvisor": "Berater fragen"
     },
     "dialogs": {
       "selectSaveFolder": "Stellaris-Spielstandordner wählen",
@@ -1097,6 +1104,18 @@
     "crash": {
       "title": "Stellaris Companion ist abgestürzt",
       "message": "In der App ist ein unerwarteter Fehler aufgetreten."
+    },
+    "discord": {
+      "generic": "Prüfe Stellaris Companion auf deinem Computer und versuche es erneut.",
+      "expired": "Die Anfrage ist abgelaufen, bevor sie den Berater erreichte. Versuche es erneut.",
+      "noSave": "Lade oder speichere dein Spiel in Stellaris und frage erneut.",
+      "starting": "Companion bereitet deine Kampagne vor. Versuche es in ein paar Sekunden erneut.",
+      "setup": "Öffne die KI-Einrichtung in Stellaris Companion und prüfe die Verbindung zu deinem Anbieter.",
+      "limit": "Dein KI-Nutzungslimit ist erreicht. Warte oder prüfe die Nutzung in Companion.",
+      "timeout": "Die Antwort dauert zu lange. Stelle eine kürzere Frage oder prüfe die Desktop-App.",
+      "long": "Kürze deine Frage und versuche es erneut.",
+      "changed": "Die Kampagne oder Geschichte hat sich geändert. Prüfe die aktive Kampagne und frage erneut.",
+      "unavailable": "Dein KI-Anbieter ist vorübergehend nicht verfügbar. Versuche es später erneut."
     }
   },
   "recovery": {

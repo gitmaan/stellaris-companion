@@ -548,7 +548,10 @@
       "signalConnecting": "SIGNAL : CONNEXION",
       "signalReconnecting": "SIGNAL : RECONNEXION",
       "signalDisconnected": "SIGNAL : DÉCONNECTÉ",
-      "signalError": "SIGNAL : ERREUR"
+      "signalError": "SIGNAL : ERREUR",
+      "relayReady": "Discord connecté",
+      "aiReady": "Conseiller configuré · Campagne prête",
+      "aiNeeded": "Connectez un fournisseur d’IA pour utiliser /ask."
     },
     "feedback": {
       "label": "RAPPORT SYSTEME",
@@ -868,7 +871,10 @@
       "hotkeyConflict": "Impossible d’enregistrer ce raccourci. Une autre application l’utilise peut-être déjà.",
       "inAppShortcuts": "RACCOURCIS DE L’APPLICATION",
       "inAppShortcutsHelp": "Ctrl/Cmd+1 Conseiller · Ctrl/Cmd+2 Chronique · Ctrl/Cmd+3 Config · Ctrl/Cmd+N Nouvelle discussion · Ctrl/Cmd +/-/0 Taille du texte",
-      "hotkeyReserved": "Ce raccourci entre en conflit avec un raccourci système ou de saisie standard. Choisissez une autre combinaison, comme Ctrl+Shift+S ou Alt+F9."
+      "hotkeyReserved": "Ce raccourci entre en conflit avec un raccourci système ou de saisie standard. Choisissez une autre combinaison, comme Ctrl+Shift+S ou Alt+F9.",
+      "askShortcut": "RACCOURCI DU CONSEILLER",
+      "askHelp": "Revenez au brouillon depuis toute application. Vous choisissez quand l’envoyer.",
+      "hotkeyInUse": "Ce raccourci est déjà utilisé dans Companion. Choisissez-en un autre."
     },
     "donate": {
       "label": "DONNER UNE SAUVEGARDE",
@@ -1093,7 +1099,8 @@
       "disconnected": "Déconnecté",
       "notConfigured": "Non configuré",
       "quit": "Quitter",
-      "alwaysOnTop": "Toujours au premier plan"
+      "alwaysOnTop": "Toujours au premier plan",
+      "askAdvisor": "Interroger le conseiller"
     },
     "dialogs": {
       "selectSaveFolder": "Choisir le dossier des sauvegardes Stellaris",
@@ -1107,6 +1114,18 @@
     "crash": {
       "title": "Stellaris Companion a planté",
       "message": "Une erreur inattendue s’est produite dans l’application."
+    },
+    "discord": {
+      "generic": "Vérifiez Stellaris Companion sur votre ordinateur, puis réessayez.",
+      "expired": "La demande a expiré avant de parvenir au conseiller. Réessayez.",
+      "noSave": "Chargez ou sauvegardez votre partie dans Stellaris, puis réessayez.",
+      "starting": "Companion prépare votre campagne. Réessayez dans quelques secondes.",
+      "setup": "Ouvrez les réglages IA de Stellaris Companion et vérifiez la connexion au fournisseur.",
+      "limit": "La limite d’utilisation de l’IA est atteinte. Patientez ou vérifiez votre utilisation dans Companion.",
+      "timeout": "Le conseiller a mis trop de temps à répondre. Posez une question plus courte ou vérifiez l’application de bureau.",
+      "long": "Raccourcissez votre question et réessayez.",
+      "changed": "La campagne ou le récit a changé. Vérifiez la campagne active et réessayez.",
+      "unavailable": "Votre fournisseur d’IA est temporairement indisponible. Réessayez plus tard."
     }
   },
   "recovery": {

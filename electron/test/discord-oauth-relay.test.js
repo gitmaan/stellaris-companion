@@ -1,3 +1,4 @@
+const { nativeText } = require('../main/nativeI18n')
 const assert = require('node:assert/strict')
 const { EventEmitter } = require('node:events')
 const http = require('node:http')
@@ -5,9 +6,6 @@ const test = require('node:test')
 
 const { createDiscordOAuth, escapeHtml, timingSafeStringEqual } = require('../main/discord/oauth')
 const {
-  SAFE_DISCORD_ERROR_REPLY,
-  DISCORD_EXPIRED_BEFORE_PROCESSING_REPLY,
-  DISCORD_ERROR_REPLIES_BY_CODE,
   RELAY_CLIENT_CAPABILITIES,
   mapDiscordErrorReply,
   formatDiscordReply,
@@ -354,7 +352,7 @@ test('Discord relay ignores stale socket close, bounds 1001/1006 retries, skips 
   }))
   await new Promise((r) => setImmediate(r))
   const errReply = socket2.sent.find((msg) => msg.interactionToken === 'tok-err')
-  assert.equal(errReply.text, SAFE_DISCORD_ERROR_REPLY)
+  assert.equal(errReply.text, nativeText('ja', 'discord.generic'))
   assert.equal(errReply.text.includes('sqlite3'), false)
   assert.equal(errReply.text.includes('/secret/path'), false)
 
@@ -1016,6 +1014,18 @@ test('Discord relay recovers via slow steady retry, synchronous token getter on 
   assert.equal(createdSockets.length, 6)
 })
 
+test('Discord errors share only safe next steps unless the reply is explicitly private', () => {
+  const missing = { code: 'ADVISOR_PROVIDER_NOT_CONFIGURED' }
+  assert.equal(mapDiscordErrorReply(missing), nativeText('en', 'discord.generic'))
+  assert.equal(mapDiscordErrorReply(missing, 'en', false), nativeText('en', 'discord.setup'))
+  assert.equal(mapDiscordErrorReply({ code: 'PROVIDER_UNAVAILABLE' }, 'en', false), nativeText('en', 'discord.unavailable'))
+  for (const [code, key] of [['MESSAGE_TOO_LONG', 'long'], ['PROVIDER_TIMEOUT', 'timeout']]) {
+    assert.equal(mapDiscordErrorReply({ code }, 'ja', true), nativeText('ja', 'discord.' + key))
+  }
+  assert.equal(mapDiscordErrorReply({ code: 'PROVIDER_RATE_LIMITED' }, 'en', true), nativeText('en', 'discord.generic'))
+  assert.equal(mapDiscordErrorReply({ code: 'unknown or private' }, 'en', false), nativeText('en', 'discord.generic'))
+})
+
 test('Discord relay uses clock-skew-safe relative timeoutMs, isolates public /ask, stamps authoritative empire footer, and maps safe errors', async () => {
   // Relative timeoutMs works regardless of arbitrary skewed local clock values
   const skewedNow = 1_900_000_000_000
@@ -1046,16 +1056,16 @@ test('Discord relay uses clock-skew-safe relative timeoutMs, isolates public /as
   assert.equal(formatDiscordReply('Hold the chokepoint.', {}), 'Hold the chokepoint.')
 
   assert.equal(
-    mapDiscordErrorReply(Object.assign(new Error('raw db path'), { code: 'BRIEFING_NOT_READY' })),
-    DISCORD_ERROR_REPLIES_BY_CODE.BRIEFING_NOT_READY,
+    mapDiscordErrorReply(Object.assign(new Error('raw db path'), { code: 'BRIEFING_NOT_READY' }), 'en', false),
+    nativeText('en', 'discord.starting'),
   )
   assert.equal(
     mapDiscordErrorReply(Object.assign(new Error('aborted'), { name: 'AbortError' })),
-    DISCORD_ERROR_REPLIES_BY_CODE.PROVIDER_TIMEOUT,
+    nativeText('en', 'discord.timeout'),
   )
   assert.equal(
     mapDiscordErrorReply(new Error('secret internal failure')),
-    SAFE_DISCORD_ERROR_REPLY,
+    nativeText('en', 'discord.generic'),
   )
 
   const createdSockets = []
@@ -1153,7 +1163,7 @@ test('Discord relay uses clock-skew-safe relative timeoutMs, isolates public /as
   await new Promise((r) => setImmediate(r))
   assert.equal(backendCalls.length, callsBeforeExpired)
   const expiredReply = socket.sent.find((m) => m.interactionToken === 'tok-expired')
-  assert.equal(expiredReply.text, DISCORD_EXPIRED_BEFORE_PROCESSING_REPLY)
+  assert.equal(expiredReply.text, nativeText('en', 'discord.expired'))
 
   // 4. Distinct error code maps cleanly without leaking internal text
   nextBackendBehavior = async () => {
@@ -1164,14 +1174,24 @@ test('Discord relay uses clock-skew-safe relative timeoutMs, isolates public /as
   socket.emit('message', JSON.stringify({
     type: 'ask',
     interactionToken: 'tok-rate',
+    ephemeral: true,
     question: 'Economy?',
     userId: 'u-1',
     timeoutMs: 30_000,
   }))
   await new Promise((r) => setImmediate(r))
   const rateReply = socket.sent.find((m) => m.interactionToken === 'tok-rate')
-  assert.equal(rateReply.text, DISCORD_ERROR_REPLIES_BY_CODE.PROVIDER_RATE_LIMITED)
+  assert.equal(rateReply.text, nativeText('en', 'discord.limit'))
   assert.equal(rateReply.text.includes('/tmp/save.sav'), false)
+
+  socket.emit('message', JSON.stringify({
+    type: 'ask', interactionToken: 'tok-public-error', question: 'Economy?',
+    userId: 'u-1', timeoutMs: 30_000, ephemeral: false,
+  }))
+  await new Promise(resolve => setImmediate(resolve))
+  const publicError = socket.sent.find(message => message.interactionToken === 'tok-public-error')
+  assert.equal(publicError.text, nativeText('en', 'discord.generic'))
+  assert.equal(backendCalls.at(-1).body.stateless_public, true)
 
   relay.disconnectFromDiscordRelay()
 })

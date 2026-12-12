@@ -831,7 +831,10 @@
       "signalConnecting": "SIGNAL: CONNECTING",
       "signalReconnecting": "SIGNAL: RECONNECTING",
       "signalDisconnected": "SIGNAL: DISCONNECTED",
-      "signalError": "SIGNAL: ERROR"
+      "signalError": "SIGNAL: ERROR",
+      "relayReady": "Discord connected",
+      "aiReady": "Advisor configured · Campaign ready",
+      "aiNeeded": "Connect an AI provider to use /ask."
     },
     "mcpRelay": {
       "loadingSummary": "Checking the local AI app connection.",
@@ -1040,7 +1043,10 @@
       "hotkeyConflict": "Could not register this shortcut. Another application may already be using it.",
       "inAppShortcuts": "IN-APP SHORTCUTS",
       "inAppShortcutsHelp": "Ctrl/Cmd+1 Advisor · Ctrl/Cmd+2 Chronicle · Ctrl/Cmd+3 Config · Ctrl/Cmd+N New chat · Ctrl/Cmd +/-/0 Text size",
-      "hotkeyReserved": "This shortcut conflicts with a standard system or typing shortcut. Choose a different combination such as Ctrl+Shift+S or Alt+F9."
+      "hotkeyReserved": "This shortcut conflicts with a standard system or typing shortcut. Choose a different combination such as Ctrl+Shift+S or Alt+F9.",
+      "askShortcut": "ASK ADVISOR SHORTCUT",
+      "askHelp": "Return to your draft from any app. Nothing is sent until you press Send.",
+      "hotkeyInUse": "This shortcut is already assigned in Companion. Choose another."
     },
     "donate": {
       "label": "DONATE A SAVE",
@@ -1236,7 +1242,8 @@
       "disconnected": "Disconnected",
       "notConfigured": "Not configured",
       "quit": "Quit",
-      "alwaysOnTop": "Always on Top"
+      "alwaysOnTop": "Always on Top",
+      "askAdvisor": "Ask Advisor"
     },
     "dialogs": {
       "selectSaveFolder": "Select Stellaris save folder",
@@ -1250,6 +1257,18 @@
     "crash": {
       "title": "Stellaris Companion crashed",
       "message": "An unexpected error occurred in the app."
+    },
+    "discord": {
+      "generic": "Check Stellaris Companion on your desktop, then try again.",
+      "expired": "The request expired before it reached Advisor. Please try again.",
+      "noSave": "Load or save your game in Stellaris, then ask again.",
+      "starting": "Companion is preparing your campaign. Try again in a few seconds.",
+      "setup": "Open AI setup in Stellaris Companion and check your provider connection.",
+      "limit": "Your AI usage limit has been reached. Wait or check usage in Companion.",
+      "timeout": "Advisor took too long. Try a shorter question or check the desktop app.",
+      "long": "Shorten your question and try again.",
+      "changed": "The campaign or story changed. Check the active campaign, then ask again.",
+      "unavailable": "Your AI provider is temporarily unavailable. Try again later."
     }
   },
   "chatgpt": {
