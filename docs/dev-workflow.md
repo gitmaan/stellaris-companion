@@ -133,6 +133,13 @@ Journeys that require native window visibility, such as transmission auto-open
 and tray reopening, are skipped in local hidden runs and exercised in Linux CI's
 virtual display, including the release-validation workflow.
 
+To check a packaged desktop app with its bundled parser and backend, set
+`E2E_EXECUTABLE_PATH` to the absolute path of the app executable. From
+`electron/`, run `npx playwright test packaged-advisor.spec.js` on a desktop
+or under Xvfb. The test uses Python's standard library to create a synthetic
+save, connects to a temporary loopback provider and checks the first briefing
+and restored chat after restart. No provider account is needed.
+
 See [Visual quality](visual-quality.md) for layout, motion, dialog, and regression
 coverage conventions.
 
