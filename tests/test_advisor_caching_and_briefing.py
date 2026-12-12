@@ -791,7 +791,7 @@ country={{
       owned_planets={{}}
       modules={{ standard_economy_module={{ resources={{ energy={amount} }} }} }}
       budget={{ current_month={{ income={{ planet_jobs={{ energy=200 }} }}
-               expenses={{ {expense}={{ energy=250 }} leaders={{ energy=10 }} }} }} }}
+               expenses={{ {expense}={{ energy=250 }} leader_scientists={{ energy=10 }} }} }} }}
   }}
   1={{ name="Unknown Spoiler Empire" type=default }}
 }}
@@ -814,12 +814,12 @@ country={{
         return companion.capture_advisor_source()
 
     original = activate("Aurora", "2205.01.01", 300, "ships")
-    updated = activate("Aurora", "2205.02.01", 600, "buildings")
-    other = activate("Nova", "2206.03.01", 120, "starbases")
+    updated = activate("Aurora", "2205.02.01", 600, "planet_buildings")
+    other = activate("Nova", "2206.03.01", 120, "starbase_stations")
     for source, amount, driver, months in [
         (original, 300, "ships", 5),
-        (updated, 600, "buildings", 10),
-        (other, 120, "starbases", 2),
+        (updated, 600, "planet_buildings", 10),
+        (other, 120, "starbase_stations", 2),
         (original, 300, "ships", 5),
     ]:
         reply = companion.ask_precomputed_with_context(
@@ -833,6 +833,9 @@ country={{
         assert "Unknown Spoiler Empire" not in prompts[-1]
         expenses = state["economy"]["budget_breakdown"]["by_resource"]["energy"]["top_expenses"]
         assert expenses[0] == {"source": driver, "amount": 250}
+        supplement = prompts[-1].split("CURRENT RESOURCE DEFICITS (player only, monthly):", 1)[1]
+        assert f"{months} months until depleted if unchanged" in supplement
+        assert f"Largest recorded expense: {driver.replace('_', ' ')} (250" in supplement
         assert reply.stats["resource_estimates"] == [
             {
                 "resource": "energy",
@@ -846,3 +849,12 @@ country={{
             == reply.stats["resource_estimates"]
         )
     assert len(prompts) == 4
+    unrelated = companion.ask_precomputed_with_context(
+        question="Who is my closest ally?",
+        session_key="diplomacy",
+        source=original,
+        persist_memory=False,
+        record_conversation=False,
+    )
+    assert "CURRENT RESOURCE DEFICITS (player only, monthly):" not in prompts[-1]
+    assert unrelated.stats["resource_estimates"] == []

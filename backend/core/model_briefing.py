@@ -75,7 +75,9 @@ def _resource_estimates(briefing: dict[str, Any]) -> list[dict[str, Any]]:
             months = stock / -net
         except OverflowError:
             continue
-        if math.isfinite(months):
+        # A projection past 50 game years overstates the precision of a
+        # single monthly balance, especially for a rounding-level deficit.
+        if months <= 600:
             estimates.append(
                 {
                     "resource": resource,
@@ -85,6 +87,97 @@ def _resource_estimates(briefing: dict[str, Any]) -> list[dict[str, Any]]:
                 }
             )
     return sorted(estimates, key=lambda row: row["months_at_current_rate"])
+
+
+# Only known game categories and numeric values may enter the system-supplied
+# summary. Free-form save and mod strings stay in the untrusted JSON.
+_EXPENSE_CATEGORIES = frozenset(
+    {
+        "ships",
+        "ship_components",
+        "planet_buildings",
+        "planet_districts",
+        "starbase_stations",
+        "station_gatherers",
+        "station_researchers",
+        "leader_scientists",
+        "leader_commanders",
+        "leader_officials",
+        "pop_category_workers",
+        "pop_category_specialists",
+        "pop_category_rulers",
+        "armies",
+        "megastructures",
+    }
+)
+
+
+def is_deficit_question(question: str) -> bool:
+    """Match the localized suggested questions and common typed variants."""
+    folded = question.casefold()
+    return any(
+        term in folded
+        for term in (
+            "deficit",
+            "déficit",
+            "defizit",
+            "赤字",
+            "ďëƒïçïŧ",
+            "shortage",
+            "running out of",
+        )
+    )
+
+
+def _brief_number(value: float) -> str:
+    """Keep amounts compact without scientific notation or a spurious zero."""
+    if 0 < abs(value) < 0.01:
+        return "<0.01" if value > 0 else ">-0.01"
+    return f"{value:.2f}".rstrip("0").rstrip(".")
+
+
+def deficit_summary(briefing: dict[str, Any], estimates: list[dict[str, Any]]) -> str:
+    """Keep the most urgent verified balances near the question for small models."""
+    if not estimates:
+        return ""
+    budget = briefing["economy"].get("budget_breakdown")
+    by_resource = budget.get("by_resource") if isinstance(budget, dict) else None
+    lines = ["CURRENT RESOURCE DEFICITS (player only, monthly):"]
+    has_expense = False
+    for row in estimates:
+        resource = row["resource"]
+        net = row["net_monthly"]
+        months = _brief_number(row["months_at_current_rate"])
+        unit = "month" if months == "1" else "months"
+        line = (
+            f"{resource.replace('_', ' ').capitalize()}: {_brief_number(row['stockpile'])} in reserve, "
+            f"net {_brief_number(net)} per month. About {months} {unit} "
+            "until depleted if unchanged."
+        )
+        entry = by_resource.get(resource) if isinstance(by_resource, dict) else None
+        if isinstance(entry, dict) and entry.get("net") == net:
+            expenses = entry.get("top_expenses")
+            if isinstance(expenses, list) and expenses and isinstance(expenses[0], dict):
+                source, amount = expenses[0].get("source"), expenses[0].get("amount")
+                if (
+                    isinstance(source, str)
+                    and source in _EXPENSE_CATEGORIES
+                    and type(amount) in (int, float)
+                    and 0 < amount < math.inf
+                ):
+                    has_expense = True
+                    line += (
+                        f" Largest recorded expense: {source.replace('_', ' ')} "
+                        f"({_brief_number(amount)}/month)."
+                    )
+        lines.append(line)
+    expense_hint = "Name the largest recorded expense where listed. " if has_expense else ""
+    lines.append(
+        "For a deficit question, start with the matching figures above. "
+        f"{expense_hint}Suggest a concrete first check. Do not invent causes. "
+        "Keep each priority to one short sentence."
+    )
+    return "\n".join(lines)
 
 
 def build_model_briefing(briefing: dict[str, Any]) -> dict[str, Any]:

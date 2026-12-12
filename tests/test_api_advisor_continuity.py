@@ -38,7 +38,9 @@ class Generator:
         )
 
 
-def activate(companion, db, tmp_path, *, campaign="alpha", date="2200.06.15", alloys=10):
+def activate(
+    companion, db, tmp_path, *, campaign="alpha", date="2200.06.15", alloys=10, energy=None
+):
     path = tmp_path / f"{campaign}.sav"
     path.write_text("fixture")
     save_id = compute_save_id(
@@ -56,7 +58,19 @@ def activate(companion, db, tmp_path, *, campaign="alpha", date="2200.06.15", al
                 "empire_name": campaign,
                 "date": date,
             },
-            "economy": {"net_monthly": {"alloys": alloys}},
+            "economy": {
+                "net_monthly": {"alloys": alloys},
+                **(
+                    {
+                        "resources": {
+                            "stockpiles": {"energy": energy},
+                            "net_monthly": {"energy": -60},
+                        }
+                    }
+                    if energy is not None
+                    else {}
+                ),
+            },
         }
     )
     companion.extractor = SimpleNamespace(get_player_empire_id=lambda: 7)
@@ -117,6 +131,57 @@ def ask(
             "language": language,
         },
     )
+
+
+@pytest.mark.parametrize("route", ["/api/chat", "/api/chat/stream"])
+def test_estimates_follow_saved_answer_on_replay_and_stay_out_of_public_metadata(
+    monkeypatch, tmp_path, route
+):
+    app, db, companion, generator = make_app(monkeypatch, tmp_path)
+    save_id, _ = activate(companion, db, tmp_path, energy=300)
+    expected = [
+        {"resource": "energy", "stockpile": 300, "net_monthly": -60, "months_at_current_rate": 5}
+    ]
+    with TestClient(app) as client:
+        conversation = new_conversation(client, save_id)
+
+        def send(**overrides):
+            response = client.post(
+                route,
+                headers=HEADERS,
+                json={
+                    "save_id": save_id,
+                    "conversation_id": conversation,
+                    "message": "Private topic Vega. Explain our energy deficit.",
+                    "request_id": "estimate-1",
+                    **overrides,
+                },
+            )
+            assert response.status_code == 200, response.text
+            if route.endswith("/stream"):
+                return json.loads(response.text.split("event: done\ndata: ", 1)[1].splitlines()[0])
+            return response.json()
+
+        assert send()["resource_estimates"] == expected
+        activate(companion, db, tmp_path, energy=600, date="2200.07.15")
+        assert send()["resource_estimates"] == expected
+        assert len(generator.prompts) == 1
+        restored = client.get(
+            f"/api/playthroughs/{save_id}/conversations/{conversation}", headers=HEADERS
+        )
+        assert restored.json()["turns"][0]["resource_estimates"] == expected
+        public = send(
+            message="What is the energy deficit?",
+            request_id="public-estimate",
+            stateless_public=True,
+        )
+        assert public["resource_estimates"] == []
+        assert not public["history_saved"]
+        assert "Private topic Vega" not in generator.prompts[-1]
+        assert len(db.get_advisor_turns(save_id, conversation)) == 1
+        assert len(db.list_advisor_conversations(save_id)) == 1
+    companion.close()
+    db.close()
 
 
 def test_restart_rehydrates_recent_followup_and_new_chat_keeps_archive(monkeypatch, tmp_path):

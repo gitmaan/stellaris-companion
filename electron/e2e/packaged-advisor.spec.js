@@ -94,6 +94,7 @@ test('packaged Advisor connects, briefs a synthetic campaign once and remembers 
     expect(prompt).toMatch(/"energy_net":\s*-60\b/)
     expect(prompt).toMatch(/"stockpiles":\s*\{[^}]*"energy":\s*300\b/)
     expect(prompt).toMatch(/"top_expenses":\s*\[\s*\{[^}]*"source":\s*"ships"[^}]*"amount":\s*260\b/)
+    expect(prompt).toContain('Largest recorded expense: ships (260')
     expect(prompt).toMatch(/"months_at_current_rate":\s*5\b/)
     expect(prompt).toContain('Rank three priorities')
     expect(prompt).toContain('Energy deficit')

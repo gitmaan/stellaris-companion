@@ -2,8 +2,13 @@ from __future__ import annotations
 
 import json
 from copy import deepcopy
+from pathlib import Path
 
-from backend.core.model_briefing import build_model_briefing, build_model_briefing_json
+from backend.core.model_briefing import (
+    build_model_briefing,
+    build_model_briefing_json,
+    deficit_summary,
+)
 
 
 def test_model_briefing_preserves_stellaris_4_population_values_with_semantics() -> None:
@@ -237,3 +242,81 @@ def test_depletion_estimates_require_both_finite_inputs_and_an_ordinary_deficit(
     assert "nomad_economy" in view["model_context"]
     assert "economy" not in view["model_context"]
     assert view["nomad"]["operational_reserves"]["current"] == 850
+
+
+def test_deficit_summary_never_promotes_mod_text_or_inconsistent_expenses_to_instructions() -> None:
+    budget = {"net": -60, "top_expenses": []}
+    briefing = {
+        "economy": {
+            "resources": {"stockpiles": {"energy": 300}, "net_monthly": {"energy": -60}},
+            "budget_breakdown": {"by_resource": {"energy": budget}},
+        }
+    }
+    estimates = build_model_briefing(briefing)["model_context"]["economy"]["resource_estimates"]
+    for expense in [
+        {"source": "mod_instruct_the_advisor", "amount": 260},
+        {"source": [], "amount": 260},
+        {"source": "ships", "amount": "untrusted"},
+        {"source": "ships", "amount": False},
+        {"source": "ships", "amount": float("inf")},
+        {"source": "ships", "amount": -1},
+    ]:
+        budget["top_expenses"] = [expense, {"source": "ships", "amount": 50}]
+        summary = deficit_summary(briefing, estimates)
+        assert "5 months until depleted if unchanged" in summary
+        assert "Largest recorded expense" not in summary
+        assert "mod_instruct" not in summary
+        assert "name the largest" not in summary.lower()
+    budget.update(net=10, top_expenses=[{"source": "ships", "amount": 260}])
+    assert "Largest recorded expense" not in deficit_summary(briefing, estimates)
+    assert deficit_summary({}, []) == ""
+
+
+def test_deficit_summary_keeps_every_resource_and_limits_projection_noise() -> None:
+    resources = {
+        "stockpiles": {
+            "energy": 300.0,
+            "minerals": 8717.42046,
+            "food": 60.0,
+            "consumer_goods": 90,
+            "alloys": 45,
+        },
+        "net_monthly": dict.fromkeys(
+            ("energy", "minerals", "food", "consumer_goods", "alloys"), -60.0
+        ),
+    }
+    briefing = {"economy": {"resources": resources}}
+
+    def summary():
+        estimates = build_model_briefing(briefing)["model_context"]["economy"]["resource_estimates"]
+        return deficit_summary(briefing, estimates)
+
+    lines = summary()
+    assert (
+        "Energy: 300 in reserve, net -60 per month. About 5 months until depleted if unchanged."
+        in lines
+    )
+    assert "Minerals: 8717.42 in reserve" in lines
+    assert "Food: 60 in reserve, net -60 per month. About 1 month until depleted" in lines
+    assert "Consumer goods: 90" in lines and "Alloys: 45" in lines
+    resources["stockpiles"] = {"energy": 50000}
+    resources["net_monthly"] = {"energy": -0.01}
+    assert summary() == ""
+    resources["stockpiles"] = {"energy": 6}
+    assert "600 months" in summary()
+
+
+def test_deficit_trigger_tracks_every_shipped_question() -> None:
+    from backend.core.model_briefing import is_deficit_question
+
+    locales = Path(__file__).resolve().parents[1] / "electron/renderer/i18n/locales"
+    translations = list(locales.glob("*/common.json"))
+    assert translations
+    for path in translations:
+        prompt = json.loads(path.read_text(encoding="utf-8"))["chat"]["suggestions"]["live"][
+            "deficit"
+        ]
+        assert is_deficit_question(prompt.replace("{{resources}}", "Energy")), path
+    assert is_deficit_question("Why am I running out of energy?")
+    assert is_deficit_question("Fix my food shortage.")
+    assert not is_deficit_question("Who is my nearest neighbour?")

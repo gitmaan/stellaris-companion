@@ -76,6 +76,28 @@ async function screenshot(page, app, filename, crop) {
   await fs.writeFile(path.join(proof, filename), Buffer.from(png, 'base64'))
 }
 
+test('restored reserve calculations use the current language and the saved amounts', async () => {
+  const backend = createMockChronicleBackend({
+    conversations: [{
+      id: 'budget', save_id: 'save-1', title: 'Budget', created_at: 1, updated_at: 2,
+      turns: [{
+        id: 'budget-1', request_id: 'budget-1', game_date: '2205.01.01', created_at: 1,
+        language: 'en', question: 'Energy deficit?', answer: 'Check the upkeep of ships.',
+        resource_estimates: [{ resource: 'energy', stockpile: 1500, net_monthly: -150, months_at_current_rate: 10 }],
+      }],
+    }],
+  })
+  await withApp(backend, async page => {
+    const calculation = page.getByTestId('resource-estimate')
+    const details = page.locator('#page-chat details').filter({ has: calculation })
+    await details.locator('summary').click()
+    await expect(calculation).toHaveText('Energy at this rate · 1,500 ÷ 150/mo ≈ 10 months')
+    await preferences(page, { language: 'de' })
+    await expect(calculation).toHaveText('Energie bei gleichem Verbrauch · 1.500 ÷ 150/Monat ≈ 10 Monate')
+    expect(backend.getChatRequests()).toHaveLength(0)
+  })
+})
+
 test('visual polish comparison uses matching content and compact window sizes', async () => {
   const stage = process.env.E2E_VISUAL_PROOF_STAGE === 'before' ? 'before' : 'after'
   const folder = `polish/${stage}`

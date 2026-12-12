@@ -1577,18 +1577,24 @@ def create_app() -> FastAPI:
                         "code": "CAMPAIGN_CHANGED",
                     },
                 )
-            conversation_id = (
-                body.conversation_id
-                or uuid.uuid5(
-                    uuid.NAMESPACE_URL,
-                    _scope_chat_session_key(save_id=save_id, client_key=body.session_key),
-                ).hex
-            )
             request_id = body.request_id or uuid.uuid4().hex
-            db = getattr(request.app.state, "db", None)
-            scoped_session_key = _scope_chat_session_key(
-                save_id=save_id, client_key=conversation_id
-            )
+            if body.stateless_public:
+                # A public request must never read, replay or append a private turn.
+                db = None
+                conversation_id = uuid.uuid4().hex
+                scoped_session_key = f"public:{save_id or 'none'}:{request_id}"
+            else:
+                conversation_id = (
+                    body.conversation_id
+                    or uuid.uuid5(
+                        uuid.NAMESPACE_URL,
+                        _scope_chat_session_key(save_id=save_id, client_key=body.session_key),
+                    ).hex
+                )
+                db = getattr(request.app.state, "db", None)
+                scoped_session_key = _scope_chat_session_key(
+                    save_id=save_id, client_key=conversation_id
+                )
             output_language = normalize_language(body.language)
             bounded_message = body.message.strip()[:MAX_CHAT_MESSAGE_CHARS]
             requested_model = (body.model or "").strip()[:120] or None
@@ -1752,7 +1758,7 @@ def create_app() -> FastAPI:
                     source = None
                     story_context: dict[str, Any] = {"revision": NO_STORY, "parts": []}
                     source_snapshot_id = None
-                    restored = None
+                    restored = [] if body.stateless_public else None
                     if hasattr(companion, "capture_advisor_source"):
                         source = companion.capture_advisor_source(save_id=save_id)
                         if db is not None and save_id:
@@ -1789,9 +1795,12 @@ def create_app() -> FastAPI:
                             model_routing_mode=body.model_routing_mode,
                             language=output_language,
                             source=source,
-                            history_context=story_prompt(story_context),
+                            history_context=""
+                            if body.stateless_public
+                            else story_prompt(story_context),
                             restored_turns=restored,
                             persist_memory=False,
+                            record_conversation=not body.stateless_public,
                             cancel_event=cancel_event,
                         ):
                             if cancel_event.is_set():
@@ -1819,9 +1828,12 @@ def create_app() -> FastAPI:
                             model_routing_mode=body.model_routing_mode,
                             language=output_language,
                             source=source,
-                            history_context=story_prompt(story_context),
+                            history_context=""
+                            if body.stateless_public
+                            else story_prompt(story_context),
                             restored_turns=restored,
                             persist_memory=False,
+                            record_conversation=not body.stateless_public,
                         )
                         if cancel_event.is_set():
                             return
@@ -1879,7 +1891,9 @@ def create_app() -> FastAPI:
                             "requested_model_display": call_stats.get("requested_model_display"),
                             "model_routing": call_stats.get("routing"),
                             "completion": call_stats.get("completion"),
-                            "resource_estimates": call_stats.get("resource_estimates", []),
+                            "resource_estimates": []
+                            if body.stateless_public
+                            else call_stats.get("resource_estimates", []),
                             "provider": call_stats.get("provider")
                             or getattr(companion, "get_advisor_provider", lambda: "gemini")(),
                         }
