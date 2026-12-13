@@ -322,6 +322,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Native window visibility & ergonomics
   getWindowVisible: () => ipcRenderer.invoke('window:get-visible'),
   onWindowVisibilityChanged: (callback) => createManagedListener('window-visibility-changed', callback),
+  compact: {
+    preference: value => ipcRenderer.invoke('compact:preference', value),
+    preview: () => ipcRenderer.invoke('compact:preview'),
+    onCommand: callback => createManagedListener('compact:owner', callback),
+    snapshot: (focus, state) => ipcRenderer.send('compact:snapshot', { focus, state }),
+  },
   windowControls: {
     getAlwaysOnTop: () => ipcRenderer.invoke('window:get-always-on-top'),
     setAlwaysOnTop: (enabled) => ipcRenderer.invoke('window:set-always-on-top', { enabled: Boolean(enabled) }),

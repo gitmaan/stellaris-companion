@@ -22,6 +22,7 @@ interface Options {
 export function useAdvisorDraft({
   identityKey, activeCampaignId, preparedEvent, consumedDraft, onSend, disabled, loading,
 }: Options) {
+  const [desktopRevision, bumpRevision] = useState(0)
   const [drafts, setDrafts] = useState(() => new Map<string | null, string>())
   const draft = drafts.get(activeCampaignId) ?? ''
   const setDraft = useCallback((update: string | ((value: string) => string)) => {
@@ -97,7 +98,12 @@ export function useAdvisorDraft({
   }, [message, eventDraft, isDisabled, onSend, setDraft])
 
   return {
-    message, wrongCampaign, eventDraft, disabled, isDisabled, edit, send,
+    message, wrongCampaign, eventDraft, disabled, isDisabled, send, desktopRevision,
+    editFromPanel: edit,
+    edit: (text: string) => {
+      bumpRevision(value => value + 1)
+      edit(text)
+    },
     hasPriorDraft: Boolean(draft || eventDrafts.length > 1),
     dismissEvent: () => setEventDrafts(current => current.slice(0, -1)),
   }

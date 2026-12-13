@@ -52,7 +52,7 @@ article {
   padding: 13px 16px 4px;
   scrollbar-width: thin;
   min-height: 56px;
-  flex: 1 1 auto;
+  flex: 0 1 auto;
 }
 h2 { margin: 0 0 8px; color: #a6c4ce; font: 13px/1.4 JetBrains, monospace; }
 article p { margin: 8px 0; font-size: 15px; color: #ffda87; }
@@ -82,3 +82,5 @@ form button { min-height: 44px; min-width: 66px; max-width: 39%; border-color: #
   h1 { letter-spacing: 1px; font-size: 11px; }
   form, .blocked, .event { padding-inline: 9px; }
 }
+
+.blocked button { flex-shrink: 0; max-width: 40%; }

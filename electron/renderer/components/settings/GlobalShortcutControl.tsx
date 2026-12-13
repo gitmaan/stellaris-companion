@@ -26,6 +26,37 @@ function presets(action: Action) {
   ]
 }
 
+export function AskDestination() {
+  const { t } = useTranslation()
+  const [enabled, setEnabled] = useState<boolean | null>(null)
+  const [saving, setSaving] = useState(false)
+  useEffect(() => {
+    void window.electronAPI?.compact.preference().then(setEnabled)
+  }, [])
+  const change = async (value: string) => {
+    if (!window.electronAPI) return
+    setSaving(true)
+    try {
+      setEnabled(await window.electronAPI.compact.preference(value === 'compact'))
+    } finally {
+      setSaving(false)
+    }
+  }
+  return (
+    <div className="space-y-2 pt-1">
+      <HUDSelect label={t('window.askOpens')} value={enabled ? 'compact' : 'full'}
+        disabled={enabled === null || saving}
+        onChange={event => void change(event.target.value)}
+        options={[
+          { value: 'full', label: t('window.full') },
+          { value: 'compact', label: t('window.compact') },
+        ]} />
+      <button type="button" className="text-sm text-accent-cyan hover:underline"
+        onClick={() => void window.electronAPI?.compact.preview()}>{t('window.preview')}</button>
+    </div>
+  )
+}
+
 export function GlobalShortcutControl({ action }: { action: Action }) {
   const { t } = useTranslation()
   const [status, setStatus] = useState<Shortcut | null>(null)

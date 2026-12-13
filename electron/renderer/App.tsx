@@ -227,6 +227,9 @@ function App() {
 
   const [askRequested, setAskRequested] = useState<'open' | 'focus' | null>(null)
   const quietReveal = useRef(false)
+  useEffect(() => window.electronAPI?.compact.onCommand(event => {
+    if (event.type === 'open') setPendingAdvisorPrompt(null)
+  }), [])
   useEffect(() => window.electronAPI?.windowControls.onAskAdvisor(() => {
     quietReveal.current = true
     // Opening the composer must never send an older, queued Insights question.

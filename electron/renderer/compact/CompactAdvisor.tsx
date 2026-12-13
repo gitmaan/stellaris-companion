@@ -57,6 +57,10 @@ export function CompactAdvisor({ state, action }: Props) {
     return () => observer.disconnect()
   }, [action, value, state.answer, state.question, state.notice, state.event, blocked, loading, state.language])
 
+  useLayoutEffect(() => {
+    action({ type: 'presented', focus: state.focus })
+  }, [action, state.focus])
+
   const following = useRef(true)
   useLayoutEffect(() => {
     following.current = true
@@ -66,13 +70,19 @@ export function CompactAdvisor({ state, action }: Props) {
     if (reply.current && following.current && loading) reply.current.scrollTop = reply.current.scrollHeight
   }, [state.answer, loading])
 
-  return (
-    <main ref={body} onKeyDown={e => {
+  useLayoutEffect(() => {
+    const escape = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !isCompositionKey(e)) {
         e.preventDefault()
         action({ type: 'dismiss' })
       }
-    }}>
+    }
+    document.addEventListener('keydown', escape)
+    return () => document.removeEventListener('keydown', escape)
+  }, [action])
+
+  return (
+    <main ref={body}>
       <header>
         <h1><span aria-hidden>◇</span> {t('app.tabs.chat')}</h1>
         <div className="controls">

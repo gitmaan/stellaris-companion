@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import StoryContinuityPanel from '../components/StoryContinuityPanel'
 import type { TFunction } from 'i18next'
 import ChatMessage from '../components/ChatMessage'
+import { useCompactOwner } from '../compact/useCompactOwner'
 import { useAdvisorDraft } from '../hooks/useAdvisorDraft'
 import ChatInput from '../components/ChatInput'
 import { CHAT_MESSAGE_MAX_LENGTH } from '../lib/chatLimits'
@@ -354,7 +355,7 @@ function ChatPage({
   const sendingRef = useRef(false)
   const activeStreamIdRef = useRef<string | null>(null)
   const streamingTextRef = useRef<string>('')
-  const streamRafRef = useRef<number | null>(null)
+  const streamTimerRef = useRef<number | null>(null)
   const [streamingText, setStreamingText] = useState('')
   const [elapsedSeconds, setElapsedSeconds] = useState(0)
   const canCancelStream = typeof window !== 'undefined' && typeof window.electronAPI?.backend?.cancelChatStream === 'function'
@@ -422,26 +423,27 @@ function ChatPage({
     }
   }, [])
 
-  // Subscribe to incremental Advisor stream events for the active request (rAF-batched)
+  // Subscribe to incremental Advisor stream events for the active request (batched across both windows)
   useEffect(() => {
     const subscribe = window.electronAPI?.backend?.onChatStream
     if (typeof subscribe !== 'function') return
     const flushStream = () => {
-      streamRafRef.current = null
+      streamTimerRef.current = null
       if (isMountedRef.current) setStreamingText(streamingTextRef.current)
     }
     const scheduleFlush = () => {
-      if (streamRafRef.current === null) {
-        streamRafRef.current = window.requestAnimationFrame(flushStream)
+      // Hidden windows can report visible but receive no animation frames.
+      if (streamTimerRef.current === null) {
+        streamTimerRef.current = window.setTimeout(flushStream, 32)
       }
     }
     const cleanup = subscribe((event) => {
       if (!event || !activeStreamIdRef.current || event.stream_id !== activeStreamIdRef.current) return
       if (event.type === 'reset') {
         streamingTextRef.current = ''
-        if (streamRafRef.current !== null) {
-          window.cancelAnimationFrame(streamRafRef.current)
-          streamRafRef.current = null
+        if (streamTimerRef.current !== null) {
+          window.clearTimeout(streamTimerRef.current)
+          streamTimerRef.current = null
         }
         setStreamingText('')
       } else if (event.type === 'delta' && typeof event.delta === 'string' && event.delta) {
@@ -450,9 +452,9 @@ function ChatPage({
       }
     })
     return () => {
-      if (streamRafRef.current !== null) {
-        window.cancelAnimationFrame(streamRafRef.current)
-        streamRafRef.current = null
+      if (streamTimerRef.current !== null) {
+        window.clearTimeout(streamTimerRef.current)
+        streamTimerRef.current = null
       }
       if (typeof cleanup === 'function') cleanup()
     }
@@ -655,9 +657,9 @@ function ChatPage({
     const streamId = crypto.randomUUID()
     activeStreamIdRef.current = streamId
     streamingTextRef.current = ''
-    if (streamRafRef.current !== null) {
-      window.cancelAnimationFrame(streamRafRef.current)
-      streamRafRef.current = null
+    if (streamTimerRef.current !== null) {
+      window.clearTimeout(streamTimerRef.current)
+      streamTimerRef.current = null
     }
     setStreamingText('')
     setHistoryOpen(false)
@@ -930,17 +932,46 @@ function ChatPage({
     void handleNewChat()
   }, [newChatRequest, isActive, handleNewChat])
 
+  const retryTurn = useCallback((message: Message) => {
+    // A truncated answer was committed. It needs a new request, whereas an
+    // interrupted request must reuse its ID to recover a possible commit.
+    if (message.retryQuestion) void handleSend(message.retryQuestion, undefined, message.chronicleEvent)
+    else if (message.retryRequest) void handleSend(message.retryRequest.text,
+      { messageId: message.id, requestId: message.retryRequest.requestId }, message.chronicleEvent)
+  }, [handleSend])
+
+  const last = messages[messages.length - 1]
+  const response = last?.role === 'assistant' ? last : undefined
+  const question = response ? messages[messages.length - 2] : last
+  const blocked = composer.wrongCampaign ? t('chat.input.returnToCampaign')
+    : !backendConnected ? t('visualQuality.offline')
+    : advisorConfigured === false ? t('chat.errors.providerNotConfigured', { provider: getAdvisorProviderName(advisorProvider, t) })
+    : !saveLoaded ? t('visualQuality.noSave')
+    : !precomputeReady ? t('status.analyzing')
+    : historyLoading ? t('common.loading')
+    : viewingEarlier ? t('continuity.latestMessages') : ''
+  const answerDate = response?.gameDate
+  const scope = response?.chronicleEvent ? t('chat.input.eventScope') : ''
+  const notice = response?.interrupted ? t('chat.message.interrupted')
+    : response?.isStopped ? t('chat.message.stopped')
+    : response?.retryQuestion ? t('chat.message.incomplete')
+    : response?.historySaved === false ? t('status.historyNotSaved') : ''
+  useCompactOwner({
+    composer, session: sessionKey, campaign: activeCampaignId, turn: last?.id,
+    empire: empireName, date: gameDate, loading: isLoading, blocked: isLoading ? '' : blocked,
+    question: viewingEarlier ? '' : question?.content ?? '',
+    answer: viewingEarlier ? '' : isLoading ? streamingText : response?.content ?? '',
+    notice: viewingEarlier ? '' : [scope, answerDate && answerDate !== gameDate ? t('window.answerDate', { date: answerDate }) : '', notice].filter(Boolean).join(' · '),
+    stop: handleStop,
+    retry: response?.retryQuestion || response?.retryRequest ? () => retryTurn(response) : undefined,
+  })
+
   const messageItems = useMemo(() => {
     return messages.map((message, idx) => {
       // These actions belong to a message, not a scroll frame. Stable props let
       // ChatMessage's memo boundary skip unchanged rows in the virtual viewport.
       const onRetry = (message.retryRequest || message.retryQuestion) && !isLoading && !historyLoading && !viewingEarlier && advisorConfigured !== false
-        ? () => {
-          // A partial is a saved response: retain it and use a fresh request ID,
-          // otherwise the backend's idempotency cache would return it again.
-          if (message.retryQuestion) void handleSend(message.retryQuestion, undefined, message.chronicleEvent)
-          else if (message.retryRequest) void handleSend(message.retryRequest.text, { messageId: message.id, requestId: message.retryRequest.requestId }, message.chronicleEvent)
-        }
+        ? () => retryTurn(message)
         : undefined
       const onAction = message.action === 'settings' ? onOpenSettings : message.action === 'usage' ? () => void manageChatGPTUsage() : undefined
       // Local failures with a reference stay reportable: the reference is the diagnosis.
@@ -990,7 +1021,7 @@ function ChatPage({
         ),
       }
     })
-  }, [messages, isLoading, historyLoading, viewingEarlier, advisorConfigured, handleSend, onOpenSettings, onReportLlmIssue, t])
+  }, [messages, isLoading, historyLoading, viewingEarlier, advisorConfigured, retryTurn, onOpenSettings, onReportLlmIssue, t])
 
   const items = useMemo(() => {
     if (!isLoading) return messageItems

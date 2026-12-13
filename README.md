@@ -25,7 +25,7 @@ Your save file stays on your computer. Your chosen AI provider receives your que
 - **Strategic advice**: Military, economy, diplomacy, leaders, planets, tech, and more.
 - **Chronicle mode**: Turn your campaign into a narrative history with chaptered events.
 - **Local AI app access**: Use the MCP Relay to bring your current campaign context into Claude Desktop, Codex, and other MCP-compatible clients.
-- **In-game workflow**: Ask questions through Discord overlay with `/ask` while you play.
+- **In-game workflow**: Open a floating Advisor with a shortcut while playing in a window or borderless mode.
 - **Privacy-first architecture**: Saves stay local. Connect your ChatGPT account or bring your own provider.
 
 ## Connect your AI provider
@@ -78,7 +78,7 @@ To use an existing AI app, choose **Connect your AI app** to open **MCP Relay** 
 - **Chronicle**: AI-generated chaptered narrative from your campaign history.
 - **Auto Save Detection**: Finds your newest save automatically.
 - **MCP Relay**: Connect Claude Desktop, Claude Code, Codex, Cursor, LM Studio, and other MCP-compatible local AI apps to the latest campaign context.
-- **Discord Integration**: Ask `/ask` in-game through Discord overlay.
+- **Discord Integration**: Use `/ask` in a connected Discord channel.
 
 ## Privacy (Plain English)
 
@@ -112,12 +112,20 @@ Keep Companion open while you play. Your AI app's plan and usage limits apply. C
 
 The MCP Relay reads the app's local campaign cache without exposing provider API keys or raw save files. It checks edits against the latest Chronicle to prevent overwrites and supports undoing the latest external edit. See [local MCP integration](docs/local-mcp.md) for details.
 
-## Optional: Discord Overlay Setup
+## Ask Advisor while playing
+
+In **Config → Window & Shortcuts**, try the compact window, then choose **Compact window** under **Ask Advisor opens**. Choose an optional Ask shortcut or use **Ask Advisor** from the tray. Full chat remains the default.
+
+Type a question and press Enter to send. Shift+Enter adds a line. Escape hides the window and keeps your draft. Pin keeps it open when you return to the game. Stop cancels a reply. The expand button returns to the same conversation in Companion.
+
+Answers use the latest analysed save. No screen capture is involved. The panel is a desktop window. Try windowed or borderless mode if fullscreen covers it. Window stacking and global shortcuts depend on the desktop. Pinned answers may be visible on stream.
+
+## Optional Discord setup
 
 1. Open the Electron app and go to **Config**.
 2. Click **CONNECT DISCORD** and authorize in your browser.
 3. Click **INVITE BOT** to add `/ask` to your server (first time only).
-4. Open Discord overlay in-game and run:
+4. In a channel where the bot is available, try the following commands.
 
 ```text
 /ask Should I attack the fallen empire?

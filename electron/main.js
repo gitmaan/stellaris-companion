@@ -57,6 +57,7 @@ const {
   setupAutoUpdater,
   wireAutoUpdaterEvents,
 } = require('./main/updates')
+const { registerCompactAdvisor } = require('./main/compactAdvisor')
 const { registerBackendIpcHandlers } = require('./main/ipc/backend')
 const { registerSettingsIpcHandlers } = require('./main/ipc/settings')
 const { createOpenRouterOAuth } = require('./main/openRouterOAuth')
@@ -1041,6 +1042,7 @@ setupAutoUpdater({
 function applyUiScaleToWindow(targetWindow = mainWindow) {
   if (!targetWindow || targetWindow.isDestroyed()) return
   targetWindow.webContents.setZoomFactor(getUiScaleSetting())
+  compactAdvisor.layout()
 }
 
 function stepUiScale(direction) {
@@ -1684,7 +1686,22 @@ function deliverAdvisorFocus() {
   mainWindow.webContents.send('window-ask-advisor')
 }
 
+const compactAdvisor = registerCompactAdvisor({
+  BrowserWindow, ipcMain, screen, store, validateSender, dev: IS_DEV,
+  getMain: () => mainWindow,
+  getScale: getUiScaleSetting,
+  openFull: openFullAdvisor,
+  canOpen: () => !E2E_HIDDEN && !isQuitting && !nativeDialogCount
+    && (E2E_ONBOARDING_COMPLETE || store.get('hasCompletedOnboarding', false))
+    && mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isLoadingMainFrame(),
+})
+
 function askAdvisor() {
+  if (compactAdvisor.selected()) return compactAdvisor.open()
+  openFullAdvisor()
+}
+
+function openFullAdvisor() {
   if (E2E_HIDDEN || isQuitting) return
   pendingAdvisorFocus = true
   // Notify before showing the window, so unread announcements stay in the inbox.
@@ -1888,7 +1905,12 @@ function createWindow() {
     }
   })
 
+  mainWindow.webContents.on('did-start-navigation', (_event, _url, inPlace, mainFrame) => {
+    if (mainFrame && !inPlace) compactAdvisor.destroy()
+  })
+  mainWindow.webContents.on('render-process-gone', compactAdvisor.destroy)
   mainWindow.on('closed', () => {
+    compactAdvisor.destroy()
     mainWindow = null
   })
 
@@ -2434,6 +2456,8 @@ app.whenReady().then(async () => {
   globalHotkeyManager.applyOnStartup(getToggleHotkeySetting())
   askAdvisorHotkey.applyOnStartup(store.get('askAdvisorHotkey', ''))
   screen.on('display-removed', recoverOffscreenWindow)
+  screen.on('display-removed', compactAdvisor.layout)
+  screen.on('display-metrics-changed', compactAdvisor.layout)
 
   if (!IS_E2E || process.env.E2E_ENABLE_TRAY === '1') {
     createTray()
@@ -2530,6 +2554,7 @@ app.on('will-quit', () => {
 
 let quitCleanupStarted = false
 app.on('before-quit', (event) => {
+  compactAdvisor.destroy()
   if (quitCleanupStarted) return
   quitCleanupStarted = true
   clearInterval(reportSaveCleanup)

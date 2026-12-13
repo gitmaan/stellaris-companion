@@ -1,0 +1,81 @@
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import type { AdvisorDraft } from '../hooks/useAdvisorDraft'
+import type { ResolvedLanguage } from '../hooks/useSettings'
+import type { CompactSnapshot } from './protocol'
+
+interface Options {
+  composer: AdvisorDraft
+  session: string
+  campaign: string | null
+  turn?: string
+  empire: string | null
+  date: string | null
+  question: string
+  answer: string
+  notice: string
+  loading: boolean
+  blocked: string
+  stop: () => void
+  retry?: () => void
+}
+
+// Run once inside the primary chat, even when its tab is not visible. A panel
+// cannot choose a campaign, conversation, request ID, model or backend method.
+export function useCompactOwner({
+  composer, session, campaign, turn, empire, date, question, answer, notice, loading, blocked, stop, retry,
+}: Options) {
+  const { t, i18n } = useTranslation()
+  const [focus, setFocus] = useState(0)
+  const [ack, setAck] = useState(0)
+  const lastSeq = useRef(0)
+  const event = composer.eventDraft?.event
+  const revision = useMemo(() => crypto.randomUUID(), [
+    focus, session, campaign, turn, event, loading, blocked, composer.desktopRevision,
+  ])
+  const eventLabel = event ? [composer.eventDraft?.empire, event.game_date, t('chat.input.eventScope')].join(' · ') : ''
+  const draft = composer.message
+  const canRetry = Boolean(retry)
+
+  useLayoutEffect(() => {
+    if (!focus) return
+    const state: CompactSnapshot = {
+      revision, ack, language: i18n.language as ResolvedLanguage,
+      empire: empire || '', date: date || '', question, answer, notice, event: eventLabel,
+      draft, blocked, loading, retry: canRetry,
+    }
+    window.electronAPI?.compact.snapshot(focus, state)
+  }, [focus, revision, ack, i18n.language, empire, date, question, answer, notice, eventLabel,
+    draft, blocked, loading, canRetry])
+
+  useLayoutEffect(() => window.electronAPI?.compact.onCommand(message => {
+    if (message.type === 'open') {
+      if (document.querySelector('[role="dialog"], [role="alertdialog"], dialog[open]')) {
+        window.electronAPI?.compact.snapshot(message.focus, null)
+        return
+      }
+      lastSeq.current = 0
+      setAck(0)
+      setFocus(message.focus)
+    } else if (message.type === 'close') {
+      setFocus(0)
+    } else if (message.type === 'action' && message.focus === focus) {
+      const command = message.command
+      if (command.revision !== revision) return
+      if (command.type === 'stop') {
+        if (loading) stop()
+      } else if (command.type === 'back') {
+        if (event) composer.dismissEvent()
+      } else if (!blocked) {
+        if (command.type === 'retry' && !loading) retry?.()
+        if (command.type === 'edit' || command.type === 'send') {
+          if (command.seq <= lastSeq.current) return
+          lastSeq.current = command.seq
+          setAck(command.seq)
+          if (command.type === 'edit') composer.editFromPanel(command.text)
+          else if (!loading) void composer.send(command.text)
+        }
+      }
+    }
+  }), [composer, focus, loading, revision, blocked, event, stop, retry])
+}

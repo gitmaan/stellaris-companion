@@ -1,3 +1,4 @@
+import type { CompactSnapshot, OwnerCommand } from './compact/protocol'
 import type {
   AdvisorCustomResponse,
   Announcement,
@@ -491,6 +492,12 @@ declare global {
       // Native window visibility & ergonomics
       getWindowVisible: () => Promise<boolean>
       onWindowVisibilityChanged: (callback: (visible: boolean) => void) => () => void
+      compact: {
+        preference: (enabled?: boolean) => Promise<boolean>
+        preview: () => Promise<void>
+        onCommand: (receive: (command: OwnerCommand) => void) => () => void
+        snapshot: (focus: number, state: CompactSnapshot | null) => void
+      }
       windowControls: {
         getAlwaysOnTop: () => Promise<boolean>
         setAlwaysOnTop: (enabled: boolean) => Promise<{ ok: boolean; enabled: boolean }>

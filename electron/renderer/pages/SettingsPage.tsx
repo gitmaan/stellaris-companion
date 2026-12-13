@@ -32,7 +32,7 @@ import { HUDSelect } from '../components/hud/HUDForm'
 import { useToast } from '../components/Toast'
 import { AISetupForm } from '../components/settings/AISetupForm'
 import { ChronicleRefreshControl } from '../components/settings/ChronicleRefreshControl'
-import { GlobalShortcutControl } from '../components/settings/GlobalShortcutControl'
+import { AskDestination, GlobalShortcutControl } from '../components/settings/GlobalShortcutControl'
 import { PreferenceFeedback } from '../components/settings/PreferenceFeedback'
 import { AISetupChoice, type AISetupRoute } from '../components/settings/AISetupChoice'
 import { MCPRelayPanel } from '../components/settings/MCPRelayPanel'
@@ -912,6 +912,7 @@ function SettingsPage({
                             </div>
 
                             <GlobalShortcutControl action="ask" />
+                            <AskDestination />
                             <GlobalShortcutControl action="toggle" />
 
                             <div className="space-y-1.5 border-t border-white/10 pt-4">

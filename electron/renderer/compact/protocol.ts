@@ -22,7 +22,12 @@ export type ChatAction =
   | { type: 'edit' | 'send'; text: string; revision: string; seq: number }
   | { type: 'retry' | 'stop' | 'back'; revision: string }
 
+export type OwnerCommand =
+  | { type: 'open' | 'close'; focus: number }
+  | { type: 'action'; focus: number; command: ChatAction }
+
 export type PanelAction = ChatAction
+  | { type: 'presented'; focus: number }
   | { type: 'dismiss' | 'full' | 'pin' | 'ready' }
   | { type: 'resize'; height: number }
 
