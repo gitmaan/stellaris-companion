@@ -1440,7 +1440,15 @@
   },
   "window": {
     "pinAria": "Fenster im Vordergrund anheften",
-    "unpinAria": "Fenster-Anheftung aufheben"
+    "unpinAria": "Fenster-Anheftung aufheben",
+    "askOpens": "Berater öffnen in",
+    "full": "Vollständiger Chat",
+    "compact": "Kompaktes Fenster",
+    "preview": "Kompaktes Fenster testen",
+    "pin": "Anheften",
+    "openFull": "Vollständigen Chat öffnen",
+    "answerDate": "Antwort vom {{date}}",
+    "keepOpen": "Fenster beim App-Wechsel offen halten"
   },
   "donate": {
     "title": "Spielstand spenden",

@@ -1440,7 +1440,15 @@
   },
   "window": {
     "pinAria": "置顶窗口",
-    "unpinAria": "取消窗口置顶"
+    "unpinAria": "取消窗口置顶",
+    "askOpens": "询问顾问时打开",
+    "full": "完整聊天",
+    "compact": "紧凑窗口",
+    "preview": "试用紧凑窗口",
+    "pin": "置顶",
+    "openFull": "打开完整聊天",
+    "answerDate": "{{date}} 的回答",
+    "keepOpen": "切换应用时保持此窗口打开"
   },
   "donate": {
     "title": "捐赠存档",

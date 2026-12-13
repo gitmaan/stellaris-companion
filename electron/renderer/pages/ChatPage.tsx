@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import StoryContinuityPanel from '../components/StoryContinuityPanel'
 import type { TFunction } from 'i18next'
 import ChatMessage from '../components/ChatMessage'
+import { useAdvisorDraft } from '../hooks/useAdvisorDraft'
 import ChatInput from '../components/ChatInput'
 import { CHAT_MESSAGE_MAX_LENGTH } from '../lib/chatLimits'
 import { ProviderLogo, hasProviderLogo } from '../components/ProviderLogo'
@@ -821,6 +822,14 @@ function ChatPage({
     }
   }, [precomputeReady, advisorConfigured, advisorProvider, backend, sessionKey, empireType, modelRoutingMode, loadingMessages, t, activeCampaignId, conversationId, isLoading, historyLoading, historyError, viewingEarlier])
 
+  const composer = useAdvisorDraft({
+    identityKey: sessionKey,
+    activeCampaignId, preparedEvent, consumedDraft,
+    onSend: (text, event) => handleSend(text, undefined, event),
+    loading: isLoading,
+    disabled: !backendConnected || !precomputeReady || advisorConfigured === false || historyLoading || viewingEarlier,
+  })
+
   const handleNewChat = useCallback(async () => {
     if (isLoading || historyLoading) return
     const generation = chatGenerationRef.current
@@ -1386,14 +1395,10 @@ function ChatPage({
       )}
 
       <ChatInput
-        identityKey={sessionKey}
-        consumedDraft={consumedDraft}
-        activeCampaignId={activeCampaignId}
+        composer={composer}
         preparedEvent={preparedEvent}
-        onSend={(text, event) => handleSend(text, undefined, event)}
         onStop={canCancelStream ? handleStop : undefined}
         loading={isLoading}
-        disabled={!backendConnected || !precomputeReady || advisorConfigured === false || historyLoading || viewingEarlier}
         onOpenAdvisorPanel={() => setAdvisorPanelOpen(true)}
       />
     </div>

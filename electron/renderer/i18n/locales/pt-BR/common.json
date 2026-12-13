@@ -1452,7 +1452,15 @@
   },
   "window": {
     "pinAria": "Fixar janela no topo",
-    "unpinAria": "Desafixar janela do topo"
+    "unpinAria": "Desafixar janela do topo",
+    "askOpens": "Abrir o conselheiro em",
+    "full": "Chat completo",
+    "compact": "Janela compacta",
+    "preview": "Testar janela compacta",
+    "pin": "Fixar",
+    "openFull": "Abrir o chat completo",
+    "answerDate": "Resposta de {{date}}",
+    "keepOpen": "Manter a janela aberta ao trocar de aplicativo"
   },
   "donate": {
     "title": "Doar um save",

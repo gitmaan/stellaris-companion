@@ -1452,7 +1452,15 @@
   },
   "window": {
     "pinAria": "Épingler la fenêtre au premier plan",
-    "unpinAria": "Détacher la fenêtre du premier plan"
+    "unpinAria": "Détacher la fenêtre du premier plan",
+    "askOpens": "Ouverture du conseiller",
+    "full": "Conversation complète",
+    "compact": "Fenêtre compacte",
+    "preview": "Essayer la fenêtre compacte",
+    "pin": "Épingler",
+    "openFull": "Ouvrir la conversation complète",
+    "answerDate": "Réponse du {{date}}",
+    "keepOpen": "Garder cette fenêtre ouverte en changeant d’application"
   },
   "donate": {
     "title": "Donner une sauvegarde",

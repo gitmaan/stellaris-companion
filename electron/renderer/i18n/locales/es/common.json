@@ -1452,7 +1452,15 @@
   },
   "window": {
     "pinAria": "Fijar ventana siempre visible",
-    "unpinAria": "Desfijar ventana"
+    "unpinAria": "Desfijar ventana",
+    "askOpens": "Abrir el asesor en",
+    "full": "Chat completo",
+    "compact": "Ventana compacta",
+    "preview": "Probar ventana compacta",
+    "pin": "Fijar",
+    "openFull": "Abrir el chat completo",
+    "answerDate": "Respuesta del {{date}}",
+    "keepOpen": "Mantener esta ventana abierta al cambiar de aplicación"
   },
   "donate": {
     "title": "Donar una partida guardada",

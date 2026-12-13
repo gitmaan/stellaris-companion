@@ -6,6 +6,7 @@ export default defineConfig({
   base: './',
   build: {
     manifest: true,
+    rollupOptions: { input: ['index.html', 'compact.html'] },
     outDir: 'dist',
     emptyOutDir: true,
   },

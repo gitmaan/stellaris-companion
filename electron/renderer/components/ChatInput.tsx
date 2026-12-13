@@ -1,4 +1,5 @@
-import type { ChronicleEventDraft, ChronicleEventReference } from '../hooks/useBackend'
+import type { AdvisorDraft } from '../hooks/useAdvisorDraft'
+import type { ChronicleEventDraft } from '../hooks/useBackend'
 import { useMediaQuery } from '../hooks/useMediaQuery'
 import { useState, useCallback, useLayoutEffect, useEffect, useRef, KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -8,21 +9,11 @@ import { isCompositionKey } from '../lib/compositionKey'
 import { CHAT_MESSAGE_MAX_LENGTH } from '../lib/chatLimits'
 
 interface ChatInputProps {
-  identityKey?: string
-  activeCampaignId?: string | null
+  composer: AdvisorDraft
   preparedEvent?: ChronicleEventDraft | null
-  consumedDraft?: { text: string; event?: ChronicleEventReference } | null
-  onSend: (message: string, event?: ChronicleEventReference) => void | Promise<boolean | void>
   onStop?: () => void
   onOpenAdvisorPanel?: () => void
-  disabled?: boolean
   loading?: boolean
-}
-
-function sameEvent(a: ChronicleEventReference, b: ChronicleEventReference) {
-  return a.save_id === b.save_id && a.chapter_number === b.chapter_number
-    && (a.chapter_id ?? null) === (b.chapter_id ?? null)
-    && a.game_date === b.game_date && a.summary === b.summary
 }
 
 const MIN_TEXTAREA_HEIGHT = 40
@@ -39,44 +30,18 @@ function getViewportAwareMaxHeight() {
  * ChatInput - Text input with Cinematic HUD design
  */
 function ChatInput({
-  identityKey, activeCampaignId, preparedEvent, consumedDraft, onSend, onStop, onOpenAdvisorPanel, disabled, loading,
+  composer, preparedEvent, onStop, onOpenAdvisorPanel, loading,
 }: ChatInputProps) {
   const { t } = useTranslation()
   const narrow = useMediaQuery('(max-width: 420px)')
-  const [draft, setDraft] = useState('')
-  // Layer questions over the ordinary draft. Preparing or cancelling an event
-  // must never discard text the player was already working on.
-  const [eventDrafts, setEventDrafts] = useState<ChronicleEventDraft[]>([])
-  const eventDraft = eventDrafts[eventDrafts.length - 1]
-  const message = eventDraft?.text ?? draft
-  const wrongCampaign = Boolean(eventDraft && eventDraft.event.save_id !== activeCampaignId)
+  const { message, wrongCampaign, eventDraft, disabled, isDisabled } = composer
   const [maxTextareaHeight, setMaxTextareaHeight] = useState(() => getViewportAwareMaxHeight())
   const textareaRef = useRef<HTMLTextAreaElement>(null)
-  const sendingRef = useRef<symbol | null>(null)
-  useLayoutEffect(() => { sendingRef.current = null }, [identityKey])
   useLayoutEffect(() => {
     if (!preparedEvent) return
-    setEventDrafts(current => {
-      const existing = current.find(d => sameEvent(d.event, preparedEvent.event))
-      if (!existing) return [...current, preparedEvent]
-      // Reopening a source should surface any edits, including an empty draft.
-      if (existing === current[current.length - 1]) return current
-      return [...current.filter(d => d !== existing), existing]
-    })
     const focus = requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }))
     return () => cancelAnimationFrame(focus)
   }, [preparedEvent])
-  useLayoutEffect(() => {
-    if (!consumedDraft) return
-    const { event, text } = consumedDraft
-    if (event) {
-      setEventDrafts(current => current.filter(d => !sameEvent(d.event, event) || d.text.trim() !== text))
-    } else {
-      setDraft(current => current.trim() === consumedDraft.text ? '' : current)
-    }
-  }, [consumedDraft])
-
-  const isDisabled = disabled || loading || wrongCampaign
 
   const resizeTextarea = useCallback(() => {
     const textarea = textareaRef.current
@@ -114,30 +79,10 @@ function ChatInput({
     return () => observer.disconnect()
   }, [resizeTextarea])
 
-  const send = useCallback(async () => {
-    if (message.trim() && !isDisabled && !sendingRef.current) {
-      const submission = Symbol()
-      sendingRef.current = submission
-      const sent = message.trim()
-      // Keep an event in place until success, including during campaign changes.
-      // Someone typing during a reply can still keep their edits.
-      if (!eventDraft) setDraft('')
-      textareaRef.current?.focus({ preventScroll: true })
-      try {
-        const accepted = await onSend(sent, eventDraft?.event)
-        if (sendingRef.current !== submission) return
-        if (accepted === false) {
-          if (!eventDraft) setDraft(current => current || sent)
-        } else if (eventDraft) {
-          setEventDrafts(current => current.filter(d => d !== eventDraft))
-        }
-      } catch {
-        if (!eventDraft && sendingRef.current === submission) setDraft(current => current || sent)
-      } finally {
-        if (sendingRef.current === submission) sendingRef.current = null
-      }
-    }
-  }, [message, eventDraft, isDisabled, onSend])
+  const send = useCallback(() => {
+    textareaRef.current?.focus({ preventScroll: true })
+    return composer.send()
+  }, [composer])
 
   const handleSubmit = useCallback((e: React.FormEvent) => {
     e.preventDefault(); void send()
@@ -164,10 +109,10 @@ function ChatInput({
         </span>
         <button type="button" className="ml-auto text-accent-cyan hover:underline"
           onClick={() => {
-            setEventDrafts(current => current.slice(0, -1))
+            composer.dismissEvent()
             textareaRef.current?.focus({ preventScroll: true })
           }}>
-          {t(draft || eventDrafts.length > 1 ? 'chat.input.returnToDraft' : 'common.cancel')}
+          {t(composer.hasPriorDraft ? 'chat.input.returnToDraft' : 'common.cancel')}
         </button>
       </div>
     )}
@@ -179,11 +124,7 @@ function ChatInput({
         <textarea
           ref={textareaRef}
           value={message}
-          onChange={e => {
-            const text = e.target.value
-            if (eventDraft) setEventDrafts(current => current.map(d => d === eventDraft ? { ...d, text } : d))
-            else setDraft(text)
-          }}
+          onChange={e => composer.edit(e.target.value)}
           onKeyDown={handleKeyDown}
           maxLength={CHAT_MESSAGE_MAX_LENGTH}
           placeholder={narrow ? t('chat.input.compact') : loading ? t('visualQuality.nextQuestion') : t('chat.input.placeholder')}

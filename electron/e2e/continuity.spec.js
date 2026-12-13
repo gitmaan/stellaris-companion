@@ -412,3 +412,20 @@ test('an archived Chronicle shows its source events without an unusable Ask acti
     expect(backend.getChatRequests()).toHaveLength(0)
   })
 })
+
+test('unsent Advisor drafts stay with their campaign and return without a request', async () => {
+  const backend = createMockChronicleBackend({})
+  await withApp(backend, async page => {
+    const input = page.locator('#page-chat textarea')
+    await expect(input).toBeEnabled()
+    await input.fill('Question for my first empire')
+    backend.setHealth({ save_id: 'save-2', empire_name: 'Second nation' })
+    await expect(input).toHaveValue('')
+    await input.fill('Question for the other empire')
+    backend.setHealth({ save_id: 'save-1', empire_name: 'United Nations of Earth' })
+    await expect(input).toHaveValue('Question for my first empire')
+    backend.setHealth({ save_id: 'save-2', empire_name: 'Second nation' })
+    await expect(input).toHaveValue('Question for the other empire')
+    expect(backend.getChatRequests()).toHaveLength(0)
+  })
+})

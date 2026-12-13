@@ -1440,7 +1440,15 @@
   },
   "window": {
     "pinAria": "ウィンドウを常に手前に固定",
-    "unpinAria": "ウィンドウの固定を解除"
+    "unpinAria": "ウィンドウの固定を解除",
+    "askOpens": "顧問を開く画面",
+    "full": "チャット全体",
+    "compact": "コンパクト表示",
+    "preview": "コンパクト表示を試す",
+    "pin": "固定",
+    "openFull": "チャット全体を開く",
+    "answerDate": "{{date}} 時点の回答",
+    "keepOpen": "アプリを切り替えてもこのウィンドウを表示する"
   },
   "donate": {
     "title": "セーブデータを提供",
