@@ -102,16 +102,41 @@ test('packaged Advisor connects, briefs a synthetic campaign once and remembers 
     await expect(page.getByTestId('resource-estimate')).toContainText('300 ÷ 60')
     await expect(page.getByTestId('resource-estimate')).toContainText('5 months')
     await page.screenshot({ path: testInfo.outputPath('first-briefing.png') })
+    const opened = app.waitForEvent('window')
+    await page.evaluate(async () => {
+      await window.electronAPI.compact.preference(true)
+      await window.electronAPI.compact.preview()
+    })
+    const panel = await opened
+    await expect(panel.locator('article')).toContainText(answer)
+    await expect(panel.locator('textarea')).toBeFocused()
+    await panel.screenshot({ path: testInfo.outputPath('compact.png') })
+    await panel.locator('textarea').fill('Check the next month')
+    await panel.getByRole('button', { name: 'Open full chat' }).click()
+    await expect(page.locator('#page-chat textarea')).toHaveValue('Check the next month')
+    expect(requests).toHaveLength(2)
     await app.close()
     app = undefined
     const reopened = await launch()
     await expect(reopened.locator('.markdown-content')).toContainText(answer, { timeout: 30000 })
+    expect(await reopened.evaluate(() => window.electronAPI.compact.preference())).toBe(true)
     await reopened.getByText('Response details', { exact: true }).click()
     await expect(reopened.getByTestId('resource-estimate')).toContainText('5 months')
     expect(await reopened.evaluate(() => window.electronAPI.getSettings())).toMatchObject({
       advisorProvider: 'custom', advisorModel: model, advisorBaseUrl: baseUrl, saveDir: saves,
     })
     expect(requests).toHaveLength(2)
+    const nextWindow = app.waitForEvent('window')
+    await reopened.evaluate(() => window.electronAPI.compact.preview())
+    const second = await nextWindow
+    const field = second.locator('textarea')
+    await expect(field).toHaveValue('')
+    await field.fill('What about the next month?')
+    await field.press('Enter')
+    await expect(second.locator('article h2')).toHaveText('What about the next month?')
+    await expect(second.locator('article')).toContainText(answer, { timeout: 30000 })
+    await expect(reopened.locator('.markdown-content')).toHaveCount(2)
+    expect(requests).toHaveLength(3)
   } finally {
     await app?.close().catch(() => {})
     server.closeAllConnections()

@@ -98,6 +98,21 @@ jobs:
         working-directory: electron
         run: npm run build:mcpb
 
+      - name: Exercise the installed desktop and compact Advisor
+        shell: pwsh
+        run: ./scripts/test-packaged-windows.ps1
+
+      - name: Upload synthetic installed-app evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: installed-advisor-windows
+          path: |
+            electron/packaged-windows-proof
+            electron/test-results
+          if-no-files-found: ignore
+          retention-days: 7
+
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
         with:

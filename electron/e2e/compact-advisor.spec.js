@@ -7,7 +7,16 @@ test.skip(process.env.E2E_SHOW_WINDOWS !== '1', 'Requires a visible native windo
 
 async function capture(app, page, name) {
   if (!process.env.COMPACT_PROOF) return
-  await page.evaluate(async () => { await document.fonts.ready })
+  await page.evaluate(async () => {
+    await document.fonts.ready
+    // The chat and settings tabs briefly overlap during their crossfade.
+    const transitions = document.getAnimations().filter(animation => {
+      const timing = animation.effect?.getComputedTiming()
+      return timing && timing.endTime < 1500 && animation.playState === 'running'
+    })
+    await Promise.allSettled(transitions.map(animation => animation.finished))
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  })
   const win = await app.browserWindow(page)
   const png = await win.evaluate(async w => (await w.webContents.capturePage()).toPNG().toString('base64'))
   await fs.mkdir(process.env.COMPACT_PROOF, { recursive: true })
@@ -159,4 +168,80 @@ test('a new panel opens on the latest answer and cannot send stale actions', asy
     await capture(app, panel, 'answer')
     expect(backend.getChatRequests()).toHaveLength(1)
   }, { onChatStream: null, chatResponse: 'Wait until your energy income recovers. Ship upkeep is your biggest expense. Check your starbases for unused modules before expanding the fleet.' })
+})
+
+for (const display of [1, 1.25, 1.5, 2]) for (const uiScale of [1, 1.4]) {
+  test('reopening preserves pixels and accessible controls at display ' + display + ' and app scale ' + uiScale, async () => {
+    await withAdvisor(async context => {
+      const { app, ask, input } = context
+      await input.fill('Review the next colony')
+      const panel = await openPanel(context)
+      const win = await app.browserWindow(panel)
+      await panel.addStyleTag({ content: 'textarea { caret-color: transparent !important }' })
+      const shot = async () => {
+        await expect(panel.locator('textarea')).toBeFocused()
+        await panel.evaluate(async () => {
+          await document.fonts.ready
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+        })
+        const geometry = await panel.evaluate(() => ({
+          width: innerWidth, height: innerHeight,
+          clipped: [...document.querySelectorAll('main,header,button,textarea')].filter(el => {
+            const r = el.getBoundingClientRect()
+            return r.right > innerWidth + 1 || r.bottom > innerHeight + 1 || r.left < 0 ||
+              el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1
+          }).map(el => el.tagName),
+        }))
+        expect(geometry.clipped).toEqual([])
+        await expect(panel.getByRole('button', { name: 'Pin window on top' })).toBeVisible()
+        await expect(panel.getByRole('button', { name: 'Open full chat' })).toBeVisible()
+        return win.evaluate(async w => (await w.webContents.capturePage()).toPNG().toString('base64'))
+      }
+      await expect.poll(() => panel.evaluate(() => devicePixelRatio)).toBeCloseTo(uiScale * display, 2)
+      const before = await shot()
+      await capture(app, panel, 'scale-' + display + '-' + uiScale)
+      await panel.keyboard.press('Escape')
+      await expect.poll(() => win.evaluate(w => w.isVisible())).toBe(false)
+      await ask()
+      await expect.poll(() => win.evaluate(w => w.isVisible())).toBe(true)
+      const after = await shot()
+      const change = await app.evaluate(({ nativeImage }, images) => {
+        const [a, b] = images.map(data => nativeImage.createFromBuffer(Buffer.from(data, 'base64')))
+        if (a.getSize().width !== b.getSize().width || a.getSize().height !== b.getSize().height) return 1
+        const left = a.toBitmap(), right = b.toBitmap()
+        let count = 0
+        for (let i = 0; i < left.length; i++) if (Math.abs(left[i] - right[i]) > 12) count++
+        return count / left.length
+      }, [before, after])
+      expect(change).toBeLessThan(0.001)
+    }, {}, { uiScale }, { display })
+  })
+}
+
+test('compact keeps a dated event separate from the ordinary draft and sends its source once', async () => {
+  const event = { id: 12, game_date: '2200.03.20', summary: 'Recorded first contact.' }
+  await withAdvisor(async context => {
+    const { page, input, tab, backend, app } = context
+    await input.fill('Ordinary question')
+    await tab('chronicle')
+    const chapter = page.locator('#chapter-1')
+    await chapter.locator('button[aria-expanded]').last().click()
+    await chapter.locator('[data-ask-event]').click()
+    await expect(input).toHaveValue(/Recorded first contact/)
+    const panel = await openPanel(context)
+    await expect(panel.locator('.event')).toContainText('2200.03.20')
+    await expect(panel.locator('textarea')).toHaveValue(/Recorded first contact/)
+    await panel.locator('textarea').fill('What did we know?')
+    await capture(app, panel, 'event')
+    await panel.locator('textarea').press('Enter')
+    await expect(panel.locator('article')).toContainText('Using only this event')
+    await expect(panel.locator('textarea')).toHaveValue('Ordinary question')
+    const requests = backend.getChatRequests()
+    expect(requests).toHaveLength(1)
+    expect(requests[0].chronicle_event).toMatchObject({ game_date: event.game_date, summary: event.summary })
+  }, {
+    chapters: [{ id: 'chapter-1', number: 1, title: 'First contact', narrative: 'The crew returned to Sol.',
+      start_date: '2200.01.01', end_date: '2201.01.01', summary: '', is_finalized: true }],
+    chapterEvents: [event], onChatStream: null,
+  })
 })

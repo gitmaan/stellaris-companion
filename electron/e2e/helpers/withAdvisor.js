@@ -4,7 +4,7 @@ const path = require('node:path')
 const { expect, _electron: electron } = require('@playwright/test')
 const { createMockChronicleBackend } = require('./mockBackend')
 const { getElectronLaunchArgs } = require('./electronLaunch')
-async function withAdvisor(run, options = {}, settings = {}) {
+async function withAdvisor(run, options = {}, settings = {}, { native = false, display } = {}) {
   const backend = createMockChronicleBackend({
     onChatStream(res) {
       res.writeHead(200, { 'Content-Type': 'text/event-stream' })
@@ -19,7 +19,8 @@ async function withAdvisor(run, options = {}, settings = {}) {
   try {
     await fs.writeFile(path.join(profile, 'settings.json'), JSON.stringify({ language: 'en', chronicleRefreshMode: 'manual', ...settings }))
     app = await electron.launch({
-      args: getElectronLaunchArgs(path.resolve(__dirname, '../../main.js')),
+      args: [...(display ? ['--force-device-scale-factor=' + display] : []),
+        ...getElectronLaunchArgs(path.resolve(__dirname, '../../main.js'))],
       env: {
         ...process.env, NODE_ENV: 'test', E2E: '1', E2E_ENABLE_TRAY: '1',
         E2E_USER_DATA_DIR: profile, E2E_BACKEND_CONFIGURED: '1', E2E_ONBOARDING_COMPLETE: '1',
@@ -32,7 +33,7 @@ async function withAdvisor(run, options = {}, settings = {}) {
     const input = page.locator('#page-chat textarea')
     await expect(input).toBeEnabled()
     // Invoke the real menu and hotkey callbacks without reserving OS shortcuts.
-    await app.evaluate(({ globalShortcut, Menu }) => {
+    if (!native) await app.evaluate(({ globalShortcut, Menu }) => {
       const registered = new Map()
       globalThis.shortcuts = registered
       globalShortcut.isRegistered = key => registered.has(key)
