@@ -27,3 +27,19 @@ A different game can help isolate Steam problems. It cannot confirm Stellaris co
 Run the separate desktop Ask tests on a private desktop. Start a second app in borderless mode, give it focus, invoke Ask from the system shortcut and type a character immediately. Verify which process received it. Hide the panel with Escape and check which app now owns focus. Repeat while a reply is in progress, pin the panel and click the other app. Check stacking independently of keyboard focus. Repeat with fullscreen enabled, recording whether the game minimizes or covers the panel. A successful summon alone does not prove pinning works.
 
 The initial X11/Openbox experiment with a borderless fixture allowed both summon and pin. With the other app in window-manager fullscreen it covered the panel on refocus. Use real Stellaris sessions to qualify each operating system. The [Steam overlay](https://help.steampowered.com/en/faqs/view/3978-072C-18DF-FBF9) and its browser must be checked separately. Keep any experimental browser connection unavailable by default until validated.
+
+## Second check with the compact interface
+
+Only run this after the first check works. This separate developer trial has no AI, chat history, app credentials or access to campaigns. The desktop application never starts the trial server. Use a disposable desktop without an audience.
+
+1. With the Electron and renderer dependencies installed, build the renderer with `npm --prefix electron run build:renderer`. Run `node scripts/steam-trial/server.cjs` from the checkout.
+2. Open the printed loopback address in the overlay. Select **Pair this tab**. Enter the six digits displayed in that tab in the terminal within one minute. Approve only your own tab. An incorrect code denies pairing.
+3. Type TEST and send. The text stays in the tab. Check for three simulated updates, including while pinned. Send again and use Stop. Try a second tab while the first is paired. It should be refused.
+4. Type `revoke` in the terminal during a response. Updates should stop. Reload the tab to pair again. If Steam discarded the old tab without disconnecting, revoke it first.
+5. Type `quit` in the terminal and close the test tabs. The listener also expires after ten minutes. The limit is five pairing attempts per run.
+
+Record the initial check results plus pairing, cancellation, reload and revocation outcomes. The browser never receives a token in the URL. Approval grants access only to simulated responses. A Chromium control cannot establish Steam compatibility.
+
+### Gate for connecting an AI provider
+
+Defer the live connection until Steam accepts the page, keeps the authorized tab alive, and handles input, streaming and dismissal in a real game. Review browser storage and spectator visibility before offering it to players. A production connection needs approval in Companion with the active empire and cost warning, separate conversation state, desktop request coordination, and revocation on campaign change, sign-out and app exit. Keep the existing backend private.
