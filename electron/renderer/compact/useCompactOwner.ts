@@ -13,6 +13,7 @@ interface Options {
   date: string | null
   question: string
   answer: string
+  resourceEstimates?: CompactSnapshot['resourceEstimates']
   notice: string
   loading: boolean
   blocked: string
@@ -23,7 +24,7 @@ interface Options {
 // Run once inside the primary chat, even when its tab is not visible. A panel
 // cannot choose a campaign, conversation, request ID, model or backend method.
 export function useCompactOwner({
-  composer, session, campaign, turn, empire, date, question, answer, notice, loading, blocked, stop, retry,
+  composer, session, campaign, turn, empire, date, question, answer, resourceEstimates, notice, loading, blocked, stop, retry,
 }: Options) {
   const { t, i18n } = useTranslation()
   const [focus, setFocus] = useState(0)
@@ -53,11 +54,11 @@ export function useCompactOwner({
     if (!focus) return
     const state: CompactSnapshot = {
       revision, draftRevision, ack, language: i18n.language as ResolvedLanguage,
-      empire: empire || '', date: date || '', question, answer, notice, event: eventLabel,
+      empire: empire || '', date: date || '', question, answer, resourceEstimates, notice, event: eventLabel,
       hasPriorDraft, draft, blocked, loading, retry: canRetry,
     }
     window.electronAPI?.compact.snapshot(focus, state)
-  }, [focus, revision, draftRevision, ack, i18n.language, empire, date, question, answer, notice,
+  }, [focus, revision, draftRevision, ack, i18n.language, empire, date, question, answer, resourceEstimates, notice,
     eventLabel, hasPriorDraft, draft, blocked, loading, canRetry])
 
   useLayoutEffect(() => window.electronAPI?.compact.onCommand(message => {

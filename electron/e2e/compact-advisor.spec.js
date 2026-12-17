@@ -154,6 +154,52 @@ test('one completed turn survives dismissal, with a localized, scaled panel', as
   }, { onChatStream: null, onChat: () => result }, { language: 'de', uiScale: 1.4 })
 })
 
+test('compact formats replies and shows only the current turn’s localized reserves', async () => {
+  const estimate = { resource: 'energy', stockpile: 1500, net_monthly: -150, months_at_current_rate: 10 }
+  let finish
+  await withAdvisor(async context => {
+    const { page, backend } = context
+    const panel = await openPanel(context)
+    const reserves = panel.getByTestId('resource-estimate')
+    await expect(panel.locator('article strong')).toHaveText('Flotte')
+    await expect(reserves).toHaveText('Energie bei gleichem Verbrauch · 1.500 ÷ 150/Monat ≈ 10 Monate')
+    expect(backend.getChatRequests()).toHaveLength(0)
+
+    const field = panel.locator('textarea')
+    await field.fill('Und jetzt?')
+    await field.press('Enter')
+    await expect(panel.locator('article strong')).toHaveText('Unterhalt')
+    await expect(reserves).toHaveCount(0)
+    finish()
+    await expect(panel.locator('article li strong')).toHaveText('Schiffe')
+    await expect(panel.locator('article')).toContainText('Details')
+    await expect(panel.locator('article a, article img, article iframe')).toHaveCount(0)
+    await expect(panel.locator('article')).not.toContainText('**')
+    await expect(reserves).toHaveCount(2)
+    const fullReserves = page.locator('.resource-estimates').last().getByTestId('resource-estimate')
+    await expect(fullReserves).toHaveCount(2)
+    await expect(reserves).toHaveText(await fullReserves.allTextContents())
+    await expect(reserves.last()).toBeInViewport()
+    await expect(field).toBeFocused()
+  }, {
+    conversations: [{
+      id: 'budget', save_id: 'save-1', title: 'Budget', created_at: 1, updated_at: 2, turn_count: 1,
+      turns: [{ id: 't1', request_id: 't1', game_date: '2205.01.01', created_at: 1, language: 'de',
+        question: 'Energie?', answer: 'Prüfe die **Flotte**.', resource_estimates: [estimate] }],
+    }],
+    onChatStream(res) {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+      res.write('event: delta\ndata: {"delta":"**Unterhalt**"}\n\n')
+      const result = {
+        text: '- **Schiffe** [Details](https://example.invalid) ![Bild](data:image/png;base64,AA==) <iframe></iframe>',
+        resource_estimates: [{ ...estimate, stockpile: 750, months_at_current_rate: 5 }, { ...estimate, resource: 'food' }],
+      }
+      finish = () => res.end('event: done\ndata: ' + JSON.stringify(result) + '\n\n')
+      return true
+    },
+  }, { language: 'de' })
+})
+
 test('a new panel opens on the latest answer and cannot send stale actions', async () => {
   await withAdvisor(async context => {
     const { app, input, page, backend } = context

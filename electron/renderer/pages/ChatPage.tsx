@@ -994,6 +994,7 @@ function ChatPage({
     empire: empireName, date: gameDate, loading: isLoading, blocked: isLoading ? '' : blocked,
     question: viewingEarlier ? '' : question?.content ?? '',
     answer: viewingEarlier ? '' : isLoading ? streamingText : response?.content ?? '',
+    resourceEstimates: viewingEarlier || isLoading ? undefined : response?.resourceEstimates,
     notice: viewingEarlier ? '' : [scope, answerDate && answerDate !== gameDate ? t('window.answerDate', { date: answerDate }) : '', notice].filter(Boolean).join(' · '),
     stop: handleStop,
     retry: !blocked && (response?.retryQuestion || response?.retryRequest) ? () => retryTurn(response) : undefined,

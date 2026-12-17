@@ -49,7 +49,7 @@ test('packaged Advisor connects, briefs a synthetic campaign once and remembers 
       return res.end(JSON.stringify({ choices: [{ message: { content: '{"status":"ok"}' }, finish_reason: 'stop' }] }))
     }
     res.writeHead(200, { 'Content-Type': 'text/event-stream' })
-    const chunk = { choices: [{ delta: { content: answer }, finish_reason: 'stop' }] }
+    const chunk = { choices: [{ delta: { content: '**' + answer + '**' }, finish_reason: 'stop' }] }
     res.end(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`)
   })
   let app
@@ -108,7 +108,9 @@ test('packaged Advisor connects, briefs a synthetic campaign once and remembers 
       await window.electronAPI.compact.preview()
     })
     const panel = await opened
-    await expect(panel.locator('article')).toContainText(answer)
+    await expect(panel.locator('article strong')).toHaveText(answer)
+    await expect(panel.getByTestId('resource-estimate')).toHaveText(await page.getByTestId('resource-estimate').innerText())
+    await expect(panel.getByTestId('resource-estimate')).toBeInViewport()
     await expect(panel.locator('textarea')).toBeFocused()
     await panel.screenshot({ path: testInfo.outputPath('compact.png') })
     await panel.locator('textarea').fill('Check the next month')

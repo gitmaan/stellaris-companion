@@ -1,5 +1,7 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { memo, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import ReactMarkdown from 'react-markdown'
+import { ResourceEstimates } from '../components/ResourceEstimates'
 import { isCompositionKey } from '../lib/compositionKey'
 import { CHAT_MESSAGE_MAX_LENGTH } from '../lib/chatLimits'
 import type { PanelAction, PanelState } from './protocol'
@@ -9,6 +11,15 @@ type Props = {
   state: PanelState
   action: (message: PanelAction) => void
 }
+
+// Preserve link labels without allowing provider content to navigate or load assets.
+const CompactAnswer = memo(function CompactAnswer({ text }: { text: string }) {
+  return (
+    <ReactMarkdown skipHtml disallowedElements={['a', 'img']} unwrapDisallowed>
+      {text}
+    </ReactMarkdown>
+  )
+})
 
 export function CompactAdvisor({ state, action }: Props) {
   const { t } = useTranslation()
@@ -64,20 +75,25 @@ export function CompactAdvisor({ state, action }: Props) {
     observer.observe(root.querySelector('header')!)
     document.fonts.ready.then(() => { if (root.isConnected) resize() })
     return () => observer.disconnect()
-  }, [action, value, state.answer, state.question, state.notice, state.event, state.hasPriorDraft, blocked, loading, state.language])
+  }, [action, value, state.answer, state.resourceEstimates, state.question, state.notice, state.event, state.hasPriorDraft, blocked, loading, state.language])
 
   useLayoutEffect(() => {
     action({ type: 'presented', focus: state.focus })
   }, [action, state.focus])
 
   const following = useRef(true)
+  const wasLoading = useRef(false)
   useLayoutEffect(() => {
     following.current = true
     if (reply.current) reply.current.scrollTop = 0
   }, [state.question])
   useLayoutEffect(() => {
-    if (reply.current && following.current && loading) reply.current.scrollTop = reply.current.scrollHeight
-  }, [state.answer, loading])
+    // The final update can append the reserve calculation after the last delta.
+    if (reply.current && following.current && (loading || wasLoading.current)) {
+      reply.current.scrollTop = reply.current.scrollHeight
+    }
+    wasLoading.current = loading
+  }, [state.answer, state.resourceEstimates, loading])
 
   useLayoutEffect(() => {
     const escape = (e: KeyboardEvent) => {
@@ -114,7 +130,10 @@ export function CompactAdvisor({ state, action }: Props) {
           following.current = el.scrollHeight - el.clientHeight - el.scrollTop < 20
         }}>
         <h2>{state.question}</h2>
-        <div aria-busy={loading} aria-live="polite">{state.answer || (loading ? t('chat.input.transmitting') : '')}</div>
+        <div className="answer" aria-busy={loading} aria-live="polite">
+          {state.answer ? <CompactAnswer text={state.answer} /> : loading && t('chat.input.transmitting')}
+          <ResourceEstimates estimates={state.resourceEstimates} />
+        </div>
         {state.notice && <p role="status">{state.notice}</p>}
         {state.retry && !disabled && !loading && <button onClick={() => action({ type: 'retry', revision })}>{t('common.retry')}</button>}
       </article>}

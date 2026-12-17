@@ -1,4 +1,5 @@
 @font-face { font-family: Rajdhani; src: url('../styles/fonts/Rajdhani-Medium.woff2'); }
+@font-face { font-family: Rajdhani; font-weight: 700; src: url('../styles/fonts/Rajdhani-Bold.woff2'); }
 @font-face { font-family: Orbitron; src: url('../styles/fonts/Orbitron.woff2'); }
 @font-face { font-family: JetBrains; src: url('../styles/fonts/JetBrainsMono.woff2'); }
 * { box-sizing: border-box; }
@@ -23,7 +24,7 @@ header {
   border-bottom: 1px solid #23424e;
   -webkit-app-region: drag;
 }
-h1 { color: #74ebff; font: 600 13px/1.35 Orbitron, sans-serif; letter-spacing: 1.6px; text-transform: uppercase; margin: 0; overflow-wrap: anywhere; }
+header h1 { color: #74ebff; font: 600 13px/1.35 Orbitron, sans-serif; letter-spacing: 1.6px; text-transform: uppercase; margin: 0; overflow-wrap: anywhere; }
 small { display: flex; min-width: 0; gap: 7px; font: 11px/1.4 JetBrains, monospace; white-space: nowrap; color: #a3c2cd; }
 small span { overflow: hidden; text-overflow: ellipsis; }
 time { color: #c4e6e9; }
@@ -54,8 +55,17 @@ article {
   min-height: 56px;
   flex: 0 1 auto;
 }
-h2 { margin: 0 0 8px; color: #a6c4ce; font: 13px/1.4 JetBrains, monospace; }
-article p { margin: 8px 0; font-size: 15px; color: #ffda87; }
+article > h2 { margin: 0 0 8px; color: #a6c4ce; font: 13px/1.4 JetBrains, monospace; }
+article > p { margin: 8px 0; font-size: 15px; color: #ffda87; }
+.answer { white-space: normal; }
+.answer :where(p, ul, ol, blockquote, pre, h1, h2, h3, h4, h5, h6) { margin: 0; }
+.answer > * + *, .answer li + li { margin-top: 8px; }
+.answer :is(h1, h2, h3, h4, h5, h6, strong) { font-size: inherit; color: #6ee7da; }
+.answer :is(ul, ol) { padding-left: 1.3em; }
+.answer pre { white-space: pre-wrap; }
+.answer code { font: 13px/1.4 JetBrains, monospace; }
+.answer blockquote, .resource-estimates { padding-left: 9px; border-left: 2px solid #19adc7; color: #bddce8; }
+.resource-estimates { display: grid; gap: 4px; font-size: 15px; }
 form, .blocked, .event { flex: none; display: flex; align-items: center; gap: 8px; padding: 12px 14px; margin-top: auto; }
 .blocked, .event { font-size: 15px; color: #bddce8; justify-content: space-between; overflow-wrap: anywhere; }
 .event { padding-bottom: 1px; color: #74ebff; }
@@ -79,7 +89,7 @@ form button { min-height: 44px; min-width: 66px; max-width: 39%; border-color: #
   header { padding: 7px 10px; gap: 2px 5px; }
   .controls { grid-row: 1; }
   small { grid-column: 1 / 3; }
-  h1 { letter-spacing: 1px; font-size: 11px; }
+  header h1 { letter-spacing: 1px; font-size: 11px; }
   form, .blocked, .event { padding-inline: 9px; }
 }
 

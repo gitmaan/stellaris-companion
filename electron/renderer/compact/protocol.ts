@@ -1,3 +1,4 @@
+import type { ResourceEstimate } from '../hooks/useBackend'
 import type { ResolvedLanguage } from '../hooks/useSettings'
 
 // The primary renderer owns the chat. No provider settings, API tokens, save
@@ -11,6 +12,7 @@ export interface CompactSnapshot {
   date: string
   question: string
   answer: string
+  resourceEstimates?: ResourceEstimate[] | null
   notice: string
   event: string
   hasPriorDraft: boolean
