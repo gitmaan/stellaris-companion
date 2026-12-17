@@ -1,3 +1,41 @@
+# Beta 1.3.0-beta.1 candidate
+
+The first 1.3 beta builds on stable 1.2.0. The [release notes](../electron/release-notes.md)
+supply the five bullets for GitHub and the in-app update dialog.
+
+- Players can connect a provider during setup, get a campaign briefing and see
+  reserve estimates alongside relevant answers.
+- Ask Advisor opens from the tray or an optional shortcut. The compact window
+  shares drafts with full chat. Interrupted replies can be retried.
+- Chronicle supports questions about dated events, preserves protected text as
+  chapters advance and shows a local preview before sharing.
+- Switching to a provider that supports automatic Chronicle updates offers to
+  resume a provider-imposed pause. Players who chose Manual keep that setting.
+
+The Steam overlay and pairing trials remain standalone experiments.
+
+## Local release validation
+
+- Python lint and formatting passed. The Python suite passed 1,288 tests with 31
+  skips. Rust formatting, Clippy, 43 tests and the release build passed.
+- Electron passed 248 unit tests, 10 localization checks and the production build.
+  The visible Linux desktop run passed 184 tests. Separate runs passed the
+  hidden-window, native focus and packaged Advisor tests.
+- The Linux x64 AppImage contains the beta channel configuration. Its file size,
+  SHA-512 digest and release notes match the beta update feed. The extracted app
+  completed setup, a synthetic briefing, compact chat and restart. The MCPB
+  archive passed integrity and version checks.
+
+## Before publication
+
+Run the four-platform candidate build without publishing and review Windows and
+macOS results. Check focus with the game running and provider changes with live
+accounts. After merging, tag the reviewed commit on main as `v1.3.0-beta.1`.
+Verify the GitHub prerelease, the three beta feeds and the installer checksums.
+Stable should remain on 1.2.0.
+
+## Earlier release records
+
 # Stable 1.2.0 candidate
 
 Promote 1.2.0-beta.4 to stable, with three fixes from the pre-release reviews, so stable
@@ -74,7 +112,7 @@ Not fixed in this release; none loses data or blocks ordinary use:
   desktop journeys, and the four-platform candidate build (run 48733514000) passed.
   Later commits change only this record.
 
-Still to do: tag the merged main commit as `v1.2.0` and verify the release.
+The stable tag `v1.2.0` points to `d039f93` (#166).
 
 ## Earlier release records
 
