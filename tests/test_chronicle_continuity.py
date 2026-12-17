@@ -357,6 +357,21 @@ def test_due_chapter_after_an_edit_keeps_protected_era_or_refreshes_on_request(
             next_allowed_at="2000-01-01T00:01:00+00:00",
         )
     calls.clear()
+    manual_page = generator.generate_chronicle(
+        session, refresh_mode="manual", chapter_only=hidden, force_refresh=False
+    )
+    assert len(manual_page["chapters"]) == 2
+    assert calls == []
+    if not locked:
+        # Unprotected stale prose holds both visible and hidden automatic refreshes
+        # even when a chapter is due, until the player explicitly refreshes.
+        for auto_hidden in (False, True):
+            held = generator.generate_chronicle(
+                session, refresh_mode="balanced", chapter_only=auto_hidden, force_refresh=False
+            )
+            assert len(held["chapters"]) == 2
+            assert held["current_era"]["context_stale"]
+        assert calls == []
     page = generator.generate_chronicle(
         session, refresh_mode="balanced", chapter_only=hidden, force_refresh=not locked
     )

@@ -310,6 +310,7 @@
       "refreshStatus": "オンラインの状態を確認",
       "audienceUnlisted": "リンクを知っている人は誰でも読めます。アーカイブや検索結果には表示されません。",
       "tooLarge": "物語が長すぎます。現在の時代を除外してみてください。",
+      "chapterLimit": "第{{number}}章を共有するには、「{{field}}」を{{limit}}文字以内に短縮してください。",
       "invalid": "物語を準備できませんでした。タイトルと章の本文を確認してください。"
     },
     "content": {
@@ -811,6 +812,7 @@
       "saveFailed": "AI 設定を保存できませんでした。もう一度お試しください。",
       "cancelled": "接続をキャンセルしました。保存済みの設定は変更されていません。",
       "detachedKey": "保存済みのキーは別のサーバー用です。このサーバーには送信されません。",
+      "geminiQuotaUnavailable": "この Gemini キーでは {{available}} を使用できますが、{{current}} にはアクセスできません。",
       "resumeChronicle": "年代記の自動更新を再開（{{mode}}）",
       "browserTimeout": "ログインがタイムアウトしました。OpenRouter に再接続してください。",
       "browserFailed": "ログインを完了できませんでした。再試行するか、API キーを使ってください。",

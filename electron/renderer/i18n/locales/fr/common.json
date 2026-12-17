@@ -311,6 +311,7 @@
       "refreshStatus": "Vérifier le statut en ligne",
       "audienceUnlisted": "Toute personne ayant le lien peut lire ce récit. Il reste exclu des archives et des résultats de recherche.",
       "tooLarge": "Ce récit est trop long pour être publié. Essayez de retirer l’ère en cours.",
+      "chapterLimit": "Pour partager le chapitre {{number}}, limitez « {{field}} » à {{limit}} caractères.",
       "invalid": "Impossible de préparer le récit. Vérifiez le titre et le texte des chapitres."
     },
     "content": {
@@ -818,6 +819,7 @@
       "saveFailed": "Impossible d’enregistrer la configuration IA. Réessayez.",
       "cancelled": "Connexion annulée. La configuration enregistrée est inchangée.",
       "detachedKey": "Votre clé enregistrée est liée à un autre serveur. Elle ne sera pas envoyée ici.",
+      "geminiQuotaUnavailable": "Cette clé Gemini permet d’utiliser {{available}}, mais ne donne pas accès à {{current}}.",
       "resumeChronicle": "Réactiver les mises à jour automatiques de la chronique ({{mode}})",
       "browserTimeout": "Délai de connexion dépassé. Reconnectez OpenRouter.",
       "browserFailed": "Impossible de terminer la connexion. Réessayez ou utilisez une clé API.",

@@ -564,6 +564,7 @@
       "refreshStatus": "Check online status",
       "audienceUnlisted": "Anyone with the link can read this story. It stays out of the archive and search results.",
       "tooLarge": "This story is too long to publish. Try omitting the current era.",
+      "chapterLimit": "To share chapter {{number}}, shorten “{{field}}” to {{limit}} characters or fewer.",
       "invalid": "This story could not be prepared. Check the title and chapter text."
     },
     "content": {
@@ -990,6 +991,7 @@
       "saveFailed": "Could not save AI setup. Please try again.",
       "cancelled": "Connection cancelled. Your saved setup is unchanged.",
       "detachedKey": "Your saved key belongs to a different server. It won’t be sent here.",
+      "geminiQuotaUnavailable": "This Gemini key supports {{available}} but has no access to {{current}}.",
       "resumeChronicle": "Resume automatic updates for Chronicle ({{mode}})",
       "browserTimeout": "Sign-in timed out. Connect OpenRouter again.",
       "browserFailed": "Could not complete sign-in. Try connecting again, or use an API key.",

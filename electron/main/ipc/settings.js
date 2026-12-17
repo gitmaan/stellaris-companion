@@ -4,6 +4,7 @@ const {
   normalizeAdvisorProvider,
   resolveBoundCustomApiKey,
 } = require('../advisorProviders')
+const { normalizeModelRoutingMode } = require('../settingsStore')
 
 function registerSettingsIpcHandlers({
   ipcMain,
@@ -110,12 +111,16 @@ function registerSettingsIpcHandlers({
         : (payload.baseUrl !== undefined
           ? payload.baseUrl
           : (provider === savedProvider ? settings.advisorBaseUrl : undefined))
+      const modelRoutingMode = provider === 'gemini'
+        ? normalizeModelRoutingMode(payload.modelRoutingMode ?? settings.modelRoutingMode)
+        : undefined
       try {
         return await operation({
           provider,
           baseUrl: effectiveBaseUrl,
           apiKey: resolveKey(payload, settings, provider, effectiveBaseUrl),
           model: payload.model,
+          ...(modelRoutingMode ? { modelRoutingMode } : {}),
         })
       } catch {
         return { ok: false, errorCode: 'PROVIDER_AUTH_FAILED', error: 'Connect your provider again.' }

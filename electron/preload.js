@@ -50,11 +50,11 @@ createManagedListener('backend-status', (status) => {
 })
 
 // A newly created window can receive the tray command before React subscribes.
-let pendingAdvisorFocus = false
+let pendingAdvisorFocus
 let focusAdvisor
-ipcRenderer.on('window-ask-advisor', () => {
-  if (focusAdvisor) focusAdvisor()
-  else pendingAdvisorFocus = true
+ipcRenderer.on('window-ask-advisor', (_event, deferFocus = false) => {
+  if (focusAdvisor) focusAdvisor(deferFocus)
+  else pendingAdvisorFocus = deferFocus
 })
 
 contextBridge.exposeInMainWorld('electronAPI', {
@@ -336,9 +336,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     setAskAdvisorHotkey: accelerator => ipcRenderer.invoke('window:set-ask-advisor-hotkey', { accelerator }),
     onAskAdvisor: callback => {
       focusAdvisor = callback
-      if (pendingAdvisorFocus) {
-        pendingAdvisorFocus = false
-        callback()
+      if (pendingAdvisorFocus !== undefined) {
+        const deferFocus = pendingAdvisorFocus
+        pendingAdvisorFocus = undefined
+        callback(deferFocus)
       }
       return () => { if (focusAdvisor === callback) focusAdvisor = undefined }
     },

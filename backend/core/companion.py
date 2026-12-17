@@ -1389,8 +1389,8 @@ class Companion:
         )
         if naval_cap_policy_block and naval_cap_policy_block.strip():
             question_context_parts.append(naval_cap_policy_block.strip())
-        # Keep the calculation in the captured briefing, but surface it beside
-        # the question and in Response details only when discussing deficits.
+        # Surface captured reserve calculations beside deficit questions and
+        # first briefings, including when a war or crisis takes priority.
         if not is_deficit_question(cleaned_question):
             estimates = []
         if estimates:

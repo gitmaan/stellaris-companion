@@ -17,6 +17,8 @@ if (!$Expected -or $actual -ne $Expected) { throw 'Test fixture lost foreground'
 switch ($Action) {
   'ask' { [System.Windows.Forms.SendKeys]::SendWait('^+a') }
   'type' { [System.Windows.Forms.SendKeys]::SendWait('x') }
+  'reload' { [System.Windows.Forms.SendKeys]::SendWait('^r') }
+  'quit' { [System.Windows.Forms.SendKeys]::SendWait('^q') }
   'dismiss' { [System.Windows.Forms.SendKeys]::SendWait('{ESC}') }
   default { throw 'Unexpected input' }
 }

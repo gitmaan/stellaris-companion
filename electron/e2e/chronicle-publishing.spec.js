@@ -283,3 +283,30 @@ test('a revision conflict refreshes the preview once and a late status cannot re
     await fs.rm(profile, { recursive: true, force: true })
   }
 })
+
+test('a long local chapter is preserved with specific sharing guidance', async () => {
+  const backend = createMockChronicleBackend({
+    initialNarrative: 'The current era.',
+    chapters: [{
+      number: 3, title: 'A'.repeat(161), narrative: 'The story.', summary: ' ',
+      start_date: '2200.01.01', end_date: '2201.02.02', manual_edit_locked: true,
+      is_finalized: true, context_stale: false, can_regenerate: false,
+    }],
+  })
+  const port = await backend.start()
+  const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'stellaris-companion-preview-'))
+  const app = await launchApp(port, profile)
+  try {
+    const page = await app.firstWindow()
+    await page.getByRole('button', { name: /Chronicle/i }).click()
+    await expect(page.locator('#current-era')).toContainText('The current era.')
+    await (await openChapterNavigation(page)).getByRole('button', { name: 'Share Chronicle' }).click()
+    await expect(page.getByText('To share chapter 3, shorten “Chapter title” to 160 characters or fewer.')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Publish publicly' })).toBeDisabled()
+    expect(backend.getPublicationRequests()).toHaveLength(0)
+  } finally {
+    await app.close()
+    await backend.stop()
+    await fs.rm(profile, { recursive: true, force: true })
+  }
+})

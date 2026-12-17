@@ -267,6 +267,11 @@ def test_deficit_summary_never_promotes_mod_text_or_inconsistent_expenses_to_ins
         assert "Largest recorded expense" not in summary
         assert "mod_instruct" not in summary
         assert "name the largest" not in summary.lower()
+    for source in ("planet_jobs", "starbase_modules", "pop_category_drones", "edicts"):
+        budget["top_expenses"] = [{"source": source, "amount": 260}]
+        assert f"Largest recorded expense: {source.replace('_', ' ')}" in deficit_summary(
+            briefing, estimates
+        )
     budget.update(net=10, top_expenses=[{"source": "ships", "amount": 260}])
     assert "Largest recorded expense" not in deficit_summary(briefing, estimates)
     assert deficit_summary({}, []) == ""
@@ -313,10 +318,14 @@ def test_deficit_trigger_tracks_every_shipped_question() -> None:
     translations = list(locales.glob("*/common.json"))
     assert translations
     for path in translations:
-        prompt = json.loads(path.read_text(encoding="utf-8"))["chat"]["suggestions"]["live"][
-            "deficit"
-        ]
-        assert is_deficit_question(prompt.replace("{{resources}}", "Energy")), path
+        catalog = json.loads(path.read_text(encoding="utf-8"))
+        live = catalog["chat"]["suggestions"]["live"]
+        assert is_deficit_question(live["deficit"].replace("{{resources}}", "Energy")), path
+        priorities = catalog["onboarding"]["slim"]["priorities"]
+        assert is_deficit_question(priorities + " " + live["atWar"]), path
+    assert is_deficit_question("Why am I losing energy?")
+    assert is_deficit_question("Why do I have negative alloys?")
+    assert not is_deficit_question("Why am I losing the war?")
     assert is_deficit_question("Why am I running out of energy?")
     assert is_deficit_question("Fix my food shortage.")
     assert not is_deficit_question("Who is my nearest neighbour?")

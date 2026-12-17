@@ -78,13 +78,21 @@ test('Ask shortcut is optional, survives conflict and waits for renderer and nat
     })
     await page.getByRole('button', { name: 'Change folder' }).click()
     await expect.poll(() => app.evaluate(() => typeof globalThis.dismissPicker)).toBe('function')
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].hide())
+    await app.evaluate(({ BrowserWindow }) => {
+      const win = BrowserWindow.getAllWindows()[0]
+      win.hide()
+      const items = [{ id: 'news', title: 'Unread transmission', severity: 'info', body: 'Synthetic', publishedAt: '2020-01-01T00:00:00Z' }]
+      process.env.E2E_ANNOUNCEMENTS_FIXTURE = JSON.stringify({ version: 1, announcements: items })
+      win.webContents.send('announcements-updated', items)
+    })
     await ask()
     await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isVisible())).toBe(true)
     await expect(page.locator('#page-settings')).toHaveAttribute('aria-hidden', 'false')
     await app.evaluate(() => globalThis.dismissPicker())
     await expect(input).toBeFocused()
     await expect(input).toHaveValue('Review the next colony')
+    await expect(page.getByRole('heading', { name: 'Unread transmission' })).toHaveCount(0)
+    expect(await page.evaluate(() => window.electronAPI.announcements.getReadIds())).toEqual([])
     expect(backend.getChatRequests()).toHaveLength(0)
   })
 })
@@ -225,5 +233,53 @@ test('Discord connection and Advisor availability change independently', async (
     await expect(section.getByRole('button', { name: 'Retry' })).toBeVisible()
     await expect(section).toContainText('Campaign ready')
     expect(backend.getChatRequests()).toHaveLength(0)
+  })
+})
+
+test('an empty first attempt and a transient history outage keep the briefing available', async () => {
+  await withAdvisor(async ({ page, backend }) => {
+    const briefing = page.getByRole('button', { name: 'Get my first briefing' })
+    await expect(briefing).toBeVisible()
+    await briefing.click()
+    await expect(page.getByText('Checking monthly income.')).toBeVisible()
+    await page.locator('.composer-stop').click()
+    await expect(page.locator('.composer-stop')).toHaveCount(0)
+    backend.setHistoryUnavailable(true)
+    await page.reload()
+    await expect(page.getByText('Chat history unavailable · Retry')).toBeVisible()
+    backend.setHistoryUnavailable(false)
+    await expect(briefing).toBeVisible()
+    expect(backend.getChatRequests()).toHaveLength(1)
+  }, { conversations: [{
+    id: 'empty', save_id: 'save-1', title: '', turn_count: 0, updated_at: 1, created_at: 1, turns: [],
+  }] })
+})
+
+test('a stopped answer can only be retried once the backend and save are ready', async () => {
+  await withAdvisor(async ({ page, input, backend }) => {
+    await input.fill('Check the budget')
+    await input.press('Enter')
+    await expect(page.getByText('Checking monthly income.')).toBeVisible()
+    await page.locator('.composer-stop').click()
+    const retry = page.getByRole('button', { name: 'Retry', exact: true })
+    await expect(retry).toBeVisible()
+    backend.setHealth({ precompute_ready: false, ingestion: { stage: 'extracting' } })
+    await expect(input).toBeDisabled()
+    await expect(retry).toHaveCount(0)
+    backend.setHealth({})
+    await expect(retry).toBeVisible()
+    expect(backend.getChatRequests()).toHaveLength(1)
+  })
+})
+
+test('an updater quit keeps shortcuts registered until the restart is committed', async () => {
+  await withAdvisor(async ({ app, page }) => {
+    await page.evaluate(() => window.electronAPI.windowControls.setAskAdvisorHotkey('Alt+Shift+A'))
+    expect(await app.evaluate(({ app, autoUpdater, globalShortcut }) => {
+      if (!globalShortcut.isRegistered('Alt+Shift+A')) throw Error('Missing test shortcut')
+      autoUpdater.emit('before-quit-for-update')
+      app.emit('before-quit', { preventDefault() { throw Error('Update restart blocked') } })
+      return globalShortcut.isRegistered('Alt+Shift+A')
+    })).toBe(true)
   })
 })

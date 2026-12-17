@@ -317,6 +317,14 @@ const ChatMessage = forwardRef<HTMLDivElement, ChatMessageProps>(function ChatMe
           </button>
         )}
 
+        {Boolean(resourceEstimates?.length) && (
+          <div className="mt-3 flex flex-col gap-1 border-l-2 border-accent-cyan/60 pl-3">
+            {resourceEstimates?.map(estimate => (
+              <ResourceCalculation key={estimate.resource} estimate={estimate} />
+            ))}
+          </div>
+        )}
+
         {/* Response actions and optional technical details */}
         {!isUser && !isError && !isStreaming && !isStopped && (
           <div className="mt-2 flex flex-wrap items-start gap-4 border-t border-white/5 pt-2">
@@ -339,15 +347,12 @@ const ChatMessage = forwardRef<HTMLDivElement, ChatMessageProps>(function ChatMe
                   {t('chat.message.report')}
                 </button>
               )}
-              {(responseTimeMs !== undefined || modelReadout || tokenReadout || Boolean(resourceEstimates?.length)) && (
+              {(responseTimeMs !== undefined || modelReadout || tokenReadout) && (
                 <details className="group/details ml-auto text-right">
                   <summary className="cursor-pointer list-none font-mono text-[10px] uppercase tracking-wide text-text-muted transition-colors hover:text-text-secondary">
                     {t('chat.message.details')}
                   </summary>
                   <div className="mt-2 flex max-w-sm flex-col items-end gap-1">
-                    {resourceEstimates?.map(estimate => (
-                      <ResourceCalculation key={estimate.resource} estimate={estimate} />
-                    ))}
                     {responseTimeMs !== undefined && (
                       <HUDMicro>{t('chat.message.responseTime', { seconds: (responseTimeMs / 1000).toFixed(2) })}</HUDMicro>
                     )}

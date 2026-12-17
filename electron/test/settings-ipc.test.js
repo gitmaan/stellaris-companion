@@ -244,3 +244,21 @@ test('an expired browser approval cannot change the working provider or model', 
   }), /Expired/)
   assert.deepEqual(app.state, original)
 })
+
+test('Gemini model checks pass saved routing mode and honor explicit probe overrides without saving them', async () => {
+  const app = setup()
+  app.state.modelRoutingMode = 'conserve'
+  for (const channel of ['advisor-provider:list-models', 'advisor-provider:test-model']) {
+    const savedRoute = await app.invoke(channel, { provider: 'gemini', apiKey: '****...****' })
+    assert.equal(savedRoute.modelRoutingMode, 'conserve')
+    const explicitOverride = await app.invoke(channel, {
+      provider: 'gemini',
+      apiKey: '****...****',
+      modelRoutingMode: 'quality_first',
+    })
+    assert.equal(explicitOverride.modelRoutingMode, 'quality_first')
+    assert.equal(app.state.modelRoutingMode, 'conserve')
+    const nonGemini = await app.invoke(channel, { provider: 'deepseek', apiKey: '****...****' })
+    assert.equal('modelRoutingMode' in nonGemini, false)
+  }
+})

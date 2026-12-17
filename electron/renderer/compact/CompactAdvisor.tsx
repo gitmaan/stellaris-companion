@@ -19,14 +19,20 @@ export function CompactAdvisor({ state, action }: Props) {
   const sequence = useRef(0)
   // Do not move the caret backwards when a previous edit is acknowledged.
   const { revision, loading, blocked } = state
-  const value = pending && pending.revision === revision && pending.seq > state.ack
+  const draftRevision = state.draftRevision ?? revision
+  const value = pending && pending.revision === draftRevision && pending.seq > state.ack
     ? pending.text : state.draft
   const showAnswer = Boolean(state.question || state.answer || loading || state.notice)
   const disabled = Boolean(blocked)
   const change = (type: 'edit' | 'send', text: string) => {
-    const edit = { text, revision, seq: ++sequence.current }
-    if (type === 'edit') setPending(edit)
-    action({ type, ...edit })
+    const seq = ++sequence.current
+    if (type === 'edit') {
+      const edit = { text, revision: draftRevision, seq }
+      setPending(edit)
+      action({ type, ...edit })
+    } else {
+      action({ type, text, revision, seq })
+    }
   }
   const submit = () => {
     if (disabled || loading || !value.trim()) return
@@ -34,9 +40,12 @@ export function CompactAdvisor({ state, action }: Props) {
   }
 
   useLayoutEffect(() => {
-    if (!disabled) input.current?.focus({ preventScroll: true })
-    else body.current?.querySelector<HTMLButtonElement>('[data-full]')?.focus()
-  }, [state.focus, disabled])
+    if (!disabled) {
+      if (document.activeElement !== input.current) input.current?.focus({ preventScroll: true })
+    } else {
+      body.current?.querySelector<HTMLButtonElement>('[data-full]')?.focus()
+    }
+  }, [state.focus, state.summon, disabled])
 
   useLayoutEffect(() => {
     const root = body.current!
@@ -55,7 +64,7 @@ export function CompactAdvisor({ state, action }: Props) {
     observer.observe(root.querySelector('header')!)
     document.fonts.ready.then(() => { if (root.isConnected) resize() })
     return () => observer.disconnect()
-  }, [action, value, state.answer, state.question, state.notice, state.event, blocked, loading, state.language])
+  }, [action, value, state.answer, state.question, state.notice, state.event, state.hasPriorDraft, blocked, loading, state.language])
 
   useLayoutEffect(() => {
     action({ type: 'presented', focus: state.focus })
@@ -110,9 +119,11 @@ export function CompactAdvisor({ state, action }: Props) {
         {state.retry && !disabled && !loading && <button onClick={() => action({ type: 'retry', revision })}>{t('common.retry')}</button>}
       </article>}
       {state.event && <div className="event">{state.event}
-        <button onClick={() => action({ type: 'back', revision })}>{t('chat.input.returnToDraft')}</button>
+        <button onClick={() => action({ type: 'back', revision: draftRevision })}>
+          {t(state.hasPriorDraft ? 'chat.input.returnToDraft' : 'common.cancel')}
+        </button>
       </div>}
-      {disabled ? <div className="blocked" role="status">{blocked}
+      {disabled ? <div className="blocked" role="status">{state.event && blocked === t('chat.input.returnToCampaign') ? null : blocked}
         <button onClick={() => action({ type: 'full' })}>{t('window.full')}</button>
       </div> :
         <form onSubmit={e => { e.preventDefault(); submit() }}>

@@ -170,6 +170,13 @@ function gameDateOrder(value: string): number | null {
   return parts[0] * 372 + (parts[1] - 1) * 31 + parts[2]
 }
 
+// Mirror the backend review hold: unprotected stale era prose waits for
+// explicit review, while a manually locked era is preserved across updates
+// so due chapters can still finalize automatically.
+function holdsAutoRefreshForEraReview(currentEra?: ChronicleResponse['current_era'] | null): boolean {
+  return Boolean(currentEra?.context_stale && !currentEra?.manual_edit_locked)
+}
+
 /**
  * ChroniclePage - The hero feature: your empire's living history book
  * Galactic Archives aesthetic - document your empire's journey through the stars
@@ -249,7 +256,7 @@ function ChroniclePage({
   const mutationBusyRef = useRef(false)
   const [chronicle, setChronicle] = useState<ChronicleResponse | null>(null)
   const eraReviewRequiredRef = useRef(false)
-  eraReviewRequiredRef.current = Boolean(chronicle?.current_era?.context_stale)
+  eraReviewRequiredRef.current = holdsAutoRefreshForEraReview(chronicle?.current_era)
   const [savesLoading, setSavesLoading] = useState(true)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -447,7 +454,7 @@ function ChroniclePage({
             didInitChapterSelectionRef.current = false
             setSelectedChapter(null)
           }
-          if (cached.current_era?.context_stale) return
+          if (holdsAutoRefreshForEraReview(cached.current_era)) return
         }
 
         const totalSnapshots = getEffectiveSnapshotCount(selectedSaveId)
@@ -1389,7 +1396,7 @@ function ChroniclePage({
                   ? handleRefresh : undefined}
                 onAskEvent={selectedPlaythrough?.is_current && onPrepareEvent ? event => onPrepareEvent({
                   empire: empireName,
-                  event: { ...event, language: normalizeResolvedLanguage(i18n.resolvedLanguage || i18n.language) },
+                  event: { ...event, language: chronicleLanguage },
                   text: t('chronicle.content.eventPrompt', { date: event.game_date, event: event.summary }),
                 }) : undefined}
                 empireName={empireName}

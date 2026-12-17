@@ -37,6 +37,9 @@ test('connects, automatically verifies, saves the shared provider, and restores 
   const backend = createMockChronicleBackend({ advisorProvider: 'chatgpt' })
   const port = await backend.start()
   const userData = await fs.mkdtemp(path.join(os.tmpdir(), 'stellaris-chatgpt-e2e-'))
+  await fs.writeFile(path.join(userData, 'settings.json'), JSON.stringify({
+    chronicleRefreshMode: 'manual', pausedChronicleMode: 'balanced',
+  }))
   let app = await launch(port, userData)
   try {
     let page = await app.firstWindow()
@@ -52,6 +55,12 @@ test('connects, automatically verifies, saves the shared provider, and restores 
     await welcome.getByRole('button', { name: 'Got it' }).click()
     await expect(page.getByText('ChatGPT connected', { exact: true })).toBeVisible()
     await expect(page.getByText(/UNSAVED CHANGES/i)).toHaveCount(0)
+    const resume = page.getByRole('button', { name: /Resume automatic updates for Chronicle/ })
+    await resume.click()
+    await expect(resume).toHaveCount(0)
+    await expect.poll(() => page.evaluate(() => window.electronAPI.getSettings())).toMatchObject({
+      chronicleRefreshMode: 'balanced', pausedChronicleMode: null,
+    })
     await screenshot(page, '03-settings-connected.png')
     const status = await page.evaluate(() => window.electronAPI.chatgpt.status())
     expect(status.status.ready).toBe(true)

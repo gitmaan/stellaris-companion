@@ -89,8 +89,7 @@ test('restored reserve calculations use the current language and the saved amoun
   })
   await withApp(backend, async page => {
     const calculation = page.getByTestId('resource-estimate')
-    const details = page.locator('#page-chat details').filter({ has: calculation })
-    await details.locator('summary').click()
+    await expect(calculation).toBeVisible()
     await expect(calculation).toHaveText('Energy at this rate · 1,500 ÷ 150/mo ≈ 10 months')
     await preferences(page, { language: 'de' })
     await expect(calculation).toHaveText('Energie bei gleichem Verbrauch · 1.500 ÷ 150/Monat ≈ 10 Monate')

@@ -171,6 +171,7 @@ jobs:
         env:
           E2E_SHOW_WINDOWS: '1'
           COMPACT_NATIVE_TEST: '1'
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
 
       - name: Upload Windows smoke evidence
         if: always()

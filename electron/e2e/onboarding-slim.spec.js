@@ -847,3 +847,49 @@ test('DeepSeek quick connect checks only the advertised default and asks before 
     expect((await page.evaluate(() => window.electronAPI.getSettings())).advisorModel).toBe('deepseek-flash')
   } finally { await f.close() }
 })
+
+test('Gemini requires consent to switch away from Lite and resume a paused Chronicle', async () => {
+  const f = await fixture({ saves: 1, settings: {
+    modelRoutingMode: 'conserve', chronicleRefreshMode: 'manual', pausedChronicleMode: 'enhanced',
+  }, env: { E2E_FAKE_SECURE_STORAGE: '1' } })
+  try {
+    const { app, page } = f
+    await app.evaluate(({ ipcMain }) => {
+      ipcMain.removeHandler('advisor-provider:list-models')
+      ipcMain.handle('advisor-provider:list-models', () => ({ ok: true }))
+      ipcMain.removeHandler('advisor-provider:test-model')
+      ipcMain.handle('advisor-provider:test-model', (_, config) => config.modelRoutingMode === 'quality_first'
+        ? { ok: true, advisorReady: true, chronicleReady: true, routingMode: 'quality_first' }
+        : { ok: false, errorCode: 'PROVIDER_MODEL_NOT_FOUND', routingMode: 'conserve', alternateRoutingMode: 'quality_first' })
+    })
+    const settings = () => page.evaluate(() => window.electronAPI.getSettings())
+    await start(page)
+    await page.getByRole('button', { name: /Gemini API key/ }).click()
+    await page.getByLabel('API key', { exact: true }).fill('synthetic-key')
+    await page.getByRole('button', { name: 'Connect Gemini', exact: true }).click()
+    await expect(page.getByText(/no access to Flash-Lite/)).toBeVisible()
+    expect((await settings()).modelRoutingMode).toBe('conserve')
+    await page.getByRole('button', { name: 'Set Gemini model preference to Flash', exact: true }).click()
+    const resume = page.getByRole('button', { name: /Resume automatic updates for Chronicle/ })
+    await expect(resume).toBeVisible()
+    expect(await settings()).toMatchObject({ modelRoutingMode: 'quality_first', chronicleRefreshMode: 'manual' })
+    await resume.click()
+    await expect(resume).toHaveCount(0)
+    await page.getByRole('button', { name: 'Open Companion' }).click()
+    expect(await settings()).toMatchObject({ chronicleRefreshMode: 'enhanced', pausedChronicleMode: null })
+  } finally { await f.close() }
+})
+
+test('returning to ChatGPT in onboarding offers to resume only a provider pause', async () => {
+  const f = await fixture({ saves: 1, settings: { chronicleRefreshMode: 'manual', pausedChronicleMode: 'balanced' } })
+  try {
+    const { page } = f
+    await start(page)
+    await page.getByRole('button', { name: 'Continue with ChatGPT', exact: true }).click()
+    await expect(page.getByText('ChatGPT connected', { exact: true })).toBeVisible()
+    await page.getByRole('button', { name: /Resume automatic updates for Chronicle/ }).click()
+    await expect.poll(() => page.evaluate(() => window.electronAPI.getSettings())).toMatchObject({
+      chronicleRefreshMode: 'balanced', pausedChronicleMode: null,
+    })
+  } finally { await f.close() }
+})

@@ -230,11 +230,11 @@ function App() {
   useEffect(() => window.electronAPI?.compact.onCommand(event => {
     if (event.type === 'open') setPendingAdvisorPrompt(null)
   }), [])
-  useEffect(() => window.electronAPI?.windowControls.onAskAdvisor(() => {
+  useEffect(() => window.electronAPI?.windowControls.onAskAdvisor(deferFocus => {
     quietReveal.current = true
     // Opening the composer must never send an older, queued Insights question.
     setPendingAdvisorPrompt(null)
-    setAskRequested('open')
+    if (!deferFocus) setAskRequested('open')
   }), [])
 
   // Dialogs own keyboard focus until their exit animation and focus restoration
@@ -515,7 +515,9 @@ function App() {
               <OnboardingModal
                 onComplete={(openAIApps, info) => {
                   setOnboardingDone(true)
-                  if (info?.manualChronicle) setChronicleRefreshMode('manual')
+                  if (info?.chronicleRefreshMode) setChronicleRefreshMode(info.chronicleRefreshMode)
+                  else if (info?.manualChronicle) setChronicleRefreshMode('manual')
+                  if (info?.modelRoutingMode) setModelRoutingMode(info.modelRoutingMode)
                   if (openAIApps) openAISetup('ai-app-connections')
                 }}
                 language={language}

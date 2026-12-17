@@ -274,6 +274,7 @@ function getProviderErrorMessage({
   const providerErrorKeys: Record<string, string> = {
     ADVISOR_PROVIDER_NOT_CONFIGURED: 'providerNotConfigured',
     PROVIDER_UNAVAILABLE: 'providerUnavailable',
+    PROVIDER_STREAM_INTERRUPTED: 'providerUnavailable',
     PROVIDER_AUTH_FAILED: 'providerAuthFailed',
     PROVIDER_MODEL_NOT_FOUND: 'providerModelNotFound',
     PROVIDER_RATE_LIMITED: 'providerRateLimited',
@@ -334,7 +335,10 @@ function ChatPage({
   const { showToast } = useToast()
   const [messages, setMessages] = useState<Message[]>([])
   const [isLoading, setIsLoading] = useState(false)
-  const [consumedDraft, setConsumedDraft] = useState<{ text: string; event?: ChronicleEventReference } | null>(null)
+  const [consumedDraft, setConsumedDraft] = useState<{ campaignId: string | null; text: string; event?: ChronicleEventReference } | null>(null)
+  // A campaign switch can cancel delivery after the backend committed a turn.
+  // Match the request ID before clearing a recovered draft on return.
+  const pendingDraftRequests = useRef(new Map<string, string>())
   const [sessionKey, setSessionKey] = useState(() => createSessionKey())
   const [activeCampaignId, setActiveCampaignId] = useState<string | null>(null)
   const [conversationId, setConversationId] = useState<string | undefined>()
@@ -432,6 +436,12 @@ function ChatPage({
       if (isMountedRef.current) setStreamingText(streamingTextRef.current)
     }
     const scheduleFlush = () => {
+      // Background timers may be throttled while the compact window is in use.
+      if (document.hidden) {
+        if (streamTimerRef.current !== null) window.clearTimeout(streamTimerRef.current)
+        flushStream()
+        return
+      }
       // Hidden windows can report visible but receive no animation frames.
       if (streamTimerRef.current === null) {
         streamTimerRef.current = window.setTimeout(flushStream, 32)
@@ -594,6 +604,12 @@ function ChatPage({
         const saved = await backend.conversation(saveId, selectedId, beforeTurnId)
         if (!isMountedRef.current || generation !== chatGenerationRef.current) return
         if (!saved.data) { setHistoryError(true); return }
+        const pendingId = pendingDraftRequests.current.get(saveId)
+        const committed = pendingId && saved.data.turns.find(turn => turn.request_id === pendingId)
+        if (committed) {
+          pendingDraftRequests.current.delete(saveId)
+          setConsumedDraft({ campaignId: saveId, text: committed.question, event: committed.chronicle_event ?? undefined })
+        }
         setMessages(restoreMessages(saved.data.turns))
         setHasEarlierMessages(saved.data.has_more)
         setFirstTurnId(saved.data.turns[0]?.id)
@@ -625,6 +641,21 @@ function ChatPage({
     return () => window.removeEventListener('resize', handleResize)
   }, [])
 
+  // A restart can interrupt the initial history read. Retry once per campaign
+  // or reconnect, never replacing a question the player has already sent.
+  const historyRecoveryAttempted = useRef(false)
+  useEffect(() => { historyRecoveryAttempted.current = false }, [activeCampaignId, backendConnected])
+  useEffect(() => {
+    if (!backendConnected || !activeCampaignId || !historyError || historyLoading || isLoading
+      || messages.length || historyRecoveryAttempted.current) return
+    const timer = window.setTimeout(() => {
+      if (sendingRef.current || activeStreamIdRef.current) return
+      historyRecoveryAttempted.current = true
+      void restoreConversation(activeCampaignId, historyTargetRef.current)
+    }, 1500)
+    return () => window.clearTimeout(timer)
+  }, [activeCampaignId, backendConnected, historyError, historyLoading, isLoading, messages.length, restoreConversation])
+
   const visibleSuggestions = useMemo(() => {
     if (!isWelcomeCompact) return suggestions
 
@@ -633,8 +664,8 @@ function ChatPage({
     return roast ? [...base, roast] : suggestions.slice(0, 4)
   }, [isWelcomeCompact, roastSuggestion, suggestions])
 
-  const firstBriefing = Boolean(activeCampaignId) && conversations.length === 0 && !historyError
-    && !historyLoading && !viewingEarlier && !conversationId
+  const firstBriefing = Boolean(activeCampaignId) && conversations.every(chat => chat.turn_count === 0)
+    && !historyError && !historyLoading && !viewingEarlier
   const readyToAsk = backendConnected && saveLoaded && precomputeReady && advisorConfigured !== false
   const showBriefing = readyToAsk && firstBriefing
   const briefingPrompt = [t('onboarding.slim.priorities'), liveQuestions(liveSituation, t, i18n.language)[0]]
@@ -648,12 +679,14 @@ function ChatPage({
 
   const handleSend = useCallback(async (
     text: string, retry?: { messageId: string; requestId: string }, chronicleEvent?: ChronicleEventReference,
+    fromDraft = false,
   ) => {
     if (chronicleEvent && chronicleEvent.save_id !== activeCampaignId) return false
-    if (sendingRef.current || isLoading || historyLoading || viewingEarlier || !precomputeReady || advisorConfigured === false) return false
+    if (sendingRef.current || isLoading || historyLoading || viewingEarlier || !readyToAsk) return false
     sendingRef.current = true
     const generation = chatGenerationRef.current
     const requestId = retry?.requestId ?? crypto.randomUUID()
+    if (fromDraft && activeCampaignId) pendingDraftRequests.current.set(activeCampaignId, requestId)
     const streamId = crypto.randomUUID()
     activeStreamIdRef.current = streamId
     streamingTextRef.current = ''
@@ -792,7 +825,7 @@ function ChatPage({
           retryQuestion: chatResponse.completion?.status === 'truncated' ? text : undefined,
         }
         setMessages(prev => capMessages([...prev, assistantMessage]))
-        if (retry) setConsumedDraft({ text, event: chronicleEvent })
+        if (retry) setConsumedDraft({ campaignId: activeCampaignId, text, event: chronicleEvent })
         return true
       }
     } catch (err) {
@@ -816,20 +849,21 @@ function ChatPage({
         activeStreamIdRef.current = null
       }
       if (isMountedRef.current && generation === chatGenerationRef.current) {
+        if (fromDraft && activeCampaignId) pendingDraftRequests.current.delete(activeCampaignId)
         sendingRef.current = false
         streamingTextRef.current = ''
         setStreamingText('')
         setIsLoading(false)
       }
     }
-  }, [precomputeReady, advisorConfigured, advisorProvider, backend, sessionKey, empireType, modelRoutingMode, loadingMessages, t, activeCampaignId, conversationId, isLoading, historyLoading, historyError, viewingEarlier])
+  }, [readyToAsk, advisorProvider, backend, sessionKey, empireType, modelRoutingMode, loadingMessages, t, activeCampaignId, conversationId, isLoading, historyLoading, historyError, viewingEarlier])
 
   const composer = useAdvisorDraft({
     identityKey: sessionKey,
     activeCampaignId, preparedEvent, consumedDraft,
-    onSend: (text, event) => handleSend(text, undefined, event),
+    onSend: (text, event) => handleSend(text, undefined, event, true),
     loading: isLoading,
-    disabled: !backendConnected || !precomputeReady || advisorConfigured === false || historyLoading || viewingEarlier,
+    disabled: !readyToAsk || historyLoading || viewingEarlier,
   })
 
   const handleNewChat = useCallback(async () => {
@@ -896,7 +930,7 @@ function ChatPage({
     }
 
     if (
-      !precomputeReady
+      !readyToAsk
       || isLoading
       || historyLoading
       || viewingEarlier
@@ -908,8 +942,7 @@ function ChatPage({
     onPendingPromptConsumed?.()
     void handleSend(pendingPrompt.text)
   }, [
-    preparedEvent,
-  pendingPrompt,
+    pendingPrompt,
     isActive,
     advisorConfigured,
     historyError,
@@ -917,7 +950,7 @@ function ChatPage({
     activeCampaignId,
     conversationId,
     historyLoading,
-    precomputeReady,
+    readyToAsk,
     isLoading,
     restoreConversation,
     onPendingPromptConsumed,
@@ -963,14 +996,14 @@ function ChatPage({
     answer: viewingEarlier ? '' : isLoading ? streamingText : response?.content ?? '',
     notice: viewingEarlier ? '' : [scope, answerDate && answerDate !== gameDate ? t('window.answerDate', { date: answerDate }) : '', notice].filter(Boolean).join(' · '),
     stop: handleStop,
-    retry: response?.retryQuestion || response?.retryRequest ? () => retryTurn(response) : undefined,
+    retry: !blocked && (response?.retryQuestion || response?.retryRequest) ? () => retryTurn(response) : undefined,
   })
 
   const messageItems = useMemo(() => {
     return messages.map((message, idx) => {
       // These actions belong to a message, not a scroll frame. Stable props let
       // ChatMessage's memo boundary skip unchanged rows in the virtual viewport.
-      const onRetry = (message.retryRequest || message.retryQuestion) && !isLoading && !historyLoading && !viewingEarlier && advisorConfigured !== false
+      const onRetry = (message.retryRequest || message.retryQuestion) && readyToAsk && !isLoading && !historyLoading && !viewingEarlier
         ? () => retryTurn(message)
         : undefined
       const onAction = message.action === 'settings' ? onOpenSettings : message.action === 'usage' ? () => void manageChatGPTUsage() : undefined
@@ -1021,7 +1054,7 @@ function ChatPage({
         ),
       }
     })
-  }, [messages, isLoading, historyLoading, viewingEarlier, advisorConfigured, retryTurn, onOpenSettings, onReportLlmIssue, t])
+  }, [messages, isLoading, historyLoading, viewingEarlier, readyToAsk, retryTurn, onOpenSettings, onReportLlmIssue, t])
 
   const items = useMemo(() => {
     if (!isLoading) return messageItems
@@ -1159,7 +1192,7 @@ function ChatPage({
             empireName={empireName}
             isCurrentCampaign
             onAskAdvisor={
-              precomputeReady && advisorConfigured !== false && !isLoading && !historyLoading && !viewingEarlier
+              readyToAsk && !isLoading && !historyLoading && !viewingEarlier
                 ? (prompt) => {
                   setInsightsOpen(false)
                   void handleSend(prompt)
@@ -1225,7 +1258,7 @@ function ChatPage({
               </div>}
             </div>
           )}
-          {(!firstBriefing || messages.length > 0) && <button type="button" onClick={() => void handleNewChat()} disabled={isLoading || historyLoading} aria-label={t('chat.newChat')} title={t('chat.newChat')} className="chat-new-button shrink-0 whitespace-nowrap px-4 py-2 border border-white/20 font-display text-[10px] tracking-[0.18em] uppercase text-accent-cyan/80 hover:border-accent-cyan/60 hover:bg-accent-cyan/10 disabled:opacity-40"><span>{t('chat.newChat')}</span><span className="hidden" aria-hidden="true">＋</span></button>}
+          {(!firstBriefing || conversations.length > 0 || messages.length > 0) && <button type="button" onClick={() => void handleNewChat()} disabled={isLoading || historyLoading} aria-label={t('chat.newChat')} title={t('chat.newChat')} className="chat-new-button shrink-0 whitespace-nowrap px-4 py-2 border border-white/20 font-display text-[10px] tracking-[0.18em] uppercase text-accent-cyan/80 hover:border-accent-cyan/60 hover:bg-accent-cyan/10 disabled:opacity-40"><span>{t('chat.newChat')}</span><span className="hidden" aria-hidden="true">＋</span></button>}
           </div>
         </div>
 

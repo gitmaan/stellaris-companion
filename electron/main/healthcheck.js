@@ -31,6 +31,12 @@ function createHealthCheckManager({
     isQuitting = !!next
   }
 
+  // A direct read can observe a transient state between identical polls.
+  // Deliver the next poll even when it matches the previous broadcast.
+  function requestStatusReplay() {
+    lastSentPayloadJson = null
+  }
+
   function publishStatus(payload) {
     onStatusPayload(payload)
 
@@ -92,6 +98,7 @@ function createHealthCheckManager({
     start,
     stop,
     setIsQuitting,
+    requestStatusReplay,
   }
 }
 

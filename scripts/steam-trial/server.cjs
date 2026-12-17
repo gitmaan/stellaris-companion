@@ -5,15 +5,16 @@ const { once } = require('node:events')
 const fs = require('node:fs')
 const path = require('node:path')
 
-function staticFiles() {
-  const root = path.resolve(__dirname, '../../electron/renderer/dist')
+function staticFiles(root = path.resolve(__dirname, '../../electron/renderer/dist')) {
   const manifest = JSON.parse(fs.readFileSync(path.join(root, '.vite/manifest.json')))
   const entry = manifest['compact.html']
   const files = new Map()
   // Serve only the compact entry's static dependencies. No directory serving.
   const types = { '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2' }
-  for (const key of ['compact.html', ...(entry.imports || [])]) {
+  const entries = new Set(['compact.html'])
+  for (const key of entries) {
     const item = manifest[key]
+    for (const dependency of item.imports || []) entries.add(dependency)
     for (const file of [item.file, ...(item.assets || []), ...(item.css || [])]) {
       if (!/^assets\/[\w-]+\.(js|css|woff2)$/.test(file)) throw Error('Unexpected build asset')
       files.set('/' + file, [types[path.extname(file)], fs.readFileSync(path.join(root, file))])
@@ -118,7 +119,7 @@ async function start({ files = staticFiles(), ttl = 600000, pairingMs = 60000, i
   return { origin, approve, revoke, close, server }
 }
 
-module.exports = { start }
+module.exports = { start, staticFiles }
 
 if (require.main === module) {
   start().then(({ origin, approve, revoke, close, server }) => {

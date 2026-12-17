@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { AdvisorProvider, Settings } from '../hooks/useSettings'
+import type { AdvisorProvider, ChronicleRefreshMode, ModelRoutingMode, Settings } from '../hooks/useSettings'
 import {
-  freeTextModel, providerOrigin as serverOrigin, requiresManualChronicle,
-  verifiedProviderSettings, type ProviderModel as Model,
+  freeTextModel, providerOrigin as serverOrigin, requiresManualChronicle, resumableChronicleMode,
+  verifiedProviderSettings,
+  type PausedChronicleMode, type ProviderModel as Model,
 } from '../lib/providerSetup'
 import { useChatGPT } from '../hooks/useChatGPT'
 import { HUDButton } from './hud/HUDButton'
@@ -41,8 +42,16 @@ const errorKeys: Record<string, string> = {
   PROVIDER_REQUEST_FAILED: 'providerRequestFailed',
 }
 
+export interface OnboardingConnectedInfo {
+  advisorOnly?: boolean
+  manualChronicle?: boolean
+  pausedChronicleMode?: PausedChronicleMode | null
+  chronicleRefreshMode?: ChronicleRefreshMode
+  modelRoutingMode?: ModelRoutingMode
+}
+
 // The controller lives in the wizard, so navigating to saves and back keeps drafts.
-export function useOnboardingAdvisor(onConnected: (provider: AdvisorProvider, info?: { advisorOnly?: boolean; manualChronicle?: boolean }) => void) {
+export function useOnboardingAdvisor(onConnected: (provider: AdvisorProvider, info?: OnboardingConnectedInfo) => void) {
   const { t } = useTranslation()
   const { status, accept } = useChatGPT()
   const [view, setView] = useState<View>('choice')
@@ -62,7 +71,9 @@ export function useOnboardingAdvisor(onConnected: (provider: AdvisorProvider, in
     model: string
     baseUrl: string
     credentialId?: string
+    modelRoutingMode?: ModelRoutingMode
   } | null>(null)
+  const [pendingGeminiRouting, setPendingGeminiRouting] = useState<ModelRoutingMode | null>(null)
   const [saving, setSaving] = useState(false)
   const [cancelling, setCancelling] = useState(false)
   const [browserConnecting, setBrowserConnecting] = useState(false)
@@ -108,7 +119,7 @@ export function useOnboardingAdvisor(onConnected: (provider: AdvisorProvider, in
       update('credentialId', '')
       void window.electronAPI?.advisorProviders.cancelOpenRouter()
     }
-    setProvider(next); setView(nextView); setError(''); setPendingAdvisorOnly(null); setModels([]); setCatalogLoaded(false)
+    setProvider(next); setView(nextView); setError(''); setPendingAdvisorOnly(null); setPendingGeminiRouting(null); setModels([]); setCatalogLoaded(false)
   }
   async function cancel() {
     request.current++
@@ -122,7 +133,7 @@ export function useOnboardingAdvisor(onConnected: (provider: AdvisorProvider, in
       try { const result = await window.electronAPI?.chatgpt.cancel(); if (result) accept(result) } catch { /* The stale result is also ignored locally. */ }
       finally { setCancelling(false) }
     }
-    setView('choice'); setError(''); setPendingAdvisorOnly(null)
+    setView('choice'); setError(''); setPendingAdvisorOnly(null); setPendingGeminiRouting(null)
   }
   function fail(id: number, message: string, code?: string) {
     if (id !== request.current) return
@@ -135,29 +146,61 @@ export function useOnboardingAdvisor(onConnected: (provider: AdvisorProvider, in
     const key = result?.errorCode ? errorKeys[result.errorCode] : undefined
     return key ? t(`chat.errors.${key}`, { provider: providerName(selected) }) : result?.error || t('onboarding.slim.connectionHelp')
   }
-  async function persist(id: number, selected: AdvisorProvider, model: string, baseUrl: string, credentialId?: string, info?: { advisorOnly?: boolean; manualChronicle?: boolean }) {
+  async function resolveConnectedInfo(
+    selected: AdvisorProvider,
+    model: string,
+    info?: { advisorOnly?: boolean; manualChronicle?: boolean; modelRoutingMode?: ModelRoutingMode },
+  ): Promise<OnboardingConnectedInfo> {
+    const refreshed = await window.electronAPI?.getSettings()
+      .then(raw => (raw && typeof raw === 'object' ? raw as Partial<Settings> : null))
+      .catch(() => null)
+    const manualChronicle = Boolean(
+      info?.advisorOnly || info?.manualChronicle || refreshed?.chronicleRefreshMode === 'manual',
+    )
+    const pausedChronicleMode = resumableChronicleMode(refreshed, selected, {
+      model,
+      advisorOnly: info?.advisorOnly,
+      manualChronicle: info?.manualChronicle,
+    })
+    return {
+      advisorOnly: info?.advisorOnly,
+      manualChronicle,
+      pausedChronicleMode,
+      chronicleRefreshMode: manualChronicle ? 'manual' : refreshed?.chronicleRefreshMode,
+      modelRoutingMode: info?.modelRoutingMode,
+    }
+  }
+  async function persist(
+    id: number,
+    selected: AdvisorProvider,
+    model: string,
+    baseUrl: string,
+    credentialId?: string,
+    info?: { advisorOnly?: boolean; manualChronicle?: boolean; modelRoutingMode?: ModelRoutingMode },
+  ) {
     if (id !== request.current) return
     setSaving(true)
     try {
       const values = verifiedProviderSettings(selected, {
         model, baseUrl, apiKey: drafts[selected].apiKey, credentialId,
-      }, info?.advisorOnly)
+      }, info?.advisorOnly, info?.modelRoutingMode)
       const result = await window.electronAPI?.saveSettings(values)
       if (!result?.success) throw new Error('save')
+      const nextInfo = await resolveConnectedInfo(selected, model, info)
       if (id === request.current) {
         if (selected === 'openrouter' && credentialId) {
           setStoredKeys(current => ({ ...current, openrouter: true }))
           setDrafts(current => ({ ...current, openrouter: { ...current.openrouter, credentialId: undefined, model } }))
         }
-        setPendingAdvisorOnly(null); setView('choice'); connected.current(selected, info)
+        setPendingAdvisorOnly(null); setPendingGeminiRouting(null); setView('choice'); connected.current(selected, nextInfo)
       }
-    } catch { setPendingAdvisorOnly(null); fail(id, t('onboarding.slim.saveError')) }
+    } catch { setPendingAdvisorOnly(null); setPendingGeminiRouting(null); fail(id, t('onboarding.slim.saveError')) }
     finally { setSaving(false) }
   }
   async function startChatGPT() {
     if (settingsState !== 'ready') return
     const id = ++request.current
-    setModels([]); setProvider('chatgpt'); setView('connecting'); setError(''); setPendingAdvisorOnly(null); returnView.current = 'choice'
+    setModels([]); setProvider('chatgpt'); setView('connecting'); setError(''); setPendingAdvisorOnly(null); setPendingGeminiRouting(null); returnView.current = 'choice'
     retry.current = () => void startChatGPT()
     try {
       const api = window.electronAPI?.chatgpt
@@ -165,30 +208,93 @@ export function useOnboardingAdvisor(onConnected: (provider: AdvisorProvider, in
       const result = await (status?.ready ? api.check() : api.connect())
       if (id !== request.current) return
       accept(result)
-      if (result.ok && result.status.ready) { setView('choice'); connected.current('chatgpt') }
+      if (result.ok && result.status.ready) {
+        const nextInfo = await resolveConnectedInfo('chatgpt', result.status.model || '')
+        if (id !== request.current) return
+        setView('choice')
+        connected.current('chatgpt', nextInfo)
+      }
       else fail(id, t(`chatgpt.errors.${result.code || 'CHATGPT_UNAVAILABLE'}`), result.code)
     } catch { fail(id, t('chatgpt.errors.CHATGPT_UNAVAILABLE')) }
   }
-  async function connectModel(id: number, selected: AdvisorProvider, model: string, baseUrl: string, credentialId = drafts[selected].credentialId) {
-    const result = await window.electronAPI?.advisorProviders.testModel({ provider: selected, model, baseUrl, apiKey: credentialId ? undefined : drafts[selected].apiKey.trim() || undefined, credentialId })
+  async function connectModel(
+    id: number,
+    selected: AdvisorProvider,
+    model: string,
+    baseUrl: string,
+    credentialId = drafts[selected].credentialId,
+    modelRoutingMode?: ModelRoutingMode,
+  ) {
+    const api = window.electronAPI?.advisorProviders
+    const result = api ? await api.testModel({
+      provider: selected,
+      model,
+      baseUrl,
+      apiKey: credentialId ? undefined : drafts[selected].apiKey.trim() || undefined,
+      credentialId,
+      ...(selected === 'gemini' && modelRoutingMode ? { modelRoutingMode } : {}),
+    }) : undefined
     if (id !== request.current) return
-    if (!result?.ok || result.advisorReady === false) { setPendingAdvisorOnly(null); fail(id, providerError(selected, result), result?.errorCode); return }
+    if (!result?.ok || result.advisorReady === false) {
+      setPendingAdvisorOnly(null)
+      if (selected === 'gemini' && result?.alternateRoutingMode === 'quality_first') {
+        setPendingGeminiRouting(result.alternateRoutingMode)
+        fail(
+          id,
+          t('settings.aiSetup.geminiQuotaUnavailable', {
+            current: t('settings.geminiQuota.standard'),
+            available: t('settings.geminiQuota.higher'),
+          }),
+          result.errorCode,
+        )
+        return
+      }
+      setPendingGeminiRouting(null)
+      fail(id, providerError(selected, result), result?.errorCode)
+      return
+    }
+    setPendingGeminiRouting(null)
     if (!result.chronicleReady) {
-      setPendingAdvisorOnly({ selected, model, baseUrl: result.baseUrl || baseUrl, credentialId })
+      setPendingAdvisorOnly({ selected, model, baseUrl: result.baseUrl || baseUrl, credentialId, modelRoutingMode })
       fail(id, t('onboarding.slim.modelLimited'))
       return
     }
     setPendingAdvisorOnly(null)
     // A provider may report a resolved snapshot or routing ID. Keep the user's
     // requested model/alias; a connection check must not change their selection.
-    await persist(id, selected, selected === 'gemini' ? '' : model, result.baseUrl || baseUrl, credentialId, { manualChronicle: requiresManualChronicle(selected, model) })
+    await persist(id, selected, selected === 'gemini' ? '' : model, result.baseUrl || baseUrl, credentialId, {
+      manualChronicle: requiresManualChronicle(selected, model),
+      modelRoutingMode: selected === 'gemini' ? modelRoutingMode : undefined,
+    })
+  }
+  async function switchGeminiRouting() {
+    if (provider !== 'gemini' || !pendingGeminiRouting || saving) return
+    const nextRouting = pendingGeminiRouting
+    const id = ++request.current
+    setError('')
+    setPendingAdvisorOnly(null)
+    setPendingGeminiRouting(null)
+    setView('connecting')
+    retry.current = () => {
+      const retryId = ++request.current
+      setError('')
+      setPendingAdvisorOnly(null)
+      setPendingGeminiRouting(null)
+      setView('connecting')
+      void connectModel(retryId, 'gemini', '', '', undefined, nextRouting)
+    }
+    try {
+      await connectModel(id, 'gemini', '', '', undefined, nextRouting)
+    } catch {
+      fail(id, t('onboarding.slim.connectionHelp'))
+    }
   }
   async function continueAdvisorOnly() {
     if (!pendingAdvisorOnly || saving) return
-    const { selected, model, baseUrl, credentialId } = pendingAdvisorOnly
+    const { selected, model, baseUrl, credentialId, modelRoutingMode } = pendingAdvisorOnly
     const id = ++request.current
     setError('')
-    await persist(id, selected, model, baseUrl, credentialId, { advisorOnly: true })
+    await persist(id, selected, model, baseUrl, credentialId, { advisorOnly: true, modelRoutingMode })
   }
   async function connect(
     selected = provider,
@@ -204,7 +310,7 @@ export function useOnboardingAdvisor(onConnected: (provider: AdvisorProvider, in
     returnView.current = selected === 'openrouter' && draft.credentialId
       ? 'routerStart'
       : origin === 'models' ? providerOrigin(selected) : origin
-    setError(''); setPendingAdvisorOnly(null); setView('connecting')
+    setError(''); setPendingAdvisorOnly(null); setPendingGeminiRouting(null); setView('connecting')
     retry.current = () => void connect(selected, origin, draft, options)
     try {
       if (!options?.refreshOnly && ((selected === 'custom' && origin === 'custom' && draft.model.trim()) || origin === 'models')) {
@@ -265,14 +371,14 @@ export function useOnboardingAdvisor(onConnected: (provider: AdvisorProvider, in
     } catch { returnToSignIn() }
     finally { if (id === request.current) { browserPending.current = false; setBrowserConnecting(false) } }
   }
-  return { view, provider, draft: drafts[provider], storedKey: storedKeys[provider], models, catalogLoaded, error, failureCode, pendingAdvisorOnly, status,
-    saving, cancelling, browserConnecting, settingsState, update, choose, cancel, startChatGPT, connect, connectBrowser, continueAdvisorOnly,
+  return { view, provider, draft: drafts[provider], storedKey: storedKeys[provider], models, catalogLoaded, error, failureCode, pendingAdvisorOnly, pendingGeminiRouting, status,
+    saving, cancelling, browserConnecting, settingsState, update, choose, cancel, startChatGPT, connect, connectBrowser, continueAdvisorOnly, switchGeminiRouting,
     retrySettings: () => setSettingsAttempt(current => current + 1),
     retry: () => retry.current(),
-    edit: () => { request.current++; setView(returnView.current); setError(''); setPendingAdvisorOnly(null) },
+    edit: () => { request.current++; setView(returnView.current); setError(''); setPendingAdvisorOnly(null); setPendingGeminiRouting(null) },
     details: () => setView('details'),
     local: () => setView('local'),
-    selectModel: () => { setError(''); setPendingAdvisorOnly(null); setView('models') },
+    selectModel: () => { setError(''); setPendingAdvisorOnly(null); setPendingGeminiRouting(null); setView('models') },
     restore: () => update('baseUrl', presets[provider as keyof typeof presets] || ''),
     reopen: async () => {
       const id = request.current
@@ -361,6 +467,7 @@ export function OnboardingAdvisorContent({ controller: c, onSkip }: { controller
     <OnboardingIcon kind="error" className="h-12 w-12 text-accent-cyan" /><p className="text-xl leading-7">{t(c.pendingAdvisorOnly ? 'onboarding.slim.advisorOnlyTitle' : 'onboarding.slim.connectionError')}</p>
     <p role="alert" className="max-w-lg break-words text-sm leading-5 text-text-secondary">{c.error}</p>
     {c.pendingAdvisorOnly && <p className="max-w-lg text-xs leading-5 text-accent-yellow">{t('onboarding.slim.advisorOnlyHint')}</p>}
+    {c.pendingGeminiRouting === 'quality_first' && <p className="max-w-lg text-xs leading-5 text-text-secondary">{t('settings.geminiQuota.higherHelp')}</p>}
     {provider !== 'openrouter' && ['gemini', 'deepseek', 'chatgpt'].includes(provider)
       && ['PROVIDER_AUTH_FAILED', 'PROVIDER_BILLING_FAILED', 'PROVIDER_RATE_LIMITED', 'CHATGPT_LIMIT', 'CHATGPT_INELIGIBLE', 'CHATGPT_PERMISSION'].includes(c.failureCode || '') &&
       <button type="button" className={linkClass} onClick={() => c.choose('openrouter', 'routerStart')}>{t('onboarding.slim.freeAlternative')}</button>}
@@ -467,6 +574,12 @@ export function OnboardingAdvisorActions({ controller: c, onSkip, onConnectAIApp
   else if (c.view === 'error' && c.pendingAdvisorOnly) right = <div className="ml-auto flex flex-wrap justify-end gap-2">
     <HUDButton variant="secondary" disabled={busy} onClick={() => void c.continueAdvisorOnly()}>{t('onboarding.slim.useForAdvisorOnly')}</HUDButton>
     <HUDButton data-onboarding-primary="true" disabled={busy} onClick={() => c.retry()}>{t('chatgpt.tryAgain')}</HUDButton>
+  </div>
+  else if (c.view === 'error' && c.pendingGeminiRouting === 'quality_first') right = <div className="ml-auto flex flex-wrap justify-end gap-2">
+    <HUDButton variant="secondary" disabled={busy} onClick={() => c.retry()}>{t('chatgpt.tryAgain')}</HUDButton>
+    <HUDButton data-onboarding-primary="true" disabled={busy} onClick={() => void c.switchGeminiRouting()}>
+      {t('settings.geminiQuota.aria', { mode: t('settings.geminiQuota.higher') })}
+    </HUDButton>
   </div>
   else right = <div className="ml-auto flex flex-wrap justify-end gap-2">
     {c.view === 'deepseek' && <HUDButton variant="secondary" disabled={busy || disabled}

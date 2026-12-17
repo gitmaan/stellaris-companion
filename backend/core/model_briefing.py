@@ -95,6 +95,21 @@ _EXPENSE_CATEGORIES = frozenset(
     {
         "ships",
         "ship_components",
+        "planet_jobs",
+        "planet_pops",
+        "pop_category_drones",
+        "pop_category_slaves",
+        "pop_category_bio_trophy",
+        "pop_category_civilians",
+        "starbase_modules",
+        "starbase_buildings",
+        "edicts",
+        "trade_deals",
+        "situations",
+        "colonies",
+        "orbital_ring_modules",
+        "orbital_ring_buildings",
+        "branch_office_buildings",
         "planet_buildings",
         "planet_districts",
         "starbase_stations",
@@ -115,6 +130,12 @@ _EXPENSE_CATEGORIES = frozenset(
 def is_deficit_question(question: str) -> bool:
     """Match the localized suggested questions and common typed variants."""
     folded = question.casefold()
+    if re.search(
+        r"\b(?:losing|negative|low on|out of|draining|burning through)\s+(?:my |our )?"
+        r"(?:energy|credits|minerals?|food|consumer goods|alloys?|resources?)\b",
+        folded,
+    ):
+        return True
     return any(
         term in folded
         for term in (
@@ -125,6 +146,22 @@ def is_deficit_question(question: str) -> bool:
             "ďëƒïçïŧ",
             "shortage",
             "running out of",
+            "mangel",
+            "pénurie",
+            "escasez",
+            "falta de",
+            "不足",
+            "短缺",
+            # The first briefing can prioritize war or a crisis in the
+            # appended question. Still include the verified reserve figures.
+            "rank three priorities",
+            "drei prioritäten",
+            "tres prioridades",
+            "trois priorités",
+            "três prioridades",
+            "優先順に3つ",
+            "三项优先任务",
+            "ŕàñķ~ ŧĥŕëë~ ṕŕïõŕïŧïëš",
         )
     )
 

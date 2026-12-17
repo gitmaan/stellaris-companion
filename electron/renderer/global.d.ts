@@ -150,6 +150,7 @@ export interface ChroniclePublicationStatus {
 }
 
 export interface ChroniclePublicationError {
+  chapterLimit?: { number: number; field: 'title' | 'narrative'; limit: number }
   code: string
   message: string
   status?: number
@@ -327,6 +328,7 @@ declare global {
         cancelOpenRouter: () => Promise<{ ok: boolean }>
         listModels: (config: {
           provider: string
+          modelRoutingMode?: ModelRoutingMode
           baseUrl?: string
           apiKey?: string
           credentialId?: string
@@ -344,6 +346,9 @@ declare global {
             resolvedName?: string
             pricing?: { inputPerMillion: number; outputPerMillion: number }
           }>
+          routingMode?: ModelRoutingMode
+          alternateRoutingMode?: ModelRoutingMode
+          candidates?: string[]
           suggestedModel?: string
           baseUrl?: string
           provider?: string
@@ -353,6 +358,7 @@ declare global {
         }>
         testModel: (config: {
           provider: string
+          modelRoutingMode?: ModelRoutingMode
           baseUrl?: string
           apiKey?: string
           credentialId?: string
@@ -362,6 +368,8 @@ declare global {
           model?: string
           baseUrl?: string
           provider?: string
+          routingMode?: ModelRoutingMode
+          alternateRoutingMode?: ModelRoutingMode
           structuredOutput?: boolean
           advisorReady?: boolean
           chronicleReady?: boolean
@@ -502,7 +510,7 @@ declare global {
         getAlwaysOnTop: () => Promise<boolean>
         setAlwaysOnTop: (enabled: boolean) => Promise<{ ok: boolean; enabled: boolean }>
         onAlwaysOnTopChanged: (callback: (enabled: boolean) => void) => () => void
-        onAskAdvisor: (callback: () => void) => () => void
+        onAskAdvisor: (callback: (deferFocus: boolean) => void) => () => void
         getHotkeyStatus: (action?: 'toggle' | 'ask') => Promise<{
           accelerator: string
           registered: boolean

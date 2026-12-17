@@ -306,6 +306,7 @@ function toPublicError(error) {
     return {
       code: error.code,
       message: error.message,
+      ...(error.chapterLimit && { chapterLimit: error.chapterLimit }),
       ...(error.status === null ? {} : { status: error.status }),
       ...(error.currentRevision === null ? {} : { currentRevision: error.currentRevision }),
     }
@@ -362,13 +363,13 @@ function normalizeDocument(value) {
     const number = requireInteger(chapter.number, `chapter ${index + 1} number`, 0, 10000)
     return {
       number,
-      title: requireText(chapter.title, 'chapter title', 160),
+      title: requireText(chapter.title, 'chapter title', 160, number),
       start_date: requireText(chapter.start_date, 'chapter start date', 32),
       end_date: requireText(chapter.end_date, 'chapter end date', 32),
-      narrative: requireText(chapter.narrative, 'chapter narrative', 50000),
+      narrative: requireText(chapter.narrative, 'chapter narrative', 50000, number),
       // Editing invalidates the generated summary. Use only the already public
       // chapter title, never text from the previous version or a new AI request.
-      summary: requireText(chapter.summary === '' ? chapter.title : chapter.summary, 'chapter summary', 1000),
+      summary: requireText(typeof chapter.summary === 'string' && !chapter.summary.trim() ? chapter.title : chapter.summary, 'chapter summary', 1000),
       is_finalized: requireBoolean(chapter.is_finalized, 'chapter finalized state'),
       context_stale: requireBoolean(chapter.context_stale, 'chapter context state'),
       can_regenerate: requireBoolean(chapter.can_regenerate, 'chapter regeneration state'),
@@ -481,11 +482,17 @@ function requireRecord(value, field) {
   return value
 }
 
-function requireText(value, field, maxLength) {
+function requireText(value, field, maxLength, chapterNumber) {
   if (typeof value !== 'string') {
     throw new ChroniclePublishingError(`${field} is invalid.`, 'invalid_request')
   }
   const normalized = value.replace(/\r\n?/g, '\n').trim()
+  if (chapterNumber !== undefined && normalized.length > maxLength) {
+    const error = new ChroniclePublishingError(
+      `Chapter ${chapterNumber} exceeds the ${maxLength} character limit for ${field}.`, 'chapter_too_long')
+    error.chapterLimit = { number: chapterNumber, field: field === 'chapter title' ? 'title' : 'narrative', limit: maxLength }
+    throw error
+  }
   if (!normalized || normalized.length > maxLength || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(normalized)) {
     throw new ChroniclePublishingError(`${field} is invalid.`, 'invalid_request')
   }

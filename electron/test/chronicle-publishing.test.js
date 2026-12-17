@@ -377,6 +377,18 @@ test('local preview validates the sender and requires no network, keyring or rec
   assert.equal(result.data.title, 'The Test Chronicle')
   assert.equal(result.data.document.chapters[0].summary, chapter.title)
   assert.doesNotMatch(JSON.stringify(result), /save-local-only-1|private|manual_edit_locked/)
+  chapter.summary = '  \n '
+  assert.equal((await prepare(trusted, story)).data.document.chapters[0].summary, chapter.title)
+  for (const [field, limit] of [['title', 160], ['narrative', 50000]]) {
+    const saved = chapter[field]
+    chapter[field] = 'x'.repeat(limit)
+    assert.equal((await prepare(trusted, story)).ok, true)
+    chapter[field] += 'x'
+    const { error } = await prepare(trusted, story)
+    assert.equal(error.code, 'chapter_too_long')
+    assert.deepEqual(error.chapterLimit, { number: chapter.number, field, limit })
+    chapter[field] = saved
+  }
   chapter.summary = 42
   assert.equal((await prepare(trusted, story)).ok, false)
   const empty = await prepare(trusted, samplePublication({ document: { chapters: [] } }))

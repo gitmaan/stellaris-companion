@@ -245,3 +245,177 @@ test('compact keeps a dated event separate from the ordinary draft and sends its
     chapterEvents: [event], onChatStream: null,
   })
 })
+
+test('campaign switch during a stream preserves the pending question with its original empire', async () => {
+  await withAdvisor(async ({ input, page, backend }) => {
+    const question = 'Where did my minerals go?'
+    await input.fill(question)
+    await input.press('Enter')
+    await expect(page.getByText('Checking monthly income.', { exact: true })).toBeVisible()
+    backend.setHealth({ save_id: 'save-2', empire_name: 'Second nation' })
+    await expect(page.locator('.composer-stop')).toHaveCount(0)
+    await expect(input).toBeEnabled()
+    await input.fill('Other campaign')
+    backend.setHealth({})
+    await expect(input).not.toHaveValue('Other campaign')
+    await expect(input).toBeEnabled()
+    await expect.poll(async () => (await input.inputValue()) === question ||
+      (await page.locator('#page-chat').innerText()).includes(question), {
+      message: 'Return to the first campaign should recover the cancelled question', timeout: 2000,
+    }).toBe(true)
+    expect(backend.getChatRequests()).toHaveLength(1)
+  })
+})
+
+test('delayed final response snapshot preserves typing in the compact composer', async () => {
+  let finish
+  await withAdvisor(async context => {
+    const { app, page, input, backend } = context
+    const panel = await openPanel(context)
+    const field = panel.locator('textarea')
+    await field.fill('First question')
+    await expect(input).toHaveValue('First question')
+    await field.press('Enter')
+    await expect(panel.locator('article')).toContainText('Working...')
+    const win = await app.browserWindow(panel)
+    await win.evaluate(w => {
+      const send = w.webContents.send.bind(w.webContents)
+      const held = []
+      w.webContents.send = (topic, ...args) => {
+        if (topic === 'compact:view' && !args[0].loading) held.push([topic, ...args])
+        else send(topic, ...args)
+      }
+      w.releaseViews = () => {
+        w.webContents.send = send
+        for (const args of held) send(...args)
+      }
+    })
+    finish()
+    await expect(page.locator('#page-chat .markdown-content')).toContainText('Complete')
+    await field.fill('Next question')
+    await expect(field).toHaveValue('Next question')
+    await win.evaluate(w => w.releaseViews())
+    await expect(panel.locator('article')).toContainText('Complete')
+    await expect(input).toHaveValue('Next question', { timeout: 2000 })
+    await expect(field).toHaveValue('Next question')
+    expect(backend.getChatRequests()).toHaveLength(1)
+  }, { onChatStream(res) {
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+    res.write('event: delta\ndata: {"delta":"Working..."}\n\n')
+    finish = () => res.end('event: done\ndata: {"text":"Complete","history_saved":false}\n\n')
+    return true
+  } })
+})
+
+test('re-summoning a pinned panel preserves edits and blocks unintended reload or quit shortcuts', async () => {
+  await withAdvisor(async context => {
+    const { app, page, input, ask, backend } = context
+    const main = await app.browserWindow(page)
+    await main.evaluate(w => w.hide())
+    const panel = await openPanel(context)
+    const win = await app.browserWindow(panel)
+    const field = panel.locator('textarea')
+    const pin = panel.locator('[aria-pressed]')
+    await pin.click()
+    await expect(pin).toHaveAttribute('aria-pressed', 'true')
+    await win.evaluate(w => w.emit('blur'))
+    expect(await win.evaluate(w => w.isVisible())).toBe(true)
+
+    await ask()
+    await expect(field).toBeFocused()
+    await field.fill('Keep editing')
+    await ask()
+    await field.pressSequentially(' safely')
+    await expect(pin).toHaveAttribute('aria-pressed', 'true')
+    await expect(field).toHaveValue('Keep editing safely')
+    await expect(input).toHaveValue('Keep editing safely')
+
+    if (process.platform !== 'darwin') {
+      await field.press('Control+r')
+      await field.press('Control+q')
+      expect(await win.evaluate(w => !w.isDestroyed() && w.isVisible())).toBe(true)
+      expect(await main.evaluate(w => w.isVisible())).toBe(false)
+      await field.press('Control+a')
+      await field.pressSequentially('Replaced')
+      await expect(field).toHaveValue('Replaced')
+      await expect(input).toHaveValue('Replaced')
+    }
+    expect(backend.getChatRequests()).toHaveLength(0)
+  })
+})
+
+test('an event with no earlier draft can be cancelled after changing campaigns', async () => {
+  await withAdvisor(async context => {
+    const { page, tab, backend } = context
+    await tab('chronicle')
+    const chapter = page.locator('#chapter-1')
+    await chapter.locator('button[aria-expanded]').last().click()
+    await chapter.locator('[data-ask-event]').click()
+    const panel = await openPanel(context)
+    const event = panel.locator('.event')
+    await expect(event).toContainText('Using only this event')
+    backend.setHealth({ save_id: 'another-campaign', empire_name: 'Second empire' })
+    await expect(event).toContainText('Return to this campaign')
+    await expect(event).not.toContainText('Using only this event')
+    await expect(panel.locator('textarea')).toHaveCount(0)
+    await event.getByRole('button', { name: 'Cancel' }).click()
+    await expect(panel.locator('textarea')).toHaveValue('')
+    expect(backend.getChatRequests()).toHaveLength(0)
+  }, {
+    chapters: [{ id: 'chapter-1', number: 1, title: 'First contact', narrative: 'First contact.',
+      start_date: '2200.01.01', end_date: '2201.01.01', summary: '', is_finalized: true }],
+    chapterEvents: [{ id: 12, game_date: '2200.03.20', summary: 'Recorded first contact.' }],
+  })
+})
+
+test('returning to an already saved reply clears its recovered question without resending', async () => {
+  await withAdvisor(async ({ input, page, backend }) => {
+    await input.fill('Check this shipment')
+    await input.press('Enter')
+    await expect(page.getByText('Shipment recorded.', { exact: true })).toBeVisible()
+    backend.setHealth({ save_id: 'save-2', empire_name: 'Second nation' })
+    await expect(page.locator('.composer-stop')).toHaveCount(0)
+    await expect(input).toBeEnabled()
+    await input.fill('Second empire draft')
+    backend.setHealth({})
+    await expect(page.getByText('Shipment recorded.', { exact: true })).toBeVisible()
+    await expect(input).toHaveValue('')
+    expect(backend.getChatRequests()).toHaveLength(1)
+  }, {
+    chatResponse: 'Shipment recorded.',
+    onChatStream(res) {
+      // Persist the turn and deliver its text, but withhold the terminal frame.
+      const write = res.write.bind(res)
+      res.write = chunk => String(chunk).startsWith('event: done') || write(chunk)
+      res.end = () => res
+      return false
+    },
+  })
+})
+
+test('a hidden owner streams intermediate text even when its timers are throttled', async () => {
+  let delta
+  await withAdvisor(async context => {
+    const { app, page } = context
+    const main = await app.browserWindow(page)
+    await main.evaluate(w => w.hide())
+    const panel = await openPanel(context)
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: true })
+      const schedule = window.setTimeout
+      window.setTimeout = (callback, ms, ...args) => schedule(callback, ms === 32 ? 5000 : ms, ...args)
+    })
+    const field = panel.locator('textarea')
+    await field.fill('Review energy')
+    await field.press('Enter')
+    await expect(panel.locator('article')).toContainText('Surveying', { timeout: 2000 })
+    delta(' the budget')
+    await expect(panel.locator('article')).toContainText('Surveying the budget', { timeout: 2000 })
+    await panel.locator('.stop').click()
+  }, { onChatStream(res) {
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+    delta = text => res.write(`event: delta\ndata: ${JSON.stringify({ delta: text })}\n\n`)
+    delta('Surveying')
+    return true
+  } })
+})

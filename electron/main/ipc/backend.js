@@ -20,6 +20,7 @@ function registerBackendIpcHandlers({
   streamBackendSse,
   getResolvedLanguage,
   restartBackend,
+  requestStatusReplay,
 }) {
   const withLanguage = (body = {}) => ({
     ...body,
@@ -116,7 +117,11 @@ function registerBackendIpcHandlers({
   }
 
   safeHandle('backend:health', async () => {
-    return await callBackendApiEnvelope('/api/health')
+    try {
+      return await callBackendApiEnvelope('/api/health')
+    } finally {
+      requestStatusReplay?.()
+    }
   })
 
   safeHandle('backend:diagnostics', async () => {

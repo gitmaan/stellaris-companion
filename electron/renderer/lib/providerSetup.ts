@@ -1,11 +1,12 @@
 import type { BackendStatusEvent } from '../hooks/useBackend'
 import type { ChatGPTStatus } from '../global'
-import type { AdvisorProvider, Settings } from '../hooks/useSettings'
+import type { AdvisorProvider, ModelRoutingMode, Settings } from '../hooks/useSettings'
 
 type Providers = NonNullable<Window['electronAPI']>['advisorProviders']
 export type ProviderModel = NonNullable<Awaited<ReturnType<Providers['listModels']>>['models']>[number]
 export type ProviderCheck = Awaited<ReturnType<Providers['testModel']>>
 export type ProviderSettings = Partial<Settings> & { openRouterCredentialId?: string }
+export type PausedChronicleMode = 'balanced' | 'enhanced'
 
 // Never choose a moving alias, a router, or a model with incomplete pricing for free setup.
 export function freeTextModel(models: ProviderModel[]) {
@@ -22,12 +23,25 @@ export function requiresManualChronicle(provider: AdvisorProvider, model: string
   return provider === 'openrouter' && model.trim().endsWith(':free')
 }
 
+export function resumableChronicleMode(
+  settings: Partial<Settings> | null | undefined,
+  provider: AdvisorProvider,
+  options: { model?: string; advisorOnly?: boolean; chronicleReady?: boolean; manualChronicle?: boolean } = {},
+): PausedChronicleMode | null {
+  const paused = settings?.pausedChronicleMode
+  if (paused !== 'balanced' && paused !== 'enhanced') return null
+  if (settings?.chronicleRefreshMode && settings.chronicleRefreshMode !== 'manual') return null
+  if (options.advisorOnly || options.manualChronicle || options.chronicleReady === false) return null
+  return requiresManualChronicle(provider, options.model || '') ? null : paused
+}
+
 // A check applies to one destination and one key. Never spread the form's other
 // drafts into this patch. Only a separate Remove key action submits a blank key.
 export function verifiedProviderSettings(
   provider: AdvisorProvider,
   draft: { model: string; baseUrl: string; apiKey: string; credentialId?: string },
   advisorOnly = false,
+  modelRoutingMode?: ModelRoutingMode,
 ): ProviderSettings {
   const model = provider === 'gemini' ? '' : draft.model.trim()
   const values: ProviderSettings = {
@@ -36,6 +50,7 @@ export function verifiedProviderSettings(
     advisorBaseUrl: draft.baseUrl.trim(),
   }
   if (advisorOnly || requiresManualChronicle(provider, model)) values.chronicleRefreshMode = 'manual'
+  if (provider === 'gemini' && modelRoutingMode) values.modelRoutingMode = modelRoutingMode
 
   const key = draft.apiKey.trim()
   if (provider === 'openrouter' && draft.credentialId) {

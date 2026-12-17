@@ -1680,10 +1680,11 @@ function recoverOffscreenWindow() {
 }
 
 function deliverAdvisorFocus() {
-  if (!pendingAdvisorFocus || nativeDialogCount || !mainWindow || mainWindow.isDestroyed()
+  if (!pendingAdvisorFocus || !mainWindow || mainWindow.isDestroyed()
       || mainWindow.webContents.isLoadingMainFrame()) return
-  pendingAdvisorFocus = false
-  mainWindow.webContents.send('window-ask-advisor')
+  const deferFocus = nativeDialogCount > 0
+  pendingAdvisorFocus = deferFocus
+  mainWindow.webContents.send('window-ask-advisor', deferFocus)
 }
 
 const compactAdvisor = registerCompactAdvisor({
@@ -1941,6 +1942,7 @@ function createWindow() {
 
 registerBackendIpcHandlers({
   ipcMain,
+  requestStatusReplay: healthCheckManager.requestStatusReplay,
   validateSender,
   callBackendApiEnvelope,
   streamBackendSse: (endpoint, options = {}) => backendClient.streamBackendSse(endpoint, options),
@@ -2547,14 +2549,8 @@ app.whenReady().then(async () => {
   })
 })
 
-app.on('will-quit', () => {
-  globalHotkeyManager.dispose()
-  askAdvisorHotkey.dispose()
-})
-
 let quitCleanupStarted = false
-app.on('before-quit', (event) => {
-  compactAdvisor.destroy()
+function disposeAppServices() {
   if (quitCleanupStarted) return
   quitCleanupStarted = true
   clearInterval(reportSaveCleanup)
@@ -2568,31 +2564,31 @@ app.on('before-quit', (event) => {
   discordOAuth.cancel()
   healthCheckManager.setIsQuitting(true)
 
+  announcementsService.stopPolling()
+  if (tray) {
+    tray.destroy()
+    tray = null
+  }
+}
+
+// An updater restart can be cancelled after before-quit. Keep the tray,
+// shortcuts and provider connections usable until the restart is committed.
+app.on('will-quit', disposeAppServices)
+app.on('before-quit', (event) => {
+  compactAdvisor.destroy()
   if (isQuittingForUpdate) {
-    announcementsService.stopPolling()
-    if (tray) {
-      tray.destroy()
-      tray = null
-    }
-    // Keep updater-driven restart path unblocked (prepareForUpdateQuit already awaited stop).
     stopPythonBackend().catch(() => {})
     return
   }
-
-  announcementsService.stopPolling()
+  event.preventDefault()
+  if (quitCleanupStarted) return
+  disposeAppServices()
 
   // Ensure backend shutdown completes (esp. on Windows) before the app exits.
-  event.preventDefault()
   Promise.race([
     stopPythonBackend(),
     new Promise((resolve) => setTimeout(resolve, 3000)),
-  ]).finally(() => {
-    if (tray) {
-      tray.destroy()
-      tray = null
-    }
-    app.exit(0)
-  })
+  ]).finally(() => app.exit(0))
 })
 
 app.on('window-all-closed', () => {

@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { AdvisorProvider, Settings } from '../../hooks/useSettings'
+import type { AdvisorProvider, ModelRoutingMode, Settings } from '../../hooks/useSettings'
+import { useChatGPT } from '../../hooks/useChatGPT'
 import {
-  freeTextModel, providerOrigin as getUrlOrigin, requiresManualChronicle, verifiedProviderSettings,
+  freeTextModel, providerOrigin as getUrlOrigin, requiresManualChronicle, resumableChronicleMode,
+  verifiedProviderSettings,
   type ProviderCheck as CheckResult, type ProviderModel as Model, type ProviderSettings,
 } from '../../lib/providerSetup'
 import { HUDButton } from '../hud/HUDButton'
@@ -76,9 +78,11 @@ export function AISetupForm({
   onChatGPTActivated,
 }: Props) {
   const { t, i18n } = useTranslation()
+  const { status: chatgptStatus } = useChatGPT()
   const [values, setValues] = useState(() => initialValues(initialSettings))
   const [dirty, setDirty] = useState(false)
   const [chatGPTBusy, setChatGPTBusy] = useState(false)
+  const [chatGPTActivated, setChatGPTActivated] = useState(false)
   const [models, setModels] = useState<Model[]>([])
   const [freeMode, setFreeMode] = useState(false)
   const [allModels, setAllModels] = useState(true)
@@ -88,6 +92,7 @@ export function AISetupForm({
   const [busy, setBusy] = useState<'models' | 'check' | 'browser' | null>(null)
   const [result, setResult] = useState<CheckResult | null>(null)
   const [limited, setLimited] = useState<CheckResult | null>(null)
+  const [pendingRoutingMode, setPendingRoutingMode] = useState<ModelRoutingMode | null>(null)
   const [notice, setNotice] = useState('')
   const [savedCustomOrigin, setSavedCustomOrigin] = useState<string | null>(() =>
     initialSettings?.advisorProvider === 'custom'
@@ -135,11 +140,20 @@ export function AISetupForm({
     if (!active && !busy && !chatGPTBusy && !dirty) onBack?.()
   }, [active, busy, chatGPTBusy, dirty, onBack])
 
+  useEffect(() => {
+    setResult((current) =>
+      current?.alternateRoutingMode && current.routingMode !== initialSettings?.modelRoutingMode
+        ? null
+        : current,
+    )
+  }, [initialSettings?.modelRoutingMode])
+
   const change = (next: Partial<AISetupValues>) => {
     setDirty(true)
     request.current += 1
     setResult(null)
     setLimited(null)
+    setPendingRoutingMode(null)
     setNotice('')
     if (
       next.advisorProvider ||
@@ -152,6 +166,7 @@ export function AISetupForm({
       setCatalogStatus('unchecked')
     }
     if (next.advisorProvider && next.advisorProvider !== provider) {
+      setChatGPTActivated(false)
       setFreeMode(false)
       next.advisorModel = ''
       next.advisorBaseUrl = ''
@@ -312,7 +327,7 @@ export function AISetupForm({
     setResult({ ok: false, errorCode: 'CONNECTION_CANCELLED' })
   }
 
-  const checkAndSave = async () => {
+  const checkAndSave = async (overrideRoutingMode?: ModelRoutingMode) => {
     if (!api) return
     if ((provider !== 'gemini' && !values.advisorModel.trim()) ||
         (freeMode && freeTextModel(models)?.id !== values.advisorModel)) {
@@ -320,19 +335,30 @@ export function AISetupForm({
       return
     }
     const id = ++request.current
+    const effectiveRoutingMode = provider === 'gemini'
+      ? (overrideRoutingMode ?? pendingRoutingMode ?? undefined)
+      : undefined
+    const confirmAdvisorOnly = Boolean(limited && !overrideRoutingMode)
     setBusy('check')
     setResult(null)
     setLimited(null)
     setNotice('')
     try {
-      const checked = limited ?? await api.testModel(config())
+      const checked = confirmAdvisorOnly && limited
+        ? limited
+        : await api.testModel({
+            ...config(),
+            ...(effectiveRoutingMode ? { modelRoutingMode: effectiveRoutingMode } : {}),
+          })
       if (!mounted.current || id !== request.current) return
       if (!checked.ok || checked.advisorReady === false) {
+        setPendingRoutingMode(null)
         showCheckFailure(checked, values.openRouterCredentialId)
         return
       }
-      if (!limited && !checked.chronicleReady) {
+      if (!confirmAdvisorOnly && !checked.chronicleReady) {
         setLimited(checked)
+        setPendingRoutingMode(effectiveRoutingMode ?? null)
         return
       }
       const saved = await onSave(verifiedProviderSettings(provider, {
@@ -340,12 +366,14 @@ export function AISetupForm({
         baseUrl: values.advisorBaseUrl,
         apiKey,
         credentialId: values.openRouterCredentialId,
-      }, Boolean(limited)))
+      }, confirmAdvisorOnly, effectiveRoutingMode))
       if (!mounted.current || id !== request.current) return
       if (!saved) {
+        setPendingRoutingMode(null)
         setResult({ ok: false, errorCode: 'SAVE_FAILED' })
         return
       }
+      setPendingRoutingMode(null)
       browserPending.current = false
       const settings = (await window.electronAPI?.getSettings()) as Settings
       if (!mounted.current || id !== request.current) return
@@ -438,6 +466,13 @@ export function AISetupForm({
   const requiresKey = provider === 'gemini' || provider === 'openrouter' || provider === 'deepseek'
   const missingRequired =
     (requiresKey && !hasKey) || (provider === 'custom' && !values.advisorBaseUrl.trim())
+  const geminiQuotaUnavailable = provider === 'gemini' && result?.alternateRoutingMode === 'quality_first'
+  const canResume = provider === 'chatgpt'
+    ? chatgptStatus?.ready && (chatGPTActivated || initialSettings?.advisorProvider === 'chatgpt')
+    : result?.ok && result.chronicleReady
+  const resumeMode = canResume
+    ? resumableChronicleMode(initialSettings, provider, { model: values.advisorModel })
+    : null
   const errorKey = errorKeys[result?.errorCode || ''] || 'providerRequestFailed'
   const oauthError = result?.errorCode?.startsWith('CONNECTION_')
   const unitPrice = (value: number) =>
@@ -465,6 +500,7 @@ export function AISetupForm({
               setValues(current => ({ ...current, advisorModel: status.model, advisorBaseUrl: '' }))
               await onChatGPTActivated?.()
               setDirty(false)
+              setChatGPTActivated(true)
               onSaved?.()
             }}
           />
@@ -764,7 +800,7 @@ export function AISetupForm({
               <HUDButton type="button" variant="secondary" onClick={() => void checkAndSave()}>
                 {t('onboarding.slim.useForAdvisorOnly')}
               </HUDButton>
-              <HUDButton type="button" variant="secondary" onClick={() => setLimited(null)}>
+              <HUDButton type="button" variant="secondary" onClick={() => { setLimited(null); setPendingRoutingMode(null) }}>
                 {t('common.cancel')}
               </HUDButton>
             </div>
@@ -808,6 +844,11 @@ export function AISetupForm({
                     ? 'settings.aiSetup.advisorOnly'
                     : 'settings.aiSetup.verified'
                 )
+              : geminiQuotaUnavailable
+                ? t('settings.aiSetup.geminiQuotaUnavailable', {
+                    current: t('settings.geminiQuota.standard'),
+                    available: t('settings.geminiQuota.higher'),
+                  })
               : result.errorCode === 'FREE_UNAVAILABLE'
                 ? t('onboarding.slim.freeUnavailable')
               : result.errorCode === 'SAVE_FAILED'
@@ -818,11 +859,18 @@ export function AISetupForm({
                     )
                   : t(`chat.errors.${errorKey}`, { provider: names[provider] })}
           </p>
-          {result.ok && result.chronicleReady && pausedMode && !requiresManualChronicle(provider, values.advisorModel) && (
-            <button type="button" disabled={Boolean(busy)} className="text-accent-cyan underline"
-              onClick={() => void resumeChronicle()}>
-              {t('settings.aiSetup.resumeChronicle', { mode: t(`settings.chronicleRefresh.${pausedMode}`) })}
-            </button>
+          {geminiQuotaUnavailable && (
+            <div className="space-y-2">
+              <p className="text-xs text-text-secondary">{t('settings.geminiQuota.higherHelp')}</p>
+              <HUDButton
+                type="button"
+                variant="secondary"
+                disabled={Boolean(busy)}
+                onClick={() => void checkAndSave('quality_first')}
+              >
+                {t('settings.geminiQuota.aria', { mode: t('settings.geminiQuota.higher') })}
+              </HUDButton>
+            </div>
           )}
           {!result.ok && result.error && (
             <details>
@@ -855,6 +903,12 @@ export function AISetupForm({
             </button>
           )}
         </div>
+      )}
+      {resumeMode && (
+        <button type="button" disabled={Boolean(busy || chatGPTBusy)} className="text-accent-cyan underline"
+          onClick={() => void resumeChronicle()}>
+          {t('settings.aiSetup.resumeChronicle', { mode: t(`settings.chronicleRefresh.${resumeMode}`) })}
+        </button>
       )}
       {provider !== 'chatgpt' && !isLocal && (initialSettings?.[`${keyField}Set`] || apiKey.includes('...')
         || (provider === 'custom' && (detachedKey || initialSettings?.customApiKeyNeedsReentry))) && (

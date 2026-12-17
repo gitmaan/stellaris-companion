@@ -22,6 +22,9 @@ test('a verified setup omits blanks and masks, prioritizes approval and scopes e
   assert.deepEqual(setup.verifiedProviderSettings('custom', { ...draft, apiKey: ' key ' }, true),
     { ...saved, customProviderApiKey: 'key', chronicleRefreshMode: 'manual' })
   assert.equal(setup.verifiedProviderSettings('openrouter', { ...draft, model: 'text:free' }).chronicleRefreshMode, 'manual')
+  assert.equal('modelRoutingMode' in setup.verifiedProviderSettings('gemini', { ...draft, apiKey: 'gem' }), false)
+  assert.equal(setup.verifiedProviderSettings('gemini', { ...draft, apiKey: 'gem' }, false, 'quality_first').modelRoutingMode, 'quality_first')
+  assert.equal('modelRoutingMode' in setup.verifiedProviderSettings('deepseek', { ...draft, apiKey: 'ds' }, false, 'quality_first'), false)
 })
 
 test('free setup skips moving aliases, missing prices and non-text models', () => {
@@ -30,6 +33,24 @@ test('free setup skips moving aliases, missing prices and non-text models', () =
     { ...model, outputModalities: ['image'] }, { ...model, contextLength: 8192 }, { ...model, id: 'openrouter/free' }]
   assert.equal(setup.freeTextModel(unavailable), undefined)
   assert.equal(setup.freeTextModel([...unavailable, model]), model)
+})
+
+test('Chronicle resume is offered only for paused automatic modes on eligible providers, including ChatGPT', () => {
+  const pausedBalanced = { chronicleRefreshMode: 'manual', pausedChronicleMode: 'balanced' }
+  const pausedEnhanced = { chronicleRefreshMode: 'manual', pausedChronicleMode: 'enhanced' }
+  const intentionalManual = { chronicleRefreshMode: 'manual', pausedChronicleMode: null }
+  const alreadyAutomatic = { chronicleRefreshMode: 'balanced', pausedChronicleMode: 'balanced' }
+
+  assert.equal(setup.resumableChronicleMode(pausedBalanced, 'chatgpt'), 'balanced')
+  assert.equal(setup.resumableChronicleMode(pausedEnhanced, 'gemini', { chronicleReady: true }), 'enhanced')
+  assert.equal(setup.resumableChronicleMode(pausedBalanced, 'openrouter', { model: 'anthropic/claude-sonnet-5.5', chronicleReady: true }), 'balanced')
+  assert.equal(setup.resumableChronicleMode(pausedBalanced, 'openrouter', { model: 'text:free', chronicleReady: true }), null)
+  assert.equal(setup.resumableChronicleMode(pausedBalanced, 'ollama', { model: 'local', advisorOnly: true }), null)
+  assert.equal(setup.resumableChronicleMode(pausedBalanced, 'custom', { model: 'local', chronicleReady: false }), null)
+  assert.equal(setup.resumableChronicleMode(pausedBalanced, 'gemini', { manualChronicle: true }), null)
+  assert.equal(setup.resumableChronicleMode(intentionalManual, 'chatgpt'), null)
+  assert.equal(setup.resumableChronicleMode(intentionalManual, 'gemini', { chronicleReady: true }), null)
+  assert.equal(setup.resumableChronicleMode(alreadyAutomatic, 'chatgpt'), null)
 })
 
 test('a locked key affects only its own provider, never a local app or ChatGPT', () => {

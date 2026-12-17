@@ -311,6 +311,7 @@
       "refreshStatus": "Verificar status on-line",
       "audienceUnlisted": "Quem tiver o link poderá ler a história. Ela ficará fora do arquivo e dos resultados de busca.",
       "tooLarge": "A história é longa demais. Tente remover a era atual.",
+      "chapterLimit": "Para compartilhar o capítulo {{number}}, reduza “{{field}}” para no máximo {{limit}} caracteres.",
       "invalid": "Não foi possível preparar a história. Confira o título e o texto dos capítulos."
     },
     "content": {
@@ -818,6 +819,7 @@
       "saveFailed": "Não foi possível salvar a configuração de IA. Tente novamente.",
       "cancelled": "Conexão cancelada. A configuração salva não mudou.",
       "detachedKey": "Sua chave salva pertence a outro servidor. Ela não será enviada para cá.",
+      "geminiQuotaUnavailable": "Esta chave do Gemini permite usar {{available}}, mas não tem acesso a {{current}}.",
       "resumeChronicle": "Retomar as atualizações automáticas da Crônica ({{mode}})",
       "browserTimeout": "O tempo de login expirou. Conecte o OpenRouter novamente.",
       "browserFailed": "Não foi possível concluir o login. Tente novamente ou use uma chave de API.",

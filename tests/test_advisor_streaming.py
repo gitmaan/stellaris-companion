@@ -918,15 +918,22 @@ def test_safe_stream_recovery_attempts_once(failure, monkeypatch):
     [
         ({"code": "server_error"}, "PROVIDER_STREAM_INTERRUPTED"),
         ({"code": 503}, "PROVIDER_STREAM_INTERRUPTED"),
+        ({"type": "api_error", "code": 502}, "PROVIDER_STREAM_INTERRUPTED"),
+        ({"type": "error", "code": "upstream_error"}, "PROVIDER_STREAM_INTERRUPTED"),
+        ({"type": "server_error", "code": "content_filter"}, "PROVIDER_REQUEST_FAILED"),
+        ({"type": "refusal", "code": 503}, "PROVIDER_REQUEST_FAILED"),
         ({"code": "content_filter"}, "PROVIDER_REQUEST_FAILED"),
     ],
 )
-def test_upstream_error_frame_is_not_replayed(error, expected):
+@pytest.mark.parametrize("delta", ["Started", "\n "])
+def test_upstream_error_frame_is_not_replayed(error, expected, delta):
+    if not delta.strip():
+        expected = "PROVIDER_REQUEST_FAILED"
     requests = []
 
     def respond(request):
         requests.append(request)
-        data = [{"choices": [{"delta": {"content": "Started"}}]}, {"error": error}]
+        data = [{"choices": [{"delta": {"content": delta}}]}, {"error": error}]
         return httpx.Response(
             200,
             headers={"content-type": "text/event-stream"},
@@ -940,7 +947,7 @@ def test_upstream_error_frame_is_not_replayed(error, expected):
         client=httpx.Client(transport=httpx.MockTransport(respond)),
     )
     stream = generator.generate_stream(system_prompt="Test", user_prompt="Ask")
-    assert next(stream).delta == "Started"
+    assert next(stream).delta == delta
     with pytest.raises(AdvisorProviderError) as exc:
         next(stream)
     assert exc.value.code == expected

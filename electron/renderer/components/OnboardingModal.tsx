@@ -8,10 +8,15 @@ import { OnboardingFrame, OnboardingIcon, OnboardingSpinner } from './Onboarding
 import { OnboardingAdvisorActions, OnboardingAdvisorContent, onboardingAdvisorTitle, providerName, useOnboardingAdvisor } from './OnboardingAdvisorSetup'
 import { useTranslation } from 'react-i18next'
 import { LANGUAGE_OPTIONS } from '../i18n/languages'
-import type { AdvisorProvider, LanguageSetting } from '../hooks/useSettings'
+import type { AdvisorProvider, ChronicleRefreshMode, LanguageSetting, ModelRoutingMode } from '../hooks/useSettings'
+import type { PausedChronicleMode } from '../lib/providerSetup'
 
 interface OnboardingModalProps {
-  onComplete: (openAIApps?: boolean, info?: { manualChronicle?: boolean }) => void
+  onComplete: (openAIApps?: boolean, info?: {
+    manualChronicle?: boolean
+    chronicleRefreshMode?: ChronicleRefreshMode
+    modelRoutingMode?: ModelRoutingMode
+  }) => void
   language: LanguageSetting
   onLanguageSelect: (language: LanguageSetting) => Promise<boolean>
 }
@@ -31,8 +36,17 @@ export default function OnboardingModal({ onComplete, language, onLanguageSelect
   const [connectedProvider, setConnectedProvider] = useState<AdvisorProvider | null>(null)
   const [connectedAdvisorOnly, setConnectedAdvisorOnly] = useState(false)
   const [manualChronicle, setManualChronicle] = useState(false)
+  const [pausedChronicleMode, setPausedChronicleMode] = useState<PausedChronicleMode | null>(null)
+  const [chronicleRefreshMode, setChronicleRefreshMode] = useState<ChronicleRefreshMode | undefined>(undefined)
+  const [modelRoutingMode, setModelRoutingMode] = useState<ModelRoutingMode | undefined>(undefined)
+  const [resumingChronicle, setResumingChronicle] = useState(false)
+  const [resumeChronicleError, setResumeChronicleError] = useState(false)
   const advisor = useOnboardingAdvisor((provider, info) => {
-    if (info?.manualChronicle || info?.advisorOnly) setManualChronicle(true)
+    setManualChronicle(Boolean(info?.manualChronicle || info?.advisorOnly))
+    setPausedChronicleMode(info?.pausedChronicleMode ?? null)
+    setChronicleRefreshMode(info?.chronicleRefreshMode)
+    if (info?.modelRoutingMode) setModelRoutingMode(info.modelRoutingMode)
+    setResumeChronicleError(false)
     setConnectedProvider(provider)
     setConnectedAdvisorOnly(Boolean(info?.advisorOnly))
     setStep(2)
@@ -114,8 +128,25 @@ export default function OnboardingModal({ onComplete, language, onLanguageSelect
       if (folder && id === browseRequest.current) { setSelectedPath(folder); setFullLocation(false); await detectSaves(folder) }
     } catch { if (id === browseRequest.current) setBrowseError(true) }
   }
+  async function resumeChronicle() {
+    if (!pausedChronicleMode || resumingChronicle || completionSaving) return
+    const nextMode = pausedChronicleMode
+    setResumingChronicle(true)
+    setResumeChronicleError(false)
+    try {
+      const result = await window.electronAPI?.saveSettings({ chronicleRefreshMode: nextMode })
+      if (!result?.success) throw new Error('save')
+      setPausedChronicleMode(null)
+      setManualChronicle(false)
+      setChronicleRefreshMode(nextMode)
+    } catch {
+      setResumeChronicleError(true)
+    } finally {
+      setResumingChronicle(false)
+    }
+  }
   async function complete(useFoundSaves: boolean) {
-    if (completionSaving) return
+    if (completionSaving || resumingChronicle) return
     setCompletionSaving(true); setCompletionError(false)
     try {
       const api = window.electronAPI
@@ -125,7 +156,7 @@ export default function OnboardingModal({ onComplete, language, onLanguageSelect
         if (!(await api.saveSettings({ saveDir })).success) throw new Error('save')
       }
       if (!(await api.onboarding.complete()).success) throw new Error('complete')
-      onComplete(aiApps, { manualChronicle })
+      onComplete(aiApps, { manualChronicle, chronicleRefreshMode, modelRoutingMode })
     } catch { setCompletionError(true) }
     finally { setCompletionSaving(false) }
   }
@@ -146,15 +177,19 @@ export default function OnboardingModal({ onComplete, language, onLanguageSelect
   function skipProvider(openApps = false) {
     setConnectedProvider(null)
     setConnectedAdvisorOnly(false)
+    setManualChronicle(false)
+    setPausedChronicleMode(null)
+    setResumeChronicleError(false)
     setAIApps(openApps)
     setStep(2)
   }
+  const step2Busy = completionSaving || resumingChronicle
   const actions = step === 1
     ? <OnboardingAdvisorActions controller={advisor} onSkip={skipProvider} onConnectAIApps={() => skipProvider(true)} />
-    : <><HUDButton variant="secondary" disabled={completionSaving} onClick={() => { setAIApps(false); setStep(1) }}>{t('onboarding.actions.back')}</HUDButton>
-        {!scanning && (saveResult?.found ? <HUDButton data-onboarding-primary="true" disabled={completionSaving} onClick={() => void complete(true)}>{t(aiApps ? 'onboarding.actions.continue' : 'onboarding.slim.openCompanion')}</HUDButton>
-          : <div className="ml-auto flex flex-wrap justify-end gap-2"><HUDButton variant="ghost" disabled={completionSaving} onClick={() => void complete(false)}>{t('onboarding.actions.setUpLater')}</HUDButton>
-            <HUDButton data-onboarding-primary="true" disabled={completionSaving} onClick={() => void browse()}>{t('onboarding.slim.chooseFolder')}</HUDButton></div>)}</>
+    : <><HUDButton variant="secondary" disabled={step2Busy} onClick={() => { setAIApps(false); setStep(1) }}>{t('onboarding.actions.back')}</HUDButton>
+        {!scanning && (saveResult?.found ? <HUDButton data-onboarding-primary="true" disabled={step2Busy} onClick={() => void complete(true)}>{t(aiApps ? 'onboarding.actions.continue' : 'onboarding.slim.openCompanion')}</HUDButton>
+          : <div className="ml-auto flex flex-wrap justify-end gap-2"><HUDButton variant="ghost" disabled={step2Busy} onClick={() => void complete(false)}>{t('onboarding.actions.setUpLater')}</HUDButton>
+            <HUDButton data-onboarding-primary="true" disabled={step2Busy} onClick={() => void browse()}>{t('onboarding.slim.chooseFolder')}</HUDButton></div>)}</>
   return createPortal(<motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 z-[9000] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
     <motion.div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="onboarding-step-title" tabIndex={-1}
       initial={reducedMotion ? false : { opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2 }}
@@ -169,8 +204,14 @@ export default function OnboardingModal({ onComplete, language, onLanguageSelect
                 {connectedAdvisorOnly && (
                   <p className="self-start rounded border border-accent-yellow/35 bg-accent-yellow/10 px-2 py-1 font-mono text-xs text-accent-yellow">{t('settings.aiSetup.advisorOnly')}</p>
                 )}
+                {pausedChronicleMode && (
+                  <button type="button" disabled={step2Busy} className="text-sm text-accent-cyan underline disabled:opacity-50" onClick={() => void resumeChronicle()}>
+                    {t('settings.aiSetup.resumeChronicle', { mode: t(`settings.chronicleRefresh.${pausedChronicleMode}`) })}
+                  </button>
+                )}
               </div>
             )}
+            {resumeChronicleError && <p role="alert" className="text-sm text-accent-red">{t('settings.chronicleRefresh.toastError')}</p>}
             {aiApps && !connectedProvider && <p className="self-start rounded border border-accent-cyan/30 bg-accent-cyan/10 px-2 py-1 font-mono text-xs text-accent-cyan">{t('settings.aiSetup.routes.relay.title')}</p>}
             {scanning ? <div role="status" aria-live="polite" className="flex flex-1 flex-col items-center justify-center gap-4 py-3"><OnboardingIcon kind="folder" className="h-12 w-12" /><p className="flex items-center gap-3 text-lg"><OnboardingSpinner />{t('onboarding.slim.findingSaves')}</p></div>
               : saveResult?.found ? <div className="space-y-3">

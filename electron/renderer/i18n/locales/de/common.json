@@ -310,6 +310,7 @@
       "refreshStatus": "Online-Status prüfen",
       "audienceUnlisted": "Alle mit dem Link können diese Geschichte lesen. Sie bleibt vom Archiv und von Suchergebnissen ausgeschlossen.",
       "tooLarge": "Diese Geschichte ist zu lang. Versuche, die laufende Ära wegzulassen.",
+      "chapterLimit": "Kürze „{{field}}“ auf höchstens {{limit}} Zeichen, um Kapitel {{number}} zu teilen.",
       "invalid": "Die Geschichte konnte nicht vorbereitet werden. Prüfe Titel und Kapiteltext."
     },
     "content": {
@@ -811,6 +812,7 @@
       "saveFailed": "KI-Einrichtung konnte nicht gespeichert werden. Bitte erneut versuchen.",
       "cancelled": "Verbindung abgebrochen. Die gespeicherte Einrichtung bleibt unverändert.",
       "detachedKey": "Dein gespeicherter Schlüssel gehört zu einem anderen Server und wird hier nicht verwendet.",
+      "geminiQuotaUnavailable": "Dieser Gemini-Schlüssel unterstützt {{available}}, hat aber keinen Zugriff auf {{current}}.",
       "resumeChronicle": "Chronik wieder automatisch aktualisieren ({{mode}})",
       "browserTimeout": "Anmeldung abgelaufen. OpenRouter erneut verbinden.",
       "browserFailed": "Anmeldung fehlgeschlagen. Erneut verbinden oder einen API-Schlüssel verwenden.",

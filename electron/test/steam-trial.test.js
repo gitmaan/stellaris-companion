@@ -1,6 +1,9 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { start } = require('../../scripts/steam-trial/server.cjs')
+const fs = require('node:fs/promises')
+const os = require('node:os')
+const path = require('node:path')
+const { start, staticFiles } = require('../../scripts/steam-trial/server.cjs')
 
 async function fixture(t, options) {
   const trial = await start({ files: new Map(), ...options })
@@ -48,4 +51,23 @@ test('trial approvals expire and repeated attempts are capped', async t => {
     assert.equal(approve(code), false)
   }
   assert.equal((await post('pair')).status, 409)
+})
+
+test('only static compact dependencies are served, including nested and cyclic imports', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'compact-manifest-'))
+  t.after(() => fs.rm(root, { recursive: true, force: true }))
+  await fs.mkdir(path.join(root, '.vite'))
+  await fs.mkdir(path.join(root, 'assets'))
+  await fs.writeFile(path.join(root, '.vite/manifest.json'), JSON.stringify({
+    'compact.html': { file: 'assets/panel.js', css: ['assets/panel.css'], imports: ['base'] },
+    base: { file: 'assets/base.js', imports: ['nested'], dynamicImports: ['other'] },
+    nested: { file: 'assets/nested.js', imports: ['base'] },
+    other: { file: 'assets/other.js' },
+  }))
+  for (const file of ['panel.js', 'panel.css', 'base.js', 'nested.js']) {
+    await fs.writeFile(path.join(root, 'assets', file), '')
+  }
+  const files = staticFiles(root)
+  assert.ok(files.has('/assets/nested.js'))
+  assert.equal(files.has('/assets/other.js'), false)
 })

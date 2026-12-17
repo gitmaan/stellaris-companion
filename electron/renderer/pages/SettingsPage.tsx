@@ -599,6 +599,10 @@ function SettingsPage({
                     onSave={async values => {
                       setEditingProvider(true)
                       const saved = await saveSettings(values)
+                      if (saved && values.modelRoutingMode) {
+                        setModelRoutingMode(values.modelRoutingMode)
+                        onModelRoutingModeChange?.(values.modelRoutingMode)
+                      }
                       if (saved && values.chronicleRefreshMode) {
                         setChronicleRefreshMode(values.chronicleRefreshMode)
                         onChronicleRefreshModeChange?.(values.chronicleRefreshMode)

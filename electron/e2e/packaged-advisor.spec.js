@@ -54,7 +54,7 @@ test('packaged Advisor connects, briefs a synthetic campaign once and remembers 
   })
   let app
   async function launch() {
-    const env = { ...process.env, NODE_ENV: 'test', E2E: '1', E2E_USER_DATA_DIR: profile,
+    const env = { ...process.env, NODE_ENV: 'test', E2E: '1', E2E_SHOW_WINDOWS: '1', E2E_USER_DATA_DIR: profile,
       E2E_SAVE_DIR: saves, E2E_HEALTH_CHECK_INTERVAL_MS: '200', HOME: profile, USERPROFILE: profile }
     for (const key of Object.keys(env)) {
       if (/^(STELLARIS_|GOOGLE_|GEMINI_|OPENAI_|PARSER_BINARY$|E2E_(SKIP_BACKEND_AUTOSTART|BACKEND_CONFIGURED|ONBOARDING_COMPLETE|CHATGPT_MOCK))/.test(key)) delete env[key]
@@ -98,7 +98,7 @@ test('packaged Advisor connects, briefs a synthetic campaign once and remembers 
     expect(prompt).toMatch(/"months_at_current_rate":\s*5\b/)
     expect(prompt).toContain('Rank three priorities')
     expect(prompt).toContain('Energy deficit')
-    await page.getByText('Response details', { exact: true }).click()
+    await expect(page.getByTestId('resource-estimate')).toBeVisible()
     await expect(page.getByTestId('resource-estimate')).toContainText('300 ÷ 60')
     await expect(page.getByTestId('resource-estimate')).toContainText('5 months')
     await page.screenshot({ path: testInfo.outputPath('first-briefing.png') })
@@ -120,7 +120,7 @@ test('packaged Advisor connects, briefs a synthetic campaign once and remembers 
     const reopened = await launch()
     await expect(reopened.locator('.markdown-content')).toContainText(answer, { timeout: 30000 })
     expect(await reopened.evaluate(() => window.electronAPI.compact.preference())).toBe(true)
-    await reopened.getByText('Response details', { exact: true }).click()
+    await expect(reopened.getByTestId('resource-estimate')).toBeVisible()
     await expect(reopened.getByTestId('resource-estimate')).toContainText('5 months')
     expect(await reopened.evaluate(() => window.electronAPI.getSettings())).toMatchObject({
       advisorProvider: 'custom', advisorModel: model, advisorBaseUrl: baseUrl, saveDir: saves,

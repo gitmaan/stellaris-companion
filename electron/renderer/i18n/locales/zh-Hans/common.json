@@ -310,6 +310,7 @@
       "refreshStatus": "在线检查状态",
       "audienceUnlisted": "任何拥有链接的人都可以阅读。故事不会出现在档案馆和搜索结果中。",
       "tooLarge": "故事过长，无法发布。请尝试去掉当前时代。",
+      "chapterLimit": "要分享第 {{number}} 章，请将“{{field}}”缩短至 {{limit}} 个字符以内。",
       "invalid": "无法准备故事。请检查标题和章节正文。"
     },
     "content": {
@@ -811,6 +812,7 @@
       "saveFailed": "无法保存 AI 设置，请重试。",
       "cancelled": "连接已取消，已保存的设置未更改。",
       "detachedKey": "已保存的密钥属于其他服务器，不会发送到这里。",
+      "geminiQuotaUnavailable": "此 Gemini 密钥可以使用 {{available}}，但无法访问 {{current}}。",
       "resumeChronicle": "恢复编年史自动更新（{{mode}}）",
       "browserTimeout": "登录超时，请重新连接 OpenRouter。",
       "browserFailed": "无法完成登录。请重试或使用 API 密钥。",

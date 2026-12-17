@@ -30,23 +30,35 @@ export function useCompactOwner({
   const [ack, setAck] = useState(0)
   const lastSeq = useRef(0)
   const event = composer.eventDraft?.event
-  const revision = useMemo(() => crypto.randomUUID(), [
-    focus, session, campaign, turn, event, loading, blocked, composer.desktopRevision,
+  // Keep draft edits tied to campaign, event scope, blocked state and desktop
+  // edits so an answer finishing or turn changing never discards in-flight typing.
+  const draftRevision = useMemo(() => crypto.randomUUID(), [
+    focus, campaign, event, blocked, composer.desktopRevision,
   ])
-  const eventLabel = event ? [composer.eventDraft?.empire, event.game_date, t('chat.input.eventScope')].join(' · ') : ''
+  const revision = useMemo(() => crypto.randomUUID(), [
+    draftRevision, session, turn, loading,
+  ])
+  const eventLabel = event
+    ? [
+      composer.eventDraft?.empire,
+      event.game_date,
+      t(composer.wrongCampaign ? 'chat.input.returnToCampaign' : 'chat.input.eventScope'),
+    ].filter(Boolean).join(' · ')
+    : ''
+  const hasPriorDraft = composer.hasPriorDraft
   const draft = composer.message
   const canRetry = Boolean(retry)
 
   useLayoutEffect(() => {
     if (!focus) return
     const state: CompactSnapshot = {
-      revision, ack, language: i18n.language as ResolvedLanguage,
+      revision, draftRevision, ack, language: i18n.language as ResolvedLanguage,
       empire: empire || '', date: date || '', question, answer, notice, event: eventLabel,
-      draft, blocked, loading, retry: canRetry,
+      hasPriorDraft, draft, blocked, loading, retry: canRetry,
     }
     window.electronAPI?.compact.snapshot(focus, state)
-  }, [focus, revision, ack, i18n.language, empire, date, question, answer, notice, eventLabel,
-    draft, blocked, loading, canRetry])
+  }, [focus, revision, draftRevision, ack, i18n.language, empire, date, question, answer, notice,
+    eventLabel, hasPriorDraft, draft, blocked, loading, canRetry])
 
   useLayoutEffect(() => window.electronAPI?.compact.onCommand(message => {
     if (message.type === 'open') {
@@ -61,7 +73,8 @@ export function useCompactOwner({
       setFocus(0)
     } else if (message.type === 'action' && message.focus === focus) {
       const command = message.command
-      if (command.revision !== revision) return
+      const expected = command.type === 'edit' || command.type === 'back' ? draftRevision : revision
+      if (command.revision !== expected) return
       if (command.type === 'stop') {
         if (loading) stop()
       } else if (command.type === 'back') {
@@ -69,13 +82,14 @@ export function useCompactOwner({
       } else if (!blocked) {
         if (command.type === 'retry' && !loading) retry?.()
         if (command.type === 'edit' || command.type === 'send') {
+          if (command.type === 'send' && loading) return
           if (command.seq <= lastSeq.current) return
           lastSeq.current = command.seq
           setAck(command.seq)
           if (command.type === 'edit') composer.editFromPanel(command.text)
-          else if (!loading) void composer.send(command.text)
+          else void composer.send(command.text)
         }
       }
     }
-  }), [composer, focus, loading, revision, blocked, event, stop, retry])
+  }), [composer, focus, loading, revision, draftRevision, blocked, event, stop, retry])
 }

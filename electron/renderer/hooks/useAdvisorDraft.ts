@@ -4,17 +4,24 @@ import type { ChronicleEventDraft, ChronicleEventReference } from './useBackend'
 function sameEvent(a: ChronicleEventReference, b: ChronicleEventReference) {
   return a.save_id === b.save_id && a.chapter_number === b.chapter_number
     && (a.chapter_id ?? null) === (b.chapter_id ?? null)
-    && a.game_date === b.game_date && a.summary === b.summary
+    && a.language === b.language && a.game_date === b.game_date && a.summary === b.summary
 }
 
 interface Options {
   identityKey: string
   activeCampaignId: string | null
   preparedEvent?: ChronicleEventDraft | null
-  consumedDraft?: { text: string; event?: ChronicleEventReference } | null
+  consumedDraft?: { text: string; event?: ChronicleEventReference; campaignId: string | null } | null
   onSend: (message: string, event?: ChronicleEventReference) => Promise<boolean | undefined>
   disabled: boolean
   loading: boolean
+}
+
+interface PendingSubmission {
+  campaignId: string | null
+  identityKey: string
+  text: string
+  restored: boolean
 }
 
 // One editor state for the full chat and the compact window. Ordinary drafts
@@ -25,17 +32,20 @@ export function useAdvisorDraft({
   const [desktopRevision, bumpRevision] = useState(0)
   const [drafts, setDrafts] = useState(() => new Map<string | null, string>())
   const draft = drafts.get(activeCampaignId) ?? ''
-  const setDraft = useCallback((update: string | ((value: string) => string)) => {
+  const setDraftFor = useCallback((campaignId: string | null, update: string | ((value: string) => string)) => {
     setDrafts(previous => {
-      const value = previous.get(activeCampaignId) ?? ''
+      const value = previous.get(campaignId) ?? ''
       const next = typeof update === 'string' ? update : update(value)
       if (value === next) return previous
       const result = new Map(previous)
-      if (next) result.set(activeCampaignId, next)
-      else result.delete(activeCampaignId)
+      if (next) result.set(campaignId, next)
+      else result.delete(campaignId)
       return result
     })
-  }, [activeCampaignId])
+  }, [])
+  const setDraft = useCallback((update: string | ((value: string) => string)) => {
+    setDraftFor(activeCampaignId, update)
+  }, [activeCampaignId, setDraftFor])
   // Layer questions over the ordinary draft. Preparing or cancelling an event
   // must never discard text the player was already working on.
   const [eventDrafts, setEventDrafts] = useState<ChronicleEventDraft[]>([])
@@ -43,7 +53,18 @@ export function useAdvisorDraft({
   const message = eventDraft?.text ?? draft
   const wrongCampaign = Boolean(eventDraft && eventDraft.event.save_id !== activeCampaignId)
   const sendingRef = useRef<symbol | null>(null)
-  useLayoutEffect(() => { sendingRef.current = null }, [identityKey])
+  const pendingRef = useRef(new Map<symbol, PendingSubmission>())
+  useLayoutEffect(() => {
+    sendingRef.current = null
+    // Keep any in-flight ordinary question with its original campaign when the
+    // player switches campaigns or conversations before the stream settles.
+    for (const entry of pendingRef.current.values()) {
+      if (!entry.restored && (entry.campaignId !== activeCampaignId || entry.identityKey !== identityKey)) {
+        entry.restored = true
+        setDraftFor(entry.campaignId, current => current || entry.text)
+      }
+    }
+  }, [identityKey, activeCampaignId, setDraftFor])
   useLayoutEffect(() => {
     if (!preparedEvent) return
     setEventDrafts(current => {
@@ -58,13 +79,20 @@ export function useAdvisorDraft({
   useLayoutEffect(() => {
     if (!consumedDraft || consumedDraft === lastConsumed.current) return
     lastConsumed.current = consumedDraft
-    const { event, text } = consumedDraft
+    const { event } = consumedDraft
+    const text = consumedDraft.text.trim()
     if (event) {
       setEventDrafts(current => current.filter(d => !sameEvent(d.event, event) || d.text.trim() !== text))
     } else {
-      setDraft(current => current.trim() === consumedDraft.text ? '' : current)
+      const targetCampaign = consumedDraft.campaignId
+      for (const entry of pendingRef.current.values()) {
+        if (entry.campaignId === targetCampaign && entry.text === text) {
+          entry.restored = true
+        }
+      }
+      setDraftFor(targetCampaign, current => current.trim() === text ? '' : current)
     }
-  }, [consumedDraft, setDraft])
+  }, [consumedDraft, setDraftFor])
 
   const isDisabled = disabled || loading || wrongCampaign
   const edit = (text: string) => {
@@ -77,25 +105,45 @@ export function useAdvisorDraft({
     if (text.trim() && !isDisabled && !sendingRef.current) {
       const submission = Symbol()
       sendingRef.current = submission
+      const originCampaign = activeCampaignId
+      const originIdentity = identityKey
       const sent = text.trim()
       // Keep an event in place until success, including during campaign changes.
-      // Someone typing during a reply can still keep their edits.
-      if (!eventDraft) setDraft('')
+      // Ordinary drafts clear for follow-ups while keeping a pending record with
+      // their original campaign until reconciled.
+      if (!eventDraft) {
+        pendingRef.current.set(submission, {
+          campaignId: originCampaign,
+          identityKey: originIdentity,
+          text: sent,
+          restored: false,
+        })
+        setDraftFor(originCampaign, '')
+      }
       try {
         const accepted = await onSend(sent, eventDraft?.event)
-        if (sendingRef.current !== submission) return
-        if (accepted === false) {
-          if (!eventDraft) setDraft(current => current || sent)
-        } else if (eventDraft) {
-          setEventDrafts(current => current.filter(d => !sameEvent(d.event, eventDraft.event) || d.text.trim() !== sent))
+        const pending = pendingRef.current.get(submission)
+        pendingRef.current.delete(submission)
+        if (accepted === true) {
+          if (eventDraft) {
+            setEventDrafts(current => current.filter(d => !sameEvent(d.event, eventDraft.event) || d.text.trim() !== sent))
+          } else if (pending?.restored) {
+            setDraftFor(originCampaign, current => current.trim() === sent ? '' : current)
+          }
+        } else if (!eventDraft && !pending?.restored) {
+          setDraftFor(originCampaign, current => current || sent)
         }
       } catch {
-        if (!eventDraft && sendingRef.current === submission) setDraft(current => current || sent)
+        const pending = pendingRef.current.get(submission)
+        pendingRef.current.delete(submission)
+        if (!eventDraft && !pending?.restored) {
+          setDraftFor(originCampaign, current => current || sent)
+        }
       } finally {
         if (sendingRef.current === submission) sendingRef.current = null
       }
     }
-  }, [message, eventDraft, isDisabled, onSend, setDraft])
+  }, [message, eventDraft, isDisabled, onSend, activeCampaignId, identityKey, setDraftFor])
 
   return {
     message, wrongCampaign, eventDraft, disabled, isDisabled, send, desktopRevision,

@@ -4,6 +4,7 @@ import type { ResolvedLanguage } from '../hooks/useSettings'
 // paths or transcript collection are needed by the presentation window.
 export interface CompactSnapshot {
   revision: string
+  draftRevision: string
   ack: number
   language: ResolvedLanguage
   empire: string
@@ -12,6 +13,7 @@ export interface CompactSnapshot {
   answer: string
   notice: string
   event: string
+  hasPriorDraft: boolean
   draft: string
   blocked: string
   loading: boolean
@@ -31,7 +33,7 @@ export type PanelAction = ChatAction
   | { type: 'dismiss' | 'full' | 'pin' | 'ready' }
   | { type: 'resize'; height: number }
 
-export type PanelState = CompactSnapshot & { pinned: boolean; focus: number }
+export type PanelState = CompactSnapshot & { pinned: boolean; focus: number; summon?: number }
 
 export interface CompactBridge {
   subscribe: (receive: (state: PanelState) => void) => () => void

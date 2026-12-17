@@ -1,3 +1,4 @@
+const fs = require('node:fs/promises')
 const { test, expect, _electron: electron } = require('@playwright/test')
 const { execFileSync } = require('node:child_process')
 const path = require('node:path')
@@ -17,9 +18,16 @@ function press(action, id) {
   expect(active()).toBe(id)
   run('python3', path.join(__dirname, 'helpers/foreground.py'), action)
 }
-const idOf = win => win.evaluate(w => w.getNativeWindowHandle().readUInt32LE())
+const idOf = win => win.evaluate(w => {
+  const handle = w.getNativeWindowHandle()
+  if (process.platform !== 'win32') return handle.readUInt32LE()
+  return handle.length === 8 ? Number(handle.readBigInt64LE()) : handle.readInt32LE()
+})
 
 test('native Ask takes input from another process and returns focus on Escape', async ({}, info) => {
+  if (windows && process.env.COMPACT_NATIVE_TEST === '1' && process.env.CI && !enabled) {
+    throw Error('Foreground handoff requires the isolated Windows job with visible windows.')
+  }
   test.skip(!enabled, 'Requires an isolated interactive desktop')
   test.setTimeout(300000)
   const trace = []
@@ -53,7 +61,7 @@ test('native Ask takes input from another process and returns focus on Escape', 
       const background = await other.browserWindow(fixture)
       const target = await idOf(background)
       await background.evaluate(w => { w.show(); w.focus() })
-      if (windows && !active()) test.skip(true, 'Unverified. No interactive foreground desktop')
+      if (windows && !active()) throw Error('Foreground handoff unverified. No interactive Windows desktop.')
       await expect.poll(active).toBe(target)
       let panel, panelId
       for (let i = 1; i <= 20; i++) {
@@ -91,16 +99,27 @@ test('native Ask takes input from another process and returns focus on Escape', 
       }
       press('ask', target)
       await expect.poll(active).toBe(panelId)
+      press('type', panelId)
+      await expect(panel.locator('textarea')).toHaveValue('x'.repeat(21))
+      // Default Electron accelerators must not reload the panel or exit the app.
+      press('reload', panelId)
+      press('quit', panelId)
+      press('type', panelId)
+      await expect(panel.locator('textarea')).toHaveValue('x'.repeat(22))
       press('dismiss', panelId)
       await expect.poll(active).toBe(target)
       expect(backend.getChatRequests()).toHaveLength(0)
     } finally {
-      const events = await app.evaluate(() => globalThis.trialEvents).catch(() => [])
-      const proof = JSON.stringify({ trace, events }, null, 2)
-      await info.attach('foreground.json', { contentType: 'application/json', body: proof })
-      await require('node:fs/promises').writeFile(info.outputPath('foreground.json'), proof)
-      console.log('Foreground measurements', JSON.stringify(trace))
-      await other.close()
+      try {
+        await fs.mkdir(info.outputDir, { recursive: true })
+        const events = await app.evaluate(() => globalThis.trialEvents).catch(() => [])
+        const proof = JSON.stringify({ trace, events }, null, 2)
+        await info.attach('foreground.json', { contentType: 'application/json', body: proof })
+        await fs.writeFile(info.outputPath('foreground.json'), proof)
+        console.log('Foreground measurements', JSON.stringify(trace))
+      } finally {
+        await other.close()
+      }
     }
   }, {}, {}, { native: true })
 })

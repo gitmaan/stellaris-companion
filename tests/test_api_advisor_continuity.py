@@ -849,5 +849,44 @@ def test_event_question_uses_only_rechecked_dated_evidence(
         transcript = db.get_advisor_turns(save_id, conversation)
         assert len(transcript) == 10
         assert [turn["game_date"] for turn in transcript[1:8]] == [event_date] * 7
+        # Dated event turns must never roll a conversation's campaign date backwards.
+        assert db.get_advisor_conversation(save_id, conversation)["last_game_date"] == "2210.01.01"
+        listed = {item["id"]: item for item in db.list_advisor_conversations(save_id)}
+        assert listed[conversation]["last_game_date"] == "2210.01.01"
+
+        # Event-only conversations still fall back to the event date, and regional
+        # language tags normalize to the stored Chronicle language.
+        event_only = new_conversation(client, save_id)
+        regional_ref = {**ref, "language": "en-US"}
+        regional_payload = {
+            "message": "Summarize this recorded contact.",
+            "conversation_id": event_only,
+            "save_id": save_id,
+            "request_id": "event-regional",
+            "chronicle_event": regional_ref,
+        }
+        regional = client.post(route, headers=HEADERS, json=regional_payload)
+        assert regional.is_success and "fortify Vega" in regional.text, regional.text
+        assert db.get_advisor_turn_by_request(save_id, "event-regional")["chronicle_event"] == ref
+        assert db.get_advisor_conversation(save_id, event_only)["last_game_date"] == event_date
+        listed = {item["id"]: item for item in db.list_advisor_conversations(save_id)}
+        assert listed[event_only]["last_game_date"] == event_date
+        assert (
+            db.get_chapter_source_events(
+                save_id=save_id, chapter_number=1, expected_chapter_id="opening", language="en-US"
+            )["events"][0]["summary"]
+            == info["summary"]
+        )
+        wrong_lang = client.post(
+            route,
+            headers=HEADERS,
+            json={
+                **regional_payload,
+                "request_id": "event-wrong-lang",
+                "chronicle_event": {**ref, "language": "de-DE"},
+            },
+        )
+        assert wrong_lang.status_code == 409
+        assert "CHRONICLE_EVENT_CHANGED" in wrong_lang.text
     companion.close()
     db.close()

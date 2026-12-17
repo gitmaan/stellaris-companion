@@ -179,10 +179,17 @@ function ChroniclePublishDialog({
     void window.electronAPI.chroniclePublishing.preview(publication).then(result => {
       if (!active) return
       if (result.ok) setPreview({ source: publication, story: result.data })
-      else setPreview({
-        source: publication,
-        error: t(result.error.code === 'payload_too_large' ? 'chronicle.publish.tooLarge' : 'chronicle.publish.invalid'),
-      })
+      else {
+        const { code, chapterLimit } = result.error
+        const error = chapterLimit
+          ? t('chronicle.publish.chapterLimit', {
+            number: chapterLimit.number,
+            field: t(chapterLimit.field === 'title' ? 'continuity.chapterTitle' : 'continuity.chapterText'),
+            limit: chapterLimit.limit,
+          })
+          : t(code === 'payload_too_large' ? 'chronicle.publish.tooLarge' : 'chronicle.publish.invalid')
+        setPreview({ source: publication, error })
+      }
     }).catch(() => {
       if (active) setPreview({ source: publication, error: t('chronicle.publish.unavailable') })
     })

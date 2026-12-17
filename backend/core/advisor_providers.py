@@ -1910,7 +1910,7 @@ class OpenAICompatibleAdvisorGenerator:
 
                                     def _consume_event(
                                         raw_lines: list[str],
-                                        has_output: bool,
+                                        output: list[str],
                                     ) -> tuple[
                                         str | None,
                                         bool,
@@ -1936,8 +1936,8 @@ class OpenAICompatibleAdvisorGenerator:
                                             # an interrupted reply. Refusals and unknown
                                             # failures keep the standard error path.
                                             error = event_obj["error"]
-                                            interrupted = has_output and _upstream_interruption(
-                                                error
+                                            interrupted = _upstream_interruption(error) and any(
+                                                chunk.strip() for chunk in output
                                             )
                                             raise AdvisorProviderError(
                                                 _redact_sensitive_text(
@@ -2028,7 +2028,7 @@ class OpenAICompatibleAdvisorGenerator:
                                                     ev_model,
                                                     ev_usage,
                                                     is_done,
-                                                ) = _consume_event(data_lines, emitted_any_delta)
+                                                ) = _consume_event(data_lines, chunks_text)
                                                 data_lines = []
                                                 if is_done:
                                                     saw_done_marker = True
@@ -2060,7 +2060,7 @@ class OpenAICompatibleAdvisorGenerator:
                                             ev_model,
                                             ev_usage,
                                             is_done,
-                                        ) = _consume_event(data_lines, emitted_any_delta)
+                                        ) = _consume_event(data_lines, chunks_text)
                                         if is_done:
                                             saw_done_marker = True
                                         else:
@@ -2738,8 +2738,11 @@ def _token_count(value: Any) -> int | None:
 
 
 def _upstream_interruption(error: dict[str, Any]) -> bool:
-    kind = str(error.get("type") or error.get("code") or "").lower()
-    return kind in {
+    # A generic type (e.g. api_error) can accompany a specific status code.
+    # Unknown failures and refusals must still clear any partial content.
+    kinds = {str(error.get(key) or "").strip().lower() for key in ("type", "code")}
+    kinds -= {"", "error", "api_error"}
+    return bool(kinds) and kinds <= {
         "500",
         "502",
         "503",

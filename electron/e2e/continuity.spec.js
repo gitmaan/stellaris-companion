@@ -19,6 +19,20 @@ async function withApp(backend, run) {
   } finally { if (app) await app.close(); await backend.stop(); await fs.rm(profile, { recursive: true, force: true }) }
 }
 async function manual(page) { await page.evaluate(() => window.electronAPI.saveSettings({ chronicleRefreshMode: 'manual' })); await page.reload(); await expect(page.getByPlaceholder('HOW CAN WE HELP?')).toBeEnabled() }
+async function installVisibilityShim(page) {
+  await page.evaluate(() => {
+    if (window.__e2eVisibilityShimInstalled) return
+    let visibilityState = 'visible'
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibilityState })
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => visibilityState !== 'visible' })
+    window.__setE2EVisibilityState = (nextState) => {
+      visibilityState = nextState
+      document.dispatchEvent(new Event('visibilitychange'))
+      window.dispatchEvent(new Event(nextState === 'visible' ? 'focus' : 'blur'))
+    }
+    window.__e2eVisibilityShimInstalled = true
+  })
+}
 
 test('Advisor restores saved chats, preserves New Chat history and keeps source dates', async () => {
   const backend = createMockChronicleBackend({ chatResponse: 'Build two science ships, then survey the nearby chokepoint. Keep an alloy reserve before committing to another colony.' })
@@ -237,6 +251,7 @@ test('an earlier edit and undo pause automatic era updates until explicit refres
     const before = backend.getChronicleRequests().length
     backend.setHealth({ chronicle_configured: false })
     await page.reload()
+    await installVisibilityShim(page)
     await page.getByRole('button', { name: /Chronicle/i }).click()
     await expect(review).toBeVisible()
     const refresh = era.getByRole('button', { name: 'Refresh with AI' })
@@ -244,9 +259,11 @@ test('an earlier edit and undo pause automatic era updates until explicit refres
     await expect(era).toContainText('Old teaser.')
     backend.setHealth({ chronicle_configured: true })
     await expect(refresh).toBeEnabled({ timeout: 12000 })
-    await page.locator('button[aria-controls="page-chat"]').click()
+    await page.evaluate(() => window.__setE2EVisibilityState('hidden'))
     backend.advanceCampaign()
     await expect(page.locator('.status-bar')).toContainText('2208.01.01')
+    await page.evaluate(() => window.__setE2EVisibilityState('visible'))
+    await page.locator('button[aria-controls="page-chat"]').click()
     await page.getByRole('button', { name: /Chronicle/i }).click()
     await expect(review).toBeVisible()
     await expect(era).toContainText('Old teaser.')
@@ -260,17 +277,65 @@ test('an earlier edit and undo pause automatic era updates until explicit refres
 
 test('a manually protected era explains review without offering to overwrite it', async () => {
   const backend = createMockChronicleBackend({
-    chapters, currentEra: { context_stale: true, manual_edit_locked: true },
+    chapters,
+    currentEra: {
+      context_stale: true,
+      manual_edit_locked: true,
+      narrative: 'Protected custom prose.',
+      sections: null,
+    },
   })
   await withApp(backend, async page => {
+    await manual(page)
     await page.getByRole('button', { name: /Chronicle/i }).click()
     const era = page.locator('#current-era')
     await expect(era).toContainText('Your edits to this era are protected.')
     await expect(era.getByRole('button', { name: 'Refresh with AI' })).toHaveCount(0)
     await era.getByRole('button', { name: 'Dismiss', exact: true }).click()
     await expect(era).not.toContainText('earlier chapter changed')
-    await expect(era).toContainText('Old teaser.')
+    await expect(era).toContainText('Protected custom prose.')
+    backend.advanceCampaign()
+    await expect(page.locator('.status-bar')).toContainText('2208.01.01')
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await page.waitForTimeout(400)
     expect(backend.getChronicleRequests()).toHaveLength(0)
+  })
+})
+
+test('a protected stale era still runs visible and hidden automatic refreshes without overwriting its text', async () => {
+  const backend = createMockChronicleBackend({
+    chapters,
+    currentEra: {
+      context_stale: true,
+      manual_edit_locked: true,
+      narrative: 'Protected custom prose.',
+      sections: null,
+    },
+  })
+  await withApp(backend, async page => {
+    await installVisibilityShim(page)
+    await page.getByRole('button', { name: /Chronicle/i }).click()
+    const era = page.locator('#current-era')
+    await expect(era).toContainText('Your edits to this era are protected.')
+    await expect(era.getByRole('button', { name: 'Refresh with AI' })).toHaveCount(0)
+    await backend.waitForChronicleRequest(request => request.chapter_only === false && !request.force_refresh)
+    const firstVisibleAt = Date.now()
+    await expect(era).toContainText('Protected custom prose.')
+    await page.evaluate(() => window.__setE2EVisibilityState('hidden'))
+    await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe('hidden')
+    backend.advanceCampaign()
+    await backend.waitForChronicleRequest(request => request.chapter_only === true && !request.force_refresh)
+    await expect(era).toContainText('Protected custom prose.')
+    const waitForResumeWindow = 2100 - (Date.now() - firstVisibleAt)
+    if (waitForResumeWindow > 0) await page.waitForTimeout(waitForResumeWindow)
+    await page.evaluate(() => window.__setE2EVisibilityState('visible'))
+    await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe('visible')
+    await backend.waitForChronicleRequest((_request, requests) => (
+      requests.length >= 3 && requests.at(-1).chapter_only === false && !requests.at(-1).force_refresh
+    ))
+    await expect(page.getByText('Story covers through 2208.01.01')).toBeVisible()
+    await expect(era).toContainText('Protected custom prose.')
+    await expect(era).not.toContainText('Updated after visible refresh.')
   })
 })
 
@@ -375,7 +440,8 @@ test('reopening an event preserves edits and Stop keeps both event drafts above 
     await input.press('Enter')
     await expect(page.getByText('Reviewing the first signal.', { exact: true })).toBeVisible()
     await page.locator('.composer-stop').click()
-    await expect(input).toBeEnabled()
+    // Drafting is allowed during streaming. Wait for cancellation before resending.
+    await expect(page.locator('.composer-stop')).toHaveCount(0)
     await expect(input).toHaveValue('Edited first question')
     await input.fill('Revised after stopping')
     await input.press('Enter')

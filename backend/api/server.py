@@ -131,6 +131,15 @@ class ChronicleEventReference(BaseModel):
     summary: str = Field(min_length=1, max_length=1000)
     language: str = Field(min_length=1, max_length=16)
 
+    @field_validator("language")
+    @classmethod
+    def _normalize_language(cls, value: str) -> str:
+        from backend.core.language import normalize_language
+
+        if not value.strip():
+            raise ValueError("Language cannot be blank")
+        return normalize_language(value)
+
 
 class ChatRequest(BaseModel):
     """Request body for /api/chat endpoint."""
@@ -1435,7 +1444,12 @@ def create_app() -> FastAPI:
             try:
                 if hasattr(companion, "ask_precomputed_with_context"):
                     source = companion.capture_advisor_source(save_id=save_id)
-                    if db is not None and save_id and not stateless_public:
+                    if (
+                        db is not None
+                        and save_id
+                        and not stateless_public
+                        and not body.chronicle_event
+                    ):
                         story_context, source_snapshot_id = StoryContinuity(
                             db
                         ).capture_advisor_context(
@@ -1495,6 +1509,7 @@ def create_app() -> FastAPI:
                     db is not None
                     and save_id
                     and not stateless_public
+                    and not body.chronicle_event
                     and StoryContinuity(db).context(save_id, language=output_language)["revision"]
                     != story_context["revision"]
                 ):
@@ -1747,7 +1762,9 @@ def create_app() -> FastAPI:
             if cached_reply is None and hasattr(companion, "capture_advisor_source"):
                 try:
                     preflight_source = companion.capture_advisor_source(save_id=save_id)
-                    if db is not None and save_id:
+                    if body.chronicle_event:
+                        _event_advisor_source(db, preflight_source, body)
+                    elif db is not None and save_id:
                         StoryContinuity(db).capture_advisor_context(
                             save_id,
                             source_hash=preflight_source.source_hash,
@@ -1878,7 +1895,7 @@ def create_app() -> FastAPI:
                     restored = [] if body.stateless_public else None
                     if hasattr(companion, "capture_advisor_source"):
                         source = companion.capture_advisor_source(save_id=save_id)
-                        if db is not None and save_id:
+                        if db is not None and save_id and not body.chronicle_event:
                             story_context, source_snapshot_id = StoryContinuity(
                                 db
                             ).capture_advisor_context(
@@ -1994,6 +2011,7 @@ def create_app() -> FastAPI:
                         if (
                             db is not None
                             and save_id
+                            and not body.chronicle_event
                             and StoryContinuity(db).context(save_id, language=output_language)[
                                 "revision"
                             ]
