@@ -20,6 +20,7 @@ function createFakeMainEnv({
   dev = false,
   canOpen = () => true,
   emitBoundsOnSetBounds = 'sync',
+  roundBounds = bounds => bounds,
 } = {}) {
   const storeData = new Map()
   if (savedPosition !== undefined) storeData.set('compactPosition', savedPosition)
@@ -89,7 +90,7 @@ function createFakeMainEnv({
     show() { this._visible = true; this.showCalls += 1 }
     hide() { this._visible = false }
     focus() { this.focusCalls += 1 }
-    getBounds() { return { ...this._bounds } }
+    getBounds() { return roundBounds({ ...this._bounds }) }
     setBounds(next) {
       const prev = this._bounds
       this._bounds = { ...next }
@@ -312,6 +313,29 @@ test('auto layout does not overwrite saved panel position, while manual drags st
   assert.equal(corrupt.createdWindows.length, 1)
   assert.equal(corrupt.createdWindows[0].getBounds().width, 480)
   corrupt.advisor.destroy()
+})
+
+test('fractional display rounding does not accumulate on resize or reopen', () => {
+  const env = createFakeMainEnv({
+    platform: 'win32',
+    roundBounds: b => ({ ...b, x: b.x - 1, width: b.width + 4, height: b.height + 1 }),
+  })
+  env.advisor.open()
+  const win = env.createdWindows[0]
+  const initial = win.getBounds()
+  env.sendAction(win, { type: 'ready' })
+  for (const focus of [1, 2, 3]) {
+    if (focus > 1) env.advisor.open()
+    env.sendSnapshot(focus, { revision: 'rev', ack: 0, draft: '' })
+    env.sendAction(win, { type: 'presented', focus })
+    assert.deepEqual(win.getBounds(), initial)
+    env.sendAction(win, { type: 'resize', height: 320 })
+    assert.deepEqual(win.getBounds(), { ...initial, height: 321 })
+    env.sendAction(win, { type: 'resize', height: 136 })
+    assert.deepEqual(win.getBounds(), initial)
+    env.sendAction(win, { type: 'dismiss' })
+  }
+  env.advisor.destroy()
 })
 
 test('re-summoning an already open pinned panel focuses directly without dropping edits', () => {

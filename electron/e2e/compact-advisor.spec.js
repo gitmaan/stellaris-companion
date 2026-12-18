@@ -23,11 +23,12 @@ async function capture(app, page, name) {
   await fs.writeFile(path.join(process.env.COMPACT_PROOF, name + '.png'), Buffer.from(png, 'base64'))
 }
 
-async function openPanel({ app, page, ask }) {
-  const pending = app.waitForEvent('window', { timeout: 7000 })
+async function openPanel({ app, page, ask }, { hideMain = false } = {}) {
+  // Configure the preference while the renderer is visible. Once in the
+  // tray, the shortcut runs entirely in the main process.
   await page.evaluate(() => window.electronAPI.compact.preference(true))
-  await ask()
-  const panel = await pending
+  if (hideMain) await (await app.browserWindow(page)).evaluate(w => w.hide())
+  const [panel] = await Promise.all([app.waitForEvent('window', { timeout: 7000 }), ask()])
   await expect(panel.locator('main')).toBeVisible()
   return panel
 }
@@ -42,8 +43,7 @@ test('compact Ask and full chat share a draft and one hidden stream through Stop
     await page.locator('.settings-sections select').selectOption('window-controls')
     await expect(page.getByRole('button', { name: 'Try compact window' })).toBeVisible()
     await capture(app, page, 'shortcuts')
-    await main.evaluate(w => w.hide())
-    const panel = await openPanel(context)
+    const panel = await openPanel(context, { hideMain: true })
     const compact = panel.locator('textarea')
     const win = await app.browserWindow(panel)
     await expect.poll(() => win.evaluate(w => w.isVisible())).toBe(true)
@@ -357,8 +357,7 @@ test('re-summoning a pinned panel preserves edits and blocks unintended reload o
   await withAdvisor(async context => {
     const { app, page, input, ask, backend } = context
     const main = await app.browserWindow(page)
-    await main.evaluate(w => w.hide())
-    const panel = await openPanel(context)
+    const panel = await openPanel(context, { hideMain: true })
     const win = await app.browserWindow(panel)
     const field = panel.locator('textarea')
     const pin = panel.locator('[aria-pressed]')
@@ -442,15 +441,13 @@ test('returning to an already saved reply clears its recovered question without 
 test('a hidden owner streams intermediate text even when its timers are throttled', async () => {
   let delta
   await withAdvisor(async context => {
-    const { app, page } = context
-    const main = await app.browserWindow(page)
-    await main.evaluate(w => w.hide())
-    const panel = await openPanel(context)
+    const { page } = context
     await page.evaluate(() => {
       Object.defineProperty(document, 'hidden', { configurable: true, value: true })
       const schedule = window.setTimeout
       window.setTimeout = (callback, ms, ...args) => schedule(callback, ms === 32 ? 5000 : ms, ...args)
     })
+    const panel = await openPanel(context, { hideMain: true })
     const field = panel.locator('textarea')
     await field.fill('Review energy')
     await field.press('Enter')

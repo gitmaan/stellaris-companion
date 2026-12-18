@@ -112,6 +112,7 @@ function registerCompactAdvisor({
   let moved
   let layingOut = false
   let lastBounds = null
+  let lastLayout = null
 
   const selected = () => store.get('askAdvisorCompact', false) === true
   function notify(message) {
@@ -137,6 +138,7 @@ function registerCompactAdvisor({
     ready = false
     layingOut = false
     lastBounds = null
+    lastLayout = null
     if (current && !current.isDestroyed()) current.destroy()
   }
   function fallback() {
@@ -156,9 +158,21 @@ function registerCompactAdvisor({
       return screen.getPrimaryDisplay().workArea
     }
   }
+  // On fractional Windows displays, setBounds followed by getBounds can
+  // return a wider rectangle. Reusing that width grows the panel on every
+  // resize or reopen. Keep requested values until the OS or user changes them.
+  function logicalBounds(win) {
+    const bounds = win.getBounds()
+    if (lastLayout) {
+      for (const key of Object.keys(lastLayout.requested)) {
+        if (bounds[key] === lastLayout.actual[key]) bounds[key] = lastLayout.requested[key]
+      }
+    }
+    return bounds
+  }
   function layout() {
     if (!panel || panel.isDestroyed()) return
-    const bounds = panel.getBounds()
+    const bounds = logicalBounds(panel)
     const area = getWorkArea(bounds)
     const scale = getScale()
     const next = panelBounds(area, bounds, height, scale)
@@ -172,6 +186,7 @@ function registerCompactAdvisor({
       layingOut = true
       try {
         panel.setBounds(next)
+        lastLayout = { requested: next, actual: panel.getBounds() }
       } finally {
         layingOut = false
       }
@@ -204,6 +219,7 @@ function registerCompactAdvisor({
       else if (typeof win.setMenu === 'function') win.setMenu(null)
     }
     panel = win
+    lastLayout = { requested: initial, actual: win.getBounds() }
     const web = win.webContents
     web.session.setPermissionRequestHandler((_wc, _permission, callback) => callback(false))
     web.session.setPermissionCheckHandler(() => false)
@@ -229,13 +245,13 @@ function registerCompactAdvisor({
     function remember() {
       if (layingOut || panel !== win || win.isDestroyed() || !active || shown !== active) return
       if (typeof win.isVisible === 'function' && !win.isVisible()) return
-      const current = win.getBounds()
+      const current = logicalBounds(win)
       if (lastBounds && current.x === lastBounds.x && current.y === lastBounds.y && current.width === lastBounds.width) return
       clearTimeout(moved)
       moved = setTimeout(() => {
         if (layingOut || panel !== win || win.isDestroyed() || !active || shown !== active) return
         if (typeof win.isVisible === 'function' && !win.isVisible()) return
-        const { x, y, width } = win.getBounds()
+        const { x, y, width } = logicalBounds(win)
         if (lastBounds && x === lastBounds.x && y === lastBounds.y && width === lastBounds.width) return
         lastBounds = { x, y, width }
         store.set('compactPosition', { x, y, width })
