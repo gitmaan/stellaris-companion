@@ -45,6 +45,7 @@ function createFakeMainEnv({
   const mainWindow = {
     isDestroyed: () => false,
     webContents: {
+      backgroundThrottling: true,
       isDestroyed: () => false,
       send: (channel, payload) => ownerMessages.push({ channel, payload }),
     },
@@ -152,6 +153,7 @@ function createFakeMainEnv({
 
   return {
     advisor,
+    mainWindow,
     store,
     storeSets,
     ownerMessages,
@@ -318,6 +320,25 @@ test('auto layout does not overwrite saved panel position, while manual drags st
   assert.equal(corrupt.createdWindows.length, 1)
   assert.equal(corrupt.createdWindows[0].getBounds().width, 480)
   corrupt.advisor.destroy()
+})
+
+test('the owner stays responsive only during compact use and restores throttling on fallback', () => {
+  const env = createFakeMainEnv({ platform: 'win32' })
+  const owner = env.mainWindow.webContents
+  env.advisor.open()
+  assert.equal(owner.backgroundThrottling, false)
+  env.sendSnapshot(1, null)
+  assert.equal(env.openFullCount, 1)
+  assert.equal(owner.backgroundThrottling, true)
+  env.advisor.open()
+  env.advisor.open()
+  assert.equal(owner.backgroundThrottling, false)
+  env.advisor.hide()
+  assert.equal(owner.backgroundThrottling, true)
+  owner.backgroundThrottling = false
+  env.advisor.open()
+  env.advisor.destroy()
+  assert.equal(owner.backgroundThrottling, false)
 })
 
 test('Windows dismissal yields focus before hiding without overriding an outside click', () => {

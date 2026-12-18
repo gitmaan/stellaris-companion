@@ -59,12 +59,16 @@ function App() {
     // Chronicle owns chapter finalization while gameplay is in the foreground.
     // Activate that service on minimize even if the reader has not been opened.
     const ensureBackgroundChronicle = () => {
-      if (document.visibilityState !== 'hidden') return
+      if (document.visibilityState !== 'hidden' && !window.electronAPI?.isWindowHidden()) return
       setMountedTabs(previous => previous.has('chronicle') ? previous : new Set([...previous, 'chronicle']))
     }
     ensureBackgroundChronicle()
     document.addEventListener('visibilitychange', ensureBackgroundChronicle)
-    return () => document.removeEventListener('visibilitychange', ensureBackgroundChronicle)
+    const unsubscribe = window.electronAPI?.onWindowVisibilityChanged(ensureBackgroundChronicle)
+    return () => {
+      unsubscribe?.()
+      document.removeEventListener('visibilitychange', ensureBackgroundChronicle)
+    }
   }, [])
   const [settingsTarget, setSettingsTarget] = useState({ id: 'ai-setup', request: 0 })
   const openAISetup = (id = 'ai-setup') => {

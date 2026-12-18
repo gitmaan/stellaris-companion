@@ -47,6 +47,8 @@ test('compact Ask and full chat share a draft and one hidden stream through Stop
     const compact = panel.locator('textarea')
     const win = await app.browserWindow(panel)
     await expect.poll(() => win.evaluate(w => w.isVisible())).toBe(true)
+    expect(await main.evaluate(w => w.webContents.backgroundThrottling)).toBe(false)
+    expect(await page.evaluate(() => window.electronAPI.isWindowHidden())).toBe(true)
     await expect(compact).toBeFocused()
     await expect(compact).toHaveValue('What should I change before expanding my fleet?')
     await capture(app, panel, 'draft')
@@ -65,6 +67,7 @@ test('compact Ask and full chat share a draft and one hidden stream through Stop
     await compact.press('Escape')
     await expect.poll(() => win.evaluate(w => w.isVisible())).toBe(false)
     expect(await main.evaluate(w => w.isVisible())).toBe(false)
+    expect(await main.evaluate(w => w.webContents.backgroundThrottling)).toBe(true)
     await ask()
     await expect(compact).toBeFocused()
     await expect(compact).toHaveValue('Keep this follow-up')
@@ -77,6 +80,7 @@ test('compact Ask and full chat share a draft and one hidden stream through Stop
     expect(backend.getChatRequests()[1].request_id).toBe(first.request_id)
     await panel.getByRole('button', { name: 'Open full chat' }).click()
     await expect(input).toBeFocused()
+    expect(await page.evaluate(() => window.electronAPI.isWindowHidden())).toBe(false)
     await expect(input).toHaveValue('Keep this follow-up')
     await expect(page.locator('.composer-stop')).toBeVisible()
     await capture(app, page, 'return')
@@ -461,4 +465,25 @@ test('a hidden owner streams intermediate text even when its timers are throttle
     delta('Surveying')
     return true
   } })
+})
+
+test('a responsive hidden owner keeps Chronicle in chapter-only mode', async () => {
+  await withAdvisor(async context => {
+    const { app, page, tab, backend } = context
+    await tab('chronicle')
+    await backend.waitForChronicleRequest(request => !request.chapter_only)
+    await expect(page.locator('#current-era')).toBeVisible()
+    const main = await app.browserWindow(page)
+    const panel = await openPanel(context, { hideMain: true })
+    expect(await main.evaluate(w => w.webContents.backgroundThrottling)).toBe(false)
+    const before = backend.getChronicleRequests().length
+    backend.advanceCampaign()
+    await backend.waitForChronicleRequest((_, requests) => requests.length > before)
+    const updates = backend.getChronicleRequests().slice(before)
+    expect(updates.every(request => request.chapter_only && !request.force_refresh)).toBe(true)
+    const win = await app.browserWindow(panel)
+    await panel.keyboard.press('Escape')
+    await expect.poll(() => win.evaluate(w => w.isVisible())).toBe(false)
+    expect(await main.evaluate(w => w.webContents.backgroundThrottling)).toBe(true)
+  }, {}, { chronicleRefreshMode: 'balanced' })
 })

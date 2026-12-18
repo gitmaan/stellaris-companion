@@ -49,6 +49,11 @@ createManagedListener('backend-status', (status) => {
   latestBackendStatus = status
 })
 
+// A hidden owner can report a visible document while Compact Advisor keeps
+// its renderer awake. Remember native hides even before Chronicle mounts.
+let hiddenByWindow = false
+createManagedListener('window-visibility-changed', visible => { hiddenByWindow = !visible })
+
 // A newly created window can receive the tray command before React subscribes.
 let pendingAdvisorFocus
 let focusAdvisor
@@ -321,6 +326,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // Native window visibility & ergonomics
   getWindowVisible: () => ipcRenderer.invoke('window:get-visible'),
+  isWindowHidden: () => hiddenByWindow,
   onWindowVisibilityChanged: (callback) => createManagedListener('window-visibility-changed', callback),
   compact: {
     preference: value => ipcRenderer.invoke('compact:preference', value),

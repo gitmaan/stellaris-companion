@@ -499,6 +499,7 @@ declare global {
       onDiscordAuthRequired: (callback: (data: { reason: string }) => void) => () => void
       // Native window visibility & ergonomics
       getWindowVisible: () => Promise<boolean>
+      isWindowHidden: () => boolean
       onWindowVisibilityChanged: (callback: (visible: boolean) => void) => () => void
       compact: {
         preference: (enabled?: boolean) => Promise<boolean>

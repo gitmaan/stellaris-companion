@@ -113,6 +113,7 @@ function registerCompactAdvisor({
   let layingOut = false
   let lastBounds = null
   let lastLayout = null
+  let unthrottledOwner = null
 
   const selected = () => store.get('askAdvisorCompact', false) === true
   function notify(message) {
@@ -125,6 +126,10 @@ function registerCompactAdvisor({
     clearTimeout(timer)
     clearTimeout(moved)
     if (active) notify({ type: 'close', focus: active })
+    if (unthrottledOwner && !unthrottledOwner.isDestroyed()) {
+      unthrottledOwner.backgroundThrottling = true
+    }
+    unthrottledOwner = null
     active = shown = 0
     state = null
     pinned = false
@@ -292,6 +297,13 @@ function registerCompactAdvisor({
     // draft from the previous campaign while the controller is catching up.
     timer = setTimeout(fallback, 5000)
     try {
+      // The tray window still owns the live composer. Chromium can suspend
+      // its first render after hide, starving the panel of its initial state.
+      const owner = getMain()?.webContents
+      if (owner?.backgroundThrottling) {
+        owner.backgroundThrottling = false
+        unthrottledOwner = owner
+      }
       if (!panel) create()
       notify({ type: 'open', focus: active })
     } catch {

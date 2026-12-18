@@ -110,7 +110,8 @@ function arePlaythroughsEquivalent(a: Playthrough[], b: Playthrough[]): boolean 
 }
 
 function isDocumentVisible(): boolean {
-  return typeof document === 'undefined' || document.visibilityState === 'visible'
+  return typeof document === 'undefined' ||
+    (document.visibilityState === 'visible' && !window.electronAPI?.isWindowHidden())
 }
 
 function getProviderName(provider: string | null, t: TFunction): string {
@@ -838,7 +839,11 @@ function ChroniclePage({
 
     document.addEventListener('visibilitychange', handleVisible)
     window.addEventListener('focus', handleVisible)
+    const unsubscribe = window.electronAPI?.onWindowVisibilityChanged(visible => {
+      if (visible) handleVisible()
+    })
     return () => {
+      unsubscribe?.()
       document.removeEventListener('visibilitychange', handleVisible)
       window.removeEventListener('focus', handleVisible)
     }
