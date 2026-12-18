@@ -88,7 +88,10 @@ test('native Ask takes input from another process and returns focus on Escape', 
       const pin = panel.locator('button[aria-pressed]')
       await pin.click()
       await expect(pin).toHaveAttribute('aria-pressed', 'true')
-      await background.evaluate(w => w.focus())
+      // Windows can deny focus requests from a background process. Exercise
+      // the user's click back into the other app on the isolated desktop.
+      if (windows) ps('clickFixture', String(panelId), String(target))
+      else await background.evaluate(w => w.focus())
       await expect.poll(active).toBe(target)
       const win = await app.browserWindow(panel)
       expect(await win.evaluate(w => w.isVisible() && w.isAlwaysOnTop())).toBe(true)
