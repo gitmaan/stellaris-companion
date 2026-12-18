@@ -21,6 +21,7 @@ from backend.core.chronicle_store import (
     source_events,
 )
 from backend.core.json_utils import json_dumps
+from backend.core.language import normalize_language
 
 if TYPE_CHECKING:
     from backend.core.database import GameDatabase
@@ -103,6 +104,7 @@ class StoryContinuity:
         self, save_id: str, *, snapshot_id: int | None = None, language: str = "en"
     ) -> dict[str, Any]:
         """Shared read boundary for native Advisor, Chronicle, MCP and the archive UI."""
+        normalized_language = normalize_language(language)
         with self.db._lock:
             row = self.db.execute(
                 "SELECT * FROM story_continuations WHERE save_id=?", (save_id,)
@@ -119,7 +121,7 @@ class StoryContinuity:
             for part in json.loads(row["history_json"]):
                 if not self._visible(part["save_id"]):
                     continue
-                archive = (part.get("archives") or {}).get(language) or {}
+                archive = (part.get("archives") or {}).get(normalized_language) or {}
                 parts.append(
                     {
                         "save_id": part["save_id"],
@@ -135,7 +137,7 @@ class StoryContinuity:
                         "discussions": [
                             turn
                             for turn in part.get("discussions", [])
-                            if turn["language"] == language
+                            if normalize_language(turn.get("language")) == normalized_language
                         ],
                     }
                 )
@@ -331,7 +333,11 @@ class StoryContinuity:
         latest = self.db.get_snapshot_range_for_save(save_id).get("last_snapshot_id")
         _, all_superseded = self.db.get_snapshot_timeline(save_id=save_id)
         for row in self.db.execute(
-            "SELECT * FROM advisor_turns WHERE save_id=? ORDER BY created_at DESC", (save_id,)
+            """SELECT * FROM advisor_turns
+               WHERE save_id=?
+                 AND json_extract(response_json, '$.chronicle_event') IS NULL
+               ORDER BY created_at DESC""",
+            (save_id,),
         ).fetchall():
             turn_date = game_date_key(row["game_date"])
             if turn_date is None or turn_date > date:

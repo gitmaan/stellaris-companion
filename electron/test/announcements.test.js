@@ -24,6 +24,19 @@ function service(store, version = '1.1.0') {
   return createAnnouncementsService({ app: { getVersion: () => version }, store })
 }
 
+test('illustrated release announcements match the stable version and its article', () => {
+  for (const item of require('../../announcements.json').announcements) {
+    if (!item.id.startsWith('whats-new-')) continue
+    const version = item.id.slice('whats-new-'.length)
+    assert.equal(item.minVersion, version)
+    assert.equal(item.maxVersion, version)
+    assert.equal(item.link.url, 'https://galacticfilingcabinet.com/changelog/stellaris-companion-' + version.replaceAll('.', '-'))
+    const data = feed({ ...item, publishedAt: '2020-01-01T00:00:00Z' })
+    assert.equal(filterAnnouncements(data, version).length, 1)
+    assert.equal(filterAnnouncements(data, version + '-beta.1').length, 0)
+  }
+})
+
 test('a release feedback campaign is offered only to its stable version during its active window', async (t) => {
   const now = Date.now()
   const current = announcement('release-feedback', {

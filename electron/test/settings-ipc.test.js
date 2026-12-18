@@ -216,3 +216,49 @@ test('provider IPC binds stored custom keys to origin, isolates local providers,
     )
   }
 })
+
+test('provider saves ignore unrelated drafts, empty fields, masks and inactive OAuth handles', async () => {
+  for (const googleApiKey of ['typed-and-unverified', '', '****...****']) {
+    const app = setup()
+    const original = { ...app.state }
+    await app.invoke('save-settings', {
+      advisorProvider: 'deepseek', deepSeekApiKey: ' verified ',
+      googleApiKey, customProviderApiKey: 'stale', openRouterApiKey: '',
+      openRouterCredentialId: 'expired',
+    })
+    assert.deepEqual(app.state, { ...original, advisorProvider: 'deepseek', deepSeekApiKey: 'verified' })
+    const checked = await app.invoke('advisor-provider:test-model', { provider: 'gemini' })
+    assert.equal(checked.apiKey, original.googleApiKey)
+    await app.invoke('save-settings', { advisorProvider: 'gemini', googleApiKey: '' })
+    assert.equal(app.state.googleApiKey, original.googleApiKey)
+    await app.invoke('save-settings', { googleApiKey: '' })
+    assert.equal(app.state.googleApiKey, '')
+  }
+})
+
+test('an expired browser approval cannot change the working provider or model', async () => {
+  const app = setup()
+  const original = { ...app.state }
+  await assert.rejects(app.invoke('save-settings', {
+    advisorProvider: 'openrouter', openRouterCredentialId: 'expired', advisorModel: 'test:free',
+  }), /Expired/)
+  assert.deepEqual(app.state, original)
+})
+
+test('Gemini model checks pass saved routing mode and honor explicit probe overrides without saving them', async () => {
+  const app = setup()
+  app.state.modelRoutingMode = 'conserve'
+  for (const channel of ['advisor-provider:list-models', 'advisor-provider:test-model']) {
+    const savedRoute = await app.invoke(channel, { provider: 'gemini', apiKey: '****...****' })
+    assert.equal(savedRoute.modelRoutingMode, 'conserve')
+    const explicitOverride = await app.invoke(channel, {
+      provider: 'gemini',
+      apiKey: '****...****',
+      modelRoutingMode: 'quality_first',
+    })
+    assert.equal(explicitOverride.modelRoutingMode, 'quality_first')
+    assert.equal(app.state.modelRoutingMode, 'conserve')
+    const nonGemini = await app.invoke(channel, { provider: 'deepseek', apiKey: '****...****' })
+    assert.equal('modelRoutingMode' in nonGemini, false)
+  }
+})

@@ -14,6 +14,7 @@ const {
   normalizeProviderBaseUrl,
   parseStoredCustomApiKey,
   resolveBoundCustomApiKey,
+  selectGeminiRouteModels,
   serializeBoundCustomApiKey,
   testAdvisorModel,
 } = require('../main/advisorProviders')
@@ -448,11 +449,15 @@ test('empty model responses never pass the setup check', async () => {
 test('model discovery preserves prices without treating unknown pricing as free', async () => {
   const result = await discoverAdvisorModels({ provider: 'openrouter', apiKey: 'secret', fetchImpl: async () => ({ ok: true, text: async () => JSON.stringify({ data: [
     { id: 'paid', pricing: { prompt: '0.00000025', completion: '0.0000015' } },
-    { id: 'unknown' }, { id: 'free', pricing: { prompt: '0', completion: '0' } },
+    { id: 'unknown' }, { id: 'free', pricing: { prompt: '0', completion: '0', request: '0' } },
+    { id: 'flat:free', pricing: { prompt: '0', completion: '0', request: '0.1' } },
+    { id: 'reasoning:free', pricing: { prompt: '0', completion: '0', internal_reasoning: '0.1' } },
+    { id: 'blank:free', pricing: { prompt: ' ', completion: false } },
   ] }) }) })
   assert.deepEqual(result.models[0].pricing, { inputPerMillion: 0.25, outputPerMillion: 1.5 })
   assert.equal(result.models[1].pricing, undefined)
   assert.deepEqual(result.models[2].pricing, { inputPerMillion: 0, outputPerMillion: 0 })
+  for (const model of result.models.slice(3)) assert.equal(model.pricing, undefined)
 })
 
 
@@ -568,7 +573,7 @@ test('bound custom API keys are isolated from local providers and destination or
   }), '')
 })
 
-test('custom key persistence binds origin, preserves keys on switch/locked keychain, and clears only on origin change for bound provider', () => {
+test('custom key persistence binds origin, preserves keys on switch/locked keychain, and detaches on origin change', () => {
   assert.deepEqual(computeCustomApiKeyUpdate({
     settings: {
       advisorProvider: 'custom',
@@ -605,7 +610,7 @@ test('custom key persistence binds origin, preserves keys on switch/locked keych
     prevKeyProvider: 'custom',
   }), { action: 'keep' })
 
-  // Changing custom base URL origin while staying on bound provider clears stored key
+  // Changing custom base URL origin while staying on bound provider preserves the original binding
   assert.deepEqual(computeCustomApiKeyUpdate({
     settings: {
       advisorProvider: 'custom',
@@ -616,7 +621,7 @@ test('custom key persistence binds origin, preserves keys on switch/locked keych
     prevBaseUrl: 'https://api.openai.com/v1',
     prevOrigin: 'https://api.openai.com',
     prevKeyProvider: 'custom',
-  }), { action: 'clear' })
+  }), { action: 'keep' })
 
   // Switching provider from custom to ollama preserves ciphertext (isolation prevents cross-provider leak)
   assert.deepEqual(computeCustomApiKeyUpdate({
@@ -731,7 +736,7 @@ test('custom key survives saving settings after switching to a non-custom provid
     settings: { advisorProvider: 'custom', customProviderApiKey: '' },
     prevProvider: 'custom',
     ...stored,
-  }), { action: 'clear' })
+  }), { action: 'keep' })
 
   // Removing a locked key (shown as '...') still clears it.
   assert.deepEqual(computeCustomApiKeyUpdate({
@@ -741,6 +746,19 @@ test('custom key survives saving settings after switching to a non-custom provid
     prevOrigin: '',
     storedKeyUnreadable: true,
   }), { action: 'clear' })
+})
+
+test('only key-only removal clears a detached secret and a missing origin cannot take a key', () => {
+  for (const prevProvider of ['custom', 'gemini', 'lm_studio']) {
+    const previous = { prevProvider, prevBaseUrl: 'https://new.example/v1', prevOrigin: 'https://old.example' }
+    assert.deepEqual(computeCustomApiKeyUpdate({ ...previous, settings: { customProviderApiKey: '' } }), { action: 'clear' })
+    assert.deepEqual(computeCustomApiKeyUpdate({
+      ...previous, settings: { advisorBaseUrl: 'https://new.example/v1', customProviderApiKey: '' },
+    }), { action: 'keep' })
+  }
+  assert.throws(() => computeCustomApiKeyUpdate({
+    settings: { advisorProvider: 'custom', advisorBaseUrl: '', customProviderApiKey: 'fixture' },
+  }), /valid server address/)
 })
 
 test('DeepSeek preset normalizes aliases and pins the base URL against overrides', () => {
@@ -1050,4 +1068,221 @@ test('DeepSeek auth and billing errors map to error codes and redact echoed keys
     assert.equal(testResult.error.includes('ds-super-secret'), false)
     assert.match(testResult.error, /\[redacted\]/)
   }
+})
+
+test('Gemini checks a Hydrogen-only key and excludes preview, deprecated and non-text models', async () => {
+  const calls = []
+  const fetchImpl = async (url, options) => {
+    if (url.includes('?pageSize=')) return Response.json({ models: [
+      { name: 'models/gemini-4-hydrogen-preview', supportedGenerationMethods: ['generateContent'] },
+      { name: 'models/gemini-4-hydrogen', displayName: 'Deprecated', supportedGenerationMethods: ['generateContent'] },
+      { name: 'models/gemini-4-flash', supportedGenerationMethods: ['embedContent'] },
+      { name: 'models/gemini-4-hydrogen', supportedGenerationMethods: ['generateContent'] },
+    ] })
+    calls.push({ url, body: JSON.parse(options.body) })
+    return Response.json({ candidates: [{ content: { parts: [{ text: '{"status":"ok"}' }] } }] })
+  }
+  const result = await testAdvisorModel({ provider: 'gemini', apiKey: 'fixture', fetchImpl })
+  assert.equal(result.chronicleReady, true)
+  assert.equal(calls.length, 1)
+  assert.ok(calls[0].url.endsWith('/gemini-4-hydrogen:generateContent'))
+  assert.equal(calls[0].body.generationConfig.thinkingConfig.thinkingLevel, 'LOW')
+})
+
+test('Gemini routing probe follows quality_first (Flash then Lite), conserve (Lite only), and Hydrogen-only fallback', async () => {
+  const fullCatalog = [
+    { name: 'models/gemini-3.8-flash', supportedGenerationMethods: ['generateContent'] },
+    { name: 'models/gemini-3.5-flash-lite', supportedGenerationMethods: ['generateContent'] },
+    { name: 'models/gemini-3.1-flash-lite', supportedGenerationMethods: ['generateContent'] },
+    { name: 'models/gemini-4-hydrogen', supportedGenerationMethods: ['generateContent'] },
+  ]
+  const flashOnlyCatalog = [
+    { name: 'models/gemini-3.8-flash', supportedGenerationMethods: ['generateContent'] },
+  ]
+  const flashAndHydrogenCatalog = [
+    { name: 'models/gemini-3.8-flash', supportedGenerationMethods: ['generateContent'] },
+    { name: 'models/gemini-4-hydrogen', supportedGenerationMethods: ['generateContent'] },
+  ]
+  const liteOnlyCatalog = [
+    { name: 'models/gemini-3.5-flash-lite', supportedGenerationMethods: ['generateContent'] },
+  ]
+  const hydrogenOnlyCatalog = [
+    { name: 'models/gemini-4-hydrogen', supportedGenerationMethods: ['generateContent'] },
+  ]
+
+  assert.deepEqual(selectGeminiRouteModels(fullCatalog, 'quality_first'), {
+    routingMode: 'quality_first',
+    candidates: ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'],
+    alternateRoutingMode: undefined,
+  })
+  assert.deepEqual(selectGeminiRouteModels(fullCatalog, 'conserve'), {
+    routingMode: 'conserve',
+    candidates: ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'],
+    alternateRoutingMode: undefined,
+  })
+  assert.deepEqual(selectGeminiRouteModels(flashOnlyCatalog, 'conserve'), {
+    routingMode: 'conserve',
+    candidates: [],
+    alternateRoutingMode: 'quality_first',
+  })
+  assert.deepEqual(selectGeminiRouteModels(flashAndHydrogenCatalog, 'conserve'), {
+    routingMode: 'conserve',
+    candidates: [],
+    alternateRoutingMode: 'quality_first',
+  })
+  assert.deepEqual(selectGeminiRouteModels(liteOnlyCatalog, 'quality_first'), {
+    routingMode: 'quality_first',
+    candidates: ['gemini-3.5-flash-lite'],
+    alternateRoutingMode: undefined,
+  })
+  assert.deepEqual(selectGeminiRouteModels(hydrogenOnlyCatalog, 'conserve'), {
+    routingMode: 'conserve',
+    candidates: ['gemini-4-hydrogen'],
+    alternateRoutingMode: undefined,
+  })
+
+  // quality_first probes Flash first when both Flash and Lite exist.
+  const qualityCalls = []
+  const qualityOk = await testAdvisorModel({
+    provider: 'gemini',
+    apiKey: 'secret',
+    modelRoutingMode: 'quality_first',
+    fetchImpl: async url => {
+      if (url.includes('?pageSize=')) return Response.json({ models: fullCatalog })
+      qualityCalls.push(url)
+      return Response.json({ candidates: [{ content: { parts: [{ text: '{"status":"ok"}' }] } }] })
+    },
+  })
+  assert.equal(qualityOk.ok, true)
+  assert.equal(qualityOk.model, 'gemini-3.8-flash')
+  assert.equal(qualityOk.routingMode, 'quality_first')
+  assert.deepEqual(qualityCalls, ['https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent'])
+
+  // quality_first falls back to Lite if Flash is rate limited (429), matching backend routing.
+  const fallbackCalls = []
+  const qualityFallback = await testAdvisorModel({
+    provider: 'gemini',
+    apiKey: 'secret',
+    modelRoutingMode: 'quality_first',
+    fetchImpl: async url => {
+      if (url.includes('?pageSize=')) return Response.json({ models: fullCatalog })
+      fallbackCalls.push(url)
+      if (url.includes('/gemini-3.8-flash:generateContent')) {
+        return Response.json({ error: { message: 'Quota exceeded' } }, { status: 429 })
+      }
+      return Response.json({ candidates: [{ content: { parts: [{ text: '{"status":"ok"}' }] } }] })
+    },
+  })
+  assert.equal(qualityFallback.ok, true)
+  assert.equal(qualityFallback.model, 'gemini-3.5-flash-lite')
+  assert.deepEqual(fallbackCalls, [
+    'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent',
+  ])
+
+  // conserve probes Lite only when both Flash and Lite exist.
+  const conserveCalls = []
+  const conserveOk = await testAdvisorModel({
+    provider: 'gemini',
+    apiKey: 'secret',
+    modelRoutingMode: 'conserve',
+    fetchImpl: async url => {
+      if (url.includes('?pageSize=')) return Response.json({ models: fullCatalog })
+      conserveCalls.push(url)
+      return Response.json({ candidates: [{ content: { parts: [{ text: '{"status":"ok"}' }] } }] })
+    },
+  })
+  assert.equal(conserveOk.ok, true)
+  assert.equal(conserveOk.model, 'gemini-3.5-flash-lite')
+  assert.equal(conserveOk.routingMode, 'conserve')
+  assert.deepEqual(conserveCalls, ['https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent'])
+
+  // conserve with a Flash-only (or Flash + Hydrogen) catalog fails without silently switching or probing.
+  for (const models of [flashOnlyCatalog, flashAndHydrogenCatalog]) {
+    const generateCalls = []
+    const unavailable = await testAdvisorModel({
+      provider: 'gemini',
+      apiKey: 'secret',
+      modelRoutingMode: 'conserve',
+      fetchImpl: async url => {
+        if (url.includes('?pageSize=')) return Response.json({ models })
+        generateCalls.push(url)
+        return Response.json({ candidates: [{ content: { parts: [{ text: '{"status":"ok"}' }] } }] })
+      },
+    })
+    assert.equal(unavailable.ok, false)
+    assert.equal(unavailable.errorCode, 'PROVIDER_MODEL_NOT_FOUND')
+    assert.equal(unavailable.routingMode, 'conserve')
+    assert.equal(unavailable.alternateRoutingMode, 'quality_first')
+    assert.match(unavailable.error, /Flash-Lite.*unavailable.*Flash/i)
+    assert.deepEqual(generateCalls, [])
+  }
+
+  // Explicit quality_first check on the same Flash-only catalog succeeds.
+  const explicitFlash = await testAdvisorModel({
+    provider: 'gemini',
+    apiKey: 'secret',
+    modelRoutingMode: 'quality_first',
+    fetchImpl: async url => url.includes('?pageSize=')
+      ? Response.json({ models: flashOnlyCatalog })
+      : Response.json({ candidates: [{ content: { parts: [{ text: '{"status":"ok"}' }] } }] }),
+  })
+  assert.equal(explicitFlash.ok, true)
+  assert.equal(explicitFlash.model, 'gemini-3.8-flash')
+  assert.equal(explicitFlash.routingMode, 'quality_first')
+
+  // Hydrogen-only catalog works under conserve as well (neither Flash nor Lite exists).
+  const hydrogenConserve = await testAdvisorModel({
+    provider: 'gemini',
+    apiKey: 'secret',
+    modelRoutingMode: 'conserve',
+    fetchImpl: async url => url.includes('?pageSize=')
+      ? Response.json({ models: hydrogenOnlyCatalog })
+      : Response.json({ candidates: [{ content: { parts: [{ text: '{"status":"ok"}' }] } }] }),
+  })
+  assert.equal(hydrogenConserve.ok, true)
+  assert.equal(hydrogenConserve.model, 'gemini-4-hydrogen')
+})
+
+test('OpenRouter discovery keeps known token prices for null optional fees', async () => {
+  const result = await discoverAdvisorModels({
+    provider: 'openrouter',
+    apiKey: 'secret',
+    fetchImpl: async () => Response.json({
+      data: [
+        {
+          id: 'paid-null-request',
+          pricing: { prompt: '0.00000025', completion: '0.0000015', request: null, internal_reasoning: null },
+        },
+        {
+          id: 'null-request:free',
+          context_length: 32768,
+          architecture: { output_modalities: ['text'] },
+          pricing: { prompt: '0', completion: '0', request: null },
+        },
+        {
+          id: 'null-reasoning:free',
+          context_length: 32768,
+          architecture: { output_modalities: ['text'] },
+          pricing: { prompt: '0', completion: '0', request: '0', internal_reasoning: null },
+        },
+        {
+          id: 'confirmed-zero:free',
+          context_length: 32768,
+          architecture: { output_modalities: ['text'] },
+          pricing: { prompt: '0', completion: '0', request: '0', internal_reasoning: '0' },
+        },
+        {
+          id: 'positive-plus-null:free',
+          pricing: { prompt: '0', completion: '0', request: '0.05', internal_reasoning: null },
+        },
+      ],
+    }),
+  })
+  assert.equal(result.ok, true)
+  assert.deepEqual(result.models[0].pricing, { inputPerMillion: 0.25, outputPerMillion: 1.5 })
+  assert.deepEqual(result.models[1].pricing, { inputPerMillion: 0, outputPerMillion: 0 })
+  assert.deepEqual(result.models[2].pricing, { inputPerMillion: 0, outputPerMillion: 0 })
+  assert.deepEqual(result.models[3].pricing, { inputPerMillion: 0, outputPerMillion: 0 })
+  assert.equal(result.models[4].pricing, undefined)
 })

@@ -83,6 +83,7 @@ function AnnouncementCard({
   onDismiss,
 }: AnnouncementCardProps) {
   const { t, i18n } = useTranslation()
+  const release130 = announcement.id === 'whats-new-1.3.0'
   const config = SEVERITY_CONFIG[announcement.severity] || SEVERITY_CONFIG.info
 
   return (
@@ -105,10 +106,10 @@ function AnnouncementCard({
           </div>
 
           <h4 className="font-display text-sm text-text-primary tracking-wide mb-1">
-            {announcement.title}
+            {release130 ? t('update.release130Title') : announcement.title}
           </h4>
           <p className="font-mono text-xs text-text-secondary leading-relaxed">
-            {announcement.body}
+            {release130 ? t('update.release130Body') : announcement.body}
           </p>
 
           {announcement.link && (
@@ -118,7 +119,7 @@ function AnnouncementCard({
               rel="noopener noreferrer"
               className={`inline-flex items-center gap-1 mt-2 font-mono text-xs ${config.text} hover:underline`}
             >
-              {announcement.link.label}
+              {release130 ? t('update.seeWhatsNew') : announcement.link.label}
               <span className="text-[10px]">&rarr;</span>
             </a>
           )}

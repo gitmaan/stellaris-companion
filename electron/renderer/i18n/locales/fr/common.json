@@ -64,7 +64,11 @@
       "send": "ENVOYER",
       "label": "Poser une question au conseiller",
       "stop": "Arrêter",
-      "stopGenerating": "Arrêter la génération de la réponse"
+      "stopGenerating": "Arrêter la génération de la réponse",
+      "compact": "Votre question…",
+      "eventScope": "Cet événement uniquement",
+      "returnToCampaign": "Revenez à cette campagne pour envoyer la question",
+      "returnToDraft": "Retour au brouillon"
     },
     "message": {
       "latency": "LATENCE : {{seconds}}s",
@@ -86,7 +90,9 @@
       "tokenUsageCachedRecovered": "Jetons (dernière tentative) : {{input}} entrée ({{cached}} en cache) · {{output}} sortie",
       "streaming": "Diffusion en cours",
       "stopped": "Réponse arrêtée — non enregistrée dans l'historique.",
-      "stoppedEmpty": "Réponse arrêtée avant la réception du texte."
+      "stoppedEmpty": "Réponse arrêtée avant la réception du texte.",
+      "interrupted": "Réponse interrompue. Réessayez pour poser à nouveau la question.",
+      "resourceEstimate": "{{resource}} à ce rythme · {{stock}} ÷ {{deficit}}/mois ≈ {{duration}}"
     },
     "errors": {
       "briefingNotReady": "Le conseiller analyse encore votre sauvegarde. Reessayez dans {{seconds}} secondes.",
@@ -264,7 +270,7 @@
     "publish": {
       "eyebrow": "Partager // Registre public",
       "title": "Partager la chronique",
-      "subtitle": "Creez un lien public et soumettez-le aux archives pour verification, sans ouvrir de compte. Rien n'est envoye avant confirmation.",
+      "subtitle": "Toute personne ayant le lien public peut lire le récit. Après examen, il pourra aussi apparaître dans les archives et les résultats de recherche.",
       "close": "Fermer la fenetre de publication",
       "checking": "Verification de la publication...",
       "defaultTitle": "La chronique de {{empireName}}",
@@ -275,7 +281,7 @@
       "discoverable": "Demander la decouverte publique",
       "discoverableHelp": "Apres verification, l'histoire peut rejoindre les archives et les moteurs de recherche.",
       "privacyTitle": "Ce qui sera partage",
-      "privacyStoryOnly": "Le titre, le nom de l'empire, la langue et le texte des chapitres affiches ici.",
+      "privacyStoryOnly": "Le titre, le nom de l’empire, la langue et le récit de l’aperçu.",
       "privacyNoSave": "Jamais le fichier de sauvegarde, son chemin, la cle API, les prompts ou les details du fournisseur d'IA.",
       "privacyKey": "Une cle de gestion aleatoire est chiffree sur cet appareil pour modifier ou supprimer l'histoire.",
       "privacyLearnMore": "Fonctionnement des mises a jour et de la suppression",
@@ -297,7 +303,16 @@
       "confirmRemove": "Confirmer la suppression definitive",
       "removing": "Suppression...",
       "cancel": "Fermer",
-      "unavailable": "La publication de chroniques n'est pas disponible dans cette session."
+      "unavailable": "La publication de chroniques n'est pas disponible dans cette session.",
+      "preview": "Aperçu du récit",
+      "fields": "Champs exacts partagés (JSON)",
+      "includeEra": "Inclure l’ère en cours, encore inachevée",
+      "eraRequired": "Incluez cette ère ou attendez qu’un chapitre soit terminé.",
+      "refreshStatus": "Vérifier le statut en ligne",
+      "audienceUnlisted": "Toute personne ayant le lien peut lire ce récit. Il reste exclu des archives et des résultats de recherche.",
+      "tooLarge": "Ce récit est trop long pour être publié. Essayez de retirer l’ère en cours.",
+      "chapterLimit": "Pour partager le chapitre {{number}}, limitez « {{field}} » à {{limit}} caractères.",
+      "invalid": "Impossible de préparer le récit. Vérifiez le titre et le texte des chapitres."
     },
     "content": {
       "title": "Les chroniques de {{empireName}}",
@@ -323,7 +338,11 @@
       "sourceEventsPartial": "Affichage de {{shown}} sur {{total}} événements enregistrés pour ce chapitre.",
       "sourceEventsEmpty": "Aucun événement source n'est associé à ce chapitre.",
       "sourceEventsReconstructed": "Reconstitué à partir de l'historique de campagne enregistré pour la période de ce chapitre.",
-      "sourceEventsStale": "Ce chapitre a changé depuis son chargement. Actualisez la Chronique pour voir ses événements sources les plus récents."
+      "sourceEventsStale": "Ce chapitre a changé depuis son chargement. Actualisez la Chronique pour voir ses événements sources les plus récents.",
+      "eraReview": "Un chapitre précédent a changé. Relisez cette ère avant de la partager.",
+      "eraProtected": "Un chapitre précédent a changé. Vos modifications de cette ère sont protégées.",
+      "refreshEra": "Actualiser avec l’IA",
+      "eventPrompt": "Que signifiait cet événement pour nous le {{date}} ? {{event}}"
     },
     "narrator": {
       "title": "Narrateur",
@@ -459,7 +478,8 @@
       "updates": "MISES A JOUR LOGICIELLES",
       "diagnostics": "DIAGNOSTIC",
       "mcpRelay": "RELAIS MCP",
-      "window": "FENÊTRE ET RACCOURCIS"
+      "window": "FENÊTRE ET RACCOURCIS",
+      "appearance": "AFFICHAGE ET LANGUE"
     },
     "panels": {
       "geminiAccess": "ACCES AU MODELE GEMINI",
@@ -544,7 +564,10 @@
       "signalConnecting": "SIGNAL : CONNEXION",
       "signalReconnecting": "SIGNAL : RECONNEXION",
       "signalDisconnected": "SIGNAL : DÉCONNECTÉ",
-      "signalError": "SIGNAL : ERREUR"
+      "signalError": "SIGNAL : ERREUR",
+      "relayReady": "Discord connecté",
+      "aiReady": "Conseiller configuré · Campagne prête",
+      "aiNeeded": "Connectez un fournisseur d’IA pour utiliser /ask."
     },
     "feedback": {
       "label": "RAPPORT SYSTEME",
@@ -596,11 +619,8 @@
       "otherProviderLabel": "PIÈCES THERMIQUES",
       "providerGroups": {
         "gemini": "Gemini",
-        "geminiTag": "CONFIGURATION LA PLUS FACILE",
         "local": "SUR CE PERIPHERIQUE",
-        "localTag": "PRIVÉ PAR DÉFAUT",
-        "other": "Prestataire en ligne",
-        "otherTag": "plus de choix"
+        "other": "Prestataire en ligne"
       },
       "selected": "SELECTIONNE",
       "apiKeyLabel": "CLÉ API OPENROUTER",
@@ -798,6 +818,9 @@
       "advisorOnly": "Enregistré pour le conseiller. La Chronique peut nécessiter un autre modèle.",
       "saveFailed": "Impossible d’enregistrer la configuration IA. Réessayez.",
       "cancelled": "Connexion annulée. La configuration enregistrée est inchangée.",
+      "detachedKey": "Votre clé enregistrée est liée à un autre serveur. Elle ne sera pas envoyée ici.",
+      "geminiQuotaUnavailable": "Cette clé Gemini permet d’utiliser {{available}}, mais ne donne pas accès à {{current}}.",
+      "resumeChronicle": "Réactiver les mises à jour automatiques de la chronique ({{mode}})",
       "browserTimeout": "Délai de connexion dépassé. Reconnectez OpenRouter.",
       "browserFailed": "Impossible de terminer la connexion. Réessayez ou utilisez une clé API.",
       "details": "Détails techniques",
@@ -819,11 +842,11 @@
       "routes": {
         "companion": {
           "title": "Discuter dans Companion",
-          "description": "Configurez le conseiller intégré. Nous vous aidons à choisir un fournisseur d’IA."
+          "description": "Avec votre compte, clé API ou modèle local."
         },
         "relay": {
           "title": "Connecter votre application d’IA",
-          "description": "Utilisez MCP Relay pour discuter de votre campagne dans Claude Desktop, ChatGPT pour ordinateur ou une autre application compatible. Aucune clé API requise dans Companion."
+          "description": "Pas besoin de clé API dans Companion."
         }
       },
       "selectedNotListed": "Ce modèle ne figure pas dans le dernier catalogue reçu. Votre sélection est conservée. Testez le modèle avant de le remplacer.",
@@ -831,9 +854,17 @@
       "latestStableModel": "{{name}} (dernière version stable)",
       "latestStableDetails": "Actuellement {{model}}. Suit automatiquement les versions stables de cette famille ; les tarifs peuvent changer.",
       "geminiStableUpdates": "Gemini utilise automatiquement les derniers modèles stables Flash et Flash-Lite disponibles pour votre clé. Flash est recommandé pour les conseils ; choisissez Flash-Lite dans les paramètres pour des réponses plus rapides.",
-      "customUrlKeyHint": "Les clés API enregistrées sont liées à cette adresse serveur. Changer de serveur efface la clé enregistrée.",
-      "customUrlKeyCleared": "Adresse serveur modifiée. La clé API enregistrée a été effacée — saisissez une clé pour ce serveur si nécessaire.",
-      "customKeyNeedsReentry": "Votre clé API personnalisée enregistrée doit être saisie de nouveau pour la lier à cette adresse serveur."
+      "customUrlKeyHint": "Les clés enregistrées fonctionnent uniquement sur le serveur où elles ont été vérifiées.",
+      "customUrlKeyCleared": "Serveur modifié. Saisissez une clé pour ce serveur si nécessaire.",
+      "customKeyNeedsReentry": "Votre clé API personnalisée enregistrée doit être saisie de nouveau pour la lier à cette adresse serveur.",
+      "automatic": "Modèle automatique",
+      "configured": "Configuré",
+      "needsAttention": "Connexion à vérifier",
+      "change": "Modifier",
+      "reconnect": "Reconnecter",
+      "geminiModels": "Comment Gemini choisit le modèle",
+      "backToSummary": "Retour au résumé",
+      "discardChanges": "Annuler les modifications"
     },
     "textSizeHint": "CMD/CTRL +/-/0",
     "themes": {
@@ -857,7 +888,10 @@
       "hotkeyConflict": "Impossible d’enregistrer ce raccourci. Une autre application l’utilise peut-être déjà.",
       "inAppShortcuts": "RACCOURCIS DE L’APPLICATION",
       "inAppShortcutsHelp": "Ctrl/Cmd+1 Conseiller · Ctrl/Cmd+2 Chronique · Ctrl/Cmd+3 Config · Ctrl/Cmd+N Nouvelle discussion · Ctrl/Cmd +/-/0 Taille du texte",
-      "hotkeyReserved": "Ce raccourci entre en conflit avec un raccourci système ou de saisie standard. Choisissez une autre combinaison, comme Ctrl+Shift+S ou Alt+F9."
+      "hotkeyReserved": "Ce raccourci entre en conflit avec un raccourci système ou de saisie standard. Choisissez une autre combinaison, comme Ctrl+Shift+S ou Alt+F9.",
+      "askShortcut": "RACCOURCI DU CONSEILLER",
+      "askHelp": "Revenez au brouillon depuis toute application. Vous choisissez quand l’envoyer.",
+      "hotkeyInUse": "Ce raccourci est déjà utilisé dans Companion. Choisissez-en un autre."
     },
     "donate": {
       "label": "DONNER UNE SAUVEGARDE",
@@ -869,6 +903,9 @@
     "installingBody": "Application de la mise a jour et relance. Cela peut prendre un moment sur macOS.",
     "readyBody": "Une nouvelle version est prete a installer. Redemarrez l'app pour appliquer la mise a jour.",
     "whatsNew": "Nouveautes",
+    "seeWhatsNew": "Voir les nouveautés",
+    "release130Title": "Nouveautés de la version 1.3.0",
+    "release130Body": "Épinglez la fenêtre compacte du conseiller à côté de Stellaris pour voir combien de temps dureront vos réserves. Découvrez comment l’ouvrir avec un raccourci clavier.",
     "downloading": "Telechargement",
     "applying": "Application de la mise a jour...",
     "checking": "Recherche de mises a jour...",
@@ -915,7 +952,7 @@
       "title": "Bienvenue dans Stellaris Companion",
       "body": "Choisissez votre fournisseur d’IA, puis associez vos sauvegardes Stellaris.",
       "stepTitle": "Premier contact",
-      "description": "Connectez votre conseiller. Trouvez vos sauvegardes."
+      "description": "Obtenez des conseils pour votre dernière sauvegarde."
     },
     "ai": {
       "frameTitle": "CHOISIR VOTRE IA",
@@ -975,12 +1012,23 @@
     },
     "completionError": "Impossible de terminer la configuration. Réessayez.",
     "slim": {
+      "keyRejected": "{{provider}} a refusé cette clé. Vérifiez-la ou créez-en une autre.",
+      "nextMove": "Quel est votre prochain coup ?",
+      "hydrogen": "À défaut de Flash et Flash-Lite, Companion peut utiliser Gemini 4 Hydrogen. Les limites et tarifs de Google s’appliquent.",
+      "freeAlternative": "Essayer un modèle gratuit avec OpenRouter",
+      "priorities": "Que faire maintenant ? Classez trois priorités pour mon empire et indiquez la première étape pour chacune.",
+      "briefing": "Demander mon premier bilan",
+      "latestSave": "Dernière sauvegarde",
+      "routerPrivacy": "OpenRouter transmet les données utiles de votre campagne au fournisseur du modèle.",
+      "chooseOwn": "Choisir un modèle · Frais possibles",
+      "freeUnavailable": "Aucun modèle gratuit ne dispose du contexte nécessaire. Réessayez plus tard ou changez de fournisseur.",
+      "freeDetails": "Utilisation limitée. La Chronique se met à jour manuellement.",
+      "tryFree": "Se connecter et utiliser un modèle gratuit",
       "connectAdvisor": "Connectez votre conseiller",
       "connectProvider": "Connecter {{provider}}",
-      "recommended": "Recommandé",
-      "planHint": "Abonnement ChatGPT · Sans clé API",
-      "chatgptDisclosure": "Les données pertinentes de votre campagne sont envoyées à OpenAI lors de vos demandes.",
-      "otherOptions": "Autres options",
+      "chatgptDisclosure": "Utilise votre forfait ou vos crédits. OpenAI reçoit les données utiles de votre campagne.",
+      "planHint": "Sans clé API",
+      "browserHintShort": "Connexion par navigateur · Modèles gratuits",
       "customEndpoint": "Point de terminaison personnalisé",
       "localModels": "Modèles locaux",
       "localApps": "Ollama · LM Studio",
@@ -1023,13 +1071,13 @@
       "noSavesHint": "Choisissez votre dossier de sauvegardes Stellaris ou configurez-le plus tard.",
       "chooseFolder": "Choisir un dossier",
       "browseError": "Impossible d’ouvrir le sélecteur de dossier. Réessayez.",
-      "cloudDisclosure": "Les données pertinentes de votre campagne sont envoyées à {{provider}} lors de vos demandes.",
+      "cloudDisclosure": "Le test de la clé peut coûter des crédits. {{provider}} reçoit des données de campagne pour les conseils et la Chronique.",
       "foundCount_many": "{{count}} sauvegardes trouvées",
       "openRouterSignIn": "Se connecter avec OpenRouter",
       "loadingSettings": "Chargement de votre connexion enregistrée…",
       "settingsLoadError": "Impossible de charger votre connexion enregistrée. Réessayez ou configurez-la plus tard pour conserver vos paramètres actuels.",
       "advisorOnlyTitle": "Conseiller prêt, Chronique limitée",
-      "advisorOnlyHint": "Vous pouvez utiliser ce modèle dès maintenant pour le Conseiller et choisir un modèle à sortie structurée pour la Chronique plus tard dans les Paramètres.",
+      "advisorOnlyHint": "Ce modèle permet de discuter. La Chronique passera en mise à jour manuelle et pourrait nécessiter un autre modèle.",
       "useForAdvisorOnly": "Utiliser uniquement pour le Conseiller"
     }
   },
@@ -1071,7 +1119,8 @@
       "disconnected": "Déconnecté",
       "notConfigured": "Non configuré",
       "quit": "Quitter",
-      "alwaysOnTop": "Toujours au premier plan"
+      "alwaysOnTop": "Toujours au premier plan",
+      "askAdvisor": "Interroger le conseiller"
     },
     "dialogs": {
       "selectSaveFolder": "Choisir le dossier des sauvegardes Stellaris",
@@ -1085,6 +1134,18 @@
     "crash": {
       "title": "Stellaris Companion a planté",
       "message": "Une erreur inattendue s’est produite dans l’application."
+    },
+    "discord": {
+      "generic": "Vérifiez Stellaris Companion sur votre ordinateur, puis réessayez.",
+      "expired": "La demande a expiré avant de parvenir au conseiller. Réessayez.",
+      "noSave": "Chargez ou sauvegardez votre partie dans Stellaris, puis réessayez.",
+      "starting": "Companion prépare votre campagne. Réessayez dans quelques secondes.",
+      "setup": "Ouvrez les réglages IA de Stellaris Companion et vérifiez la connexion au fournisseur.",
+      "limit": "La limite d’utilisation de l’IA est atteinte. Patientez ou vérifiez votre utilisation dans Companion.",
+      "timeout": "Le conseiller a mis trop de temps à répondre. Posez une question plus courte ou vérifiez l’application de bureau.",
+      "long": "Raccourcissez votre question et réessayez.",
+      "changed": "La campagne ou le récit a changé. Vérifiez la campagne active et réessayez.",
+      "unavailable": "Votre fournisseur d’IA est temporairement indisponible. Réessayez plus tard."
     }
   },
   "recovery": {
@@ -1304,7 +1365,8 @@
     "earlierMessages": "Messages précédents",
     "latestMessages": "Revenir aux derniers",
     "updateStory": "Actualiser l’histoire",
-    "earlierSave": "Une sauvegarde antérieure est chargée. Votre histoire enregistrée est conservée."
+    "earlierSave": "Une sauvegarde antérieure est chargée. Votre histoire enregistrée est conservée.",
+    "basedOnEvent": "Événement consigné · {{date}}"
   },
   "visualQuality": {
     "retry": "Réessayer",
@@ -1395,7 +1457,15 @@
   },
   "window": {
     "pinAria": "Épingler la fenêtre au premier plan",
-    "unpinAria": "Détacher la fenêtre du premier plan"
+    "unpinAria": "Détacher la fenêtre du premier plan",
+    "askOpens": "Ouverture du conseiller",
+    "full": "Conversation complète",
+    "compact": "Fenêtre compacte",
+    "preview": "Essayer la fenêtre compacte",
+    "pin": "Épingler",
+    "openFull": "Ouvrir la conversation complète",
+    "answerDate": "Réponse du {{date}}",
+    "keepOpen": "Garder cette fenêtre ouverte en changeant d’application"
   },
   "donate": {
     "title": "Donner une sauvegarde",

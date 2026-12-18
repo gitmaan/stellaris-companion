@@ -109,6 +109,7 @@ export interface Settings {
   customProviderApiKey: string
   customProviderApiKeySet: boolean
   customApiKeyNeedsReentry?: boolean
+  customApiKeyDetached?: boolean
   secretStorageAvailable: boolean
   secretStorageReadFailed?: boolean
   secretStorageBackend: string | null
@@ -131,6 +132,7 @@ export interface Settings {
   uiScale: number
   uiTheme: UiTheme
   chronicleRefreshMode: ChronicleRefreshMode
+  pausedChronicleMode?: 'balanced' | 'enhanced' | null
   modelRoutingMode: ModelRoutingMode
   language: LanguageSetting
   resolvedLanguage: ResolvedLanguage
@@ -196,6 +198,9 @@ export function useSettings(): UseSettingsResult {
         customProviderApiKey: loaded.customProviderApiKey || '',
         customProviderApiKeySet: !!loaded.customProviderApiKeySet,
         customApiKeyNeedsReentry: !!loaded.customApiKeyNeedsReentry,
+        customApiKeyDetached: !!loaded.customApiKeyDetached,
+        pausedChronicleMode: loaded.pausedChronicleMode === 'balanced' || loaded.pausedChronicleMode === 'enhanced'
+          ? loaded.pausedChronicleMode : null,
         updateChannel: normalizeUpdateChannel(loaded.updateChannel),
         secretStorageAvailable: loaded.secretStorageAvailable === true,
         secretStorageReadFailed: loaded.secretStorageReadFailed === true,
@@ -226,41 +231,10 @@ export function useSettings(): UseSettingsResult {
     setError(null)
 
     try {
-      await window.electronAPI.saveSettings(newSettings)
-
-      // Update local state with new values
-      // For masked secrets, if a new value was provided (not masked), update the "Set" flag
-      setSettings((prev) => {
-        if (!prev) return null
-
-        const updated = { ...prev, ...newSettings }
-
-        // If googleApiKey was changed (not masked), update the Set flag
-        if (newSettings.googleApiKey !== undefined && !newSettings.googleApiKey.includes('...')) {
-          updated.googleApiKeySet = !!newSettings.googleApiKey
-        }
-
-        if (newSettings.openRouterApiKey !== undefined && !newSettings.openRouterApiKey.includes('...')) {
-          updated.openRouterApiKeySet = !!newSettings.openRouterApiKey
-        }
-
-        if (newSettings.deepSeekApiKey !== undefined && !newSettings.deepSeekApiKey.includes('...')) {
-          updated.deepSeekApiKeySet = !!newSettings.deepSeekApiKey
-        }
-
-        if (newSettings.customProviderApiKey !== undefined && !newSettings.customProviderApiKey.includes('...')) {
-          updated.customProviderApiKeySet = !!newSettings.customProviderApiKey
-          updated.customApiKeyNeedsReentry = false
-        }
-
-        // If discordToken was changed (not masked), update the Set flag
-        if (newSettings.discordToken !== undefined && !newSettings.discordToken.includes('...')) {
-          updated.discordTokenSet = !!newSettings.discordToken
-        }
-
-        return updated
-      })
-
+      const result = await window.electronAPI.saveSettings(newSettings)
+      if (!result.success) throw new Error('Settings could not be saved')
+      // Use the masked, normalized snapshot, never the submitted draft or an OAuth handle.
+      await loadSettings()
       return true
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to save settings')
@@ -268,7 +242,7 @@ export function useSettings(): UseSettingsResult {
     } finally {
       setSaving(false)
     }
-  }, [])
+  }, [loadSettings])
 
   const showFolderDialog = useCallback(async (): Promise<string | null> => {
     if (!window.electronAPI) {

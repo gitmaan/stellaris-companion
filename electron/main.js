@@ -31,7 +31,7 @@ const {
   getSaveDirCandidates: resolvePlatformSaveDirCandidates,
   selectDefaultSaveDir,
 } = require('./main/savePaths')
-const { DEFAULT_WINDOW_BOUNDS, sanitizeWindowBounds } = require('./main/windowBounds')
+const { DEFAULT_WINDOW_BOUNDS, sanitizeWindowBounds, recoverWindowBounds } = require('./main/windowBounds')
 const {
   normalizeAlwaysOnTop,
   validateGlobalShortcutAccelerator,
@@ -57,6 +57,7 @@ const {
   setupAutoUpdater,
   wireAutoUpdaterEvents,
 } = require('./main/updates')
+const { registerCompactAdvisor } = require('./main/compactAdvisor')
 const { registerBackendIpcHandlers } = require('./main/ipc/backend')
 const { registerSettingsIpcHandlers } = require('./main/ipc/settings')
 const { createOpenRouterOAuth } = require('./main/openRouterOAuth')
@@ -195,6 +196,7 @@ const store = createSettingsStore({
     discordEnabled: false,
     alwaysOnTop: false,
     toggleHotkey: '',
+    askAdvisorHotkey: '',
     uiScale: 1,
     uiTheme: 'stellaris-cyan',
     chronicleRefreshMode: 'balanced',
@@ -298,6 +300,19 @@ let backendReadyPromise = null
 let isQuitting = false
 let isQuittingForUpdate = false
 let tray = null
+let pendingAdvisorFocus = false
+let nativeDialogCount = 0
+
+// Queue a single focus request while a native file picker has control.
+async function withNativeDialog(show) {
+  nativeDialogCount++
+  try {
+    return await show()
+  } finally {
+    nativeDialogCount--
+    if (!nativeDialogCount && !isQuitting) deliverAdvisorFocus()
+  }
+}
 let lastTrayStatus = null // Track last status to avoid rebuilding menu unnecessarily
 let backendConfigured = E2E_BACKEND_CONFIGURED
 let lastBackendConnected = false
@@ -564,10 +579,10 @@ function startPythonBackend(settings) {
         mainWindow.webContents.send('backend-status', statusPayload)
 
         if (historyUpgradeError) {
-          dialog.showMessageBox(
+          withNativeDialog(() => dialog.showMessageBox(
             mainWindow,
             buildHistoryUpgradeFailureDialog(historyUpgradeError),
-          ).catch((error) => {
+          )).catch((error) => {
             console.error('Failed to show campaign-history upgrade error:', error)
           })
         }
@@ -1005,7 +1020,15 @@ function setAlwaysOnTopSetting(enabled) {
 
 const globalHotkeyManager = createGlobalHotkeyManager({
   globalShortcut,
+  otherAccelerator: () => askAdvisorHotkey.getStatus().accelerator,
   onTrigger: () => toggleMainWindowVisibility(),
+  isAvailable: () => !E2E_HIDDEN && Boolean(app?.isReady?.()),
+})
+
+const askAdvisorHotkey = createGlobalHotkeyManager({
+  globalShortcut,
+  otherAccelerator: () => globalHotkeyManager.getStatus().accelerator,
+  onTrigger: askAdvisor,
   isAvailable: () => !E2E_HIDDEN && Boolean(app?.isReady?.()),
 })
 
@@ -1019,6 +1042,7 @@ setupAutoUpdater({
 function applyUiScaleToWindow(targetWindow = mainWindow) {
   if (!targetWindow || targetWindow.isDestroyed()) return
   targetWindow.webContents.setZoomFactor(getUiScaleSetting())
+  compactAdvisor.layout()
 }
 
 function stepUiScale(direction) {
@@ -1098,16 +1122,8 @@ function getSettings() {
     && parsedCustomKey.provider === advisorProvider
     && Boolean(currentCustomOrigin)
     && parsedCustomKey.origin === currentCustomOrigin
-  const customApiKeyNeedsReentry = isOriginBoundProvider
-    && (
-      parsedCustomKey.state === 'legacy_unbound'
-      || (
-        parsedCustomKey.state === 'bound'
-        && parsedCustomKey.provider === advisorProvider
-        && Boolean(currentCustomOrigin)
-        && parsedCustomKey.origin !== currentCustomOrigin
-      )
-    )
+  const customApiKeyNeedsReentry = parsedCustomKey.state === 'legacy_unbound'
+  const customApiKeyDetached = parsedCustomKey.state === 'bound' && !boundCustomKeyMatches
   const updateChannel = getUpdateChannelSetting()
 
   return {
@@ -1122,6 +1138,7 @@ function getSettings() {
       : (!customProviderApiKey && store.get(SECRET_STORE_KEYS.customProviderApiKey) ? '...' : ''),
     customProviderApiKeySet: boundCustomKeyMatches,
     customApiKeyNeedsReentry,
+    customApiKeyDetached,
     secretStorageAvailable: secretStorageStatus.persistentEncryptionAvailable,
     secretStorageReadFailed: secretStorageStatus.decryptionFailed,
     secretStorageBackend: secretStorageStatus.backend,
@@ -1141,6 +1158,8 @@ function getSettings() {
     uiScale,
     uiTheme,
     chronicleRefreshMode,
+    pausedChronicleMode: chronicleRefreshMode === 'manual'
+      ? store.get('pausedChronicleMode', null) : null,
     modelRoutingMode,
     language,
     resolvedLanguage,
@@ -1240,12 +1259,6 @@ function saveSettings(settings) {
     store.get('advisorProvider', DEFAULT_ADVISOR_PROVIDER),
   )
   const prevBaseUrl = String(store.get('advisorBaseUrl', '') || '')
-  const rawStoredCustomKey = getSecret(SECRET_STORE_KEYS.customProviderApiKey)
-  const parsedStoredCustomKey = parseStoredCustomApiKey(rawStoredCustomKey)
-  const storedKeyUnreadable = !rawStoredCustomKey
-    && Boolean(store.get(SECRET_STORE_KEYS.customProviderApiKey))
-  const prevOrigin = parsedStoredCustomKey.origin
-  const prevKeyProvider = parsedStoredCustomKey.provider || 'custom'
   const nextProvider = settings.advisorProvider !== undefined
     ? normalizeAdvisorProvider(settings.advisorProvider)
     : prevProvider
@@ -1258,9 +1271,6 @@ function saveSettings(settings) {
     settings,
     prevProvider,
     prevBaseUrl,
-    prevOrigin,
-    prevKeyProvider,
-    storedKeyUnreadable,
   })
 
   if (settings.googleApiKey !== undefined && !settings.googleApiKey.includes('...')) {
@@ -1346,10 +1356,16 @@ function saveSettings(settings) {
   }
 
   if (settings.chronicleRefreshMode !== undefined) {
-    store.set(
-      'chronicleRefreshMode',
-      normalizeChronicleRefreshMode(settings.chronicleRefreshMode),
-    )
+    const mode = normalizeChronicleRefreshMode(settings.chronicleRefreshMode)
+    // Only a provider check can pause automatic updates. A player's explicit
+    // mode choice supersedes the previous preference, including Manual.
+    if (settings.advisorProvider && mode === 'manual') {
+      const previous = getChronicleRefreshModeSetting()
+      if (previous !== 'manual') store.set('pausedChronicleMode', previous)
+    } else {
+      store.delete('pausedChronicleMode')
+    }
+    store.set('chronicleRefreshMode', mode)
   }
 
   if (settings.modelRoutingMode !== undefined) {
@@ -1616,6 +1632,10 @@ function updateTrayMenu() {
         revealMainWindow()
       },
     },
+    {
+      label: tNative('tray.askAdvisor'),
+      click: askAdvisor,
+    },
     ...(campaignLabel
       ? [{
           label: campaignLabel,
@@ -1652,6 +1672,45 @@ function updateTrayMenu() {
   if (IS_E2E) globalThis.__e2eTrayLabels = contextMenu.items.map(item => item.label)
 }
 
+function recoverOffscreenWindow() {
+  if (!mainWindow || mainWindow.isDestroyed() || mainWindow.isMinimized()
+      || mainWindow.isMaximized() || mainWindow.isFullScreen()) return
+  const bounds = recoverWindowBounds(mainWindow.getBounds(), screen.getAllDisplays(), screen.getPrimaryDisplay())
+  if (bounds) mainWindow.setBounds(bounds)
+}
+
+function deliverAdvisorFocus() {
+  if (!pendingAdvisorFocus || !mainWindow || mainWindow.isDestroyed()
+      || mainWindow.webContents.isLoadingMainFrame()) return
+  const deferFocus = nativeDialogCount > 0
+  pendingAdvisorFocus = deferFocus
+  mainWindow.webContents.send('window-ask-advisor', deferFocus)
+}
+
+const compactAdvisor = registerCompactAdvisor({
+  BrowserWindow, ipcMain, screen, store, validateSender, dev: IS_DEV,
+  getMain: () => mainWindow,
+  getScale: getUiScaleSetting,
+  openFull: openFullAdvisor,
+  canOpen: () => !E2E_HIDDEN && !isQuitting && !nativeDialogCount
+    && (E2E_ONBOARDING_COMPLETE || store.get('hasCompletedOnboarding', false))
+    && mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isLoadingMainFrame(),
+})
+
+function askAdvisor() {
+  if (compactAdvisor.selected()) return compactAdvisor.open()
+  openFullAdvisor()
+}
+
+function openFullAdvisor() {
+  if (E2E_HIDDEN || isQuitting) return
+  pendingAdvisorFocus = true
+  // Notify before showing the window, so unread announcements stay in the inbox.
+  // A native picker delays only renderer focus. Bring its window back now.
+  deliverAdvisorFocus()
+  revealMainWindow()
+}
+
 function revealMainWindow() {
   if (E2E_HIDDEN) return
   if (!mainWindow || mainWindow.isDestroyed()) {
@@ -1662,6 +1721,7 @@ function revealMainWindow() {
   if (mainWindow.isMinimized()) {
     mainWindow.restore()
   }
+  recoverOffscreenWindow()
 
   if (!mainWindow.isVisible()) {
     mainWindow.show()
@@ -1743,7 +1803,10 @@ function createWindow() {
     window.on(event, () => publishWindowVisibility(true))
   }
   for (const event of ['hide', 'minimize']) {
-    window.on(event, () => publishWindowVisibility(false))
+    window.on(event, () => {
+      pendingAdvisorFocus = false
+      publishWindowVisibility(false)
+    })
   }
 
   // Remove default menu bar on Windows/Linux (macOS uses system menu bar)
@@ -1843,14 +1906,23 @@ function createWindow() {
     }
   })
 
+  mainWindow.webContents.on('did-start-navigation', (_event, _url, inPlace, mainFrame) => {
+    if (mainFrame && !inPlace) compactAdvisor.destroy()
+  })
+  mainWindow.webContents.on('render-process-gone', compactAdvisor.destroy)
   mainWindow.on('closed', () => {
+    compactAdvisor.destroy()
     mainWindow = null
   })
+
+  // Includes a reload started between a native invocation and renderer startup.
+  mainWindow.webContents.on('did-stop-loading', deliverAdvisorFocus)
 
   // Ensure the renderer always receives at least one status event.
   mainWindow.webContents.on('did-finish-load', () => {
     if (!mainWindow) return
     applyUiScaleToWindow(mainWindow)
+    deliverAdvisorFocus()
     if (lastBackendStatusPayload) {
       mainWindow.webContents.send('backend-status', lastBackendStatusPayload)
     } else {
@@ -1870,6 +1942,7 @@ function createWindow() {
 
 registerBackendIpcHandlers({
   ipcMain,
+  requestStatusReplay: healthCheckManager.requestStatusReplay,
   validateSender,
   callBackendApiEnvelope,
   streamBackendSse: (endpoint, options = {}) => backendClient.streamBackendSse(endpoint, options),
@@ -1965,9 +2038,9 @@ ipcMain.handle('window:set-always-on-top', async (event, payload = {}) => {
   return { ok: true, enabled }
 })
 
-ipcMain.handle('window:get-hotkey-status', async (event) => {
+ipcMain.handle('window:get-hotkey-status', async (event, action) => {
   validateSender(event)
-  return globalHotkeyManager.getStatus()
+  return (action === 'ask' ? askAdvisorHotkey : globalHotkeyManager).getStatus()
 })
 
 ipcMain.handle('window:set-toggle-hotkey', async (event, payload = {}) => {
@@ -1976,6 +2049,13 @@ ipcMain.handle('window:set-toggle-hotkey', async (event, payload = {}) => {
   if (result.ok) {
     store.set('toggleHotkey', result.accelerator)
   }
+  return result
+})
+
+ipcMain.handle('window:set-ask-advisor-hotkey', async (event, payload = {}) => {
+  validateSender(event)
+  const result = askAdvisorHotkey.applyInteractive(payload?.accelerator)
+  if (result.ok) store.set('askAdvisorHotkey', result.accelerator)
   return result
 })
 
@@ -2062,7 +2142,7 @@ registerSettingsIpcHandlers({
   openRouterOAuth,
   ipcMain,
   validateSender,
-  dialog,
+  dialog: { showOpenDialog: (...args) => withNativeDialog(() => dialog.showOpenDialog(...args)) },
   getMainWindow: () => mainWindow,
   getSettings,
   saveSettings,
@@ -2076,7 +2156,7 @@ registerSettingsIpcHandlers({
 registerExportIpcHandlers({
   ipcMain,
   validateSender,
-  dialog,
+  dialog: { showSaveDialog: (...args) => withNativeDialog(() => dialog.showSaveDialog(...args)) },
   getMainWindow: () => mainWindow,
   app,
   shell,
@@ -2376,6 +2456,10 @@ app.whenReady().then(async () => {
   phaseStart = logTiming('Create window', phaseStart)
 
   globalHotkeyManager.applyOnStartup(getToggleHotkeySetting())
+  askAdvisorHotkey.applyOnStartup(store.get('askAdvisorHotkey', ''))
+  screen.on('display-removed', recoverOffscreenWindow)
+  screen.on('display-removed', compactAdvisor.layout)
+  screen.on('display-metrics-changed', compactAdvisor.layout)
 
   if (!IS_E2E || process.env.E2E_ENABLE_TRAY === '1') {
     createTray()
@@ -2465,16 +2549,13 @@ app.whenReady().then(async () => {
   })
 })
 
-app.on('will-quit', () => {
-  globalHotkeyManager.dispose()
-})
-
 let quitCleanupStarted = false
-app.on('before-quit', (event) => {
+function disposeAppServices() {
   if (quitCleanupStarted) return
   quitCleanupStarted = true
   clearInterval(reportSaveCleanup)
   globalHotkeyManager.dispose()
+  askAdvisorHotkey.dispose()
   isQuitting = true
   backendCrashRecovery.cancel()
   chatgptService.close()
@@ -2483,31 +2564,31 @@ app.on('before-quit', (event) => {
   discordOAuth.cancel()
   healthCheckManager.setIsQuitting(true)
 
+  announcementsService.stopPolling()
+  if (tray) {
+    tray.destroy()
+    tray = null
+  }
+}
+
+// An updater restart can be cancelled after before-quit. Keep the tray,
+// shortcuts and provider connections usable until the restart is committed.
+app.on('will-quit', disposeAppServices)
+app.on('before-quit', (event) => {
+  compactAdvisor.destroy()
   if (isQuittingForUpdate) {
-    announcementsService.stopPolling()
-    if (tray) {
-      tray.destroy()
-      tray = null
-    }
-    // Keep updater-driven restart path unblocked (prepareForUpdateQuit already awaited stop).
     stopPythonBackend().catch(() => {})
     return
   }
-
-  announcementsService.stopPolling()
+  event.preventDefault()
+  if (quitCleanupStarted) return
+  disposeAppServices()
 
   // Ensure backend shutdown completes (esp. on Windows) before the app exits.
-  event.preventDefault()
   Promise.race([
     stopPythonBackend(),
     new Promise((resolve) => setTimeout(resolve, 3000)),
-  ]).finally(() => {
-    if (tray) {
-      tray.destroy()
-      tray = null
-    }
-    app.exit(0)
-  })
+  ]).finally(() => app.exit(0))
 })
 
 app.on('window-all-closed', () => {

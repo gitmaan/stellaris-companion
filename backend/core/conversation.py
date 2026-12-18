@@ -284,7 +284,7 @@ class ConversationManager:
     def build_prompt(
         self,
         *,
-        session_key: str,
+        session_key: str | None,
         briefing_json: str,
         game_date: str | None,
         question: str,
@@ -301,10 +301,15 @@ class ConversationManager:
         caching), followed by bounded campaign memory, recent turns, per-question
         mechanics/policy context, per-turn notes, and CURRENT QUESTION.
         """
-        with self._lock:
-            session = self._get_or_create(session_key, current_game_date=game_date)
-            last_game_date = session.last_game_date
-            recent_turns = list(session.history[-self.max_turns :])
+        # Public requests and dated event questions have no live conversation.
+        # Skip the session cache entirely, including eviction and date checks.
+        last_game_date = None
+        recent_turns = []
+        if session_key is not None:
+            with self._lock:
+                session = self._get_or_create(session_key, current_game_date=game_date)
+                last_game_date = session.last_game_date
+                recent_turns = list(session.history[-self.max_turns :])
 
         # Escape triple backticks with a valid JSON Unicode escape so untrusted save
         # strings cannot break out of the fenced JSON block while remaining valid JSON.

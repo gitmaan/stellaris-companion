@@ -1,5 +1,7 @@
-- Advisor replies now stream in as they're written, you can stop one right away, and DeepSeek is now a built-in AI choice.
-- Been away for a while? The new Campaign Brief catches you up and charts how your empire has grown, and you can export the whole Chronicle to Markdown.
-- Sharper, spoiler-safe save reading: better Fallen Empires, starbases, espionage and Stellaris 4.5 support, and empires you haven't met stay hidden from the Advisor.
-- Steadier all round: the background service restarts itself if it stops, an update that can't install leaves the app running as before, and your campaign history is safer.
-- New: donate a save from Settings to help test future versions. Player names are swapped out first, and multiplayer saves get a heads-up.
+- Open Compact Advisor from the tray or a shortcut and pin it beside Stellaris.
+- Connect an AI provider during setup and get a first briefing with three priorities for your empire.
+- See how long your reserves will last at the current rate when a resource runs short.
+- Keep separate drafts for each campaign and retry interrupted replies without losing the text you received.
+- Ask about a dated Chronicle event, protect your edits and preview your story before sharing it.
+
+[See what’s new in 1.3.0, including how to set up Compact Advisor](https://galacticfilingcabinet.com/changelog/stellaris-companion-1-3-0)

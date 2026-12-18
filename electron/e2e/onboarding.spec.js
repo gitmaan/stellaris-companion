@@ -42,8 +42,6 @@ test('guides first-time players through a visual AI choice without forcing setup
     await page.waitForLoadState('domcontentloaded')
 
     const dialog = page.getByRole('dialog')
-    await expect(dialog.getByRole('heading', { name: 'First contact' })).toBeVisible()
-    await dialog.getByRole('button', { name: 'Get started' }).click()
     await expect(dialog.getByRole('heading', { name: 'Connect your advisor' })).toBeVisible()
     await expect(dialog.getByRole('button', { name: 'Continue with ChatGPT', exact: true })).toBeVisible()
     await dialog.getByRole('button', { name: /Local models Ollama/ }).click()
@@ -104,7 +102,6 @@ test('opens existing AI app connections after onboarding without a provider key'
   try {
     const page = await app.firstWindow()
     const dialog = page.getByRole('dialog')
-    await dialog.getByRole('button', { name: 'Get started' }).click()
     await dialog.getByRole('button', { name: /Connect your AI app/ }).click()
     await expect(dialog.getByRole('heading', { name: 'Find your saves' })).toBeVisible()
     await expect(dialog.getByText('Connect your AI app', { exact: true })).toBeVisible()

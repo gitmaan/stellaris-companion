@@ -1,5 +1,6 @@
 const net = require('node:net')
 const { modelCatalog, selectionFamily, stableFamilyModels } = require('./modelCatalog')
+const { normalizeModelRoutingMode } = require('./settingsStore')
 
 const ADVISOR_PROVIDER_VALUES = ['gemini', 'chatgpt', 'ollama', 'lm_studio', 'openrouter', 'deepseek', 'custom']
 const DEFAULT_ADVISOR_PROVIDER = 'gemini'
@@ -214,14 +215,15 @@ function computeCustomApiKeyUpdate({
   settings = {},
   prevProvider = DEFAULT_ADVISOR_PROVIDER,
   prevBaseUrl = '',
-  prevOrigin = '',
-  prevKeyProvider = 'custom',
-  storedKeyUnreadable = false,
 }) {
+  const rawKey = settings.customProviderApiKey
+  if (typeof rawKey !== 'string' || rawKey.includes('...')) return { action: 'keep' }
+  const trimmed = rawKey.trim()
+  // Explicit removal addresses the single saved secret even when its server
+  // no longer exists. A blank field in a larger form is never a deletion.
+  if (!trimmed) return { action: Object.keys(settings).length === 1 ? 'clear' : 'keep' }
+
   const normalizedPrevProvider = normalizeAdvisorProvider(prevProvider)
-  const normalizedPrevKeyProvider = BINDABLE_KEY_PROVIDERS.has(normalizeAdvisorProvider(prevKeyProvider))
-    ? normalizeAdvisorProvider(prevKeyProvider)
-    : 'custom'
   const nextProvider = settings.advisorProvider !== undefined
     ? normalizeAdvisorProvider(settings.advisorProvider)
     : normalizedPrevProvider
@@ -231,55 +233,9 @@ function computeCustomApiKeyUpdate({
   const nextOrigin = BINDABLE_KEY_PROVIDERS.has(nextProvider)
     ? safeProviderOrigin(nextProvider, nextBaseUrl)
     : ''
-  const effectivePrevOrigin = prevOrigin ? getProviderUrlOrigin(prevOrigin) : ''
-
-  const rawKey = settings.customProviderApiKey
-  const explicitKeySubmitted = typeof rawKey === 'string' && !rawKey.includes('...')
-
-  // The custom key field only exists for origin-bound providers. When the user saves
-  // while Gemini/OpenRouter/ChatGPT is selected, whatever the form carries for it is
-  // stale state, so it can never replace or delete the stored key.
-  if (explicitKeySubmitted && BINDABLE_KEY_PROVIDERS.has(nextProvider)) {
-    const trimmed = rawKey.trim()
-    if (!trimmed) {
-      // getSettings() hides a stored key (returns '') unless it is bound to the stored
-      // provider and origin, so an empty field only means "remove it" when the key was
-      // actually shown to the user. Otherwise the form never had it and keeps it.
-      const prevOriginForProvider = BINDABLE_KEY_PROVIDERS.has(normalizedPrevProvider)
-        ? safeProviderOrigin(normalizedPrevProvider, prevBaseUrl)
-        : ''
-      // A locked (unreadable) key is always shown as the '...' placeholder.
-      const storedKeyWasShown = storedKeyUnreadable || (
-        Boolean(effectivePrevOrigin)
-        && normalizedPrevKeyProvider === normalizedPrevProvider
-        && prevOriginForProvider === effectivePrevOrigin
-      )
-      return storedKeyWasShown ? { action: 'clear' } : { action: 'keep' }
-    }
-    if (nextOrigin) {
-      return { action: 'set', apiKey: trimmed, origin: nextOrigin, provider: nextProvider }
-    }
-    return { action: 'clear' }
-  }
-
-  if (storedKeyUnreadable) {
-    return { action: 'keep' }
-  }
-
-  const providerChanged = settings.advisorProvider !== undefined && nextProvider !== normalizedPrevProvider
-  if (providerChanged) {
-    return { action: 'keep' }
-  }
-
-  const baseUrlOriginChanged = nextProvider === normalizedPrevKeyProvider
-    && settings.advisorBaseUrl !== undefined
-    && Boolean(effectivePrevOrigin)
-    && nextOrigin !== effectivePrevOrigin
-  if (baseUrlOriginChanged) {
-    return { action: 'clear' }
-  }
-
-  return { action: 'keep' }
+  if (!BINDABLE_KEY_PROVIDERS.has(nextProvider)) return { action: 'keep' }
+  if (!nextOrigin) throw new Error('A valid server address is required to save this API key.')
+  return { action: 'set', apiKey: trimmed, origin: nextOrigin, provider: nextProvider }
 }
 
 function isOfficialDeepSeek(selected, resolvedBaseUrl) {
@@ -354,10 +310,39 @@ async function readJsonResponse(response) {
   }
 }
 
+function catalogPrice(value) {
+  if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) return undefined
+  const price = Number(value)
+  return Number.isFinite(price) && price >= 0 ? price : undefined
+}
+
+function selectGeminiRouteModels(entries, modelRoutingMode) {
+  const routingMode = normalizeModelRoutingMode(modelRoutingMode)
+  const flash = stableFamilyModels(entries, 'gemini', 'gemini-flash')
+    .slice(0, 1)
+    .map(entry => entry.id)
+  const lite = stableFamilyModels(entries, 'gemini', 'gemini-flash-lite')
+    .slice(0, 2)
+    .map(entry => entry.id)
+  // Match backend routing: use Hydrogen only when neither Flash nor Flash-Lite is available.
+  if (!flash.length && !lite.length) {
+    const hydrogen = stableFamilyModels(entries, 'gemini', 'gemini-hydrogen')
+      .slice(0, 1)
+      .map(entry => entry.id)
+    return { routingMode, candidates: hydrogen, alternateRoutingMode: undefined }
+  }
+  const candidates = routingMode === 'conserve' ? lite : [...flash, ...lite]
+  const alternateRoutingMode = !candidates.length && routingMode === 'conserve' && flash.length
+    ? 'quality_first'
+    : undefined
+  return { routingMode, candidates, alternateRoutingMode }
+}
+
 async function discoverAdvisorModels({
   provider,
   baseUrl,
   apiKey,
+  modelRoutingMode,
   timeoutMs = 10_000,
   fetchImpl = globalThis.fetch,
 }) {
@@ -379,8 +364,17 @@ async function discoverAdvisorModels({
       const models = payload.models.filter(entry => typeof entry?.name === 'string' && Array.isArray(entry.supportedGenerationMethods) && entry.supportedGenerationMethods.includes('generateContent'))
         .map(entry => ({ id: String(entry.name).replace(/^models\//, ''), name: entry.displayName || entry.name, contextLength: entry.inputTokenLimit }))
       if (!models.length) return { ok: false, error: 'No Gemini text models are available for this key.' }
-      return { ok: true, models, baseUrl: '', provider: selected,
-        suggestedModel: stableFamilyModels(payload.models, 'gemini', 'gemini-flash-lite')[0]?.id }
+      const route = selectGeminiRouteModels(payload.models, modelRoutingMode)
+      return {
+        ok: true,
+        models,
+        baseUrl: '',
+        provider: selected,
+        routingMode: route.routingMode,
+        candidates: route.candidates,
+        suggestedModel: route.candidates[0],
+        ...(route.alternateRoutingMode ? { alternateRoutingMode: route.alternateRoutingMode } : {}),
+      }
     } catch {
       return { ok: false, error: 'Could not connect to Gemini. Check your API key and connection.' }
     } finally { clearTimeout(timer) }
@@ -454,9 +448,13 @@ async function discoverAdvisorModels({
         name: String(entry?.name || entry?.display_name || id),
         contextLength: Number.isFinite(contextLength) && contextLength > 0 ? contextLength : undefined,
       }
-      const inputPrice = entry?.pricing?.prompt == null || entry.pricing.prompt === '' ? NaN : Number(entry.pricing.prompt)
-      const outputPrice = entry?.pricing?.completion == null || entry.pricing.completion === '' ? NaN : Number(entry.pricing.completion)
-      if (Number.isFinite(inputPrice) && inputPrice >= 0 && Number.isFinite(outputPrice) && outputPrice >= 0) {
+      const inputPrice = catalogPrice(entry?.pricing?.prompt)
+      const outputPrice = catalogPrice(entry?.pricing?.completion)
+      // Optional fees may be absent or null. A stated nonzero or malformed
+      // fee makes a token-only price misleading, even on a :free entry.
+      const extraFees = ['request', 'internal_reasoning'].some(field =>
+        entry?.pricing?.[field] != null && catalogPrice(entry.pricing[field]) !== 0)
+      if (!extraFees && inputPrice !== undefined && outputPrice !== undefined) {
         modelEntry.pricing = { inputPerMillion: inputPrice * 1_000_000, outputPerMillion: outputPrice * 1_000_000 }
       }
       if (Array.isArray(entry?.supported_parameters)) {
@@ -516,34 +514,88 @@ async function discoverAdvisorModels({
   }
 }
 
-async function testGeminiConnection({ apiKey, timeoutMs, fetchImpl }) {
+async function testGeminiConnection({ apiKey, modelRoutingMode, timeoutMs, fetchImpl }) {
   if (!String(apiKey || '').trim()) {
     return { ok: false, errorCode: 'PROVIDER_AUTH_FAILED', error: 'Enter a Gemini API key.' }
   }
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
-    const catalog = await discoverAdvisorModels({ provider: 'gemini', apiKey, timeoutMs, fetchImpl })
+    const catalog = await discoverAdvisorModels({ provider: 'gemini', apiKey, modelRoutingMode, timeoutMs, fetchImpl })
     if (!catalog.ok) return catalog
-    const model = catalog.suggestedModel
-    if (!model) return { ok: false, errorCode: 'PROVIDER_MODEL_NOT_FOUND', error: 'No stable Gemini Flash-Lite model is available.' }
-    const response = await fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey.trim() },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: 'Return only a JSON object with status set to ok.' }] }],
-        generationConfig: { maxOutputTokens: 512, responseMimeType: 'application/json' },
-      }),
-      signal: controller.signal,
-      redirect: 'error',
-    })
-    const payload = await readJsonResponse(response)
-    if (!response.ok) return providerFailure('gemini', response, payload, apiKey)
-    const answer = payload?.candidates?.[0]?.content?.parts?.filter(part => !part.thought).map(part => part.text || '').join('') || ''
-    if (!answer.trim()) return { ok: false, errorCode: 'PROVIDER_EMPTY_RESPONSE', error: 'Gemini returned no answer.' }
-    let chronicleReady = false
-    try { chronicleReady = JSON.parse(answer).status === 'ok' } catch { /* Plain text can still serve Advisor. */ }
-    return { ok: true, provider: 'gemini', model, advisorReady: true, chronicleReady, structuredOutput: chronicleReady }
+    const candidates = Array.isArray(catalog.candidates) && catalog.candidates.length
+      ? catalog.candidates
+      : (catalog.suggestedModel ? [catalog.suggestedModel] : [])
+    if (!candidates.length) {
+      if (catalog.alternateRoutingMode === 'quality_first') {
+        return {
+          ok: false,
+          errorCode: 'PROVIDER_MODEL_NOT_FOUND',
+          error: 'Flash-Lite is unavailable for this Gemini key, but Flash is available. Switch Gemini model preference to Flash to use this key.',
+          routingMode: catalog.routingMode,
+          alternateRoutingMode: catalog.alternateRoutingMode,
+        }
+      }
+      return {
+        ok: false,
+        errorCode: 'PROVIDER_MODEL_NOT_FOUND',
+        error: 'No supported stable Gemini model is available.',
+        routingMode: catalog.routingMode,
+      }
+    }
+    let lastFailure = null
+    for (let index = 0; index < candidates.length; index += 1) {
+      const model = candidates[index]
+      const response = await fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey.trim() },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: 'Return only a JSON object with status set to ok.' }] }],
+          generationConfig: {
+            responseMimeType: 'application/json',
+            ...(model === 'gemini-4-hydrogen'
+              ? { maxOutputTokens: 2048, thinkingConfig: { thinkingLevel: 'LOW' } }
+              : { maxOutputTokens: 512 }),
+          },
+        }),
+        signal: controller.signal,
+        redirect: 'error',
+      })
+      const payload = await readJsonResponse(response)
+      if (!response.ok) {
+        lastFailure = { ...providerFailure('gemini', response, payload, apiKey), routingMode: catalog.routingMode }
+        if (lastFailure.errorCode === 'PROVIDER_RATE_LIMITED' && index + 1 < candidates.length) {
+          continue
+        }
+        return lastFailure
+      }
+      const answer = payload?.candidates?.[0]?.content?.parts?.filter(part => !part.thought).map(part => part.text || '').join('') || ''
+      if (!answer.trim()) {
+        return {
+          ok: false,
+          errorCode: 'PROVIDER_EMPTY_RESPONSE',
+          error: 'Gemini returned no answer.',
+          routingMode: catalog.routingMode,
+        }
+      }
+      let chronicleReady = false
+      try { chronicleReady = JSON.parse(answer).status === 'ok' } catch { /* Plain text can still serve Advisor. */ }
+      return {
+        ok: true,
+        provider: 'gemini',
+        model,
+        advisorReady: true,
+        chronicleReady,
+        structuredOutput: chronicleReady,
+        routingMode: catalog.routingMode,
+      }
+    }
+    return lastFailure || {
+      ok: false,
+      errorCode: 'PROVIDER_MODEL_NOT_FOUND',
+      error: 'No supported stable Gemini model is available.',
+      routingMode: catalog.routingMode,
+    }
   } catch (error) {
     return { ok: false, errorCode: error?.name === 'AbortError' ? 'PROVIDER_TIMEOUT' : 'PROVIDER_UNAVAILABLE', error: 'Could not complete the Gemini connection check.' }
   } finally {
@@ -556,12 +608,13 @@ async function testAdvisorModel({
   baseUrl,
   apiKey,
   model,
+  modelRoutingMode,
   timeoutMs = 30_000,
   fetchImpl = globalThis.fetch,
 }) {
   const selected = normalizeAdvisorProvider(provider)
   if (selected === 'gemini') {
-    return testGeminiConnection({ apiKey, timeoutMs, fetchImpl })
+    return testGeminiConnection({ apiKey, modelRoutingMode, timeoutMs, fetchImpl })
   }
   if (typeof fetchImpl !== 'function') {
     return { ok: false, error: 'Model testing is unavailable in this build.' }
@@ -846,6 +899,7 @@ module.exports = {
   parseStoredCustomApiKey,
   resolveBoundCustomApiKey,
   serializeBoundCustomApiKey,
+  selectGeminiRouteModels,
   discoverAdvisorModels,
   testAdvisorModel,
 }

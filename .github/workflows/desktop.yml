@@ -6,6 +6,8 @@ on:
     paths:
       - 'announcements.json'
       - 'electron/**'
+      - 'scripts/steam-check.cjs'
+      - 'scripts/steam-trial/**'
       - 'requirements/**'
       - '.github/workflows/desktop.yml'
   pull_request:
@@ -13,6 +15,8 @@ on:
     paths:
       - 'announcements.json'
       - 'electron/**'
+      - 'scripts/steam-check.cjs'
+      - 'scripts/steam-trial/**'
       - 'requirements/**'
       - '.github/workflows/desktop.yml'
 
@@ -109,6 +113,7 @@ jobs:
         env:
           E2E_NO_SANDBOX: '1'
           E2E_SHOW_WINDOWS: '1'
+          COMPACT_PROOF: ${{ github.workspace }}/artifacts/compact-linux
 
       - name: Upload Electron journey evidence
         if: always()
@@ -118,6 +123,7 @@ jobs:
           path: |
             electron/test-results
             artifacts/visual-quality
+            artifacts/compact-linux
           if-no-files-found: ignore
 
   desktop-e2e-windows:
@@ -154,14 +160,26 @@ jobs:
 
       - name: Run Windows Electron regressions
         working-directory: electron
-        run: npx playwright test '(windows-localization-smoke|feedback-capture|response-completeness)\.spec\.js$'
+        run: npx playwright test '(windows-localization-smoke|feedback-capture|response-completeness|ask-advisor|compact-advisor|steam-trial)\.spec\.js$'
         env:
           E2E_SHOW_WINDOWS: '1'
+          COMPACT_PROOF: ${{ github.workspace }}/artifacts/compact-windows
+
+      - name: Verify foreground handoff on a disposable Windows desktop
+        working-directory: electron
+        run: npx playwright test e2e/compact-native.spec.js --output=../artifacts/native-windows
+        env:
+          E2E_SHOW_WINDOWS: '1'
+          COMPACT_NATIVE_TEST: '1'
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
 
       - name: Upload Windows smoke evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: windows-localization-smoke
-          path: electron/test-results
+          path: |
+            electron/test-results
+            artifacts/compact-windows
+            artifacts/native-windows
           if-no-files-found: ignore

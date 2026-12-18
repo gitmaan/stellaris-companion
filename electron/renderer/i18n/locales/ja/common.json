@@ -64,7 +64,11 @@
       "send": "送信",
       "label": "アドバイザーに質問する",
       "stop": "停止",
-      "stopGenerating": "応答の生成を停止"
+      "stopGenerating": "応答の生成を停止",
+      "compact": "質問する…",
+      "eventScope": "この出来事のみを参照",
+      "returnToCampaign": "送信するにはこのキャンペーンに戻ってください",
+      "returnToDraft": "下書きに戻る"
     },
     "message": {
       "latency": "遅延: {{seconds}}s",
@@ -86,7 +90,9 @@
       "tokenUsageCachedRecovered": "トークン（最終試行）: 入力 {{input}}（キャッシュ {{cached}}）· 出力 {{output}}",
       "streaming": "応答を受信中",
       "stopped": "応答を停止しました（会話履歴には保存されません）。",
-      "stoppedEmpty": "テキストを受信する前に応答を停止しました。"
+      "stoppedEmpty": "テキストを受信する前に応答を停止しました。",
+      "interrupted": "応答が途切れました。もう一度質問するには再試行してください。",
+      "resourceEstimate": "{{resource}}（現状のまま）· {{stock}} ÷ 毎月{{deficit}} ≈ {{duration}}"
     },
     "errors": {
       "briefingNotReady": "アドバイザーはまだセーブデータを分析しています。{{seconds}}秒後にもう一度お試しください。",
@@ -263,7 +269,7 @@
     "publish": {
       "eyebrow": "共有 // 公開記録",
       "title": "年代記を共有",
-      "subtitle": "アカウントを作らずに公開リンクを作成し、審査のため年代記アーカイブへ送信します。確認するまで何も送信されません。",
+      "subtitle": "公開リンクを知っている人は誰でも読めます。審査後、アーカイブや検索結果にも表示される場合があります。",
       "close": "公開ダイアログを閉じる",
       "checking": "公開状態を確認中...",
       "defaultTitle": "{{empireName}}の年代記",
@@ -274,7 +280,7 @@
       "discoverable": "一般公開を申請",
       "discoverableHelp": "審査後、年代記アーカイブや検索エンジンに掲載できます。",
       "privacyTitle": "共有される内容",
-      "privacyStoryOnly": "タイトル、帝国名、言語、ここに表示されている年代記の本文。",
+      "privacyStoryOnly": "タイトル、帝国名、言語、プレビューに表示された物語を共有します。",
       "privacyNoSave": "セーブファイル、保存場所、APIキー、プロンプト、AIプロバイダー情報は送信されません。",
       "privacyKey": "更新や削除に使うランダムな管理キーは、この端末上で暗号化されます。",
       "privacyLearnMore": "更新と削除の仕組み",
@@ -296,7 +302,16 @@
       "confirmRemove": "完全な削除を確認",
       "removing": "削除中...",
       "cancel": "閉じる",
-      "unavailable": "このアプリセッションでは年代記の公開を利用できません。"
+      "unavailable": "このアプリセッションでは年代記の公開を利用できません。",
+      "preview": "物語をプレビュー",
+      "fields": "共有する全項目（JSON）",
+      "includeEra": "未完の現在の時代を含める",
+      "eraRequired": "この時代を含めるか、章が完成するまでお待ちください。",
+      "refreshStatus": "オンラインの状態を確認",
+      "audienceUnlisted": "リンクを知っている人は誰でも読めます。アーカイブや検索結果には表示されません。",
+      "tooLarge": "物語が長すぎます。現在の時代を除外してみてください。",
+      "chapterLimit": "第{{number}}章を共有するには、「{{field}}」を{{limit}}文字以内に短縮してください。",
+      "invalid": "物語を準備できませんでした。タイトルと章の本文を確認してください。"
     },
     "content": {
       "title": "{{empireName}}の年代記",
@@ -321,7 +336,11 @@
       "sourceEventsPartial": "この章に使用された{{total}}件中{{shown}}件のイベントを表示しています。",
       "sourceEventsEmpty": "この章に関連付けられた記録イベントはありません。",
       "sourceEventsReconstructed": "この章の期間に記録されたキャンペーン履歴から再構成されました。",
-      "sourceEventsStale": "この章は読み込み後に変更されました。年代記を更新して最新の元イベントを表示してください。"
+      "sourceEventsStale": "この章は読み込み後に変更されました。年代記を更新して最新の元イベントを表示してください。",
+      "eraReview": "以前の章が変更されました。共有前にこの時代の内容を確認してください。",
+      "eraProtected": "以前の章が変更されました。この時代の手動編集は保護されています。",
+      "refreshEra": "AIで更新",
+      "eventPrompt": "{{date}} のこの出来事には、我々にとってどんな意味がありましたか？ {{event}}"
     },
     "narrator": {
       "title": "語り手",
@@ -452,7 +471,8 @@
       "updates": "ソフトウェア更新",
       "diagnostics": "診断",
       "mcpRelay": "MCP リレー",
-      "window": "ウィンドウとショートカット"
+      "window": "ウィンドウとショートカット",
+      "appearance": "表示と言語"
     },
     "panels": {
       "geminiAccess": "Gemini モデルアクセス",
@@ -537,7 +557,10 @@
       "signalConnecting": "信号: 接続中",
       "signalReconnecting": "信号: 再接続中",
       "signalDisconnected": "信号: 未接続",
-      "signalError": "信号: エラー"
+      "signalError": "信号: エラー",
+      "relayReady": "Discord 接続済み",
+      "aiReady": "顧問設定済み · キャンペーン準備完了",
+      "aiNeeded": "/ask を使うには AI プロバイダーに接続してください。"
     },
     "feedback": {
       "label": "システム報告",
@@ -589,11 +612,8 @@
       "otherProviderLabel": "プロバイダー",
       "providerGroups": {
         "gemini": "Gemini",
-        "geminiTag": "最も簡単なセットアップ",
         "local": "このデバイス上",
-        "localTag": "デフォルトでプライベート",
-        "other": "オンラインプロバイダー",
-        "otherTag": "さらなる選択肢"
+        "other": "オンラインプロバイダー"
       },
       "selected": "が選択されました",
       "apiKeyLabel": "OPENROUTER API キー",
@@ -791,6 +811,9 @@
       "advisorOnly": "アドバイザー用に保存しました。年代記には別のモデルが必要な場合があります。",
       "saveFailed": "AI 設定を保存できませんでした。もう一度お試しください。",
       "cancelled": "接続をキャンセルしました。保存済みの設定は変更されていません。",
+      "detachedKey": "保存済みのキーは別のサーバー用です。このサーバーには送信されません。",
+      "geminiQuotaUnavailable": "この Gemini キーでは {{available}} を使用できますが、{{current}} にはアクセスできません。",
+      "resumeChronicle": "年代記の自動更新を再開（{{mode}}）",
       "browserTimeout": "ログインがタイムアウトしました。OpenRouter に再接続してください。",
       "browserFailed": "ログインを完了できませんでした。再試行するか、API キーを使ってください。",
       "details": "技術的な詳細",
@@ -812,11 +835,11 @@
       "routes": {
         "companion": {
           "title": "Companionでチャット",
-          "description": "内蔵アドバイザーを設定します。AIプロバイダーの選択をお手伝いします。"
+          "description": "アカウント、API キー、ローカルモデルを使用。"
         },
         "relay": {
           "title": "お使いのAIアプリを接続",
-          "description": "MCP RelayでClaude Desktop、ChatGPTデスクトップなどの対応アプリにキャンペーンを接続します。CompanionにAPIキーは不要です。"
+          "description": "Companion での API キー設定は不要です。"
         }
       },
       "selectedNotListed": "このモデルは最新のカタログに含まれていませんでした。選択は変更されていません。別のモデルを選ぶ前に、現在のモデルをテストしてください。",
@@ -824,9 +847,17 @@
       "latestStableModel": "{{name}}（最新の安定版）",
       "latestStableDetails": "現在は {{model}} です。このモデル系統の安定版に自動更新されます。料金が変わる場合があります。",
       "geminiStableUpdates": "Geminiは、キーで利用できる最新の安定版FlashとFlash-Liteを自動的に使用します。助言にはFlashがおすすめです。速い応答を希望する場合は設定でFlash-Liteを選択してください。",
-      "customUrlKeyHint": "保存済みの API キーはこのサーバーアドレスに紐づけられます。サーバーを変更すると保存済みのキーは消去されます。",
-      "customUrlKeyCleared": "サーバーアドレスが変更されました。保存済みの API キーは消去されました。必要に応じてこのサーバー用のキーを入力してください。",
-      "customKeyNeedsReentry": "保存済みのカスタム API キーをこのサーバーアドレスに紐づけるため、再入力が必要です。"
+      "customUrlKeyHint": "保存済みのキーは確認したサーバーでのみ使えます。",
+      "customUrlKeyCleared": "サーバーが変更されました。必要に応じて新しいサーバーのキーを入力してください。",
+      "customKeyNeedsReentry": "保存済みのカスタム API キーをこのサーバーアドレスに紐づけるため、再入力が必要です。",
+      "automatic": "モデルを自動選択",
+      "configured": "設定済み",
+      "needsAttention": "接続を確認してください",
+      "change": "変更",
+      "reconnect": "再接続",
+      "geminiModels": "Gemini のモデルの選択方法",
+      "backToSummary": "概要に戻る",
+      "discardChanges": "変更を破棄"
     },
     "textSizeHint": "CMD/CTRL +/-/0",
     "themes": {
@@ -850,7 +881,10 @@
       "hotkeyConflict": "このショートカットを登録できませんでした。他のアプリが使用中の可能性があります。",
       "inAppShortcuts": "アプリ内ショートカット",
       "inAppShortcutsHelp": "Ctrl/Cmd+1 アドバイザー ・ Ctrl/Cmd+2 クロニクル ・ Ctrl/Cmd+3 設定 ・ Ctrl/Cmd+N 新規チャット ・ Ctrl/Cmd +/-/0 文字サイズ",
-      "hotkeyReserved": "このショートカットは標準のシステム操作や文字入力と競合します。Ctrl+Shift+S や Alt+F9 など別の組み合わせを選択してください。"
+      "hotkeyReserved": "このショートカットは標準のシステム操作や文字入力と競合します。Ctrl+Shift+S や Alt+F9 など別の組み合わせを選択してください。",
+      "askShortcut": "顧問に質問するショートカット",
+      "askHelp": "どのアプリからでも下書きに戻れます。送信するまでは送られません。",
+      "hotkeyInUse": "このショートカットは Companion ですでに使用されています。別の組み合わせを選んでください。"
     },
     "donate": {
       "label": "セーブデータを提供",
@@ -862,6 +896,9 @@
     "installingBody": "更新を適用して再起動しています。macOS では少し時間がかかる場合があります。",
     "readyBody": "新しいバージョンをインストールできます。アプリを再起動して更新を適用してください。",
     "whatsNew": "更新内容",
+    "seeWhatsNew": "新機能を見る",
+    "release130Title": "1.3.0 の新機能",
+    "release130Body": "コンパクトなアドバイザーを Stellaris の横に固定して、備蓄があと何か月もつかを確認できます。ショートカットで開く方法も紹介します。",
     "downloading": "ダウンロード中",
     "applying": "更新を適用中...",
     "checking": "更新を確認中...",
@@ -908,7 +945,7 @@
       "title": "Stellaris Companionへようこそ",
       "body": "AIプロバイダーを選び、Stellarisのセーブデータを接続します。",
       "stepTitle": "ファーストコンタクト",
-      "description": "アドバイザーに接続。セーブデータを検索。"
+      "description": "最新のセーブデータに基づくアドバイスを受けられます。"
     },
     "ai": {
       "frameTitle": "AIを選ぶ",
@@ -966,12 +1003,23 @@
     },
     "completionError": "設定を完了できませんでした。もう一度お試しください。",
     "slim": {
+      "keyRejected": "{{provider}} に拒否されました。キーを確認するか、新しく発行してください。",
+      "nextMove": "次の一手は？",
+      "hydrogen": "Flash も Flash-Lite も利用できない場合は Gemini 4 Hydrogen を使用できます。Google の料金と利用制限が適用されます。",
+      "freeAlternative": "OpenRouter の無料モデルを試す",
+      "priorities": "今の帝国に必要な行動を優先順に3つ挙げ、それぞれの最初の一歩を教えてください。",
+      "briefing": "最初の状況報告を依頼",
+      "latestSave": "最新のセーブ",
+      "routerPrivacy": "OpenRouter は必要なキャンペーン情報をモデル提供元に送信します。",
+      "chooseOwn": "自分でモデルを選択・料金が発生する場合があります",
+      "freeUnavailable": "十分なコンテキストを持つ無料のテキストモデルがありません。後で再試行するか、別のプロバイダーを選んでください。",
+      "freeDetails": "利用制限があります。年代記は手動で更新します。",
+      "tryFree": "ログインして無料モデルを使う",
       "connectAdvisor": "アドバイザーに接続",
       "connectProvider": "{{provider}} に接続",
-      "recommended": "おすすめ",
-      "planHint": "ChatGPT プラン · API キー不要",
-      "chatgptDisclosure": "質問すると、関連するキャンペーン情報が OpenAI に送信されます。",
-      "otherOptions": "その他の選択肢",
+      "chatgptDisclosure": "プランまたはクレジットを使用し、必要なキャンペーン情報を OpenAI に送信します。",
+      "planHint": "API キー不要",
+      "browserHintShort": "ブラウザでログイン・無料モデルあり",
       "customEndpoint": "カスタムエンドポイント",
       "localModels": "ローカルモデル",
       "localApps": "Ollama · LM Studio",
@@ -1014,12 +1062,12 @@
       "noSavesHint": "Stellaris のセーブフォルダーを選択するか、後で設定してください。",
       "chooseFolder": "フォルダーを選択",
       "browseError": "フォルダー選択画面を開けませんでした。再試行してください。",
-      "cloudDisclosure": "質問すると、関連するキャンペーン情報が {{provider}} に送信されます。",
+      "cloudDisclosure": "キーの確認にクレジットを消費する場合があります。アドバイスや年代記の更新に必要な情報を {{provider}} に送信します。",
       "openRouterSignIn": "OpenRouterでログイン",
       "loadingSettings": "保存された接続を読み込んでいます…",
       "settingsLoadError": "保存された接続を読み込めませんでした。再試行するか、現在の設定を保持するには後で設定してください。",
       "advisorOnlyTitle": "アドバイザー利用可能（クロニクル制限あり）",
-      "advisorOnlyHint": "このモデルはアドバイザーチャットに利用できます。クロニクル用の構造化出力対応モデルは後から設定で変更できます。",
+      "advisorOnlyHint": "このモデルでチャットを利用できます。年代記は手動更新に切り替わり、別のモデルが必要な場合があります。",
       "useForAdvisorOnly": "アドバイザー専用で使用"
     }
   },
@@ -1061,7 +1109,8 @@
       "disconnected": "未接続",
       "notConfigured": "未設定",
       "quit": "終了",
-      "alwaysOnTop": "常に手前に表示"
+      "alwaysOnTop": "常に手前に表示",
+      "askAdvisor": "顧問に質問"
     },
     "dialogs": {
       "selectSaveFolder": "Stellarisのセーブフォルダーを選択",
@@ -1075,6 +1124,18 @@
     "crash": {
       "title": "Stellaris Companionがクラッシュしました",
       "message": "アプリで予期しないエラーが発生しました。"
+    },
+    "discord": {
+      "generic": "PC で Stellaris Companion を確認してから、もう一度お試しください。",
+      "expired": "顧問に届く前にリクエストの期限が切れました。もう一度お試しください。",
+      "noSave": "Stellaris でゲームをロードまたはセーブしてから、もう一度質問してください。",
+      "starting": "キャンペーンを準備中です。数秒後にもう一度お試しください。",
+      "setup": "Stellaris Companion の AI 設定でプロバイダーへの接続を確認してください。",
+      "limit": "AI の利用上限に達しました。しばらく待つか、Companion で利用状況を確認してください。",
+      "timeout": "応答がタイムアウトしました。質問を短くするか、デスクトップアプリを確認してください。",
+      "long": "質問を短くしてから、もう一度お試しください。",
+      "changed": "キャンペーンまたは物語が変わりました。現在のキャンペーンを確認して再度質問してください。",
+      "unavailable": "AI プロバイダーを一時的に利用できません。しばらくしてからもう一度お試しください。"
     }
   },
   "recovery": {
@@ -1293,7 +1354,8 @@
     "earlierMessages": "以前のメッセージ",
     "latestMessages": "最新の会話に戻る",
     "updateStory": "物語を更新",
-    "earlierSave": "以前のセーブを読み込みました。記録済みの物語は保持されます。"
+    "earlierSave": "以前のセーブを読み込みました。記録済みの物語は保持されます。",
+    "basedOnEvent": "記録された出来事 · {{date}}"
   },
   "visualQuality": {
     "retry": "再試行",
@@ -1383,7 +1445,15 @@
   },
   "window": {
     "pinAria": "ウィンドウを常に手前に固定",
-    "unpinAria": "ウィンドウの固定を解除"
+    "unpinAria": "ウィンドウの固定を解除",
+    "askOpens": "顧問を開く画面",
+    "full": "チャット全体",
+    "compact": "コンパクト表示",
+    "preview": "コンパクト表示を試す",
+    "pin": "固定",
+    "openFull": "チャット全体を開く",
+    "answerDate": "{{date}} 時点の回答",
+    "keepOpen": "アプリを切り替えてもこのウィンドウを表示する"
   },
   "donate": {
     "title": "セーブデータを提供",

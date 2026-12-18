@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, useEffect, useCallback } from 'react'
+import { lazy, Suspense, useState, useRef, useEffect, useCallback } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useTranslation } from 'react-i18next'
 import ErrorBoundary from './components/ErrorBoundary'
@@ -35,6 +35,7 @@ import { HUDNavBar } from './components/hud/HUDNavBar'
 import { HUDStatusBar } from './components/hud/HUDStatusBar'
 import { motionTiming } from './lib/motion'
 
+import type { ChronicleEventDraft } from './hooks/useBackend'
 import ChatPage from './pages/ChatPage'
 const ChroniclePage = lazy(() => import('./pages/ChroniclePage'))
 const SettingsPage = lazy(() => import('./pages/SettingsPage'))
@@ -58,12 +59,16 @@ function App() {
     // Chronicle owns chapter finalization while gameplay is in the foreground.
     // Activate that service on minimize even if the reader has not been opened.
     const ensureBackgroundChronicle = () => {
-      if (document.visibilityState !== 'hidden') return
+      if (document.visibilityState !== 'hidden' && !window.electronAPI?.isWindowHidden()) return
       setMountedTabs(previous => previous.has('chronicle') ? previous : new Set([...previous, 'chronicle']))
     }
     ensureBackgroundChronicle()
     document.addEventListener('visibilitychange', ensureBackgroundChronicle)
-    return () => document.removeEventListener('visibilitychange', ensureBackgroundChronicle)
+    const unsubscribe = window.electronAPI?.onWindowVisibilityChanged(ensureBackgroundChronicle)
+    return () => {
+      unsubscribe?.()
+      document.removeEventListener('visibilitychange', ensureBackgroundChronicle)
+    }
   }, [])
   const [settingsTarget, setSettingsTarget] = useState({ id: 'ai-setup', request: 0 })
   const openAISetup = (id = 'ai-setup') => {
@@ -71,6 +76,7 @@ function App() {
     setActiveTab('settings')
   }
   const [campaignHistoryOpenRequest, setCampaignHistoryOpenRequest] = useState(0)
+  const [preparedEvent, setPreparedEvent] = useState<ChronicleEventDraft | null>(null)
   const [pendingAdvisorPrompt, setPendingAdvisorPrompt] = useState<{
     id: number
     saveId: string
@@ -223,6 +229,54 @@ function App() {
   const [transmissionsOpen, setTransmissionsOpen] = useState(false)
   const [windowVisible, setWindowVisible] = useState(false)
 
+  const [askRequested, setAskRequested] = useState<'open' | 'focus' | null>(null)
+  const quietReveal = useRef(false)
+  useEffect(() => window.electronAPI?.compact.onCommand(event => {
+    if (event.type === 'open') setPendingAdvisorPrompt(null)
+  }), [])
+  useEffect(() => window.electronAPI?.windowControls.onAskAdvisor(deferFocus => {
+    quietReveal.current = true
+    // Opening the composer must never send an older, queued Insights question.
+    setPendingAdvisorPrompt(null)
+    if (!deferFocus) setAskRequested('open')
+  }), [])
+
+  // Dialogs own keyboard focus until their exit animation and focus restoration
+  // finish. Chat stays mounted so neither an active stream nor a draft is reset.
+  useEffect(() => {
+    if (!askRequested || !languageReady || !onboardingDone || !windowVisible) return
+    let frame: number
+    const focus = () => {
+      if (document.querySelector('[role="dialog"], [role="alertdialog"], dialog[open]')) return
+      if (activeTab !== 'chat' && askRequested === 'open') {
+        setAskRequested('focus')
+        setActiveTab('chat')
+        return
+      }
+      // A later tab change belongs to the player. Finish this request even if
+      // analysis is still running, so recovery cannot steal focus later.
+      if (activeTab === 'chat') {
+        const input = document.querySelector<HTMLTextAreaElement>('#page-chat textarea:enabled')
+        const target = input
+          ?? document.querySelector<HTMLButtonElement>('#page-chat [data-advisor-recovery="setup"]:enabled')
+          ?? document.querySelector<HTMLButtonElement>('[data-advisor-recovery="restart"]:enabled')
+          ?? document.querySelector<HTMLButtonElement>('#page-chat [data-advisor-recovery]:enabled')
+          ?? document.querySelector<HTMLButtonElement>('button[aria-controls="page-chat"]')
+        target?.focus({ preventScroll: target === input })
+      }
+      quietReveal.current = false
+      setAskRequested(null)
+    }
+    const schedule = () => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(focus)
+    }
+    const observer = new MutationObserver(schedule)
+    observer.observe(document.body, { childList: true, subtree: true, attributeFilter: ['inert', 'disabled'] })
+    schedule()
+    return () => { observer.disconnect(); cancelAnimationFrame(frame) }
+  }, [askRequested, languageReady, onboardingDone, windowVisible, activeTab])
+
   // Closing the desktop window usually hides it in the tray, without a new launch.
   useEffect(() => {
     const api = window.electronAPI
@@ -235,8 +289,15 @@ function App() {
     const cleanup = api.onWindowVisibilityChanged((visible) => {
       receivedVisibilityEvent = true
       setWindowVisible(visible)
-      if (visible) refreshAnnouncements()
-      else setTransmissionsOpen(false)
+      if (visible) {
+        // A regular reveal refreshes the inbox. Ask leaves existing items
+        // unread and continues to receive new push updates after focus.
+        if (!quietReveal.current) refreshAnnouncements()
+      } else {
+        quietReveal.current = false
+        setAskRequested(null)
+        setTransmissionsOpen(false)
+      }
     })
     api.getWindowVisible().then((visible) => {
       if (!cancelled && !receivedVisibilityEvent) setWindowVisible(visible)
@@ -258,7 +319,7 @@ function App() {
       setTransmissionsOpen(false)
       return
     }
-    if (!windowVisible || !languageReady || onboardingDone !== true
+    if (quietReveal.current || !windowVisible || !languageReady || onboardingDone !== true
       || announcementsLoading || unreadCount <= 0) return
 
     setTransmissionsOpen(true)
@@ -402,6 +463,7 @@ function App() {
                           <ChatPage
                             isActive={isActive}
                             modelRoutingMode={modelRoutingMode}
+                            preparedEvent={preparedEvent}
                             pendingPrompt={pendingAdvisorPrompt}
                             onPendingPromptConsumed={handlePendingPromptConsumed}
                             newChatRequest={newChatRequest}
@@ -419,6 +481,11 @@ function App() {
                             modelRoutingMode={modelRoutingMode}
                             onOpenSettings={() => openAISetup()}
                             onAskAdvisor={handleAskAdvisor}
+                            onPrepareEvent={draft => {
+                              setPendingAdvisorPrompt(null)
+                              setPreparedEvent(draft)
+                              setActiveTab('chat')
+                            }}
                             historyOpenRequest={campaignHistoryOpenRequest}
                           />
                         )}
@@ -452,7 +519,9 @@ function App() {
               <OnboardingModal
                 onComplete={(openAIApps, info) => {
                   setOnboardingDone(true)
-                  if (info?.advisorOnly) setChronicleRefreshMode('manual')
+                  if (info?.chronicleRefreshMode) setChronicleRefreshMode(info.chronicleRefreshMode)
+                  else if (info?.manualChronicle) setChronicleRefreshMode('manual')
+                  if (info?.modelRoutingMode) setModelRoutingMode(info.modelRoutingMode)
                   if (openAIApps) openAISetup('ai-app-connections')
                 }}
                 language={language}

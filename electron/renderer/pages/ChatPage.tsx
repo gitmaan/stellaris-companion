@@ -1,17 +1,23 @@
+import { getAdvisorProviderName } from '../lib/providerName'
 import { lazy, Suspense, useMemo, useState, useCallback, useRef, useEffect } from 'react'
 
 import { useTranslation } from 'react-i18next'
 import StoryContinuityPanel from '../components/StoryContinuityPanel'
 import type { TFunction } from 'i18next'
 import ChatMessage from '../components/ChatMessage'
+import { useCompactOwner } from '../compact/useCompactOwner'
+import { useAdvisorDraft } from '../hooks/useAdvisorDraft'
 import ChatInput from '../components/ChatInput'
 import { CHAT_MESSAGE_MAX_LENGTH } from '../lib/chatLimits'
+import { ProviderLogo, hasProviderLogo } from '../components/ProviderLogo'
 import ChatGPTUsage from '../components/ChatGPTUsage'
 import { manageChatGPTUsage } from '../hooks/useChatGPT'
 import VirtualChatList from '../components/VirtualChatList'
 import AdvisorInfoPanel from '../components/AdvisorInfoPanel'
 import {
   useBackend,
+  type ChronicleEventReference,
+  type ChronicleEventDraft,
   ChatResponse,
   EmpireType,
   type AdvisorConversation,
@@ -114,14 +120,7 @@ function getSituationSignature(situation: LiveSituationSummary | null): string {
   ])
 }
 
-// Generate suggestions: prioritize up to 3 live-situation inquiries, fill randomly from pools, roast always last
-function generateSuggestions(
-  pools: SuggestionPools,
-  roastSuggestion: string,
-  liveSituation: LiveSituationSummary | null,
-  t: TFunction,
-  language: string,
-): string[] {
+function liveQuestions(liveSituation: LiveSituationSummary | null, t: TFunction, language: string): string[] {
   const contextual: string[] = []
   if (liveSituation) {
     if (liveSituation.crisis_active) {
@@ -147,7 +146,18 @@ function generateSuggestions(
     }
   }
 
-  const livePicks = contextual.slice(0, 3)
+  return contextual
+}
+
+// Generate suggestions: prioritize up to 3 live-situation inquiries, fill randomly from pools, roast always last
+function generateSuggestions(
+  pools: SuggestionPools,
+  roastSuggestion: string,
+  liveSituation: LiveSituationSummary | null,
+  t: TFunction,
+  language: string,
+): string[] {
+  const livePicks = liveQuestions(liveSituation, t, language).slice(0, 3)
   const remaining = Math.max(0, 5 - livePicks.length)
   const fallbackPool = [
     ...pickRandom(pools.strategic, 2),
@@ -185,10 +195,13 @@ interface Message {
   modelDisplay?: string
   modelRouting?: ChatResponse['model_routing']
   completion?: ChatResponse['completion']
+  resourceEstimates?: ChatResponse['resource_estimates']
+  chronicleEvent?: ChronicleEventReference
   retryQuestion?: string
   retryRequest?: { text: string; requestId: string }
   isError?: boolean
   isStopped?: boolean
+  interrupted?: boolean
   errorReference?: string
   action?: 'settings' | 'usage'
 }
@@ -196,7 +209,7 @@ interface Message {
 function restoreMessages(turns: AdvisorTurn[]): Message[] {
   return capMessages(turns.flatMap(turn => [
     { id: `${turn.id}-question`, role: 'user' as const, content: turn.question, timestamp: new Date(turn.created_at * 1000) },
-    { id: turn.id, role: 'assistant' as const, content: turn.answer, timestamp: new Date(turn.created_at * 1000), gameDate: turn.game_date, historySaved: true, responseTimeMs: turn.response_time_ms, model: turn.model, modelDisplay: turn.model_display, modelRouting: turn.model_routing, completion: turn.completion, retryQuestion: turn.completion?.status === 'truncated' ? turn.question : undefined },
+    { id: turn.id, role: 'assistant' as const, content: turn.answer, timestamp: new Date(turn.created_at * 1000), gameDate: turn.game_date, historySaved: true, responseTimeMs: turn.response_time_ms, model: turn.model, modelDisplay: turn.model_display, modelRouting: turn.model_routing, completion: turn.completion, resourceEstimates: turn.resource_estimates, chronicleEvent: turn.chronicle_event ?? undefined, retryQuestion: turn.completion?.status === 'truncated' ? turn.question : undefined },
   ]))
 }
 
@@ -237,25 +250,6 @@ function isStaleBriefingError(stage: string | null, lastError: string | null): b
   return /\b(t2 failed|tier 2|activation failed|extraction failed)\b/i.test(lastError)
 }
 
-function getAdvisorProviderName(provider: string | null, t: TFunction): string {
-  switch (provider) {
-    case 'chatgpt':
-      return 'ChatGPT'
-    case 'ollama':
-      return 'Ollama'
-    case 'lm_studio':
-      return 'LM Studio'
-    case 'openrouter':
-      return 'OpenRouter'
-    case 'deepseek':
-      return 'DeepSeek'
-    case 'custom':
-      return String(t('chat.providers.custom'))
-    default:
-      return 'Gemini'
-  }
-}
-
 function getProviderErrorMessage({
   code,
   fallback,
@@ -272,6 +266,7 @@ function getProviderErrorMessage({
     action: code === 'CHATGPT_LIMIT' ? 'usage' : ['CHATGPT_RECONNECT', 'CHATGPT_PERMISSION', 'CHATGPT_MODEL', 'CHATGPT_INELIGIBLE'].includes(code) ? 'settings' : undefined,
   }
   if (code === 'ADVISOR_INTERNAL_ERROR') return { content: String(t('chat.errors.advisorInternal')) }
+  if (code === 'CHRONICLE_EVENT_CHANGED') return { content: String(t('chronicle.content.sourceEventsStale')) }
   if (code === 'STORY_CHANGED') return { content: String(t('story.changed')) }
   if (code === 'MESSAGE_TOO_LONG') return { content: String(t('chat.errors.messageTooLong', { max: CHAT_MESSAGE_MAX_LENGTH })) }
   if (code === 'INVALID_REQUEST') return { content: String(t('chat.errors.invalidRequest')) }
@@ -279,6 +274,7 @@ function getProviderErrorMessage({
   const providerErrorKeys: Record<string, string> = {
     ADVISOR_PROVIDER_NOT_CONFIGURED: 'providerNotConfigured',
     PROVIDER_UNAVAILABLE: 'providerUnavailable',
+    PROVIDER_STREAM_INTERRUPTED: 'providerUnavailable',
     PROVIDER_AUTH_FAILED: 'providerAuthFailed',
     PROVIDER_MODEL_NOT_FOUND: 'providerModelNotFound',
     PROVIDER_RATE_LIMITED: 'providerRateLimited',
@@ -304,6 +300,7 @@ function getProviderErrorMessage({
 interface ChatPageProps {
   isActive?: boolean
   modelRoutingMode?: ModelRoutingMode
+  preparedEvent?: ChronicleEventDraft | null
   pendingPrompt?: { id: number; saveId: string; text: string; createdAt: number } | null
   onPendingPromptConsumed?: () => void
   newChatRequest?: number
@@ -323,6 +320,7 @@ interface ChatPageProps {
 function ChatPage({
   isActive = true,
   modelRoutingMode,
+  preparedEvent,
   pendingPrompt,
   onPendingPromptConsumed,
   newChatRequest = 0,
@@ -337,7 +335,10 @@ function ChatPage({
   const { showToast } = useToast()
   const [messages, setMessages] = useState<Message[]>([])
   const [isLoading, setIsLoading] = useState(false)
-  const [consumedDraft, setConsumedDraft] = useState<{ text: string } | null>(null)
+  const [consumedDraft, setConsumedDraft] = useState<{ campaignId: string | null; text: string; event?: ChronicleEventReference } | null>(null)
+  // A campaign switch can cancel delivery after the backend committed a turn.
+  // Match the request ID before clearing a recovered draft on return.
+  const pendingDraftRequests = useRef(new Map<string, string>())
   const [sessionKey, setSessionKey] = useState(() => createSessionKey())
   const [activeCampaignId, setActiveCampaignId] = useState<string | null>(null)
   const [conversationId, setConversationId] = useState<string | undefined>()
@@ -358,7 +359,7 @@ function ChatPage({
   const sendingRef = useRef(false)
   const activeStreamIdRef = useRef<string | null>(null)
   const streamingTextRef = useRef<string>('')
-  const streamRafRef = useRef<number | null>(null)
+  const streamTimerRef = useRef<number | null>(null)
   const [streamingText, setStreamingText] = useState('')
   const [elapsedSeconds, setElapsedSeconds] = useState(0)
   const canCancelStream = typeof window !== 'undefined' && typeof window.electronAPI?.backend?.cancelChatStream === 'function'
@@ -426,26 +427,33 @@ function ChatPage({
     }
   }, [])
 
-  // Subscribe to incremental Advisor stream events for the active request (rAF-batched)
+  // Subscribe to incremental Advisor stream events for the active request (batched across both windows)
   useEffect(() => {
     const subscribe = window.electronAPI?.backend?.onChatStream
     if (typeof subscribe !== 'function') return
     const flushStream = () => {
-      streamRafRef.current = null
+      streamTimerRef.current = null
       if (isMountedRef.current) setStreamingText(streamingTextRef.current)
     }
     const scheduleFlush = () => {
-      if (streamRafRef.current === null) {
-        streamRafRef.current = window.requestAnimationFrame(flushStream)
+      // Background timers may be throttled while the compact window is in use.
+      if (document.hidden) {
+        if (streamTimerRef.current !== null) window.clearTimeout(streamTimerRef.current)
+        flushStream()
+        return
+      }
+      // Hidden windows can report visible but receive no animation frames.
+      if (streamTimerRef.current === null) {
+        streamTimerRef.current = window.setTimeout(flushStream, 32)
       }
     }
     const cleanup = subscribe((event) => {
       if (!event || !activeStreamIdRef.current || event.stream_id !== activeStreamIdRef.current) return
       if (event.type === 'reset') {
         streamingTextRef.current = ''
-        if (streamRafRef.current !== null) {
-          window.cancelAnimationFrame(streamRafRef.current)
-          streamRafRef.current = null
+        if (streamTimerRef.current !== null) {
+          window.clearTimeout(streamTimerRef.current)
+          streamTimerRef.current = null
         }
         setStreamingText('')
       } else if (event.type === 'delta' && typeof event.delta === 'string' && event.delta) {
@@ -454,9 +462,9 @@ function ChatPage({
       }
     })
     return () => {
-      if (streamRafRef.current !== null) {
-        window.cancelAnimationFrame(streamRafRef.current)
-        streamRafRef.current = null
+      if (streamTimerRef.current !== null) {
+        window.clearTimeout(streamTimerRef.current)
+        streamTimerRef.current = null
       }
       if (typeof cleanup === 'function') cleanup()
     }
@@ -596,6 +604,12 @@ function ChatPage({
         const saved = await backend.conversation(saveId, selectedId, beforeTurnId)
         if (!isMountedRef.current || generation !== chatGenerationRef.current) return
         if (!saved.data) { setHistoryError(true); return }
+        const pendingId = pendingDraftRequests.current.get(saveId)
+        const committed = pendingId && saved.data.turns.find(turn => turn.request_id === pendingId)
+        if (committed) {
+          pendingDraftRequests.current.delete(saveId)
+          setConsumedDraft({ campaignId: saveId, text: committed.question, event: committed.chronicle_event ?? undefined })
+        }
         setMessages(restoreMessages(saved.data.turns))
         setHasEarlierMessages(saved.data.has_more)
         setFirstTurnId(saved.data.turns[0]?.id)
@@ -627,6 +641,21 @@ function ChatPage({
     return () => window.removeEventListener('resize', handleResize)
   }, [])
 
+  // A restart can interrupt the initial history read. Retry once per campaign
+  // or reconnect, never replacing a question the player has already sent.
+  const historyRecoveryAttempted = useRef(false)
+  useEffect(() => { historyRecoveryAttempted.current = false }, [activeCampaignId, backendConnected])
+  useEffect(() => {
+    if (!backendConnected || !activeCampaignId || !historyError || historyLoading || isLoading
+      || messages.length || historyRecoveryAttempted.current) return
+    const timer = window.setTimeout(() => {
+      if (sendingRef.current || activeStreamIdRef.current) return
+      historyRecoveryAttempted.current = true
+      void restoreConversation(activeCampaignId, historyTargetRef.current)
+    }, 1500)
+    return () => window.clearTimeout(timer)
+  }, [activeCampaignId, backendConnected, historyError, historyLoading, isLoading, messages.length, restoreConversation])
+
   const visibleSuggestions = useMemo(() => {
     if (!isWelcomeCompact) return suggestions
 
@@ -635,23 +664,35 @@ function ChatPage({
     return roast ? [...base, roast] : suggestions.slice(0, 4)
   }, [isWelcomeCompact, roastSuggestion, suggestions])
 
+  const firstBriefing = Boolean(activeCampaignId) && conversations.every(chat => chat.turn_count === 0)
+    && !historyError && !historyLoading && !viewingEarlier
+  const readyToAsk = backendConnected && saveLoaded && precomputeReady && advisorConfigured !== false
+  const showBriefing = readyToAsk && firstBriefing
+  const briefingPrompt = [t('onboarding.slim.priorities'), liveQuestions(liveSituation, t, i18n.language)[0]]
+    .filter(Boolean).join(' ')
+
   const handleStop = useCallback(() => {
     const streamId = activeStreamIdRef.current
     if (!streamId) return
     void backend.cancelChatStream(streamId)
   }, [backend])
 
-  const handleSend = useCallback(async (text: string, retry?: { messageId: string; requestId: string }) => {
-    if (sendingRef.current || isLoading || historyLoading || viewingEarlier || !precomputeReady || advisorConfigured === false) return false
+  const handleSend = useCallback(async (
+    text: string, retry?: { messageId: string; requestId: string }, chronicleEvent?: ChronicleEventReference,
+    fromDraft = false,
+  ) => {
+    if (chronicleEvent && chronicleEvent.save_id !== activeCampaignId) return false
+    if (sendingRef.current || isLoading || historyLoading || viewingEarlier || !readyToAsk) return false
     sendingRef.current = true
     const generation = chatGenerationRef.current
     const requestId = retry?.requestId ?? crypto.randomUUID()
+    if (fromDraft && activeCampaignId) pendingDraftRequests.current.set(activeCampaignId, requestId)
     const streamId = crypto.randomUUID()
     activeStreamIdRef.current = streamId
     streamingTextRef.current = ''
-    if (streamRafRef.current !== null) {
-      window.cancelAnimationFrame(streamRafRef.current)
-      streamRafRef.current = null
+    if (streamTimerRef.current !== null) {
+      window.clearTimeout(streamTimerRef.current)
+      streamTimerRef.current = null
     }
     setStreamingText('')
     setHistoryOpen(false)
@@ -680,21 +721,32 @@ function ChatPage({
         sessionKey,
         undefined,
         modelRoutingMode,
-        { save_id: activeCampaignId ?? undefined, conversation_id: conversationId, request_id: requestId },
+        {
+          save_id: activeCampaignId ?? undefined,
+          conversation_id: conversationId,
+          request_id: requestId,
+          chronicle_event: chronicleEvent,
+        },
       )
 
       // Only update state if component is still mounted
       if (!isMountedRef.current || generation !== chatGenerationRef.current) return
 
       if (result.error) {
-        if (result.errorCode === 'REQUEST_CANCELLED') {
-          const partialContent = streamingTextRef.current.trim()
+        const partialContent = streamingTextRef.current.trim()
+        const interrupted = result.errorCode === 'BACKEND_STREAM_CLOSED'
+          || (Boolean(partialContent) && [null, undefined, 'PROVIDER_TIMEOUT',
+            'PROVIDER_UNAVAILABLE', 'PROVIDER_INVALID_RESPONSE', 'PROVIDER_STREAM_INTERRUPTED',
+            'CHATGPT_UNAVAILABLE', 'CHATGPT_INVALID_RESPONSE'].includes(result.errorCode))
+        if (result.errorCode === 'REQUEST_CANCELLED' || interrupted) {
           const stoppedMessage: Message = {
             id: `stopped-${Date.now()}`,
             role: 'assistant',
+            chronicleEvent,
             content: partialContent,
             timestamp: new Date(),
             isStopped: true,
+            interrupted,
             // Reuse original requestId so retrying an uncertain race replays idempotently.
             retryRequest: { text, requestId },
           }
@@ -706,6 +758,7 @@ function ChatPage({
           const retryMessage: Message = {
             id: `retry-${Date.now()}`,
             role: 'assistant',
+            chronicleEvent,
             content: t('chat.errors.briefingNotReady', {
               seconds: Math.ceil(result.retryAfterMs / 1000),
             }),
@@ -730,6 +783,7 @@ function ChatPage({
         const errorMessage: Message = {
           id: `error-${Date.now()}`,
           role: 'assistant',
+          chronicleEvent,
           content: errorReference
             ? `${providerError.content}\n\n${t('chat.errors.reference', { reference: errorReference })}`
             : providerError.content,
@@ -737,7 +791,7 @@ function ChatPage({
           isError: true,
           errorReference,
           // Resending the same text would be rejected again; ChatInput keeps it for editing.
-          retryRequest: result.errorCode === 'MESSAGE_TOO_LONG' || result.errorCode === 'INVALID_REQUEST'
+          retryRequest: ['MESSAGE_TOO_LONG', 'INVALID_REQUEST', 'CHRONICLE_EVENT_CHANGED'].includes(result.errorCode || '')
             ? undefined
             : { text, requestId },
           action: providerError.action,
@@ -757,6 +811,7 @@ function ChatPage({
         const assistantMessage: Message = {
           id: `assistant-${Date.now()}`,
           role: 'assistant',
+          chronicleEvent,
           content: chatResponse.text,
           timestamp: new Date(),
           gameDate: chatResponse.game_date,
@@ -766,10 +821,11 @@ function ChatPage({
           modelDisplay: chatResponse.model_display,
           modelRouting: chatResponse.model_routing,
           completion: chatResponse.completion,
+          resourceEstimates: chatResponse.resource_estimates,
           retryQuestion: chatResponse.completion?.status === 'truncated' ? text : undefined,
         }
         setMessages(prev => capMessages([...prev, assistantMessage]))
-        if (retry) setConsumedDraft({ text })
+        if (retry) setConsumedDraft({ campaignId: activeCampaignId, text, event: chronicleEvent })
         return true
       }
     } catch (err) {
@@ -780,6 +836,7 @@ function ChatPage({
       const errorMessage: Message = {
         id: `error-${Date.now()}`,
         role: 'assistant',
+        chronicleEvent,
         content: err instanceof Error ? err.message : t('chat.errors.unexpected'),
         timestamp: new Date(),
         isError: true,
@@ -792,13 +849,22 @@ function ChatPage({
         activeStreamIdRef.current = null
       }
       if (isMountedRef.current && generation === chatGenerationRef.current) {
+        if (fromDraft && activeCampaignId) pendingDraftRequests.current.delete(activeCampaignId)
         sendingRef.current = false
         streamingTextRef.current = ''
         setStreamingText('')
         setIsLoading(false)
       }
     }
-  }, [precomputeReady, advisorConfigured, advisorProvider, backend, sessionKey, empireType, modelRoutingMode, loadingMessages, t, activeCampaignId, conversationId, isLoading, historyLoading, historyError, viewingEarlier])
+  }, [readyToAsk, advisorProvider, backend, sessionKey, empireType, modelRoutingMode, loadingMessages, t, activeCampaignId, conversationId, isLoading, historyLoading, historyError, viewingEarlier])
+
+  const composer = useAdvisorDraft({
+    identityKey: sessionKey,
+    activeCampaignId, preparedEvent, consumedDraft,
+    onSend: (text, event) => handleSend(text, undefined, event, true),
+    loading: isLoading,
+    disabled: !readyToAsk || historyLoading || viewingEarlier,
+  })
 
   const handleNewChat = useCallback(async () => {
     if (isLoading || historyLoading) return
@@ -864,7 +930,7 @@ function ChatPage({
     }
 
     if (
-      !precomputeReady
+      !readyToAsk
       || isLoading
       || historyLoading
       || viewingEarlier
@@ -884,7 +950,7 @@ function ChatPage({
     activeCampaignId,
     conversationId,
     historyLoading,
-    precomputeReady,
+    readyToAsk,
     isLoading,
     restoreConversation,
     onPendingPromptConsumed,
@@ -899,17 +965,47 @@ function ChatPage({
     void handleNewChat()
   }, [newChatRequest, isActive, handleNewChat])
 
+  const retryTurn = useCallback((message: Message) => {
+    // A truncated answer was committed. It needs a new request, whereas an
+    // interrupted request must reuse its ID to recover a possible commit.
+    if (message.retryQuestion) void handleSend(message.retryQuestion, undefined, message.chronicleEvent)
+    else if (message.retryRequest) void handleSend(message.retryRequest.text,
+      { messageId: message.id, requestId: message.retryRequest.requestId }, message.chronicleEvent)
+  }, [handleSend])
+
+  const last = messages[messages.length - 1]
+  const response = last?.role === 'assistant' ? last : undefined
+  const question = response ? messages[messages.length - 2] : last
+  const blocked = composer.wrongCampaign ? t('chat.input.returnToCampaign')
+    : !backendConnected ? t('visualQuality.offline')
+    : advisorConfigured === false ? t('chat.errors.providerNotConfigured', { provider: getAdvisorProviderName(advisorProvider, t) })
+    : !saveLoaded ? t('visualQuality.noSave')
+    : !precomputeReady ? t('status.analyzing')
+    : historyLoading ? t('common.loading')
+    : viewingEarlier ? t('continuity.latestMessages') : ''
+  const answerDate = response?.gameDate
+  const scope = response?.chronicleEvent ? t('chat.input.eventScope') : ''
+  const notice = response?.interrupted ? t('chat.message.interrupted')
+    : response?.isStopped ? t('chat.message.stopped')
+    : response?.retryQuestion ? t('chat.message.incomplete')
+    : response?.historySaved === false ? t('status.historyNotSaved') : ''
+  useCompactOwner({
+    composer, session: sessionKey, campaign: activeCampaignId, turn: last?.id,
+    empire: empireName, date: gameDate, loading: isLoading, blocked: isLoading ? '' : blocked,
+    question: viewingEarlier ? '' : question?.content ?? '',
+    answer: viewingEarlier ? '' : isLoading ? streamingText : response?.content ?? '',
+    resourceEstimates: viewingEarlier || isLoading ? undefined : response?.resourceEstimates,
+    notice: viewingEarlier ? '' : [scope, answerDate && answerDate !== gameDate ? t('window.answerDate', { date: answerDate }) : '', notice].filter(Boolean).join(' · '),
+    stop: handleStop,
+    retry: !blocked && (response?.retryQuestion || response?.retryRequest) ? () => retryTurn(response) : undefined,
+  })
+
   const messageItems = useMemo(() => {
     return messages.map((message, idx) => {
       // These actions belong to a message, not a scroll frame. Stable props let
       // ChatMessage's memo boundary skip unchanged rows in the virtual viewport.
-      const onRetry = (message.retryRequest || message.retryQuestion) && !isLoading && !historyLoading && !viewingEarlier && advisorConfigured !== false
-        ? () => {
-          // A partial is a saved response: retain it and use a fresh request ID,
-          // otherwise the backend's idempotency cache would return it again.
-          if (message.retryQuestion) void handleSend(message.retryQuestion)
-          else if (message.retryRequest) void handleSend(message.retryRequest.text, { messageId: message.id, requestId: message.retryRequest.requestId })
-        }
+      const onRetry = (message.retryRequest || message.retryQuestion) && readyToAsk && !isLoading && !historyLoading && !viewingEarlier
+        ? () => retryTurn(message)
         : undefined
       const onAction = message.action === 'settings' ? onOpenSettings : message.action === 'usage' ? () => void manageChatGPTUsage() : undefined
       // Local failures with a reference stay reportable: the reference is the diagnosis.
@@ -938,13 +1034,16 @@ function ChatPage({
             content={message.content}
             timestamp={message.timestamp}
             gameDate={message.gameDate}
+            fromEvent={Boolean(message.chronicleEvent)}
             historySaved={message.historySaved}
             responseTimeMs={message.responseTimeMs}
             modelDisplay={message.modelDisplay}
             modelRouting={message.modelRouting}
             completion={message.completion}
+            resourceEstimates={message.resourceEstimates}
             isError={message.isError}
             isStopped={message.isStopped}
+            interrupted={message.interrupted}
             actionLabel={
               message.action === 'settings'
                 ? t('chat.errors.openProviderSettings')
@@ -956,7 +1055,7 @@ function ChatPage({
         ),
       }
     })
-  }, [messages, isLoading, historyLoading, viewingEarlier, advisorConfigured, handleSend, onOpenSettings, onReportLlmIssue, t])
+  }, [messages, isLoading, historyLoading, viewingEarlier, readyToAsk, retryTurn, onOpenSettings, onReportLlmIssue, t])
 
   const items = useMemo(() => {
     if (!isLoading) return messageItems
@@ -1094,7 +1193,7 @@ function ChatPage({
             empireName={empireName}
             isCurrentCampaign
             onAskAdvisor={
-              precomputeReady && advisorConfigured !== false && !isLoading && !historyLoading && !viewingEarlier
+              readyToAsk && !isLoading && !historyLoading && !viewingEarlier
                 ? (prompt) => {
                   setInsightsOpen(false)
                   void handleSend(prompt)
@@ -1118,8 +1217,9 @@ function ChatPage({
                 onClick={onOpenSettings}
                 disabled={!onOpenSettings}
                 title={t('chat.toolbar.activeModelTitle', { provider: getAdvisorProviderName(advisorProvider, t) })}
-                className="inline-flex max-w-[260px] items-center gap-1.5 rounded border border-white/15 bg-bg-secondary/60 px-2.5 py-1 font-mono text-[10px] tracking-wide text-text-secondary transition-colors hover:border-accent-cyan/40 hover:text-accent-cyan disabled:cursor-default disabled:hover:border-white/15 disabled:hover:text-text-secondary"
+                className="inline-flex min-w-0 max-w-[260px] items-center gap-1.5 rounded border border-white/15 bg-bg-secondary/60 px-2.5 py-1 font-mono text-[10px] tracking-wide text-text-secondary transition-colors hover:border-accent-cyan/40 hover:text-accent-cyan disabled:cursor-default disabled:hover:border-white/15 disabled:hover:text-text-secondary"
               >
+                {hasProviderLogo(advisorProvider) && <ProviderLogo provider={advisorProvider} className="h-4 w-4" />}
                 <span className="shrink-0 uppercase text-accent-cyan/80">{getAdvisorProviderName(advisorProvider, t)}</span>
                 {advisorModelDisplay && (
                   <>
@@ -1133,7 +1233,7 @@ function ChatPage({
           ))}
           {(hasEarlierMessages || viewingEarlier) && <div className="chat-history-paging mr-auto flex flex-wrap gap-3 text-xs text-text-secondary">
             {hasEarlierMessages && <button type="button" disabled={isLoading || historyLoading} onClick={() => activeCampaignId && void restoreConversation(activeCampaignId, conversationId, firstTurnId)}>{t('continuity.earlierMessages')}</button>}
-            {viewingEarlier && <button type="button" disabled={historyLoading} onClick={() => activeCampaignId && void restoreConversation(activeCampaignId, conversationId)}>{t('continuity.latestMessages')}</button>}
+            {viewingEarlier && <button data-advisor-recovery type="button" disabled={historyLoading} onClick={() => activeCampaignId && void restoreConversation(activeCampaignId, conversationId)}>{t('continuity.latestMessages')}</button>}
           </div>}
           {historyError && <button type="button" disabled={isLoading || historyLoading} className="min-w-0 truncate text-xs text-accent-yellow" title={t('continuity.historyRetry')} onClick={() => activeCampaignId && void restoreConversation(activeCampaignId, historyTargetRef.current ?? conversationId)}>{t('continuity.historyRetry')}</button>}
           {historyLoading && <span className="min-w-0 truncate text-xs text-text-muted" role="status">{t('continuity.restoring')}</span>}
@@ -1142,36 +1242,36 @@ function ChatPage({
             <button
               type="button"
               onClick={() => setInsightsOpen(true)}
-              className="shrink-0 whitespace-nowrap px-3 py-2 font-display text-[10px] uppercase tracking-[0.12em] text-text-secondary hover:text-accent-cyan"
+              className="chat-brief-button min-w-0 px-3 py-2 font-display text-[10px] uppercase tracking-[0.12em] text-text-secondary hover:text-accent-cyan"
             >
               {t('insights.openButton')}
             </button>
           )}
           {conversations.length > 0 && (
-            <div className="relative" onBlur={event => {
+            <div className="chat-history-button relative" onBlur={event => {
               if (!event.currentTarget.contains(event.relatedTarget)) setHistoryOpen(false)
             }} onKeyDown={event => { if (event.key === 'Escape' && !event.nativeEvent.isComposing) { setHistoryOpen(false); event.currentTarget.querySelector<HTMLButtonElement>('[aria-expanded]')?.focus() } }}>
               <button type="button" aria-haspopup="menu" disabled={isLoading || historyLoading} aria-expanded={historyOpen} onClick={() => setHistoryOpen(open => !open)} className="whitespace-nowrap px-3 py-2 font-display text-[10px] uppercase tracking-[0.12em] text-text-secondary hover:text-accent-cyan disabled:opacity-40">{t('continuity.chats')} ▾</button>
-              {historyOpen && <div className="absolute right-0 top-full z-30 mt-1 w-72 max-h-64 overflow-y-auto rounded border border-border bg-bg-secondary p-1 shadow-xl" role="menu">
+              {historyOpen && <div className="chat-history-menu absolute right-0 top-full z-30 mt-1 w-72 max-h-64 overflow-y-auto rounded border border-border bg-bg-secondary p-1 shadow-xl" role="menu">
                 {conversations.map(item => <button key={item.id} type="button" role="menuitem" disabled={isLoading || historyLoading} title={item.title} onClick={() => activeCampaignId && void restoreConversation(activeCampaignId, item.id)} className={`block w-full truncate rounded px-3 py-2 text-left text-xs hover:bg-white/5 disabled:opacity-40 ${item.id === conversationId ? 'text-accent-cyan' : 'text-text-secondary'}`}>
                   {item.title || t('chat.newChat')}<span className="block text-[10px] text-text-muted">{item.last_game_date ?? new Date(item.created_at * 1000).toLocaleDateString()}</span>
                 </button>)}
               </div>}
             </div>
           )}
-          <button type="button" onClick={() => void handleNewChat()} disabled={isLoading || historyLoading} className="shrink-0 whitespace-nowrap px-4 py-2 border border-white/20 font-display text-[10px] tracking-[0.18em] uppercase text-accent-cyan/80 hover:border-accent-cyan/60 hover:bg-accent-cyan/10 disabled:opacity-40">{t('chat.newChat')}</button>
+          {(!firstBriefing || conversations.length > 0 || messages.length > 0) && <button type="button" onClick={() => void handleNewChat()} disabled={isLoading || historyLoading} aria-label={t('chat.newChat')} title={t('chat.newChat')} className="chat-new-button shrink-0 whitespace-nowrap px-4 py-2 border border-white/20 font-display text-[10px] tracking-[0.18em] uppercase text-accent-cyan/80 hover:border-accent-cyan/60 hover:bg-accent-cyan/10 disabled:opacity-40"><span>{t('chat.newChat')}</span><span className="hidden" aria-hidden="true">＋</span></button>}
           </div>
         </div>
 
       {messages.length === 0 ? (
         <div className="chat-welcome flex-1 min-h-0 overflow-y-auto custom-scrollbar px-3 pt-4 pb-6">
           <div className="chat-welcome-content w-full max-w-2xl mx-auto flex flex-col items-center gap-6">
-            <header className="text-center space-y-3">
+            <header className="w-full text-center space-y-3">
               <FolderIconG className="chat-welcome-folder text-accent-cyan mx-auto" size={36} />
               <HUDHeader size="xl" className="tracking-wide text-accent-cyan text-glow">
-                {t('chat.welcome.title')}
+                {t(showBriefing ? 'onboarding.slim.nextMove' : 'chat.welcome.title')}
               </HUDHeader>
-              <p className="min-h-10 text-text-secondary font-mono text-sm" role="status">
+              {!showBriefing && <p className="min-h-10 text-text-secondary font-mono text-sm" role="status">
                 {t(
                   backendConnected === null
                     ? 'status.connecting'
@@ -1187,13 +1287,21 @@ function ChatPage({
                               ? 'chat.providerSetup.title'
                               : 'chat.welcome.ready',
                 )}
-              </p>
+              </p>}
             </header>
             <div className="w-full min-h-48">
-              {backendConnected && saveLoaded && precomputeReady && advisorConfigured !== false ? (
+              {readyToAsk ? (
                 <HUDPanel title={t('chat.welcome.suggested')} variant="primary">
+                  {showBriefing && (
+                    <button type="button" onClick={() => void handleSend(briefingPrompt)}
+                      disabled={isLoading} title={briefingPrompt}
+                      className="first-briefing mb-2 flex w-full flex-wrap items-center justify-between gap-2 rounded border border-accent-cyan/40 bg-accent-cyan/10 px-4 py-3 text-left hover:bg-accent-cyan/20 focus-visible:outline focus-visible:outline-accent-cyan">
+                      <span className="min-w-0 flex-1 truncate text-base font-medium text-text-primary" dir="auto">{empireName}</span>
+                      <span className="font-display text-xs uppercase tracking-wider text-accent-cyan">{t('onboarding.slim.briefing')} <span aria-hidden="true">→</span></span>
+                    </button>
+                  )}
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                    {visibleSuggestions.map((suggestion, idx) => (
+                    {(showBriefing ? visibleSuggestions.slice(0, 4) : visibleSuggestions).map((suggestion, idx) => (
                       <button key={suggestion} onClick={() => void handleSend(suggestion)} disabled={historyLoading}
                         className="flex items-start gap-3 p-3 text-left border border-transparent rounded hover:border-accent-cyan/20 hover:bg-accent-cyan/5 transition-colors disabled:opacity-50">
                         <span aria-hidden="true" className="font-mono text-xs text-accent-cyan/70">{String(idx + 1).padStart(2, '0')}</span>
@@ -1228,6 +1336,7 @@ function ChatPage({
                         <HUDButton
                           type="button"
                           variant="primary"
+                          data-advisor-recovery
                           onClick={() => void handleRetryIngestion()}
                           disabled={retryingIngestion}
                         >
@@ -1244,7 +1353,7 @@ function ChatPage({
                         )}
                       </div>
                     ) : (advisorConfigured === false || !backendConfigured) ? (
-                      <HUDButton type="button" variant="secondary" onClick={onOpenSettings}>
+                      <HUDButton type="button" variant="secondary" data-advisor-recovery="setup" onClick={onOpenSettings}>
                         {t('chat.errors.openProviderSettings')}
                       </HUDButton>
                     ) : backendConnected === false ? (
@@ -1252,6 +1361,7 @@ function ChatPage({
                         <HUDButton
                           type="button"
                           variant="primary"
+                          data-advisor-recovery
                           onClick={() => void handleRestartBackend()}
                           disabled={restartingBackend}
                         >
@@ -1264,7 +1374,7 @@ function ChatPage({
                         )}
                       </div>
                     ) : (backendConnected && !saveLoaded) ? (
-                      <HUDButton type="button" variant="secondary" onClick={onOpenSaveSettings}>
+                      <HUDButton type="button" variant="secondary" data-advisor-recovery onClick={onOpenSaveSettings}>
                         {t('visualQuality.saveSettings')}
                       </HUDButton>
                     ) : null}
@@ -1309,6 +1419,7 @@ function ChatPage({
             <HUDButton
               type="button"
               variant="secondary"
+              data-advisor-recovery
               onClick={() => void handleRetryIngestion()}
               disabled={retryingIngestion}
               className="px-3 py-1.5 text-[10px]"
@@ -1339,7 +1450,7 @@ function ChatPage({
           <HUDButton
             type="button"
             variant="secondary"
-            onClick={onOpenSettings}
+            data-advisor-recovery="setup" onClick={onOpenSettings}
             disabled={!onOpenSettings}
             className="px-3 py-1.5 text-[10px]"
           >
@@ -1349,12 +1460,10 @@ function ChatPage({
       )}
 
       <ChatInput
-        identityKey={sessionKey}
-        consumedDraft={consumedDraft}
-        onSend={handleSend}
+        composer={composer}
+        preparedEvent={preparedEvent}
         onStop={canCancelStream ? handleStop : undefined}
         loading={isLoading}
-        disabled={!backendConnected || !precomputeReady || advisorConfigured === false || historyLoading || viewingEarlier}
         onOpenAdvisorPanel={() => setAdvisorPanelOpen(true)}
       />
     </div>

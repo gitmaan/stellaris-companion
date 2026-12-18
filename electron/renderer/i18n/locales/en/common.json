@@ -48,7 +48,7 @@
       "title": "Welcome to Stellaris Companion",
       "body": "Choose how Advisor and Chronicle work, then connect your Stellaris saves.",
       "stepTitle": "First contact",
-      "description": "Connect your advisor. Find your saves."
+      "description": "Get advice based on your latest save."
     },
     "ai": {
       "frameTitle": "CHOOSE YOUR AI",
@@ -106,12 +106,23 @@
     },
     "completionError": "Could not finish setup. Try again.",
     "slim": {
+      "keyRejected": "{{provider}} rejected this key. Check it or get a new one.",
+      "nextMove": "What’s your next move?",
+      "hydrogen": "If neither Flash nor Flash-Lite is available, Companion can use Gemini 4 Hydrogen. Google’s usage limits and pricing apply.",
+      "freeAlternative": "Try a free model with OpenRouter",
+      "priorities": "What should I do next? Rank three priorities for my empire and explain the first step for each.",
+      "briefing": "Get my first briefing",
+      "latestSave": "Latest save",
+      "routerPrivacy": "OpenRouter shares relevant campaign details with the model provider.",
+      "chooseOwn": "Choose your own model · Charges may apply",
+      "freeUnavailable": "No free text model with enough context is available. Try again later or choose another provider.",
+      "freeDetails": "Usage limits apply. Chronicle updates are manual.",
+      "tryFree": "Sign in and use a free model",
       "connectAdvisor": "Connect your advisor",
       "connectProvider": "Connect {{provider}}",
-      "recommended": "Recommended",
-      "planHint": "ChatGPT plan · No API key",
-      "chatgptDisclosure": "Relevant campaign details are sent to OpenAI when you ask.",
-      "otherOptions": "Other options",
+      "chatgptDisclosure": "Uses your plan or credits. OpenAI receives relevant campaign details.",
+      "planHint": "No API key needed",
+      "browserHintShort": "Browser sign-in · Free options",
       "customEndpoint": "Custom endpoint",
       "localModels": "Local models",
       "localApps": "Ollama · LM Studio",
@@ -154,12 +165,12 @@
       "noSavesHint": "Choose your Stellaris save folder, or set it up later.",
       "chooseFolder": "Choose folder",
       "browseError": "Could not open the folder picker. Try again.",
-      "cloudDisclosure": "Relevant campaign details are sent to {{provider}} when you ask.",
+      "cloudDisclosure": "The key check may cost credits. {{provider}} receives campaign details for advice and Chronicle updates.",
       "openRouterSignIn": "Sign in with OpenRouter",
       "loadingSettings": "Loading your saved connection…",
       "settingsLoadError": "Could not load your saved connection. Try again, or set up later to keep your current settings.",
       "advisorOnlyTitle": "Advisor ready, Chronicle limited",
-      "advisorOnlyHint": "You can continue using this model for Advisor chat now, and choose a structured-output model for Chronicle later in Settings.",
+      "advisorOnlyHint": "Chat works with this model. Chronicle will switch to manual updates and may need another model.",
       "useForAdvisorOnly": "Use for Advisor only"
     }
   },
@@ -202,7 +213,11 @@
       "send": "SEND",
       "label": "Ask your advisor",
       "stop": "Stop",
-      "stopGenerating": "Stop generating response"
+      "stopGenerating": "Stop generating response",
+      "compact": "Ask Advisor…",
+      "eventScope": "Using only this event",
+      "returnToCampaign": "Return to this campaign to send",
+      "returnToDraft": "Back to draft"
     },
     "message": {
       "latency": "LATENCY: {{seconds}}s",
@@ -224,7 +239,9 @@
       "tokenUsageCachedRecovered": "Tokens (final attempt): {{input}} in ({{cached}} cached) · {{output}} out",
       "streaming": "Streaming",
       "stopped": "Response stopped — not saved to conversation history.",
-      "stoppedEmpty": "Response stopped before any text was received."
+      "stoppedEmpty": "Response stopped before any text was received.",
+      "interrupted": "Reply interrupted. Retry to ask again.",
+      "resourceEstimate": "{{resource}} at this rate · {{stock}} ÷ {{deficit}}/mo ≈ {{duration}}"
     },
     "errors": {
       "briefingNotReady": "The advisor is still analyzing your save file. Please try again in {{seconds}} seconds.",
@@ -506,7 +523,7 @@
     "publish": {
       "eyebrow": "Share // Public Record",
       "title": "Share Chronicle",
-      "subtitle": "Create a public story link and submit it to the Chronicle archive for review. No account is needed, and nothing is sent until you confirm.",
+      "subtitle": "Anyone with the public story link can read it. After review, it can also appear in the archive and search results.",
       "close": "Close publishing dialog",
       "checking": "Checking publication status...",
       "defaultTitle": "The Chronicle of {{empireName}}",
@@ -517,7 +534,7 @@
       "discoverable": "Request public discovery",
       "discoverableHelp": "The story can join the Chronicle archive and search engines after review.",
       "privacyTitle": "What will be shared",
-      "privacyStoryOnly": "The title, empire name, language, and Chronicle chapter text shown here.",
+      "privacyStoryOnly": "Your title, empire name, language and the story in the preview.",
       "privacyNoSave": "Never your save file, save path, API key, prompts, or AI provider details.",
       "privacyKey": "A random management key is encrypted on this device so you can update or remove the story.",
       "privacyLearnMore": "How updates and removal work",
@@ -539,7 +556,16 @@
       "confirmRemove": "Confirm permanent removal",
       "removing": "Removing...",
       "cancel": "Close",
-      "unavailable": "Chronicle publishing is unavailable in this app session."
+      "unavailable": "Chronicle publishing is unavailable in this app session.",
+      "preview": "Preview story",
+      "fields": "Exact shared fields (JSON)",
+      "includeEra": "Include the unfinished current era",
+      "eraRequired": "Include this era or wait for a completed chapter.",
+      "refreshStatus": "Check online status",
+      "audienceUnlisted": "Anyone with the link can read this story. It stays out of the archive and search results.",
+      "tooLarge": "This story is too long to publish. Try omitting the current era.",
+      "chapterLimit": "To share chapter {{number}}, shorten “{{field}}” to {{limit}} characters or fewer.",
+      "invalid": "This story could not be prepared. Check the title and chapter text."
     },
     "content": {
       "title": "The Chronicles of {{empireName}}",
@@ -564,7 +590,11 @@
       "sourceEventsPartial": "Showing {{shown}} of {{total}} recorded events used for this chapter.",
       "sourceEventsEmpty": "No recorded events were attached to this chapter.",
       "sourceEventsReconstructed": "Reconstructed from recorded campaign history for this chapter's date range.",
-      "sourceEventsStale": "This chapter changed since it was loaded. Refresh the Chronicle to view its latest source events."
+      "sourceEventsStale": "This chapter changed since it was loaded. Refresh the Chronicle to view its latest source events.",
+      "eraReview": "An earlier chapter changed. Review this era before sharing.",
+      "eraProtected": "An earlier chapter changed. Your edits to this era are protected.",
+      "refreshEra": "Refresh with AI",
+      "eventPrompt": "What did this event mean for us on {{date}}? {{event}}"
     },
     "narrator": {
       "title": "Narrator",
@@ -620,7 +650,8 @@
       "communications": "COMMUNICATIONS RELAY",
       "updates": "SOFTWARE UPDATES",
       "diagnostics": "DIAGNOSTICS",
-      "window": "WINDOW & SHORTCUTS"
+      "window": "WINDOW & SHORTCUTS",
+      "appearance": "DISPLAY & LANGUAGE"
     },
     "panels": {
       "advisorAccess": "AI SETUP",
@@ -654,11 +685,8 @@
       "otherProviderLabel": "PROVIDER",
       "providerGroups": {
         "gemini": "Gemini",
-        "geminiTag": "EASIEST SETUP",
         "local": "On this device",
-        "localTag": "PRIVATE BY DEFAULT",
-        "other": "Online provider",
-        "otherTag": "MORE CHOICE"
+        "other": "Online provider"
       },
       "selected": "SELECTED",
       "apiKeyLabel": "OPENROUTER API KEY",
@@ -819,7 +847,10 @@
       "signalConnecting": "SIGNAL: CONNECTING",
       "signalReconnecting": "SIGNAL: RECONNECTING",
       "signalDisconnected": "SIGNAL: DISCONNECTED",
-      "signalError": "SIGNAL: ERROR"
+      "signalError": "SIGNAL: ERROR",
+      "relayReady": "Discord connected",
+      "aiReady": "Advisor configured · Campaign ready",
+      "aiNeeded": "Connect an AI provider to use /ask."
     },
     "mcpRelay": {
       "loadingSummary": "Checking the local AI app connection.",
@@ -959,6 +990,9 @@
       "advisorOnly": "Saved for Advisor. Chronicle may need a different model.",
       "saveFailed": "Could not save AI setup. Please try again.",
       "cancelled": "Connection cancelled. Your saved setup is unchanged.",
+      "detachedKey": "Your saved key belongs to a different server. It won’t be sent here.",
+      "geminiQuotaUnavailable": "This Gemini key supports {{available}} but has no access to {{current}}.",
+      "resumeChronicle": "Resume automatic updates for Chronicle ({{mode}})",
       "browserTimeout": "Sign-in timed out. Connect OpenRouter again.",
       "browserFailed": "Could not complete sign-in. Try connecting again, or use an API key.",
       "details": "Technical details",
@@ -980,11 +1014,11 @@
       "routes": {
         "companion": {
           "title": "Chat in Companion",
-          "description": "Set up the built-in advisor. We’ll help you choose an AI provider."
+          "description": "Use your account, API key or local model."
         },
         "relay": {
           "title": "Connect your AI app",
-          "description": "Use MCP Relay to discuss your campaign in Claude Desktop, ChatGPT desktop, or another supported app. No API key needed in Companion."
+          "description": "No API key needed in Companion."
         }
       },
       "selectedNotListed": "This model was not returned by the latest catalog. Your selection is unchanged. Check the model before choosing a replacement.",
@@ -992,9 +1026,17 @@
       "latestStableModel": "{{name}} (latest stable)",
       "latestStableDetails": "Currently {{model}}. Automatically follows stable releases in this family; pricing can change.",
       "geminiStableUpdates": "Gemini automatically uses the latest stable Flash and Flash-Lite models available to your key. Flash is recommended for advice; choose Flash-Lite in Settings for faster responses.",
-      "customUrlKeyHint": "Saved API keys are bound to this server address. Changing the server clears the saved key.",
-      "customUrlKeyCleared": "Server address changed. Saved API key was cleared — enter a key for this server if required.",
-      "customKeyNeedsReentry": "Your saved custom API key needs to be re-entered to bind it to this server address."
+      "customUrlKeyHint": "Saved keys work only on the server where you verified them.",
+      "customUrlKeyCleared": "Server changed. Enter a key for this server if required.",
+      "customKeyNeedsReentry": "Your saved custom API key needs to be re-entered to bind it to this server address.",
+      "automatic": "Automatic model",
+      "configured": "Configured",
+      "needsAttention": "Connection needs attention",
+      "change": "Change",
+      "reconnect": "Reconnect",
+      "geminiModels": "How Gemini chooses a model",
+      "backToSummary": "Back to summary",
+      "discardChanges": "Discard changes"
     },
     "textSizeHint": "CMD/CTRL +/-/0",
     "themes": {
@@ -1018,7 +1060,10 @@
       "hotkeyConflict": "Could not register this shortcut. Another application may already be using it.",
       "inAppShortcuts": "IN-APP SHORTCUTS",
       "inAppShortcutsHelp": "Ctrl/Cmd+1 Advisor · Ctrl/Cmd+2 Chronicle · Ctrl/Cmd+3 Config · Ctrl/Cmd+N New chat · Ctrl/Cmd +/-/0 Text size",
-      "hotkeyReserved": "This shortcut conflicts with a standard system or typing shortcut. Choose a different combination such as Ctrl+Shift+S or Alt+F9."
+      "hotkeyReserved": "This shortcut conflicts with a standard system or typing shortcut. Choose a different combination such as Ctrl+Shift+S or Alt+F9.",
+      "askShortcut": "ASK ADVISOR SHORTCUT",
+      "askHelp": "Return to your draft from any app. Nothing is sent until you press Send.",
+      "hotkeyInUse": "This shortcut is already assigned in Companion. Choose another."
     },
     "donate": {
       "label": "DONATE A SAVE",
@@ -1030,6 +1075,9 @@
     "installingBody": "Applying update and relaunching. This can take a little while on macOS.",
     "readyBody": "A new version is ready to install. Restart the app to apply the update.",
     "whatsNew": "What's New",
+    "seeWhatsNew": "See what’s new",
+    "release130Title": "What’s new in 1.3.0",
+    "release130Body": "Pin Compact Advisor beside Stellaris and see how long your reserves will last. Learn how to open it with a shortcut.",
     "downloading": "Downloading",
     "applying": "Applying update...",
     "checking": "Checking for updates...",
@@ -1214,7 +1262,8 @@
       "disconnected": "Disconnected",
       "notConfigured": "Not configured",
       "quit": "Quit",
-      "alwaysOnTop": "Always on Top"
+      "alwaysOnTop": "Always on Top",
+      "askAdvisor": "Ask Advisor"
     },
     "dialogs": {
       "selectSaveFolder": "Select Stellaris save folder",
@@ -1228,6 +1277,18 @@
     "crash": {
       "title": "Stellaris Companion crashed",
       "message": "An unexpected error occurred in the app."
+    },
+    "discord": {
+      "generic": "Check Stellaris Companion on your desktop, then try again.",
+      "expired": "The request expired before it reached Advisor. Please try again.",
+      "noSave": "Load or save your game in Stellaris, then ask again.",
+      "starting": "Companion is preparing your campaign. Try again in a few seconds.",
+      "setup": "Open AI setup in Stellaris Companion and check your provider connection.",
+      "limit": "Your AI usage limit has been reached. Wait or check usage in Companion.",
+      "timeout": "Advisor took too long. Try a shorter question or check the desktop app.",
+      "long": "Shorten your question and try again.",
+      "changed": "The campaign or story changed. Check the active campaign, then ask again.",
+      "unavailable": "Your AI provider is temporarily unavailable. Try again later."
     }
   },
   "chatgpt": {
@@ -1293,7 +1354,8 @@
     "earlierMessages": "Earlier messages",
     "latestMessages": "Return to latest",
     "updateStory": "Update story",
-    "earlierSave": "Earlier save loaded. Your recorded story is kept."
+    "earlierSave": "Earlier save loaded. Your recorded story is kept.",
+    "basedOnEvent": "Recorded event · {{date}}"
   },
   "visualQuality": {
     "retry": "Retry",
@@ -1383,7 +1445,15 @@
   },
   "window": {
     "pinAria": "Pin window on top",
-    "unpinAria": "Unpin window from top"
+    "unpinAria": "Unpin window from top",
+    "askOpens": "Ask Advisor opens",
+    "full": "Full chat",
+    "compact": "Compact window",
+    "preview": "Try compact window",
+    "pin": "Pin",
+    "openFull": "Open full chat",
+    "answerDate": "Answer from {{date}}",
+    "keepOpen": "Keep this window open when switching apps"
   },
   "donate": {
     "title": "Donate a save",

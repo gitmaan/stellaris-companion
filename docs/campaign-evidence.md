@@ -129,6 +129,16 @@ choices for Gemini Flash-Lite, DeepSeek Flash, and Claude Sonnet. Each request r
 the selected family to the newest compatible stable version in the provider catalog.
 The built-in Gemini route similarly follows stable Flash and Flash-Lite releases while
 preserving its quality/conserve preference and quota fallback behavior.
+If the catalog offers neither stable family, the app can use the exact stable
+`gemini-4-hydrogen` ID with GenerateContent support. A failed Flash request never
+switches to Hydrogen. Following [Google’s Hydrogen migration guidance](https://aistudio.google.com/docs/whats-new-gemini-4-hydrogen),
+the adapter omits temperature and uses low thinking for dynamic or minimal requests.
+
+The OpenRouter free sign-in option checks the first concrete `:free` text model
+with at least 32,768 context tokens and confirmed zero input and output prices.
+It excludes extra request and reasoning fees, stores the checked ID, and sets
+Chronicle updates to manual. Failure leaves the previous settings in place.
+Choosing a paid model requires a separate selection and confirmation.
 
 Catalogs are cached per configured generator for one hour. A failed refresh retries
 after one minute and can reuse previously observed, still-eligible entries. OpenRouter
@@ -576,3 +586,9 @@ commit; this follow-up changes only this report.
 These are ten targeted scenarios, not twenty independent gameplay situations or
 a production error-rate estimate. Six use historical saves; four retain known
 regressions. Live Claude and direct OpenAI coverage was not added in this pass.
+
+## Advisor resource estimates
+
+For ordinary empires, the model sees the current stockpile divided by the magnitude of the monthly deficit for Energy, Minerals, Food, Consumer Goods and Alloys. The calculation uses the same captured player snapshot as the question. A missing balance, missing stockpile, surplus, flat balance or nomadic economy produces no projection. These estimates assume a constant rate. The largest recorded expense is evidence of spending, and a single snapshot cannot establish why spending changed.
+
+The same numbers are saved with the reply and shown alongside the advice. Reopening an older reply never recalculates it from the latest campaign. The synthetic packaged journey checks the provider request and restored metadata. Use [the local briefing benchmark](../scripts/benchmark_first_briefing.py) with two loopback model servers to compare the resulting advice separately. Score the answers before opening the model key. Small samples are useful for spotting errors, but are insufficient to choose a default model.

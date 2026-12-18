@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { motion, useReducedMotion } from 'framer-motion'
 import Modal from './Modal'
+import ReleaseNotesLink from './ReleaseNotesLink'
 import { useTranslation } from 'react-i18next'
 
 interface UpdateState {
@@ -321,6 +322,11 @@ export default function UpdateDialog() {
                         </li>
                       ))}
                     </ul>
+                    {update.version && (
+                      <div className="mt-2">
+                        <ReleaseNotesLink version={update.version} notes={update.releaseNotes} />
+                      </div>
+                    )}
                   </div>
                 )}
 

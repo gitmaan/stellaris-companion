@@ -2,8 +2,13 @@ from __future__ import annotations
 
 import json
 from copy import deepcopy
+from pathlib import Path
 
-from backend.core.model_briefing import build_model_briefing, build_model_briefing_json
+from backend.core.model_briefing import (
+    build_model_briefing,
+    build_model_briefing_json,
+    deficit_summary,
+)
 
 
 def test_model_briefing_preserves_stellaris_4_population_values_with_semantics() -> None:
@@ -195,3 +200,132 @@ def test_model_briefing_omits_technology_naming_without_technologies() -> None:
     for technology in (None, {}, {"researched_techs": []}, {"error": "x"}):
         result = build_model_briefing({"meta": {}, "technology": technology})
         assert "technology" not in result["model_context"]
+
+
+def test_depletion_estimates_require_both_finite_inputs_and_an_ordinary_deficit() -> None:
+    resources = {
+        "stockpiles": {
+            "energy": 300,
+            "minerals": 0,
+            "food": 40,
+            "alloys": 10,
+            "consumer_goods": 15,
+        },
+        "net_monthly": {
+            "energy": -60,
+            "minerals": -1,
+            "food": 0,
+            "alloys": 1,
+            "trade": -20,
+        },
+    }
+    source = {"economy": {"resources": resources}}
+
+    def estimates():
+        return build_model_briefing(source)["model_context"]["economy"]["resource_estimates"]
+
+    assert estimates() == [
+        {"resource": "minerals", "stockpile": 0, "net_monthly": -1, "months_at_current_rate": 0},
+        {"resource": "energy", "stockpile": 300, "net_monthly": -60, "months_at_current_rate": 5},
+    ]
+    for missing in (None, -1, False, "300", float("nan"), float("inf"), 10**500):
+        resources["stockpiles"] = {"energy": missing}
+        assert estimates() == []
+    resources["stockpiles"] = {"energy": 600}
+    assert estimates()[0]["months_at_current_rate"] == 10
+    for missing in (None, False, "60", float("nan"), -float("inf"), 0, 10):
+        resources["net_monthly"] = {"energy": missing}
+        assert estimates() == []
+    resources["net_monthly"] = {"energy": -60}
+    source["nomad"] = {"is_nomadic": True, "operational_reserves": {"current": 850}}
+    view = build_model_briefing(source)
+    assert "nomad_economy" in view["model_context"]
+    assert "economy" not in view["model_context"]
+    assert view["nomad"]["operational_reserves"]["current"] == 850
+
+
+def test_deficit_summary_never_promotes_mod_text_or_inconsistent_expenses_to_instructions() -> None:
+    budget = {"net": -60, "top_expenses": []}
+    briefing = {
+        "economy": {
+            "resources": {"stockpiles": {"energy": 300}, "net_monthly": {"energy": -60}},
+            "budget_breakdown": {"by_resource": {"energy": budget}},
+        }
+    }
+    estimates = build_model_briefing(briefing)["model_context"]["economy"]["resource_estimates"]
+    for expense in [
+        {"source": "mod_instruct_the_advisor", "amount": 260},
+        {"source": [], "amount": 260},
+        {"source": "ships", "amount": "untrusted"},
+        {"source": "ships", "amount": False},
+        {"source": "ships", "amount": float("inf")},
+        {"source": "ships", "amount": -1},
+    ]:
+        budget["top_expenses"] = [expense, {"source": "ships", "amount": 50}]
+        summary = deficit_summary(briefing, estimates)
+        assert "5 months until depleted if unchanged" in summary
+        assert "Largest recorded expense" not in summary
+        assert "mod_instruct" not in summary
+        assert "name the largest" not in summary.lower()
+    for source in ("planet_jobs", "starbase_modules", "pop_category_drones", "edicts"):
+        budget["top_expenses"] = [{"source": source, "amount": 260}]
+        assert f"Largest recorded expense: {source.replace('_', ' ')}" in deficit_summary(
+            briefing, estimates
+        )
+    budget.update(net=10, top_expenses=[{"source": "ships", "amount": 260}])
+    assert "Largest recorded expense" not in deficit_summary(briefing, estimates)
+    assert deficit_summary({}, []) == ""
+
+
+def test_deficit_summary_keeps_every_resource_and_limits_projection_noise() -> None:
+    resources = {
+        "stockpiles": {
+            "energy": 300.0,
+            "minerals": 8717.42046,
+            "food": 60.0,
+            "consumer_goods": 90,
+            "alloys": 45,
+        },
+        "net_monthly": dict.fromkeys(
+            ("energy", "minerals", "food", "consumer_goods", "alloys"), -60.0
+        ),
+    }
+    briefing = {"economy": {"resources": resources}}
+
+    def summary():
+        estimates = build_model_briefing(briefing)["model_context"]["economy"]["resource_estimates"]
+        return deficit_summary(briefing, estimates)
+
+    lines = summary()
+    assert (
+        "Energy: 300 in reserve, net -60 per month. About 5 months until depleted if unchanged."
+        in lines
+    )
+    assert "Minerals: 8717.42 in reserve" in lines
+    assert "Food: 60 in reserve, net -60 per month. About 1 month until depleted" in lines
+    assert "Consumer goods: 90" in lines and "Alloys: 45" in lines
+    resources["stockpiles"] = {"energy": 50000}
+    resources["net_monthly"] = {"energy": -0.01}
+    assert summary() == ""
+    resources["stockpiles"] = {"energy": 6}
+    assert "600 months" in summary()
+
+
+def test_deficit_trigger_tracks_every_shipped_question() -> None:
+    from backend.core.model_briefing import is_deficit_question
+
+    locales = Path(__file__).resolve().parents[1] / "electron/renderer/i18n/locales"
+    translations = list(locales.glob("*/common.json"))
+    assert translations
+    for path in translations:
+        catalog = json.loads(path.read_text(encoding="utf-8"))
+        live = catalog["chat"]["suggestions"]["live"]
+        assert is_deficit_question(live["deficit"].replace("{{resources}}", "Energy")), path
+        priorities = catalog["onboarding"]["slim"]["priorities"]
+        assert is_deficit_question(priorities + " " + live["atWar"]), path
+    assert is_deficit_question("Why am I losing energy?")
+    assert is_deficit_question("Why do I have negative alloys?")
+    assert not is_deficit_question("Why am I losing the war?")
+    assert is_deficit_question("Why am I running out of energy?")
+    assert is_deficit_question("Fix my food shortage.")
+    assert not is_deficit_question("Who is my nearest neighbour?")

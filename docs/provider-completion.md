@@ -8,7 +8,7 @@ On explicit `MAX_TOKENS` / `length`, the second attempt asks for a concise, comp
 
 | Selected endpoint/model | Initial default | Recovery ceiling |
 | --- | ---: | ---: |
-| Native shipped Gemini models (3.8 Flash, 3.5 Flash-Lite, 3.1 Flash-Lite) | 8,192 | 16,384 |
+| Native supported Gemini models (4 Hydrogen, 3.8 Flash, 3.5 Flash-Lite, 3.1 Flash-Lite) | 8,192 | 16,384 |
 | Official DeepSeek active models (`deepseek-flash`, `deepseek-v4-flash`, `deepseek-v4-pro`) and legacy `deepseek-reasoner` | 8,192 | 16,384 |
 | Official legacy DeepSeek `deepseek-chat` | 8,192 | 8,192 |
 | Official OpenAI reasoning models (`gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6-astra`, `gpt-6-luna`) | 8,192 | 16,384 |
@@ -23,3 +23,9 @@ If both attempts fail to finish, useful unstructured Advisor text is returned as
 Chronicle rejects explicit truncation even when the text happens to be valid JSON, so its previous complete content and revision survive failed generation. The separate ChatGPT bridge continues to require `response.completed`; its unknown usage/limits are not fabricated. Its existing schema fallback and one corrective Chronicle call remain bounded by disabling fallback on that corrective call.
 
 Regression coverage uses fake providers and local Electron journeys. It does not spend provider credits. The Chinese layout journey checks every paragraph and exact Copy text in a long virtualized history, three Chromium display scales, three window sizes, and the saved app text-size preference. Windows Actions runs that journey too; a packaged Windows check with native OS scaling and the reporter's actual content remains required before claiming issues #71/#72 are resolved.
+
+## Interrupted Advisor replies
+
+The desktop client accepts the first complete, valid `done` or `error` event without waiting for the HTTP connection to close. It allows 390 seconds for initial content, including local model startup, then 120 seconds between nonblank text deltas. The first reset starts a fresh 390-second allowance for a replacement answer. Heartbeats, blank text and subsequent resets leave the current deadline unchanged. Stop cancels transport work and releases the conversation even if a provider SDK is blocked. A completed, saved turn wins a race with Stop.
+
+An interrupted reply with text stays visible for the current session. Retry reuses the request ID so a committed turn can be recovered. The desktop client does not automatically replay a stalled request. A compatible provider gets one retry if connection establishment fails, or if it reports a completed answer containing only whitespace. A premature EOF or a dropped connection after sending the request does not trigger a retry. Explicit server interruptions, including ChatGPT transport errors, can keep partial text visible. Refusals and content-filter outcomes clear it. Explicit provider rejection and length-limit handling still use the bounded policies above.

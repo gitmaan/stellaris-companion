@@ -53,25 +53,11 @@ function createChroniclePublishingService({
     }
 
     const hasPublishedStory = Boolean(existing?.storyId && existing?.revision)
-    const requestBody = hasPublishedStory
-      ? {
-        schema_version: 1,
-        expected_revision: existing.revision,
-        title: publication.title,
-        empire_name: publication.empireName,
-        language: publication.language,
-        visibility: publication.visibility,
-        document: publication.document,
-      }
-      : {
-        schema_version: 1,
-        client_publication_id: clientPublicationId,
-        title: publication.title,
-        empire_name: publication.empireName,
-        language: publication.language,
-        visibility: publication.visibility,
-        document: publication.document,
-      }
+    const requestBody = {
+      schema_version: 1,
+      ...(hasPublishedStory ? { expected_revision: existing.revision } : { client_publication_id: clientPublicationId }),
+      ...publicStoryFields(publication),
+    }
 
     let receipt
     try {
@@ -101,12 +87,13 @@ function createChroniclePublishingService({
     return receipt
   }
 
-  async function getStatus(saveIdValue) {
+  async function getStatus(saveIdValue, { localOnly = false } = {}) {
     const saveId = normalizeSaveId(saveIdValue)
     const record = readPublicationRecords(store).find(item => item.saveId === saveId) || null
     if (!record?.storyId || !record.revision) {
       return { state: 'unpublished' }
     }
+    if (localOnly) return { state: 'published', receipt: recordToReceipt(record) }
 
     try {
       const identity = ensurePublisherIdentity()
@@ -283,13 +270,18 @@ function createChroniclePublishingService({
 }
 
 function registerChroniclePublishingIpcHandlers({ ipcMain, validateSender, service }) {
+  ipcMain.handle('chronicle-publishing:preview', async (event, payload) => {
+    validateSender(event)
+    // No account, publisher identity, local receipt changes or network requests.
+    return invokeSafely(() => publicStoryFields(normalizePublicationPayload(payload)))
+  })
   ipcMain.handle('chronicle-publishing:publish', async (event, payload) => {
     validateSender(event)
     return invokeSafely(() => service.publish(payload))
   })
-  ipcMain.handle('chronicle-publishing:status', async (event, { saveId } = {}) => {
+  ipcMain.handle('chronicle-publishing:status', async (event, { saveId, localOnly } = {}) => {
     validateSender(event)
-    return invokeSafely(() => service.getStatus(saveId))
+    return invokeSafely(() => service.getStatus(saveId, { localOnly: localOnly === true }))
   })
   ipcMain.handle('chronicle-publishing:delete', async (event, { saveId } = {}) => {
     validateSender(event)
@@ -314,11 +306,22 @@ function toPublicError(error) {
     return {
       code: error.code,
       message: error.message,
+      ...(error.chapterLimit && { chapterLimit: error.chapterLimit }),
       ...(error.status === null ? {} : { status: error.status }),
       ...(error.currentRevision === null ? {} : { currentRevision: error.currentRevision }),
     }
   }
   return { code: 'publishing_failed', message: 'Chronicle publishing could not complete the request.' }
+}
+
+function publicStoryFields(publication) {
+  return {
+    title: publication.title,
+    empire_name: publication.empireName,
+    language: publication.language,
+    visibility: publication.visibility,
+    document: publication.document,
+  }
 }
 
 function normalizePublicationPayload(value) {
@@ -360,11 +363,13 @@ function normalizeDocument(value) {
     const number = requireInteger(chapter.number, `chapter ${index + 1} number`, 0, 10000)
     return {
       number,
-      title: requireText(chapter.title, 'chapter title', 160),
+      title: requireText(chapter.title, 'chapter title', 160, number),
       start_date: requireText(chapter.start_date, 'chapter start date', 32),
       end_date: requireText(chapter.end_date, 'chapter end date', 32),
-      narrative: requireText(chapter.narrative, 'chapter narrative', 50000),
-      summary: requireText(chapter.summary, 'chapter summary', 1000),
+      narrative: requireText(chapter.narrative, 'chapter narrative', 50000, number),
+      // Editing invalidates the generated summary. Use only the already public
+      // chapter title, never text from the previous version or a new AI request.
+      summary: requireText(typeof chapter.summary === 'string' && !chapter.summary.trim() ? chapter.title : chapter.summary, 'chapter summary', 1000),
       is_finalized: requireBoolean(chapter.is_finalized, 'chapter finalized state'),
       context_stale: requireBoolean(chapter.context_stale, 'chapter context state'),
       can_regenerate: requireBoolean(chapter.can_regenerate, 'chapter regeneration state'),
@@ -477,11 +482,17 @@ function requireRecord(value, field) {
   return value
 }
 
-function requireText(value, field, maxLength) {
+function requireText(value, field, maxLength, chapterNumber) {
   if (typeof value !== 'string') {
     throw new ChroniclePublishingError(`${field} is invalid.`, 'invalid_request')
   }
   const normalized = value.replace(/\r\n?/g, '\n').trim()
+  if (chapterNumber !== undefined && normalized.length > maxLength) {
+    const error = new ChroniclePublishingError(
+      `Chapter ${chapterNumber} exceeds the ${maxLength} character limit for ${field}.`, 'chapter_too_long')
+    error.chapterLimit = { number: chapterNumber, field: field === 'chapter title' ? 'title' : 'narrative', limit: maxLength }
+    throw error
+  }
   if (!normalized || normalized.length > maxLength || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(normalized)) {
     throw new ChroniclePublishingError(`${field} is invalid.`, 'invalid_request')
   }

@@ -759,3 +759,102 @@ def test_chatgpt_generator_omits_cached_tokens_when_absent() -> None:
     )
     res = cg.generate(system_prompt="Sys", user_prompt="Usr")
     assert "cached_tokens" not in res.completion["usage"]
+
+
+def test_first_briefing_uses_the_captured_reserves_and_expenses_on_update_and_switch(
+    tmp_path: Path,
+) -> None:
+    prompts = []
+
+    def generate(**kwargs):
+        prompts.append(kwargs["user_prompt"])
+        return AdvisorGenerationResult(
+            text="Test answer", model="fixture", requested_model="fixture", provider="custom"
+        )
+
+    companion = Companion(
+        save_path=None,
+        advisor_provider="custom",
+        advisor_model="fixture",
+        advisor_base_url="http://127.0.0.1:8080/v1",
+        advisor_generator=SimpleNamespace(generate=generate),
+    )
+
+    def activate(name: str, date: str, amount: int, expense: str):
+        gamestate = f"""
+date="{date}"
+version="Pegasus v4.4.6"
+player={{ {{ name="Commander" country=0 }} }}
+country={{
+  0={{ name="{name}" type=default capital=0
+      government={{ authority=auth_democratic civics={{}} }}
+      owned_planets={{}}
+      modules={{ standard_economy_module={{ resources={{ energy={amount} }} }} }}
+      budget={{ current_month={{ income={{ planet_jobs={{ energy=200 }} }}
+               expenses={{ {expense}={{ energy=250 }} leader_scientists={{ energy=10 }} }} }} }}
+  }}
+  1={{ name="Unknown Spoiler Empire" type=default }}
+}}
+"""
+        path = _make_sav(
+            tmp_path / f"{name}.sav",
+            gamestate,
+            f'name="{name}"\ndate="{date}"\nversion="Pegasus v4.4.6"\n',
+        )
+        with rust_session(path):
+            briefing = SaveExtractor(path).get_complete_briefing()
+        companion.apply_precomputed_briefing(
+            save_path=path,
+            briefing_json=json.dumps(briefing),
+            game_date=date,
+            identity=briefing["identity"],
+            situation=briefing["situation"],
+            metadata=briefing["meta"],
+        )
+        return companion.capture_advisor_source()
+
+    original = activate("Aurora", "2205.01.01", 300, "ships")
+    updated = activate("Aurora", "2205.02.01", 600, "planet_buildings")
+    other = activate("Nova", "2206.03.01", 120, "starbase_stations")
+    for source, amount, driver, months in [
+        (original, 300, "ships", 5),
+        (updated, 600, "planet_buildings", 10),
+        (other, 120, "starbase_stations", 2),
+        (original, 300, "ships", 5),
+    ]:
+        reply = companion.ask_precomputed_with_context(
+            question="Rank three priorities. What is driving our Energy deficit?",
+            session_key="brief",
+            source=source,
+            persist_memory=False,
+            record_conversation=False,
+        )
+        state = json.loads(prompts[-1].split("```json\n", 1)[1].split("\n```", 1)[0])
+        assert "Unknown Spoiler Empire" not in prompts[-1]
+        expenses = state["economy"]["budget_breakdown"]["by_resource"]["energy"]["top_expenses"]
+        assert expenses[0] == {"source": driver, "amount": 250}
+        supplement = prompts[-1].split("CURRENT RESOURCE DEFICITS (player only, monthly):", 1)[1]
+        assert f"{months} months until depleted if unchanged" in supplement
+        assert f"Largest recorded expense: {driver.replace('_', ' ')} (250" in supplement
+        assert reply.stats["resource_estimates"] == [
+            {
+                "resource": "energy",
+                "stockpile": amount,
+                "net_monthly": -60,
+                "months_at_current_rate": months,
+            }
+        ]
+        assert (
+            state["model_context"]["economy"]["resource_estimates"]
+            == reply.stats["resource_estimates"]
+        )
+    assert len(prompts) == 4
+    unrelated = companion.ask_precomputed_with_context(
+        question="Who is my closest ally?",
+        session_key="diplomacy",
+        source=original,
+        persist_memory=False,
+        record_conversation=False,
+    )
+    assert "CURRENT RESOURCE DEFICITS (player only, monthly):" not in prompts[-1]
+    assert unrelated.stats["resource_estimates"] == []

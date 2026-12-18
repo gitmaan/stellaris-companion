@@ -64,7 +64,11 @@
       "send": "发送",
       "label": "向顾问提问",
       "stop": "停止",
-      "stopGenerating": "停止生成回复"
+      "stopGenerating": "停止生成回复",
+      "compact": "向顾问提问…",
+      "eventScope": "仅参考此事件",
+      "returnToCampaign": "请返回此战役再发送",
+      "returnToDraft": "返回草稿"
     },
     "message": {
       "latency": "延迟：{{seconds}}s",
@@ -86,7 +90,9 @@
       "tokenUsageCachedRecovered": "Token（最终尝试）：输入 {{input}}（缓存 {{cached}}）· 输出 {{output}}",
       "streaming": "正在流式输出",
       "stopped": "回复已停止——未保存到对话历史。",
-      "stoppedEmpty": "在收到任何内容前回复已停止。"
+      "stoppedEmpty": "在收到任何内容前回复已停止。",
+      "interrupted": "回复中断。点击重试可重新提问。",
+      "resourceEstimate": "{{resource}}按当前速率 · {{stock}} ÷ 每月{{deficit}} ≈ {{duration}}"
     },
     "errors": {
       "briefingNotReady": "顾问仍在分析你的存档。请在 {{seconds}} 秒后重试。",
@@ -263,7 +269,7 @@
     "publish": {
       "eyebrow": "分享 // 公共记录",
       "title": "分享编年史",
-      "subtitle": "无需创建账户即可生成公开链接，并将故事提交至编年史档案审核。确认之前不会发送任何内容。",
+      "subtitle": "任何拥有公开链接的人都可以阅读。通过审核后，故事也可能出现在档案馆和搜索结果中。",
       "close": "关闭发布对话框",
       "checking": "正在检查发布状态...",
       "defaultTitle": "{{empireName}}编年史",
@@ -274,7 +280,7 @@
       "discoverable": "申请公开发现",
       "discoverableHelp": "审核通过后，故事可进入编年史档案和搜索引擎。",
       "privacyTitle": "将要分享的内容",
-      "privacyStoryOnly": "标题、帝国名称、语言和此处显示的编年史章节文本。",
+      "privacyStoryOnly": "标题、帝国名称、语言和预览中的故事。",
       "privacyNoSave": "绝不会发送存档文件、存档路径、API 密钥、提示词或 AI 提供商详情。",
       "privacyKey": "随机管理密钥会在此设备上加密，以便日后更新或删除故事。",
       "privacyLearnMore": "更新和删除如何运作",
@@ -296,7 +302,16 @@
       "confirmRemove": "确认永久删除",
       "removing": "正在删除...",
       "cancel": "关闭",
-      "unavailable": "此应用会话无法使用编年史发布功能。"
+      "unavailable": "此应用会话无法使用编年史发布功能。",
+      "preview": "预览故事",
+      "fields": "分享的完整字段 (JSON)",
+      "includeEra": "包含尚未完成的当前时代",
+      "eraRequired": "请包含此时代，或等待章节完成。",
+      "refreshStatus": "在线检查状态",
+      "audienceUnlisted": "任何拥有链接的人都可以阅读。故事不会出现在档案馆和搜索结果中。",
+      "tooLarge": "故事过长，无法发布。请尝试去掉当前时代。",
+      "chapterLimit": "要分享第 {{number}} 章，请将“{{field}}”缩短至 {{limit}} 个字符以内。",
+      "invalid": "无法准备故事。请检查标题和章节正文。"
     },
     "content": {
       "title": "{{empireName}}编年史",
@@ -321,7 +336,11 @@
       "sourceEventsPartial": "显示本章所使用的 {{total}} 条记录事件中的 {{shown}} 条。",
       "sourceEventsEmpty": "本章尚未关联记录事件。",
       "sourceEventsReconstructed": "根据本章日期范围内记录的战役历史重建。",
-      "sourceEventsStale": "本章在加载后已更改。请刷新编年史以查看最新来源事件。"
+      "sourceEventsStale": "本章在加载后已更改。请刷新编年史以查看最新来源事件。",
+      "eraReview": "之前的章节已更改。分享前请检查本时代的内容。",
+      "eraProtected": "之前的章节已更改。你对本时代的编辑会保留。",
+      "refreshEra": "用 AI 刷新",
+      "eventPrompt": "{{date}} 的这件事对我们意味着什么？{{event}}"
     },
     "narrator": {
       "title": "叙述者",
@@ -452,7 +471,8 @@
       "updates": "软件更新",
       "diagnostics": "诊断",
       "mcpRelay": "MCP 继电器",
-      "window": "窗口与快捷键"
+      "window": "窗口与快捷键",
+      "appearance": "显示与语言"
     },
     "panels": {
       "geminiAccess": "Gemini 模型访问",
@@ -537,7 +557,10 @@
       "signalConnecting": "信号：连接中",
       "signalReconnecting": "信号：重连中",
       "signalDisconnected": "信号：已断开",
-      "signalError": "信号：错误"
+      "signalError": "信号：错误",
+      "relayReady": "Discord 已连接",
+      "aiReady": "顾问已配置 · 战役已就绪",
+      "aiNeeded": "连接 AI 提供商后才能使用 /ask。"
     },
     "feedback": {
       "label": "系统报告",
@@ -589,11 +612,8 @@
       "otherProviderLabel": "提供商",
       "providerGroups": {
         "gemini": "Gemini",
-        "geminiTag": "最简单的设置",
         "local": "在此设备上",
-        "localTag": "默认为私有",
-        "other": "在线提供商",
-        "otherTag": "更多选择"
+        "other": "在线提供商"
       },
       "selected": "已选择",
       "apiKeyLabel": "OpenRouter API 密钥",
@@ -791,6 +811,9 @@
       "advisorOnly": "已保存，可用于顾问。编年史可能需要其他模型。",
       "saveFailed": "无法保存 AI 设置，请重试。",
       "cancelled": "连接已取消，已保存的设置未更改。",
+      "detachedKey": "已保存的密钥属于其他服务器，不会发送到这里。",
+      "geminiQuotaUnavailable": "此 Gemini 密钥可以使用 {{available}}，但无法访问 {{current}}。",
+      "resumeChronicle": "恢复编年史自动更新（{{mode}}）",
       "browserTimeout": "登录超时，请重新连接 OpenRouter。",
       "browserFailed": "无法完成登录。请重试或使用 API 密钥。",
       "details": "技术详情",
@@ -812,11 +835,11 @@
       "routes": {
         "companion": {
           "title": "在 Companion 中聊天",
-          "description": "设置内置顾问。我们会帮助你选择 AI 提供商。"
+          "description": "使用账号、API 密钥或本地模型。"
         },
         "relay": {
           "title": "连接你的 AI 应用",
-          "description": "通过 MCP Relay 在 Claude Desktop、ChatGPT 桌面版或其他支持的应用中讨论战役。Companion 无需 API 密钥。"
+          "description": "无需在 Companion 中设置 API 密钥。"
         }
       },
       "selectedNotListed": "最新返回的目录中没有此模型。你的选择未更改。请在选择替代模型之前先测试当前模型。",
@@ -824,9 +847,17 @@
       "latestStableModel": "{{name}}（最新稳定版）",
       "latestStableDetails": "当前为 {{model}}。自动更新至此系列的稳定版本；价格可能变化。",
       "geminiStableUpdates": "Gemini 会自动使用你的密钥可用的最新稳定版 Flash 和 Flash-Lite。建议咨询首选 Flash；如需更快的响应，可在设置中选择 Flash-Lite。",
-      "customUrlKeyHint": "已保存的 API 密钥与此服务器地址绑定。更改服务器地址会清除已保存的密钥。",
-      "customUrlKeyCleared": "服务器地址已更改，已保存的 API 密钥已清除。如有需要，请为此服务器输入密钥。",
-      "customKeyNeedsReentry": "需要重新输入已保存的自定义 API 密钥，以便将其绑定到此服务器地址。"
+      "customUrlKeyHint": "已保存的密钥仅适用于验证时使用的服务器。",
+      "customUrlKeyCleared": "服务器已更改。如有需要，请输入此服务器的密钥。",
+      "customKeyNeedsReentry": "需要重新输入已保存的自定义 API 密钥，以便将其绑定到此服务器地址。",
+      "automatic": "自动选择模型",
+      "configured": "已配置",
+      "needsAttention": "请检查连接",
+      "change": "更改",
+      "reconnect": "重新连接",
+      "geminiModels": "Gemini 如何选择模型",
+      "backToSummary": "返回概览",
+      "discardChanges": "放弃更改"
     },
     "textSizeHint": "CMD/CTRL +/-/0",
     "themes": {
@@ -850,7 +881,10 @@
       "hotkeyConflict": "无法注册此快捷键，可能已被其他应用占用。",
       "inAppShortcuts": "应用内快捷键",
       "inAppShortcutsHelp": "Ctrl/Cmd+1 顾问 · Ctrl/Cmd+2 编年史 · Ctrl/Cmd+3 配置 · Ctrl/Cmd+N 新对话 · Ctrl/Cmd +/-/0 文字大小",
-      "hotkeyReserved": "此快捷键与系统或输入常用快捷键冲突。请选择其他组合，例如 Ctrl+Shift+S 或 Alt+F9。"
+      "hotkeyReserved": "此快捷键与系统或输入常用快捷键冲突。请选择其他组合，例如 Ctrl+Shift+S 或 Alt+F9。",
+      "askShortcut": "询问顾问快捷键",
+      "askHelp": "从任何应用返回草稿。点击发送后才会提交问题。",
+      "hotkeyInUse": "此快捷键已在 Companion 中使用。请选择其他快捷键。"
     },
     "donate": {
       "label": "捐赠存档",
@@ -862,6 +896,9 @@
     "installingBody": "正在应用更新并重新启动。在 macOS 上可能需要一些时间。",
     "readyBody": "新版本已准备好安装。重启应用以应用更新。",
     "whatsNew": "更新内容",
+    "seeWhatsNew": "查看更新内容",
+    "release130Title": "1.3.0 更新内容",
+    "release130Body": "将顾问小窗置顶在《群星》旁边，查看资源储备还能维持多久。了解如何用快捷键打开小窗。",
     "downloading": "正在下载",
     "applying": "正在应用更新...",
     "checking": "正在检查更新...",
@@ -908,7 +945,7 @@
       "title": "欢迎使用 Stellaris Companion",
       "body": "选择 AI 服务提供方，然后连接 Stellaris 存档。",
       "stepTitle": "首次接触",
-      "description": "连接你的顾问。查找你的存档。"
+      "description": "根据最新存档获取建议。"
     },
     "ai": {
       "frameTitle": "选择 AI 服务",
@@ -966,12 +1003,23 @@
     },
     "completionError": "无法完成设置。请重试。",
     "slim": {
+      "keyRejected": "{{provider}} 拒绝了此密钥。请检查或获取新密钥。",
+      "nextMove": "下一步怎么走？",
+      "hydrogen": "如 Flash 和 Flash-Lite 均不可用，助手可使用 Gemini 4 Hydrogen。适用 Google 的用量限制和价格。",
+      "freeAlternative": "尝试 OpenRouter 免费模型",
+      "priorities": "我接下来该做什么？请为我的帝国列出三项优先任务，按重要性排序，并说明每项任务的第一步。",
+      "briefing": "获取首份简报",
+      "latestSave": "最新存档",
+      "routerPrivacy": "OpenRouter 会向模型提供商发送相关战役信息。",
+      "chooseOwn": "自行选择模型 · 可能收费",
+      "freeUnavailable": "暂无上下文足够的免费文本模型。请稍后重试或选择其他提供商。",
+      "freeDetails": "有用量限制。编年史需手动更新。",
+      "tryFree": "登录并使用免费模型",
       "connectAdvisor": "连接你的顾问",
       "connectProvider": "连接 {{provider}}",
-      "recommended": "推荐",
-      "planHint": "ChatGPT 套餐 · 无需 API 密钥",
-      "chatgptDisclosure": "提问时，相关的战役信息会发送给 OpenAI。",
-      "otherOptions": "其他选项",
+      "chatgptDisclosure": "使用你的套餐或额度。OpenAI 会收到相关战役信息。",
+      "planHint": "无需 API 密钥",
+      "browserHintShort": "浏览器登录 · 有免费选项",
       "customEndpoint": "自定义端点",
       "localModels": "本地模型",
       "localApps": "Ollama · LM Studio",
@@ -1014,12 +1062,12 @@
       "noSavesHint": "选择你的 Stellaris 存档文件夹，或稍后设置。",
       "chooseFolder": "选择文件夹",
       "browseError": "无法打开文件夹选择器。请重试。",
-      "cloudDisclosure": "提问时，相关的战役信息会发送给 {{provider}}。",
+      "cloudDisclosure": "验证密钥可能消耗额度。{{provider}} 会收到用于提供建议和更新编年史的战役信息。",
       "openRouterSignIn": "使用 OpenRouter 登录",
       "loadingSettings": "正在加载已保存的连接…",
       "settingsLoadError": "无法加载已保存的连接。请重试，或选择稍后设置以保留当前设置。",
       "advisorOnlyTitle": "顾问就绪，编年史受限",
-      "advisorOnlyHint": "你可以先用此模型进行顾问对话，稍后在设置中为编年史选择支持结构化输出的模型。",
+      "advisorOnlyHint": "此模型可用于聊天。编年史将改为手动更新，可能需要其他模型。",
       "useForAdvisorOnly": "仅用于顾问"
     }
   },
@@ -1061,7 +1109,8 @@
       "disconnected": "未连接",
       "notConfigured": "未配置",
       "quit": "退出",
-      "alwaysOnTop": "窗口置顶"
+      "alwaysOnTop": "窗口置顶",
+      "askAdvisor": "询问顾问"
     },
     "dialogs": {
       "selectSaveFolder": "选择 Stellaris 存档文件夹",
@@ -1075,6 +1124,18 @@
     "crash": {
       "title": "Stellaris Companion 已崩溃",
       "message": "应用发生意外错误。"
+    },
+    "discord": {
+      "generic": "请检查电脑上的 Stellaris Companion，然后重试。",
+      "expired": "请求在到达顾问之前已过期。请重试。",
+      "noSave": "请在群星中载入或保存游戏，然后重新提问。",
+      "starting": "Companion 正在准备战役。请稍后重试。",
+      "setup": "请在 Stellaris Companion 的 AI 设置中检查提供商连接。",
+      "limit": "已达到 AI 使用上限。请稍后再试，或在 Companion 中查看用量。",
+      "timeout": "顾问回复超时。请缩短问题或检查桌面应用。",
+      "long": "请缩短问题后重试。",
+      "changed": "战役或故事已更改。请确认当前战役后重新提问。",
+      "unavailable": "你的 AI 提供商暂时不可用。请稍后重试。"
     }
   },
   "recovery": {
@@ -1293,7 +1354,8 @@
     "earlierMessages": "较早的消息",
     "latestMessages": "返回最新消息",
     "updateStory": "更新故事",
-    "earlierSave": "已加载较早的存档。已记录的故事会被保留。"
+    "earlierSave": "已加载较早的存档。已记录的故事会被保留。",
+    "basedOnEvent": "记录的事件 · {{date}}"
   },
   "visualQuality": {
     "retry": "重试",
@@ -1383,7 +1445,15 @@
   },
   "window": {
     "pinAria": "置顶窗口",
-    "unpinAria": "取消窗口置顶"
+    "unpinAria": "取消窗口置顶",
+    "askOpens": "询问顾问时打开",
+    "full": "完整聊天",
+    "compact": "紧凑窗口",
+    "preview": "试用紧凑窗口",
+    "pin": "置顶",
+    "openFull": "打开完整聊天",
+    "answerDate": "{{date}} 的回答",
+    "keepOpen": "切换应用时保持此窗口打开"
   },
   "donate": {
     "title": "捐赠存档",

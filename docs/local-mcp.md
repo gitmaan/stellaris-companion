@@ -4,7 +4,7 @@ Connect Claude Desktop, ChatGPT desktop or Cursor to your Stellaris campaign. As
 
 ## Setup
 
-In onboarding or **Config**, select **Connect your AI app** to open **MCP Relay**.
+During onboarding or in **Config**, select **Connect your AI app** to open **MCP Relay**.
 
 1. Choose your Stellaris save folder. Companion shows the empire and game date when a campaign is ready.
 2. Choose your AI app and select **Add to…**. Existing connections are preserved.

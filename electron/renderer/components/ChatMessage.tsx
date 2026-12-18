@@ -4,8 +4,9 @@ import { motion } from 'framer-motion'
 import ReactMarkdown from 'react-markdown'
 import type { Components } from 'react-markdown'
 import { useTranslation } from 'react-i18next'
+import { ResourceEstimates } from './ResourceEstimates'
 import { HUDMicro } from './hud/HUDText'
-import type { ModelRoutingEvent, GenerationCompletion } from '../hooks/useBackend'
+import type { ModelRoutingEvent, GenerationCompletion, ResourceEstimate } from '../hooks/useBackend'
 import { motionTiming } from '../lib/motion'
 
 interface ChatMessageProps {
@@ -14,14 +15,17 @@ interface ChatMessageProps {
   content: string
   timestamp?: Date
   gameDate?: string | null
+  fromEvent?: boolean
   historySaved?: boolean
   responseTimeMs?: number
   modelDisplay?: string
   modelRouting?: ModelRoutingEvent | null
   completion?: GenerationCompletion | null
+  resourceEstimates?: ResourceEstimate[] | null
   isError?: boolean
   isStreaming?: boolean
   isStopped?: boolean
+  interrupted?: boolean
   elapsedSeconds?: number
   actionLabel?: string
   onAction?: () => void
@@ -94,9 +98,6 @@ function createMarkdownComponents(blockedLinkTitle: string): Components {
   }
 }
 
-/**
- * ChatMessage - Data Log Style
- */
 const MessageMarkdown = memo(function MessageMarkdown({ content, blockedLinkTitle }: { content: string; blockedLinkTitle: string }) {
   const components = useMemo(() => createMarkdownComponents(blockedLinkTitle), [blockedLinkTitle])
   return <ReactMarkdown skipHtml components={components}>{content}</ReactMarkdown>
@@ -109,14 +110,17 @@ const ChatMessage = forwardRef<HTMLDivElement, ChatMessageProps>(function ChatMe
     content,
     timestamp,
     gameDate,
+    fromEvent,
     historySaved,
     responseTimeMs,
     modelDisplay,
     modelRouting,
     completion,
+    resourceEstimates,
     isError,
     isStreaming = false,
     isStopped = false,
+    interrupted = false,
     elapsedSeconds,
     actionLabel,
     onAction,
@@ -236,7 +240,7 @@ const ChatMessage = forwardRef<HTMLDivElement, ChatMessageProps>(function ChatMe
 
         {isStopped && (
           <div className="mt-3 border-t border-accent-yellow/30 pt-2.5 text-xs text-accent-yellow/90" data-completion-status="stopped">
-            <p role="status">{content ? t('chat.message.stopped') : t('chat.message.stoppedEmpty')}</p>
+            <p role="status">{interrupted ? t('chat.message.interrupted') : content ? t('chat.message.stopped') : t('chat.message.stoppedEmpty')}</p>
             <div className="mt-2 flex flex-wrap items-center gap-3">
               {onRetry && (
                 <button
@@ -292,6 +296,8 @@ const ChatMessage = forwardRef<HTMLDivElement, ChatMessageProps>(function ChatMe
           </button>
         )}
 
+        <ResourceEstimates estimates={resourceEstimates} />
+
         {/* Response actions and optional technical details */}
         {!isUser && !isError && !isStreaming && !isStopped && (
           <div className="mt-2 flex flex-wrap items-start gap-4 border-t border-white/5 pt-2">
@@ -301,7 +307,7 @@ const ChatMessage = forwardRef<HTMLDivElement, ChatMessageProps>(function ChatMe
               </button>
               <span role="status" className="sr-only">{copyState === 'copied' ? t('visualQuality.copied') : copyState === 'failed' ? t('visualQuality.copyFailed') : ''}</span>
               <div className="flex flex-col gap-1">
-                {gameDate && <span className="font-mono text-[10px] text-text-muted">{t('continuity.basedOnSave', { date: gameDate })}</span>}
+                {gameDate && <span className="font-mono text-[10px] text-text-muted">{t(fromEvent ? 'continuity.basedOnEvent' : 'continuity.basedOnSave', { date: gameDate })}</span>}
                 {historySaved === false && <span className="text-xs text-accent-yellow">{t('continuity.historyNotSaved')}</span>}
               </div>
               {onReport && (

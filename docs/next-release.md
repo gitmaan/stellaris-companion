@@ -1,3 +1,63 @@
+# Stable 1.3.0 candidate
+
+This candidate builds on 1.2.0 and includes the unpublished 1.3 beta work.
+The [release notes](../electron/release-notes.md) supply the five highlights
+shown on GitHub and in the app. The separate Markdown link opens the
+[illustrated walkthrough](https://galacticfilingcabinet.com/changelog/stellaris-companion-1-3-0).
+
+- Players can connect a provider during setup, get a campaign briefing and see
+  reserve estimates alongside relevant answers.
+- Ask Advisor opens from the tray or an optional shortcut. The compact window
+  shares drafts with full chat. Interrupted replies can be retried.
+- Chronicle supports questions about dated events, preserves protected text as
+  chapters advance and shows a local preview before sharing.
+- Switching to a provider that supports automatic Chronicle updates offers to
+  resume a provider-imposed pause. Players who chose Manual keep that setting.
+
+The Steam overlay and pairing trials remain standalone experiments.
+
+## Illustrated release notes
+
+Deploy the site change first. Until the stable release sync runs, the article
+is an unlisted preview and downloads still point to the published version.
+Verify the article URL before pushing a release tag.
+
+1.2.0 shows plain highlights. After installation, 1.3.0 uses the existing
+Transmissions feed for a one-time introduction and keeps the link in Config
+under Software Updates. For future illustrated releases, append a standalone
+Markdown link to the canonical version page after the bullets. Both Config
+and the update dialog build their destinations from the version. Releases
+without that link use the corresponding GitHub release.
+
+## Local release validation
+
+The 1.3.0 Linux AppImage and update metadata were checked locally. The packaged
+app opened the announcement once across launches and retained the Config link.
+The site was built against current data and an isolated simulated release sync.
+
+Checks on the preceding beta candidate included the following.
+
+- Python lint and formatting passed. The Python suite passed 1,288 tests with 31
+  skips. Rust formatting, Clippy, 43 tests and the release build passed.
+- Electron passed 248 unit tests, 10 localization checks and the production build.
+  The visible Linux desktop run passed 184 tests. Separate runs passed the
+  hidden-window, native focus and packaged Advisor tests.
+- The Linux x64 AppImage contains the beta channel configuration. Its file size,
+  SHA-512 digest and release notes match the beta update feed. The extracted app
+  completed setup, a synthetic briefing, compact chat and restart. The MCPB
+  archive passed integrity and version checks.
+
+## Before publication
+
+Run the four-platform candidate build without publishing and review Windows and
+macOS results. Check focus with the game running and provider changes with live
+accounts. For publication, tag the reviewed commit on main as `v1.3.0`.
+Verify the stable GitHub release, installer checksums and the stable and beta
+feeds. Confirm the site sync adds the article to the changelog and shows
+the published release date and downloads.
+
+## Earlier release records
+
 # Stable 1.2.0 candidate
 
 Promote 1.2.0-beta.4 to stable, with three fixes from the pre-release reviews, so stable
@@ -74,7 +134,7 @@ Not fixed in this release; none loses data or blocks ordinary use:
   desktop journeys, and the four-platform candidate build (run 48733514000) passed.
   Later commits change only this record.
 
-Still to do: tag the merged main commit as `v1.2.0` and verify the release.
+The stable tag `v1.2.0` points to `d039f93` (#166).
 
 ## Earlier release records
 

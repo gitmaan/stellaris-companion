@@ -32,10 +32,29 @@ from backend.core.chronicle_store import (
 )
 from backend.core.events import carry_unread_history, compute_events
 from backend.core.json_utils import json_dumps
+from backend.core.language import normalize_language
 
 DEFAULT_DB_FILENAME = "stellaris_history.db"
 ENV_DB_PATH = "STELLARIS_DB_PATH"
 PRE_CAMPAIGN_HISTORY_SCHEMA_VERSION = 10
+
+# Use the latest campaign turn for the chat date. An event-only chat
+# falls back to the date of its latest historical question.
+_ADVISOR_CONVERSATION_SELECT = """
+SELECT c.*, COUNT(t.id) AS turn_count,
+    COALESCE(
+        (SELECT game_date FROM advisor_turns
+         WHERE conversation_id = c.id
+           AND json_extract(response_json, '$.chronicle_event') IS NULL
+           AND game_date IS NOT NULL
+         ORDER BY rowid DESC LIMIT 1),
+        (SELECT game_date FROM advisor_turns
+         WHERE conversation_id = c.id
+           AND game_date IS NOT NULL
+         ORDER BY rowid DESC LIMIT 1)
+    ) AS last_game_date
+FROM advisor_conversations c LEFT JOIN advisor_turns t ON t.conversation_id = c.id
+"""
 
 _TELEMETRY_METRIC_FIELDS = (
     "military_power",
@@ -2898,11 +2917,8 @@ class GameDatabase:
         """Read one campaign-scoped conversation, including empty new conversations."""
         with self._lock:
             row = self._conn.execute(
-                """
-                SELECT c.*, COUNT(t.id) AS turn_count,
-                    (SELECT game_date FROM advisor_turns WHERE conversation_id = c.id
-                     ORDER BY rowid DESC LIMIT 1) AS last_game_date
-                FROM advisor_conversations c LEFT JOIN advisor_turns t ON t.conversation_id = c.id
+                _ADVISOR_CONVERSATION_SELECT
+                + """
                 WHERE c.save_id = ? AND c.id = ? GROUP BY c.id
                 """,
                 (save_id, conversation_id),
@@ -2912,11 +2928,8 @@ class GameDatabase:
     def list_advisor_conversations(self, save_id: str, *, limit: int = 100) -> list[dict[str, Any]]:
         with self._lock:
             rows = self._conn.execute(
-                """
-                SELECT c.*, COUNT(t.id) AS turn_count,
-                    (SELECT game_date FROM advisor_turns WHERE conversation_id = c.id
-                     ORDER BY rowid DESC LIMIT 1) AS last_game_date
-                FROM advisor_conversations c LEFT JOIN advisor_turns t ON t.conversation_id = c.id
+                _ADVISOR_CONVERSATION_SELECT
+                + """
                 WHERE c.save_id = ? GROUP BY c.id
                 ORDER BY c.updated_at DESC, c.created_at DESC, c.rowid DESC LIMIT ?
                 """,
@@ -2966,14 +2979,18 @@ class GameDatabase:
         limit: int = 300,
         before_turn_id: str | None = None,
         language: str | None = None,
+        include_chronicle_events: bool = True,
     ) -> list[dict[str, Any]]:
         """Read a bounded archive page, oldest first, without modifying prompt memory."""
+        # Event dates identify evidence, not the campaign clock. Filter before
+        # LIMIT so even a long run of event questions leaves chat memory intact.
         with self._lock:
             rows = self._conn.execute(
                 """
                 SELECT * FROM advisor_turns
                 WHERE save_id = ? AND conversation_id = ?
                   AND (? IS NULL OR language = ?)
+                  AND (? OR json_extract(response_json, '$.chronicle_event') IS NULL)
                   AND (? IS NULL OR rowid < (SELECT rowid FROM advisor_turns
                       WHERE id = ? AND save_id = ? AND conversation_id = ?))
                 ORDER BY rowid DESC LIMIT ?
@@ -2983,6 +3000,7 @@ class GameDatabase:
                     conversation_id,
                     language,
                     language,
+                    include_chronicle_events,
                     before_turn_id,
                     before_turn_id,
                     save_id,
@@ -3809,9 +3827,10 @@ class GameDatabase:
         expected_chapter_id: str | None = None,
     ) -> dict[str, Any]:
         """Return bounded recorded source events for one Chronicle chapter on demand."""
-        if self.get_playthrough(save_id, language=language) is None:
+        normalized_language = normalize_language(language)
+        if self.get_playthrough(save_id, language=normalized_language) is None:
             raise KeyError(f"Playthrough not found: {save_id}")
-        cached = self.get_cached_chronicle_for_save(save_id, language=language)
+        cached = self.get_cached_chronicle_for_save(save_id, language=normalized_language)
         if not cached:
             raise KeyError("Chronicle not found")
         data = load_chapters_data(cached)

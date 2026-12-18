@@ -64,7 +64,11 @@
       "send": "ENVIAR",
       "label": "Preguntar al asesor",
       "stop": "Detener",
-      "stopGenerating": "Detener generación de respuesta"
+      "stopGenerating": "Detener generación de respuesta",
+      "compact": "Pregunta…",
+      "eventScope": "Solo este suceso",
+      "returnToCampaign": "Vuelve a esta campaña para enviar",
+      "returnToDraft": "Volver al borrador"
     },
     "message": {
       "latency": "LATENCIA: {{seconds}}s",
@@ -86,7 +90,9 @@
       "tokenUsageCachedRecovered": "Tokens (último intento): {{input}} entrada ({{cached}} en caché) · {{output}} salida",
       "streaming": "Transmitiendo",
       "stopped": "Respuesta detenida: no se guardó en el historial.",
-      "stoppedEmpty": "Respuesta detenida antes de recibir texto."
+      "stoppedEmpty": "Respuesta detenida antes de recibir texto.",
+      "interrupted": "Respuesta interrumpida. Vuelve a intentarlo para repetir la pregunta.",
+      "resourceEstimate": "{{resource}} a este ritmo · {{stock}} ÷ {{deficit}}/mes ≈ {{duration}}"
     },
     "errors": {
       "briefingNotReady": "El asesor aun esta analizando tu archivo de guardado. Intentalo de nuevo en {{seconds}} segundos.",
@@ -264,7 +270,7 @@
     "publish": {
       "eyebrow": "Compartir // Registro publico",
       "title": "Compartir cronica",
-      "subtitle": "Crea un enlace publico y envia la historia al archivo de cronicas para revision, sin abrir una cuenta. No se envia nada hasta que confirmes.",
+      "subtitle": "Cualquiera con el enlace público puede leer el relato. Tras la revisión, también puede aparecer en el archivo y los resultados de búsqueda.",
       "close": "Cerrar dialogo de publicacion",
       "checking": "Comprobando el estado de publicacion...",
       "defaultTitle": "La cronica de {{empireName}}",
@@ -275,7 +281,7 @@
       "discoverable": "Solicitar descubrimiento publico",
       "discoverableHelp": "Tras una revision, la historia puede aparecer en el archivo de cronicas y en buscadores.",
       "privacyTitle": "Lo que se compartira",
-      "privacyStoryOnly": "El titulo, nombre del imperio, idioma y texto de los capitulos que ves aqui.",
+      "privacyStoryOnly": "El título, el nombre de tu imperio, el idioma y el relato de la vista previa.",
       "privacyNoSave": "Nunca el archivo de guardado, su ruta, la clave API, los prompts ni datos del proveedor de IA.",
       "privacyKey": "Una clave de gestion aleatoria se cifra en este dispositivo para actualizar o eliminar la historia.",
       "privacyLearnMore": "Como funcionan las actualizaciones y la eliminacion",
@@ -297,7 +303,16 @@
       "confirmRemove": "Confirmar eliminacion permanente",
       "removing": "Eliminando...",
       "cancel": "Cerrar",
-      "unavailable": "La publicacion de cronicas no esta disponible en esta sesion."
+      "unavailable": "La publicacion de cronicas no esta disponible en esta sesion.",
+      "preview": "Vista previa del relato",
+      "fields": "Campos exactos compartidos (JSON)",
+      "includeEra": "Incluir la era actual sin terminar",
+      "eraRequired": "Incluye esta era o espera a que termine un capítulo.",
+      "refreshStatus": "Consultar estado en línea",
+      "audienceUnlisted": "Cualquiera con el enlace puede leer el relato. No aparecerá en el archivo ni en los resultados de búsqueda.",
+      "tooLarge": "El relato es demasiado largo. Prueba a omitir la era actual.",
+      "chapterLimit": "Para compartir el capítulo {{number}}, reduce «{{field}}» a {{limit}} caracteres o menos.",
+      "invalid": "No se pudo preparar el relato. Revisa el título y el texto de los capítulos."
     },
     "content": {
       "title": "Las cronicas de {{empireName}}",
@@ -323,7 +338,11 @@
       "sourceEventsPartial": "Mostrando {{shown}} de {{total}} eventos registrados utilizados en este capítulo.",
       "sourceEventsEmpty": "No hay eventos registrados asociados a este capítulo.",
       "sourceEventsReconstructed": "Reconstruido a partir del historial de campaña registrado para el rango de fechas de este capítulo.",
-      "sourceEventsStale": "Este capítulo cambió desde que se cargó. Actualiza la Crónica para ver sus eventos fuente más recientes."
+      "sourceEventsStale": "Este capítulo cambió desde que se cargó. Actualiza la Crónica para ver sus eventos fuente más recientes.",
+      "eraReview": "Se modificó un capítulo anterior. Revisa esta era antes de compartirla.",
+      "eraProtected": "Se modificó un capítulo anterior. Tus cambios en esta era están protegidos.",
+      "refreshEra": "Actualizar con IA",
+      "eventPrompt": "¿Qué significó para nosotros este suceso del {{date}}? {{event}}"
     },
     "narrator": {
       "title": "Narrador",
@@ -459,7 +478,8 @@
       "updates": "ACTUALIZACIONES DE SOFTWARE",
       "diagnostics": "DIAGNOSTICO",
       "mcpRelay": "RELÉ MCP",
-      "window": "VENTANA Y ATAJOS"
+      "window": "VENTANA Y ATAJOS",
+      "appearance": "PANTALLA E IDIOMA"
     },
     "panels": {
       "geminiAccess": "ACCESO AL MODELO GEMINI",
@@ -544,7 +564,10 @@
       "signalConnecting": "SEÑAL: CONECTANDO",
       "signalReconnecting": "SEÑAL: RECONECTANDO",
       "signalDisconnected": "SEÑAL: DESCONECTADO",
-      "signalError": "SEÑAL: ERROR"
+      "signalError": "SEÑAL: ERROR",
+      "relayReady": "Discord conectado",
+      "aiReady": "Asesor configurado · Campaña lista",
+      "aiNeeded": "Conecta un proveedor de IA para usar /ask."
     },
     "feedback": {
       "label": "INFORMES DEL SISTEMA",
@@ -596,11 +619,8 @@
       "otherProviderLabel": "PROVEEDOR",
       "providerGroups": {
         "gemini": "Gemini",
-        "geminiTag": "CONFIGURACIÓN MÁS FÁCIL",
         "local": "En este dispositivo",
-        "localTag": "PRIVADO POR DEFECTO",
-        "other": "Proveedor en línea",
-        "otherTag": "MÁS OPCIONES"
+        "other": "Proveedor en línea"
       },
       "selected": "SELECCIONADO",
       "apiKeyLabel": "LLAVE OPENROUTER API",
@@ -798,6 +818,9 @@
       "advisorOnly": "Guardado para el asesor. La Crónica puede necesitar otro modelo.",
       "saveFailed": "No se pudo guardar la configuración de IA. Inténtalo de nuevo.",
       "cancelled": "Conexión cancelada. La configuración guardada no ha cambiado.",
+      "detachedKey": "La clave guardada pertenece a otro servidor. No se enviará aquí.",
+      "geminiQuotaUnavailable": "Esta clave de Gemini permite usar {{available}}, pero no tiene acceso a {{current}}.",
+      "resumeChronicle": "Reanudar las actualizaciones automáticas de la Crónica ({{mode}})",
       "browserTimeout": "Se agotó el tiempo de inicio de sesión. Vuelve a conectar OpenRouter.",
       "browserFailed": "No se pudo completar el inicio de sesión. Inténtalo de nuevo o usa una clave API.",
       "details": "Detalles técnicos",
@@ -819,11 +842,11 @@
       "routes": {
         "companion": {
           "title": "Conversar en Companion",
-          "description": "Configura el asesor integrado. Te ayudaremos a elegir un proveedor de IA."
+          "description": "Usa tu cuenta, clave de API o modelo local."
         },
         "relay": {
           "title": "Conectar tu app de IA",
-          "description": "Usa MCP Relay para hablar de tu campaña en Claude Desktop, ChatGPT de escritorio u otra app compatible. No necesitas una clave API en Companion."
+          "description": "No necesitas una clave de API en Companion."
         }
       },
       "selectedNotListed": "Este modelo no aparece en el último catálogo recibido. Tu selección se mantiene. Comprueba el modelo antes de elegir otro.",
@@ -831,9 +854,17 @@
       "latestStableModel": "{{name}} (última versión estable)",
       "latestStableDetails": "Actualmente {{model}}. Se actualiza automáticamente a versiones estables de esta familia; los precios pueden cambiar.",
       "geminiStableUpdates": "Gemini usa automáticamente los últimos modelos estables Flash y Flash-Lite disponibles para tu clave. Se recomienda Flash para consejos; elige Flash-Lite en Ajustes para respuestas más rápidas.",
-      "customUrlKeyHint": "Las claves API guardadas están vinculadas a esta dirección del servidor. Cambiar de servidor borra la clave guardada.",
-      "customUrlKeyCleared": "Se cambió la dirección del servidor. Se borró la clave API guardada; introduce una clave para este servidor si es necesaria.",
-      "customKeyNeedsReentry": "Debes volver a introducir tu clave API personalizada guardada para vincularla a esta dirección del servidor."
+      "customUrlKeyHint": "Las claves guardadas solo funcionan en el servidor donde las verificaste.",
+      "customUrlKeyCleared": "El servidor ha cambiado. Introduce una clave para este servidor si hace falta.",
+      "customKeyNeedsReentry": "Debes volver a introducir tu clave API personalizada guardada para vincularla a esta dirección del servidor.",
+      "automatic": "Modelo automático",
+      "configured": "Configurado",
+      "needsAttention": "Revisa la conexión",
+      "change": "Cambiar",
+      "reconnect": "Reconectar",
+      "geminiModels": "Cómo elige Gemini el modelo",
+      "backToSummary": "Volver al resumen",
+      "discardChanges": "Descartar cambios"
     },
     "textSizeHint": "CMD/CTRL +/-/0",
     "themes": {
@@ -857,7 +888,10 @@
       "hotkeyConflict": "No se pudo registrar este atajo. Es posible que otra aplicación ya lo esté usando.",
       "inAppShortcuts": "ATAJOS EN LA APLICACIÓN",
       "inAppShortcutsHelp": "Ctrl/Cmd+1 Asesor · Ctrl/Cmd+2 Crónica · Ctrl/Cmd+3 Ajustes · Ctrl/Cmd+N Nuevo chat · Ctrl/Cmd +/-/0 Tamaño de texto",
-      "hotkeyReserved": "Este atajo entra en conflicto con un atajo estándar del sistema o de escritura. Elige otra combinación como Ctrl+Shift+S o Alt+F9."
+      "hotkeyReserved": "Este atajo entra en conflicto con un atajo estándar del sistema o de escritura. Elige otra combinación como Ctrl+Shift+S o Alt+F9.",
+      "askShortcut": "ATAJO DEL ASESOR",
+      "askHelp": "Vuelve a tu borrador desde cualquier aplicación. Solo se enviará al pulsar Enviar.",
+      "hotkeyInUse": "Este atajo ya está asignado en Companion. Elige otro."
     },
     "donate": {
       "label": "DONAR UNA PARTIDA",
@@ -869,6 +903,9 @@
     "installingBody": "Aplicando actualizacion y reiniciando. En macOS puede tardar un poco.",
     "readyBody": "Hay una nueva version lista para instalar. Reinicia la app para aplicarla.",
     "whatsNew": "Novedades",
+    "seeWhatsNew": "Ver novedades",
+    "release130Title": "Novedades de la versión 1.3.0",
+    "release130Body": "Fija la ventana compacta del asesor junto a Stellaris y consulta cuánto durarán tus reservas. Descubre cómo abrirla con un atajo de teclado.",
     "downloading": "Descargando",
     "applying": "Aplicando actualizacion...",
     "checking": "Buscando actualizaciones...",
@@ -915,7 +952,7 @@
       "title": "Te damos la bienvenida a Stellaris Companion",
       "body": "Elige un proveedor de IA y conecta tus partidas guardadas de Stellaris.",
       "stepTitle": "Primer contacto",
-      "description": "Conecta tu asesor. Encuentra tus partidas."
+      "description": "Recibe consejos según tu última partida guardada."
     },
     "ai": {
       "frameTitle": "ELIGE TU IA",
@@ -975,12 +1012,23 @@
     },
     "completionError": "No se pudo completar la configuración. Inténtalo de nuevo.",
     "slim": {
+      "keyRejected": "{{provider}} rechazó esta clave. Revísala o crea una nueva.",
+      "nextMove": "¿Cuál es tu próximo movimiento?",
+      "hydrogen": "Si no hay Flash ni Flash-Lite, Companion puede usar Gemini 4 Hydrogen. Se aplican los límites y precios de Google.",
+      "freeAlternative": "Probar un modelo gratis con OpenRouter",
+      "priorities": "¿Qué hago ahora? Ordena tres prioridades para mi imperio y explica el primer paso de cada una.",
+      "briefing": "Pedir mi primer informe",
+      "latestSave": "Última partida guardada",
+      "routerPrivacy": "OpenRouter comparte los datos relevantes de la campaña con el proveedor del modelo.",
+      "chooseOwn": "Elige tu modelo · Puede haber cargos",
+      "freeUnavailable": "No hay modelos de texto gratuitos con suficiente contexto. Inténtalo más tarde o elige otro proveedor.",
+      "freeDetails": "Hay límites de uso. La Crónica se actualiza manualmente.",
+      "tryFree": "Acceder y usar un modelo gratis",
       "connectAdvisor": "Conecta tu asesor",
       "connectProvider": "Conectar {{provider}}",
-      "recommended": "Recomendado",
-      "planHint": "Plan de ChatGPT · Sin clave API",
-      "chatgptDisclosure": "Los datos relevantes de la campaña se envían a OpenAI cuando haces una consulta.",
-      "otherOptions": "Otras opciones",
+      "chatgptDisclosure": "Usa tu plan o tus créditos. OpenAI recibe los datos relevantes de la campaña.",
+      "planHint": "Sin clave de API",
+      "browserHintShort": "Acceso por navegador · Opciones gratis",
       "customEndpoint": "Endpoint personalizado",
       "localModels": "Modelos locales",
       "localApps": "Ollama · LM Studio",
@@ -1023,13 +1071,13 @@
       "noSavesHint": "Elige tu carpeta de partidas de Stellaris o configúrala más tarde.",
       "chooseFolder": "Elegir carpeta",
       "browseError": "No se pudo abrir el selector de carpetas. Inténtalo de nuevo.",
-      "cloudDisclosure": "Los datos relevantes de la campaña se envían a {{provider}} cuando haces una consulta.",
+      "cloudDisclosure": "Comprobar la clave puede consumir créditos. {{provider}} recibe datos de la campaña para los consejos y la Crónica.",
       "foundCount_many": "{{count}} partidas encontradas",
       "openRouterSignIn": "Iniciar sesión con OpenRouter",
       "loadingSettings": "Cargando tu conexión guardada…",
       "settingsLoadError": "No se pudo cargar tu conexión guardada. Inténtalo de nuevo o configúrala más tarde para conservar los ajustes actuales.",
       "advisorOnlyTitle": "Asesor listo, Crónica limitada",
-      "advisorOnlyHint": "Puedes usar este modelo ahora para el chat del Asesor y elegir más adelante en Ajustes un modelo con salida estructurada para la Crónica.",
+      "advisorOnlyHint": "Puedes chatear con este modelo. La Crónica pasará a actualizarse manualmente y puede necesitar otro modelo.",
       "useForAdvisorOnly": "Usar solo para el Asesor"
     }
   },
@@ -1071,7 +1119,8 @@
       "disconnected": "Desconectado",
       "notConfigured": "Sin configurar",
       "quit": "Salir",
-      "alwaysOnTop": "Siempre visible"
+      "alwaysOnTop": "Siempre visible",
+      "askAdvisor": "Preguntar al asesor"
     },
     "dialogs": {
       "selectSaveFolder": "Elegir carpeta de partidas de Stellaris",
@@ -1085,6 +1134,18 @@
     "crash": {
       "title": "Stellaris Companion se ha cerrado inesperadamente",
       "message": "Se produjo un error inesperado en la aplicación."
+    },
+    "discord": {
+      "generic": "Revisa Stellaris Companion en tu equipo y vuelve a intentarlo.",
+      "expired": "La solicitud caducó antes de llegar al asesor. Inténtalo de nuevo.",
+      "noSave": "Carga o guarda tu partida en Stellaris y vuelve a preguntar.",
+      "starting": "Companion está preparando la campaña. Inténtalo en unos segundos.",
+      "setup": "Abre la configuración de IA en Stellaris Companion y revisa la conexión con el proveedor.",
+      "limit": "Has llegado al límite de uso de IA. Espera o revisa el uso en Companion.",
+      "timeout": "El asesor tardó demasiado. Haz una pregunta más breve o revisa la aplicación de escritorio.",
+      "long": "Acorta la pregunta y vuelve a intentarlo.",
+      "changed": "La campaña o la historia ha cambiado. Comprueba la campaña activa y vuelve a preguntar.",
+      "unavailable": "Tu proveedor de IA no está disponible temporalmente. Vuelve a intentarlo más tarde."
     }
   },
   "recovery": {
@@ -1304,7 +1365,8 @@
     "earlierMessages": "Mensajes anteriores",
     "latestMessages": "Volver a los últimos",
     "updateStory": "Actualizar historia",
-    "earlierSave": "Se cargó una partida anterior. Tu historia registrada se conserva."
+    "earlierSave": "Se cargó una partida anterior. Tu historia registrada se conserva.",
+    "basedOnEvent": "Suceso registrado · {{date}}"
   },
   "visualQuality": {
     "retry": "Reintentar",
@@ -1395,7 +1457,15 @@
   },
   "window": {
     "pinAria": "Fijar ventana siempre visible",
-    "unpinAria": "Desfijar ventana"
+    "unpinAria": "Desfijar ventana",
+    "askOpens": "Abrir el asesor en",
+    "full": "Chat completo",
+    "compact": "Ventana compacta",
+    "preview": "Probar ventana compacta",
+    "pin": "Fijar",
+    "openFull": "Abrir el chat completo",
+    "answerDate": "Respuesta del {{date}}",
+    "keepOpen": "Mantener esta ventana abierta al cambiar de aplicación"
   },
   "donate": {
     "title": "Donar una partida guardada",

@@ -371,3 +371,35 @@ def test_explicit_model_override_does_not_fall_back():
     with pytest.raises(AdvisorProviderError):
         generator.generate(system_prompt="system", user_prompt="user", model=GEMINI_FLASH_MODEL)
     assert models.generate_content.call_count == 1
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_hydrogen_only_key_uses_low_thinking_for_advisor_and_chronicle(stream):
+    generator, models = generator_with(response(VALID_JSON))
+    models.list.return_value = [
+        types.Model(name="models/gemini-4-hydrogen", supported_actions=["generateContent"])
+    ]
+    args = dict(system_prompt="System", user_prompt="User", thinking_level="minimal")
+    if stream:
+        models.generate_content_stream.return_value = [response()]
+        events = list(generator.generate_stream(**args))
+        assert events[-1].kind == "done"
+        call = models.generate_content_stream.call_args
+    else:
+        generator.generate(**args, purpose="chronicle", response_schema=CurrentEraOutput)
+        call = models.generate_content.call_args
+        assert call.kwargs["config"].response_schema is CurrentEraOutput
+    assert call.kwargs["model"] == "gemini-4-hydrogen"
+    cfg = call.kwargs["config"]
+    assert cfg.temperature is None
+    assert cfg.thinking_config.thinking_level == "LOW"
+    assert cfg.max_output_tokens == 8192
+
+
+def test_hydrogen_is_not_a_quota_fallback_for_existing_flash_routes():
+    generator, models = generator_with()
+    models.list.return_value.append(
+        types.Model(name="models/gemini-4-hydrogen", supported_actions=["generateContent"])
+    )
+    for mode in ("conserve", "quality_first"):
+        assert "gemini-4-hydrogen" not in generator._default_models(mode, "advisor")

@@ -5,6 +5,8 @@ const { test, expect, _electron: electron } = require('@playwright/test')
 const { createMockChronicleBackend } = require('./helpers/mockBackend')
 const { getElectronLaunchOptions, assertPackagedApp } = require('./helpers/electronLaunch')
 const zh = require('../renderer/i18n/locales/zh-Hans/common.json')
+// Match the local test build's placeholder and the packaged feedback host.
+const feedbackEndpoint = /^https:\/\/(?:report\.invalid|feedback\.galacticfilingcabinet\.com)\//
 
 async function withApp(run, backendOptions = {}) {
   const backend = createMockChronicleBackend({ chatResponse: '这是一条完整的测试回复。舰队守护边境，研究者追踪古老的信号。最后一句也应该清晰可见。', ...backendOptions })
@@ -56,7 +58,7 @@ test('feedback previews the unobscured screen and submits exactly the opted-in p
   await withApp(async (page, app) => {
     const submissions = []
     // Always intercept before enabling Submit. These fixture reports never leave the test.
-    await page.route('https://feedback.galacticfilingcabinet.com/**', async route => {
+    await page.route(feedbackEndpoint, async route => {
       submissions.push(route.request().postDataJSON())
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ issueUrl: 'https://example.test/fixture-report' }) })
     })
@@ -108,7 +110,7 @@ test('a report from a modded game names the mods', async () => {
   const mods = ['Gigastructural Engineering & More (4.5)', 'UI Overhaul Dynamic']
   await withApp(async (page, app) => {
     const submissions = []
-    await page.route('https://feedback.galacticfilingcabinet.com/**', async route => {
+    await page.route(feedbackEndpoint, async route => {
       submissions.push(route.request().postDataJSON())
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ issueUrl: 'https://example.test/fixture-report' }) })
     })

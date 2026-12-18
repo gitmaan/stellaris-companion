@@ -12,7 +12,7 @@ import { manageChatGPTUsage } from '../hooks/useChatGPT'
 import ChronicleContent from '../components/ChronicleContent'
 import ChronicleInfoPanel from '../components/ChronicleInfoPanel'
 import ChroniclePublishDialog from '../components/ChroniclePublishDialog'
-import { useBackend, ChronicleResponse, type Playthrough } from '../hooks/useBackend'
+import { useBackend, ChronicleResponse, type Playthrough, type ChronicleEventDraft } from '../hooks/useBackend'
 import { generateChronicleHtml, generateChronicleMarkdown } from '../lib/chronicleExport'
 import { normalizeResolvedLanguage } from '../hooks/useSettings'
 import { useToast } from '../components/Toast'
@@ -110,7 +110,8 @@ function arePlaythroughsEquivalent(a: Playthrough[], b: Playthrough[]): boolean 
 }
 
 function isDocumentVisible(): boolean {
-  return typeof document === 'undefined' || document.visibilityState === 'visible'
+  return typeof document === 'undefined' ||
+    (document.visibilityState === 'visible' && !window.electronAPI?.isWindowHidden())
 }
 
 function getProviderName(provider: string | null, t: TFunction): string {
@@ -170,6 +171,13 @@ function gameDateOrder(value: string): number | null {
   return parts[0] * 372 + (parts[1] - 1) * 31 + parts[2]
 }
 
+// Mirror the backend review hold: unprotected stale era prose waits for
+// explicit review, while a manually locked era is preserved across updates
+// so due chapters can still finalize automatically.
+function holdsAutoRefreshForEraReview(currentEra?: ChronicleResponse['current_era'] | null): boolean {
+  return Boolean(currentEra?.context_stale && !currentEra?.manual_edit_locked)
+}
+
 /**
  * ChroniclePage - The hero feature: your empire's living history book
  * Galactic Archives aesthetic - document your empire's journey through the stars
@@ -179,6 +187,7 @@ interface ChroniclePageProps {
   refreshMode?: ChronicleRefreshMode
   modelRoutingMode?: ModelRoutingMode
   onOpenSettings?: () => void
+  onPrepareEvent?: (draft: ChronicleEventDraft) => void
   onAskAdvisor?: (prompt: string, saveId: string) => void
   historyOpenRequest?: number
 }
@@ -189,6 +198,7 @@ function ChroniclePage({
   modelRoutingMode,
   onOpenSettings,
   onAskAdvisor,
+  onPrepareEvent,
   historyOpenRequest = 0,
 }: ChroniclePageProps) {
   const { t, i18n } = useTranslation()
@@ -246,6 +256,8 @@ function ChroniclePage({
   const [mutationBusy, setMutationBusy] = useState(false)
   const mutationBusyRef = useRef(false)
   const [chronicle, setChronicle] = useState<ChronicleResponse | null>(null)
+  const eraReviewRequiredRef = useRef(false)
+  eraReviewRequiredRef.current = holdsAutoRefreshForEraReview(chronicle?.current_era)
   const [savesLoading, setSavesLoading] = useState(true)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -316,6 +328,7 @@ function ChroniclePage({
       chronicleRetryTimerRef.current = null
     }
     setChronicle(null)
+    setPublishDialogOpen(false)
     setLoading(false)
     setSelectedChapter(null)
     setConfirmRegen(null)
@@ -389,7 +402,7 @@ function ChroniclePage({
     chapterOnly = false,
   ) => {
     if (!selectedSaveId || mutationBusyRef.current || regeneratingChapterRef.current !== null) return
-    if (!forceRefresh && chapterOnly && refreshMode === 'manual') return
+    if (!forceRefresh && chapterOnly && (refreshMode === 'manual' || eraReviewRequiredRef.current)) return
     const autoRefreshPaused = !forceRefresh && failedAutoRefreshSavesRef.current.has(selectedSaveId)
     if (autoRefreshPaused && chapterOnly) return
     if (forceRefresh) failedAutoRefreshSavesRef.current.delete(selectedSaveId)
@@ -442,6 +455,7 @@ function ChroniclePage({
             didInitChapterSelectionRef.current = false
             setSelectedChapter(null)
           }
+          if (holdsAutoRefreshForEraReview(cached.current_era)) return
         }
 
         const totalSnapshots = getEffectiveSnapshotCount(selectedSaveId)
@@ -825,7 +839,11 @@ function ChroniclePage({
 
     document.addEventListener('visibilitychange', handleVisible)
     window.addEventListener('focus', handleVisible)
+    const unsubscribe = window.electronAPI?.onWindowVisibilityChanged(visible => {
+      if (visible) handleVisible()
+    })
     return () => {
+      unsubscribe?.()
       document.removeEventListener('visibilitychange', handleVisible)
       window.removeEventListener('focus', handleVisible)
     }
@@ -1379,6 +1397,13 @@ function ChroniclePage({
                 onEdit={(number, revision, title, narrative) => changeChapter(number, revision, { title, narrative })}
                 onUndo={(number, revision) => void changeChapter(number, revision)}
                 onLoadChapterEvents={handleLoadChapterEvents}
+                onRefreshEra={selectedPlaythrough?.is_current && chronicleConfigured && !chronicle.story_reset_required
+                  ? handleRefresh : undefined}
+                onAskEvent={selectedPlaythrough?.is_current && onPrepareEvent ? event => onPrepareEvent({
+                  empire: empireName,
+                  event: { ...event, language: chronicleLanguage },
+                  text: t('chronicle.content.eventPrompt', { date: event.game_date, event: event.summary }),
+                }) : undefined}
                 empireName={empireName}
                 chapters={chronicle.chapters}
                 currentEra={chronicle.current_era}
@@ -1411,6 +1436,7 @@ function ChroniclePage({
         selectedSaveId={selectedSaveId}
       />
       <ChroniclePublishDialog
+        key={selectedSaveId}
         isOpen={publishDialogOpen}
         onClose={() => setPublishDialogOpen(false)}
         saveId={selectedSaveId}

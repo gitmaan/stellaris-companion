@@ -37,6 +37,9 @@ test('connects, automatically verifies, saves the shared provider, and restores 
   const backend = createMockChronicleBackend({ advisorProvider: 'chatgpt' })
   const port = await backend.start()
   const userData = await fs.mkdtemp(path.join(os.tmpdir(), 'stellaris-chatgpt-e2e-'))
+  await fs.writeFile(path.join(userData, 'settings.json'), JSON.stringify({
+    chronicleRefreshMode: 'manual', pausedChronicleMode: 'balanced',
+  }))
   let app = await launch(port, userData)
   try {
     let page = await app.firstWindow()
@@ -52,6 +55,12 @@ test('connects, automatically verifies, saves the shared provider, and restores 
     await welcome.getByRole('button', { name: 'Got it' }).click()
     await expect(page.getByText('ChatGPT connected', { exact: true })).toBeVisible()
     await expect(page.getByText(/UNSAVED CHANGES/i)).toHaveCount(0)
+    const resume = page.getByRole('button', { name: /Resume automatic updates for Chronicle/ })
+    await resume.click()
+    await expect(resume).toHaveCount(0)
+    await expect.poll(() => page.evaluate(() => window.electronAPI.getSettings())).toMatchObject({
+      chronicleRefreshMode: 'balanced', pausedChronicleMode: null,
+    })
     await screenshot(page, '03-settings-connected.png')
     const status = await page.evaluate(() => window.electronAPI.chatgpt.status())
     expect(status.status.ready).toBe(true)
@@ -79,6 +88,10 @@ test('connects, automatically verifies, saves the shared provider, and restores 
     await app.close(); app = await launch(port, userData)
     page = await app.firstWindow()
     await page.getByRole('button', { name: /Config/i }).click()
+    const summary = page.getByTestId('provider-summary')
+    await expect(summary).toContainText('ChatGPT')
+    await expect(summary).toContainText(/fixture-strategist-fast|Strategist Fast/i)
+    await summary.getByRole('button', { name: settings.secretStorageAvailable ? 'Change' : 'Reconnect' }).click()
     await expect(page.getByRole('button', { name: /^ChatGPT/ })).toHaveAttribute('aria-pressed', 'true')
     if (settings.secretStorageAvailable) {
       await expect(page.getByText('ChatGPT connected', { exact: true })).toBeVisible()
@@ -98,11 +111,10 @@ test('offers simple onboarding and retains another-provider setup', async () => 
   const app = await launch(port, userData, false)
   try {
     const page = await app.firstWindow()
-    await page.getByRole('button', { name: /Get started/i }).click()
     await expect(page.getByRole('button', { name: 'Continue with ChatGPT', exact: true })).toBeVisible()
     await screenshot(page, '05-onboarding.png')
     await page.getByRole('button', { name: /Gemini API key/ }).click()
-    await expect(page.getByPlaceholder('AIza...')).toBeVisible()
+    await expect(page.locator('#onboarding-api-key')).toBeVisible()
     await page.getByRole('button', { name: 'Back', exact: true }).click()
     await page.getByRole('button', { name: 'Continue with ChatGPT', exact: true }).click()
     await expect(page.getByRole('heading', { name: 'Find your saves' })).toBeVisible()

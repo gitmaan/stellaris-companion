@@ -76,6 +76,27 @@ async function screenshot(page, app, filename, crop) {
   await fs.writeFile(path.join(proof, filename), Buffer.from(png, 'base64'))
 }
 
+test('restored reserve calculations use the current language and the saved amounts', async () => {
+  const backend = createMockChronicleBackend({
+    conversations: [{
+      id: 'budget', save_id: 'save-1', title: 'Budget', created_at: 1, updated_at: 2,
+      turns: [{
+        id: 'budget-1', request_id: 'budget-1', game_date: '2205.01.01', created_at: 1,
+        language: 'en', question: 'Energy deficit?', answer: 'Check the upkeep of ships.',
+        resource_estimates: [{ resource: 'energy', stockpile: 1500, net_monthly: -150, months_at_current_rate: 10 }],
+      }],
+    }],
+  })
+  await withApp(backend, async page => {
+    const calculation = page.getByTestId('resource-estimate')
+    await expect(calculation).toBeVisible()
+    await expect(calculation).toHaveText('Energy at this rate · 1,500 ÷ 150/mo ≈ 10 months')
+    await preferences(page, { language: 'de' })
+    await expect(calculation).toHaveText('Energie bei gleichem Verbrauch · 1.500 ÷ 150/Monat ≈ 10 Monate')
+    expect(backend.getChatRequests()).toHaveLength(0)
+  })
+})
+
 test('visual polish comparison uses matching content and compact window sizes', async () => {
   const stage = process.env.E2E_VISUAL_PROOF_STAGE === 'before' ? 'before' : 'after'
   const folder = `polish/${stage}`
@@ -234,7 +255,7 @@ test('readiness and long status changes keep shell, welcome heading, and compose
     const before = await geometry(page)
     backend.setHealth({ precompute_ready: true, empire_name: 'The United Interstellar Confederation of the Democratic Outer Rim and Associated Frontier Territories', ingestion: { stage: 'extracting', updated_at: 2000 } })
     await expect(page.locator('#page-chat textarea')).toBeEnabled()
-    await expect(page.getByText(catalog('en').chat.welcome.suggested)).toBeVisible()
+    await expect(page.getByRole('button', { name: catalog('en').onboarding.slim.briefing })).toBeInViewport()
     const after = await geometry(page)
     stable(before, after)
     await screenshot(page, app, 'advisor-ready-1400.png')
@@ -356,7 +377,247 @@ test('drawers trap focus, honor composition, and restore focus through nested di
   })
 })
 
-test('all text sizes fit the minimum window in long and CJK locales', async () => {
+test('minimum window keeps the briefing, draft and Stop usable in every locale', async () => {
+  test.setTimeout(150_000)
+  const backend = createMockChronicleBackend({
+    advisorProvider: 'chatgpt',
+    onChatStream(res) {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+      res.write('event: delta\ndata: {"delta":"Checking energy costs."}\n\n')
+      return true
+    },
+  })
+  await withApp(backend, async (page, app) => {
+    await resize(app, 420, 500)
+    const input = page.locator('#page-chat textarea')
+    for (const language of ['en', 'de', 'ja', 'fr', 'es', 'pt-BR', 'zh-Hans', 'en-XA']) {
+      const labels = catalog(language)
+      for (const uiScale of [1, 1.4]) {
+        await preferences(page, { language, uiScale })
+        const briefing = page.getByRole('button', { name: labels.onboarding.slim.briefing })
+        await expect(briefing, language).toBeInViewport({ ratio: 0.99 })
+        await expect(briefing.locator('[aria-hidden="true"]')).toBeVisible()
+        await fits(page, ['.hud-nav button', '.chat-toolbar', '.chat-composer', '.first-briefing'])
+        await briefing.focus()
+        await page.keyboard.press('Enter')
+        await expect(page.getByText('Checking energy costs.')).toBeVisible()
+        const draft = labels.chat.suggestions.live.atWar
+        await input.fill(draft)
+        const stop = page.getByRole('button', { name: labels.chat.input.stopGenerating })
+        await expect(stop).toBeInViewport({ ratio: 0.99 })
+        await fits(page, ['.chat-toolbar', '.chat-composer', '.composer-stop'])
+        expect((await input.boundingBox()).width).toBeGreaterThan(140)
+        expect((await page.locator('.chat-transcript').boundingBox()).height).toBeGreaterThan(55)
+        await stop.focus()
+        await page.keyboard.press('Enter')
+        await expect(stop).toBeHidden()
+        await page.locator('button[aria-controls="page-settings"]').click()
+        await expect(page.locator('.provider-options button')).toHaveCount(4)
+        await fits(page, ['.settings-scroll', '.settings-sections'])
+        await page.locator('button[aria-controls="page-chat"]').click()
+        await expect(input).toHaveValue(draft)
+      }
+    }
+    expect(backend.getChatRequests()).toHaveLength(16)
+  })
+})
+
+test('minimum window history stays in view and keyboard navigation preserves a draft', async () => {
+  const conversations = [1, 2].map(i => ({
+    id: 'brief-' + i, save_id: 'save-1', title: 'Review ' + i, created_at: i, updated_at: i,
+    turns: [{ id: String(i), request_id: 'question-' + i, game_date: '2205.01.01', language: 'de', created_at: i, question: 'Frage ' + i, answer: 'Antwort ' + i }],
+  }))
+  await withApp(createMockChronicleBackend({ advisorProvider: 'chatgpt', conversations }), async (page, app) => {
+    await resize(app, 420, 500)
+    await preferences(page, { language: 'de', uiScale: 1.4 })
+    await expect(page.getByText('Antwort 2')).toBeVisible()
+    const input = page.locator('#page-chat textarea')
+    await input.fill('Noch nicht senden')
+    const history = page.locator('.chat-history-button > button')
+    await history.focus()
+    await page.keyboard.press('Enter')
+    await fits(page, ['.chat-toolbar-actions', '.chat-history-menu'])
+    await page.keyboard.press('Tab')
+    await expect(page.getByRole('menuitem').first()).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(history).toBeFocused()
+    await page.keyboard.press('Enter')
+    await page.getByRole('menuitem', { name: /Review 1/ }).click()
+    await expect(page.getByText('Antwort 1')).toBeVisible()
+    await expect(input).toHaveValue('Noch nicht senden')
+  })
+})
+
+test('Config keeps unsaved changes across tabs and restores focus on return to the summary', async () => {
+  const backend = createMockChronicleBackend({ advisorProvider: 'ollama' })
+  await withApp(backend, async page => {
+    await preferences(page, { advisorProvider: 'ollama', advisorModel: 'local-chat' })
+    const config = page.locator('button[aria-controls="page-settings"]')
+    const chat = page.locator('button[aria-controls="page-chat"]')
+    const edit = page.getByTestId('provider-summary').getByRole('button', { name: 'Change' })
+    await config.click()
+    await edit.click()
+    await page.getByRole('button', { name: 'Back to summary' }).click()
+    await expect(edit).toBeFocused()
+    await edit.click()
+    await chat.click()
+    await config.click()
+    await expect(edit).toBeVisible()
+    await edit.click()
+    await page.locator('.provider-options button').filter({ hasText: /Gemini/ }).click()
+    const key = page.getByLabel('GEMINI KEY', { exact: true })
+    await key.fill('unsaved-fixture')
+    await chat.click()
+    await config.click()
+    await expect(key).toHaveValue('unsaved-fixture')
+    await page.getByRole('button', { name: /Connect your AI app/ }).click()
+    await page.getByRole('button', { name: /Chat in Companion/ }).click()
+    await expect(key).toHaveValue('unsaved-fixture')
+    await page.getByRole('button', { name: 'Discard changes', exact: true }).click()
+    await expect(edit).toBeFocused()
+    await expect(page.getByTestId('provider-summary')).toContainText('Ollama')
+    await edit.click()
+    await page.locator('.provider-options button').filter({ hasText: /Gemini/ }).click()
+    await expect(key).toHaveValue('')
+    expect(backend.getChatRequests()).toHaveLength(0)
+  })
+})
+
+test('Config keeps ChatGPT sign-in cancellable across tab switches', async () => {
+  await withApp(createMockChronicleBackend(), async (page, app) => {
+    await app.evaluate(({ ipcMain }) => {
+      for (const action of ['connect', 'cancel', 'status']) ipcMain.removeHandler('chatgpt:' + action)
+      const status = { ready: false, connected: false, connecting: false, models: [], accounts: [] }
+      ipcMain.handle('chatgpt:status', () => ({ ok: true, status }))
+      let finish
+      ipcMain.handle('chatgpt:connect', event => new Promise(resolve => {
+        finish = resolve
+        event.sender.send('chatgpt:changed', { ...status, connecting: true })
+      }))
+      ipcMain.handle('chatgpt:cancel', () => {
+        finish({ ok: false, code: 'CHATGPT_CANCELLED', status })
+        return { ok: true, status }
+      })
+    })
+    await preferences(page, { advisorProvider: 'chatgpt', advisorModel: 'fixture-strategist' })
+    const config = page.locator('button[aria-controls="page-settings"]')
+    await config.click()
+    await page.getByTestId('provider-summary').getByRole('button').click()
+    const account = page.getByTestId('chatgpt-connection')
+    await account.getByRole('button', { name: 'Continue with ChatGPT' }).click()
+    const cancel = account.getByRole('button', { name: 'Cancel', exact: true })
+    await expect(cancel).toBeEnabled()
+    await page.locator('button[aria-controls="page-chat"]').click()
+    await config.click()
+    await expect(page.getByRole('button', { name: 'Back to summary' })).toBeDisabled()
+    await cancel.click()
+    await expect(account).toContainText('Sign-in cancelled')
+    await page.getByRole('button', { name: 'Back to summary' }).click()
+    await expect(page.getByTestId('provider-summary').getByRole('button')).toBeFocused()
+  })
+})
+
+test('Config explains the AI app route at desktop and keyboard-only compact sizes', async () => {
+  await withApp(createMockChronicleBackend(), async (page, app) => {
+    await resize(app, 800, 600)
+    await page.locator('button[aria-controls="page-settings"]').click()
+    const description = page.locator('.setup-routes').getByText(/No API key needed in Companion/)
+    await expect(description).toBeInViewport()
+    expect((await description.boundingBox()).width).toBeGreaterThan(50)
+    await resize(app, 420, 500)
+    await preferences(page, { uiScale: 1.4 })
+    await page.locator('button[aria-controls="page-settings"]').click()
+    await expect(page.locator('#page-settings').getByRole('heading', { level: 1 })).toHaveCount(1)
+    const relay = page.getByRole('button', { name: /Connect your AI app/ })
+    await page.getByRole('button', { name: /Chat in Companion/ }).focus()
+    await page.keyboard.press('Tab')
+    await expect(relay).toBeFocused()
+    await expect(description).toBeInViewport()
+    expect((await description.boundingBox()).width).toBeGreaterThan(50)
+  })
+})
+
+test('minimum window offers a keyboard path from provider choice to verification', async () => {
+  await withApp(createMockChronicleBackend(), async (page, app) => {
+    await resize(app, 420, 500)
+    await preferences(page, { uiScale: 1.4, language: 'de' })
+    const labels = catalog('de')
+    await page.locator('button[aria-controls="page-settings"]').click()
+    const form = page.getByTestId('ai-setup-form')
+    await expect(form.locator('.provider-options')).toBeInViewport({ ratio: 0.99 })
+    const tabTo = async control => {
+      for (let count = 0; count < 12 && !(await control.evaluate(el => el === document.activeElement)); count++) {
+        await page.keyboard.press('Tab')
+      }
+      await expect(control).toBeFocused()
+      await expect(control).toBeInViewport({ ratio: 0.95 })
+    }
+    await form.locator('.provider-options button').filter({ hasText: /Gemini/ }).focus()
+    await tabTo(form.getByLabel(labels.onboarding.ai.geminiKey, { exact: true }))
+    await page.keyboard.type('synthetic-draft')
+    const check = form.getByRole('button', { name: labels.settings.aiSetup.checkSave })
+    await tabTo(check)
+    await expect(check).toBeEnabled()
+    await fits(page, ['.settings-scroll'])
+  })
+})
+
+test('connected Config, reconnect and local chat toolbar fit every review size', async () => {
+  test.setTimeout(90000)
+  const backend = createMockChronicleBackend({ advisorProvider: 'ollama' })
+  await withApp(backend, async (page, app) => {
+    for (const language of ['en', 'de', 'ja']) {
+      const labels = catalog(language).settings.aiSetup
+      for (const uiScale of [1, 1.4]) {
+        const health = { advisor_provider: 'ollama', advisor_model_display: 'Qwen2.5 1.5B' }
+        backend.setHealth({ ...health, advisor_configured: true })
+        await preferences(page, { language, uiScale, advisorProvider: 'ollama', advisorModel: 'qwen2.5:1.5b' })
+        await resize(app, 420, 500)
+        const chip = page.locator('.chat-toolbar-lead button').filter({ hasText: 'Ollama' })
+        await expect(chip).toBeInViewport({ ratio: 0.98 })
+        await fits(page, ['.chat-toolbar', '.chat-composer'])
+        await page.locator('button[aria-controls="page-settings"]').click()
+        const summary = page.getByTestId('provider-summary')
+        for (const configured of [true, false]) {
+          backend.setHealth({ ...health, advisor_configured: configured })
+          const action = summary.getByRole('button', { name: configured ? labels.change : labels.reconnect, exact: true })
+          await expect(action).toBeVisible()
+          await expect(summary).toContainText('Qwen2.5 1.5B')
+          for (const [width, height] of [[420, 500], [800, 600], [1000, 700]]) {
+            await resize(app, width, height)
+            await expect(action).toBeInViewport({ ratio: 0.98 })
+            await fits(page, ['.settings-scroll', '.setup-routes', '[data-testid="provider-summary"]'])
+          }
+        }
+      }
+    }
+    expect(backend.getChatRequests()).toHaveLength(0)
+  })
+})
+
+test('Config distinguishes a stored provider from one that needs attention', async () => {
+  const backend = createMockChronicleBackend({ advisorProvider: 'ollama' })
+  await withApp(backend, async (page, app) => {
+    await resize(app, 420, 500)
+    await preferences(page, { advisorProvider: 'ollama', advisorModel: 'qwen2.5:1.5b', uiScale: 1.4 })
+    backend.setHealth({ advisor_model_display: 'Qwen2.5 1.5B', advisor_configured: true })
+    await page.locator('button[aria-controls="page-settings"]').click()
+    const summary = page.getByTestId('provider-summary')
+    await expect(summary).toContainText('Ollama')
+    await expect(summary).toContainText('Qwen2.5 1.5B')
+    await expect(summary.getByRole('button', { name: 'Change' })).toBeInViewport()
+    await expect(page.getByTestId('ai-setup-form')).toHaveCount(0)
+    backend.setHealth({ advisor_configured: false })
+    const reconnect = summary.getByRole('button', { name: 'Reconnect' })
+    await expect(reconnect).toBeInViewport()
+    await reconnect.focus()
+    await page.keyboard.press('Enter')
+    await expect(page.locator('.provider-options [aria-pressed="true"]')).toBeFocused()
+    expect(backend.getChatRequests()).toHaveLength(0)
+  })
+})
+
+test('all text sizes fit the 800 × 600 window in long and CJK locales', async () => {
   test.setTimeout(120_000)
   await withApp(createMockChronicleBackend({ chapters: [chapter(1)] }), async (page, app) => {
     await resize(app, 800, 600)
@@ -545,6 +806,33 @@ test('the advisor info panel shows the empire as the game names it', async () =>
   })
 })
 
+test('the update dialog keeps five plain highlights and opens the illustrated article externally', async () => {
+  const article = 'https://galacticfilingcabinet.com/changelog/stellaris-companion-1-3-0'
+  const releaseNotes = require('../package.json').version === '1.3.0'
+    ? await fs.readFile(path.resolve(__dirname, '../release-notes.md'), 'utf8')
+    : ['- One', '- Two', '- Three', '- Four', '- Five', '', '[Read more](' + article + ')'].join('\n')
+  await withApp(createMockChronicleBackend(), async (page, app) => {
+    await expect(page.locator('#page-chat textarea')).toBeEnabled()
+    await app.evaluate(({ BrowserWindow, shell }, notes) => {
+      globalThis.links = []
+      shell.openExternal = async url => { globalThis.links.push(url) }
+      BrowserWindow.getAllWindows()[0].webContents.send('update-downloaded', { version: '1.3.0', releaseNotes: notes })
+    }, releaseNotes)
+    const dialog = page.getByRole('dialog', { name: catalog('en').update.title })
+    await expect(dialog.locator('li')).toHaveCount(5)
+    await expect(dialog).not.toContainText('https://')
+    await screenshot(page, app, 'releases/update-130.png')
+    const link = dialog.getByRole('link', { name: catalog('en').update.seeWhatsNew })
+    await link.click()
+    await expect.poll(() => app.evaluate(() => globalThis.links)).toEqual([article])
+    await expect(dialog).toBeVisible()
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('update-downloaded', {
+      version: '1.3.1', releaseNotes: '- [Details](https://example.invalid/)',
+    }))
+    await expect(link).toHaveAttribute('href', 'https://github.com/gitmaan/stellaris-companion/releases/tag/v1.3.1')
+  })
+})
+
 test('update and report dialogs share keyboard dismissal and focus restoration', async () => {
   await withApp(createMockChronicleBackend(), async (page, app) => {
     await resize(app, 800, 600); await preferences(page, { uiScale: 1.25 })
@@ -596,5 +884,91 @@ test('tab transitions preserve text geometry and record frame timings', async ()
     expect(metrics.samples.every(sample => sample.delta <= 1 && sample.transform === 'none')).toBe(true)
     await fs.mkdir(proof, { recursive: true })
     await fs.writeFile(path.join(proof, 'motion-profile.json'), JSON.stringify(metrics, null, 2))
+  })
+})
+
+test('interrupted replies keep partial text until an explicit, idempotent retry', async () => {
+  const backend = createMockChronicleBackend({
+    onChatStream(res, _body, count) {
+      if (count !== 1) return false
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+      res.end('event: delta\ndata: {"delta":"Check the energy budget."}\n\n')
+      return true
+    },
+    chatResponse: 'Review ship upkeep before expanding.',
+  })
+  await withApp(backend, async page => {
+    const input = page.locator('#page-chat textarea')
+    const question = 'Why am I losing energy?'
+    await input.fill(question)
+    await input.press('Enter')
+    await expect(page.getByText(catalog('en').chat.message.interrupted)).toBeVisible()
+    await expect(page.getByText('Check the energy budget.', { exact: true })).toBeVisible()
+    expect(backend.getChatRequests()).toHaveLength(1)
+    await input.fill('Keep my new draft')
+    await page.getByRole('button', { name: 'Retry', exact: true }).click()
+    await expect(page.getByText('Review ship upkeep before expanding.')).toBeVisible()
+    await expect(input).toHaveValue('Keep my new draft')
+    await expect(page.locator('[data-message-id]').filter({ hasText: question })).toHaveCount(1)
+    const requests = backend.getChatRequests()
+    expect(requests).toHaveLength(2)
+    expect(requests[1].request_id).toBe(requests[0].request_id)
+  })
+})
+
+test('Stop releases a live reply and accepts a new question without replaying either turn', async () => {
+  let disconnected = false
+  const backend = createMockChronicleBackend({
+    onChatStream(res, _body, count) {
+      if (count !== 1) return false
+      res.on('close', () => { disconnected = true })
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+      res.write('event: delta\ndata: {"delta":"Start with fleet upkeep."}\n\n')
+      return true
+    },
+    chatResponse: 'Protect the trade route.',
+  })
+  await withApp(backend, async page => {
+    const input = page.locator('#page-chat textarea')
+    await input.fill('First question')
+    await input.press('Enter')
+    await expect(page.getByText('Start with fleet upkeep.')).toBeVisible()
+    await input.fill('Second question')
+    await page.getByRole('button', { name: catalog('en').chat.input.stopGenerating }).click()
+    await expect(page.locator('#page-chat button[type=submit]')).toBeEnabled({ timeout: 2000 })
+    await expect(input).toHaveValue('Second question')
+    await input.press('Enter')
+    await expect(page.getByText('Protect the trade route.')).toBeVisible()
+    await expect(page.getByText(catalog('en').chat.message.stopped)).toBeVisible()
+    await expect.poll(() => disconnected).toBe(true)
+    expect(backend.getChatRequests().map(request => request.message)).toEqual(['First question', 'Second question'])
+  })
+})
+
+test('ChatGPT and upstream interruptions keep partial text, while a refusal clears it', async () => {
+  const codes = ['CHATGPT_UNAVAILABLE', 'CHATGPT_INVALID_RESPONSE', 'PROVIDER_STREAM_INTERRUPTED', 'PROVIDER_REQUEST_FAILED']
+  const backend = createMockChronicleBackend({
+    onChatStream(res, _body, count) {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+      res.write('event: delta\ndata: ' + JSON.stringify({ delta: 'Part ' + count }) + '\n\n')
+      res.end('event: error\ndata: ' + JSON.stringify({ code: codes[count - 1], error: 'Stopped' }) + '\n\n')
+      return true
+    },
+  })
+  await withApp(backend, async page => {
+    const input = page.locator('#page-chat textarea')
+    for (let i = 1; i <= codes.length; i++) {
+      await input.fill('Question ' + i)
+      await input.press('Enter')
+      await expect.poll(() => backend.getChatRequests().length).toBe(i)
+      const row = page.locator('[data-message-id]').filter({ hasText: 'Part ' + i })
+      if (i < codes.length) {
+        await expect(row.getByText(catalog('en').chat.message.interrupted)).toBeVisible()
+        await expect(row.getByRole('button', { name: 'Retry', exact: true })).toBeVisible()
+      } else {
+        await expect(page.getByText(/could not reply\. Open AI setup/)).toBeVisible()
+        await expect(row).toHaveCount(0)
+      }
+    }
   })
 })

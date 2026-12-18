@@ -2,39 +2,25 @@
 const crypto = require('crypto')
 const WebSocket = require('ws')
 
-const SAFE_DISCORD_ERROR_REPLY =
-  '⚠️ Sorry, the Stellaris Companion advisor could not process your request right now. Please check the desktop app and try again.'
+const { nativeText } = require('../nativeI18n')
 
-const DISCORD_EXPIRED_BEFORE_PROCESSING_REPLY =
-  '⏱️ This request expired before it reached the advisor. Please try again.'
-
-const DISCORD_ERROR_REPLIES_BY_CODE = {
-  NO_SAVE_LOADED:
-    '⚠️ No Stellaris save is currently loaded in Stellaris Companion. Load or save your game and try again.',
-  BRIEFING_NOT_READY:
-    '⏳ Your latest Stellaris save is still being analyzed. Please try again in a few seconds.',
-  COMPANION_NOT_INITIALIZED:
-    '⏳ Stellaris Companion is still starting up. Please try again in a few seconds.',
-  ADVISOR_PROVIDER_NOT_CONFIGURED:
-    '⚙️ Your AI advisor provider is not configured in Stellaris Companion Settings. Please finish setup in the desktop app.',
-  PROVIDER_AUTH_FAILED:
-    '⚙️ Your AI provider credentials need attention in Stellaris Companion Settings before Discord can reply.',
-  CHATGPT_RECONNECT:
-    '⚙️ Your ChatGPT connection needs to be reconnected in Stellaris Companion Settings before Discord can reply.',
-  CHATGPT_INELIGIBLE:
-    '⚙️ Your ChatGPT account cannot be used for advisor replies right now. Check AI setup in Stellaris Companion Settings.',
-  PROVIDER_RATE_LIMITED:
-    '⏱️ Your AI provider is currently rate-limited. Please wait a moment and try again.',
-  CHATGPT_LIMIT:
-    '⏱️ Your ChatGPT usage limit has been reached. Please wait or review usage in Stellaris Companion Settings.',
-  PROVIDER_TIMEOUT:
-    '⏱️ The advisor took too long to respond. Please try a shorter question or check the desktop app.',
-  MESSAGE_TOO_LONG:
-    '⚠️ Your question is too long for the advisor. Please shorten it and try again.',
-  CAMPAIGN_CHANGED:
-    '🔄 Your active campaign changed while preparing a reply. Please ask again.',
-  STORY_CHANGED:
-    '🔄 Your campaign story changed while preparing a reply. Please ask again.',
+const ERROR_KEYS = {
+  NO_SAVE_LOADED: 'noSave',
+  BRIEFING_NOT_READY: 'starting',
+  COMPANION_NOT_INITIALIZED: 'starting',
+  ADVISOR_PROVIDER_NOT_CONFIGURED: 'setup',
+  PROVIDER_AUTH_FAILED: 'setup',
+  PROVIDER_UNAVAILABLE: 'unavailable',
+  PROVIDER_BILLING_FAILED: 'setup',
+  PROVIDER_MODEL_NOT_FOUND: 'setup',
+  CHATGPT_RECONNECT: 'setup',
+  CHATGPT_INELIGIBLE: 'setup',
+  PROVIDER_RATE_LIMITED: 'limit',
+  CHATGPT_LIMIT: 'limit',
+  PROVIDER_TIMEOUT: 'timeout',
+  MESSAGE_TOO_LONG: 'long',
+  CAMPAIGN_CHANGED: 'changed',
+  STORY_CHANGED: 'changed',
 }
 
 const DEFAULT_ASK_TIMEOUT_MS = 185_000
@@ -43,19 +29,21 @@ const DEADLINE_DELIVERY_BUFFER_MS = 5_000
 const MIN_REMAINING_ASK_MS = 1_000
 const RELAY_CLIENT_CAPABILITIES = ['public_ask', 'relative_timeout']
 
+function knownErrorCode(error) {
+  const code = error?.name === 'AbortError' ? 'PROVIDER_TIMEOUT' : error?.code
+  return typeof code === 'string' && Object.hasOwn(ERROR_KEYS, code) ? code : null
+}
+
 /**
  * Map a backend or transport error to a static, user-safe Discord reply.
  * Never echoes raw internal error messages, file paths, or stack traces.
  */
-function mapDiscordErrorReply(error) {
-  if (error?.name === 'AbortError') {
-    return DISCORD_ERROR_REPLIES_BY_CODE.PROVIDER_TIMEOUT
-  }
-  const code = typeof error?.code === 'string' ? error.code : ''
-  if (code && Object.prototype.hasOwnProperty.call(DISCORD_ERROR_REPLIES_BY_CODE, code)) {
-    return DISCORD_ERROR_REPLIES_BY_CODE[code]
-  }
-  return SAFE_DISCORD_ERROR_REPLY
+function mapDiscordErrorReply(error, language = 'en', isPublic = true) {
+  const code = knownErrorCode(error)
+  // Do not reveal private provider, usage or campaign state to a public channel.
+  const safe = isPublic === false || code === 'MESSAGE_TOO_LONG' || code === 'PROVIDER_TIMEOUT'
+  const key = safe && code ? ERROR_KEYS[code] : 'generic'
+  return nativeText(language, `discord.${key}`)
 }
 
 function sanitizeFooterSegment(value, maxLength) {
@@ -464,6 +452,7 @@ function createDiscordRelay({
 
     console.log(`Discord relay: processing /ask from user ${userId} (length=${String(question).length})`)
 
+    const language = getResolvedLanguage()
     const receivedAt = now()
     const budget = resolveAskBudget(timeoutMs, receivedAt)
     if (budget.expired) {
@@ -473,7 +462,7 @@ function createDiscordRelay({
         activeSocket.send(JSON.stringify({
           type: 'response',
           interactionToken,
-          text: DISCORD_EXPIRED_BEFORE_PROCESSING_REPLY,
+          text: nativeText(language, 'discord.expired'),
         }))
       }
       return
@@ -485,7 +474,6 @@ function createDiscordRelay({
       const sessionKey = isPublic
         ? `discord-public:${userId}:${guildId || 'dm'}:${channelId || 'dm'}`
         : `discord:${userId}:${guildId || 'dm'}:${channelId || 'dm'}`
-      const language = typeof getResolvedLanguage === 'function' ? getResolvedLanguage() : 'en'
       const rawRequestSource = message.interactionId || interactionToken
       const requestId = `discord:${crypto.createHash('sha256').update(String(rawRequestSource)).digest('hex').slice(0, 32)}`
 
@@ -525,10 +513,10 @@ function createDiscordRelay({
         const gameDate = typeof response.game_date === 'string' && response.game_date.trim()
           ? response.game_date
           : ''
-        const formattedText = formatDiscordReply(
-          response.text || response.response || 'No response from advisor',
-          { empireName: matchingEmpire, gameDate },
-        )
+        const reply = response.text || response.response
+        const formattedText = typeof reply === 'string' && reply.trim()
+          ? formatDiscordReply(reply, { empireName: matchingEmpire, gameDate })
+          : nativeText(language, 'discord.generic')
 
         activeSocket.send(JSON.stringify({
           type: 'response',
@@ -540,7 +528,7 @@ function createDiscordRelay({
         console.error('Discord relay: no open WebSocket for user, dropping response')
       }
     } catch (e) {
-      console.error('Discord relay: error calling backend:', e instanceof Error ? e.message : String(e))
+      console.error('Discord relay: advisor request failed', knownErrorCode(e) ?? 'UNKNOWN')
 
       if (now() >= budget.localDeadlineAt) {
         console.warn('Discord relay: /ask failed after local timeout budget, skipping late error reply')
@@ -553,7 +541,7 @@ function createDiscordRelay({
         activeSocket.send(JSON.stringify({
           type: 'response',
           interactionToken,
-          text: mapDiscordErrorReply(e),
+          text: mapDiscordErrorReply(e, language, ephemeral === false),
         }))
       }
     }
@@ -847,9 +835,6 @@ function createDiscordRelay({
 }
 
 module.exports = {
-  SAFE_DISCORD_ERROR_REPLY,
-  DISCORD_EXPIRED_BEFORE_PROCESSING_REPLY,
-  DISCORD_ERROR_REPLIES_BY_CODE,
   DEFAULT_ASK_TIMEOUT_MS,
   RELAY_CLIENT_CAPABILITIES,
   mapDiscordErrorReply,

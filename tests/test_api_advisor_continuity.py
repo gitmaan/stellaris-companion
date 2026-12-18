@@ -38,7 +38,9 @@ class Generator:
         )
 
 
-def activate(companion, db, tmp_path, *, campaign="alpha", date="2200.06.15", alloys=10):
+def activate(
+    companion, db, tmp_path, *, campaign="alpha", date="2200.06.15", alloys=10, energy=None
+):
     path = tmp_path / f"{campaign}.sav"
     path.write_text("fixture")
     save_id = compute_save_id(
@@ -56,7 +58,19 @@ def activate(companion, db, tmp_path, *, campaign="alpha", date="2200.06.15", al
                 "empire_name": campaign,
                 "date": date,
             },
-            "economy": {"net_monthly": {"alloys": alloys}},
+            "economy": {
+                "net_monthly": {"alloys": alloys},
+                **(
+                    {
+                        "resources": {
+                            "stockpiles": {"energy": energy},
+                            "net_monthly": {"energy": -60},
+                        }
+                    }
+                    if energy is not None
+                    else {}
+                ),
+            },
         }
     )
     companion.extractor = SimpleNamespace(get_player_empire_id=lambda: 7)
@@ -117,6 +131,57 @@ def ask(
             "language": language,
         },
     )
+
+
+@pytest.mark.parametrize("route", ["/api/chat", "/api/chat/stream"])
+def test_estimates_follow_saved_answer_on_replay_and_stay_out_of_public_metadata(
+    monkeypatch, tmp_path, route
+):
+    app, db, companion, generator = make_app(monkeypatch, tmp_path)
+    save_id, _ = activate(companion, db, tmp_path, energy=300)
+    expected = [
+        {"resource": "energy", "stockpile": 300, "net_monthly": -60, "months_at_current_rate": 5}
+    ]
+    with TestClient(app) as client:
+        conversation = new_conversation(client, save_id)
+
+        def send(**overrides):
+            response = client.post(
+                route,
+                headers=HEADERS,
+                json={
+                    "save_id": save_id,
+                    "conversation_id": conversation,
+                    "message": "Private topic Vega. Explain our energy deficit.",
+                    "request_id": "estimate-1",
+                    **overrides,
+                },
+            )
+            assert response.status_code == 200, response.text
+            if route.endswith("/stream"):
+                return json.loads(response.text.split("event: done\ndata: ", 1)[1].splitlines()[0])
+            return response.json()
+
+        assert send()["resource_estimates"] == expected
+        activate(companion, db, tmp_path, energy=600, date="2200.07.15")
+        assert send()["resource_estimates"] == expected
+        assert len(generator.prompts) == 1
+        restored = client.get(
+            f"/api/playthroughs/{save_id}/conversations/{conversation}", headers=HEADERS
+        )
+        assert restored.json()["turns"][0]["resource_estimates"] == expected
+        public = send(
+            message="What is the energy deficit?",
+            request_id="public-estimate",
+            stateless_public=True,
+        )
+        assert public["resource_estimates"] == []
+        assert not public["history_saved"]
+        assert "Private topic Vega" not in generator.prompts[-1]
+        assert len(db.get_advisor_turns(save_id, conversation)) == 1
+        assert len(db.list_advisor_conversations(save_id)) == 1
+    companion.close()
+    db.close()
 
 
 def test_restart_rehydrates_recent_followup_and_new_chat_keeps_archive(monkeypatch, tmp_path):
@@ -651,5 +716,177 @@ def test_backup_trash_restore_delete_include_conversations(monkeypatch, tmp_path
     assert db.get_advisor_conversation(save_id, conversation) is None
     assert db.get_advisor_turns(save_id, conversation) == []
     assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+    companion.close()
+    db.close()
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+@pytest.mark.parametrize("event_date", ["2201.02.03", "2209.10.01"])
+def test_event_question_uses_only_rechecked_dated_evidence(
+    monkeypatch, tmp_path, streaming, event_date
+):
+    from backend.core.advisor_providers import AdvisorStreamEvent
+
+    class EventGenerator(Generator):
+        def generate(self, **kwargs):
+            self.system = kwargs["system_prompt"]
+            return super().generate(**kwargs)
+
+        def generate_stream(self, **kwargs):
+            result = self.generate(**kwargs)
+            yield AdvisorStreamEvent(kind="delta", delta=result.text)
+            yield AdvisorStreamEvent(kind="done", result=result)
+
+    app, db, companion, generator = make_app(monkeypatch, tmp_path, generator=EventGenerator())
+    save_id, _ = activate(companion, db, tmp_path, date="2210.01.01", alloys=984321)
+    info = {"summary": "Contact made at Vega.", "game_date": event_date}
+    bundle = {
+        "partial_coverage": True,
+        "events": [
+            info,
+            {"summary": "Later outcome at Sirius.", "game_date": "2204.01.01"},
+            {"summary": "Future branch.", "game_date": "2222.01.01"},
+        ],
+    }
+    db.upsert_chronicle_by_save_id(
+        session_id=db.get_active_or_latest_session_id(save_id=save_id),
+        save_id=save_id,
+        language="en",
+        chronicle_text="Another later fact.",
+        chapters_json=json.dumps(
+            {
+                "chapters": [
+                    {
+                        "number": 1,
+                        "id": "opening",
+                        "title": "Opening",
+                        "source_bundle": bundle,
+                        "narrative": "Another later fact.",
+                        "start_date": "2200.01.01",
+                        "end_date": "2209.12.31",
+                    }
+                ]
+            }
+        ),
+        event_count=3,
+        snapshot_count=2,
+    )
+    with TestClient(app) as client:
+        conversation = new_conversation(client, save_id)
+        assert ask(
+            client, save_id, conversation, question="What about the treaty of 2208?"
+        ).is_success
+        memory = dict(companion._conversations._sessions)
+        assert any(session.history for session in memory.values())
+        ref = {
+            **info,
+            "save_id": save_id,
+            "chapter_number": 1,
+            "chapter_id": "opening",
+            "language": "en",
+        }
+        payload = {
+            "message": "Why was that significant?",
+            "conversation_id": conversation,
+            "save_id": save_id,
+            "request_id": "event-1",
+            "chronicle_event": ref,
+        }
+        route = "/api/chat/stream" if streaming else "/api/chat"
+        response = client.post(route, headers=HEADERS, json=payload)
+        assert response.is_success and "fortify Vega" in response.text, response.text
+        prompt = generator.prompts[-1]
+        assert event_date in prompt and "Contact made at Vega." in prompt
+        assert "partial_coverage" in prompt
+        for later in [
+            "treaty of 2208",
+            "Later outcome",
+            "984321",
+            "2210.01.01",
+            "Another later fact",
+        ]:
+            assert later not in prompt
+            assert later not in generator.system
+        assert "Contact made at Vega." not in generator.system
+        assert companion._conversations._sessions == memory
+        saved = db.get_advisor_turn_by_request(save_id, "event-1")
+        assert saved["chronicle_event"] == ref and saved["game_date"] == info["game_date"]
+        assert "fortify Vega" in client.post(route, headers=HEADERS, json=payload).text
+        for index, override in enumerate(
+            [
+                {"summary": "User supplied substitution."},
+                {"game_date": "2204.01.01"},
+                {"chapter_id": "replaced"},
+                {"save_id": "unrelated-campaign"},
+                bundle["events"][-1],
+            ]
+        ):
+            stale = {
+                **payload,
+                "request_id": f"stale-{index}",
+                "chronicle_event": {**ref, **override},
+            }
+            failure = client.post(route, headers=HEADERS, json=stale)
+            assert "CHRONICLE_EVENT_CHANGED" in failure.text, failure.text
+        mismatch = client.post(route, headers=HEADERS, json={**payload, "save_id": "another-save"})
+        assert mismatch.status_code == 409
+        assert len(generator.prompts) == 2
+        # More events than the recall window must not crowd out ordinary turns.
+        for number in range(2, 8):
+            repeated = {**payload, "request_id": f"event-{number}"}
+            assert "fortify Vega" in client.post(route, headers=HEADERS, json=repeated).text
+        assert companion._conversations._sessions == memory
+        for number in [1, 2]:
+            follow_up = {
+                **payload,
+                "message": "And the second option?",
+                "request_id": f"follow-up-{number}",
+                "chronicle_event": None,
+            }
+            assert "fortify Vega" in client.post(route, headers=HEADERS, json=follow_up).text
+            assert "treaty of 2208" in generator.prompts[-1]
+            assert "Why was that significant?" not in generator.prompts[-1]
+        transcript = db.get_advisor_turns(save_id, conversation)
+        assert len(transcript) == 10
+        assert [turn["game_date"] for turn in transcript[1:8]] == [event_date] * 7
+        # Dated event turns must never roll a conversation's campaign date backwards.
+        assert db.get_advisor_conversation(save_id, conversation)["last_game_date"] == "2210.01.01"
+        listed = {item["id"]: item for item in db.list_advisor_conversations(save_id)}
+        assert listed[conversation]["last_game_date"] == "2210.01.01"
+
+        # Event-only conversations still fall back to the event date, and regional
+        # language tags normalize to the stored Chronicle language.
+        event_only = new_conversation(client, save_id)
+        regional_ref = {**ref, "language": "en-US"}
+        regional_payload = {
+            "message": "Summarize this recorded contact.",
+            "conversation_id": event_only,
+            "save_id": save_id,
+            "request_id": "event-regional",
+            "chronicle_event": regional_ref,
+        }
+        regional = client.post(route, headers=HEADERS, json=regional_payload)
+        assert regional.is_success and "fortify Vega" in regional.text, regional.text
+        assert db.get_advisor_turn_by_request(save_id, "event-regional")["chronicle_event"] == ref
+        assert db.get_advisor_conversation(save_id, event_only)["last_game_date"] == event_date
+        listed = {item["id"]: item for item in db.list_advisor_conversations(save_id)}
+        assert listed[event_only]["last_game_date"] == event_date
+        assert (
+            db.get_chapter_source_events(
+                save_id=save_id, chapter_number=1, expected_chapter_id="opening", language="en-US"
+            )["events"][0]["summary"]
+            == info["summary"]
+        )
+        wrong_lang = client.post(
+            route,
+            headers=HEADERS,
+            json={
+                **regional_payload,
+                "request_id": "event-wrong-lang",
+                "chronicle_event": {**ref, "language": "de-DE"},
+            },
+        )
+        assert wrong_lang.status_code == 409
+        assert "CHRONICLE_EVENT_CHANGED" in wrong_lang.text
     companion.close()
     db.close()

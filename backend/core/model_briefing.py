@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from copy import deepcopy
 from typing import Any
@@ -48,6 +49,172 @@ def get_briefing_metadata(briefing: dict[str, Any]) -> dict[str, Any]:
         if isinstance(version, str) and version.strip():
             result["version"] = version
     return result
+
+
+def _resource_estimates(briefing: dict[str, Any]) -> list[dict[str, Any]]:
+    """Estimate only stock-backed deficits observed together in this player snapshot."""
+    economy = briefing.get("economy")
+    if not isinstance(economy, dict):
+        return []
+    resources = economy.get("resources")
+    if not isinstance(resources, dict):
+        return []
+    stocks = resources.get("stockpiles")
+    balances = resources.get("net_monthly", economy.get("net_monthly"))
+    if not isinstance(stocks, dict) or not isinstance(balances, dict):
+        return []
+
+    estimates = []
+    for resource in ("energy", "minerals", "food", "consumer_goods", "alloys"):
+        stock, net = stocks.get(resource), balances.get(resource)
+        if any(type(x) not in (int, float) or not -math.inf < x < math.inf for x in (stock, net)):
+            continue
+        if stock < 0 or net >= 0:
+            continue
+        try:
+            months = stock / -net
+        except OverflowError:
+            continue
+        # A projection past 50 game years overstates the precision of a
+        # single monthly balance, especially for a rounding-level deficit.
+        if months <= 600:
+            estimates.append(
+                {
+                    "resource": resource,
+                    "stockpile": stock,
+                    "net_monthly": net,
+                    "months_at_current_rate": float(f"{months:.4g}"),
+                }
+            )
+    return sorted(estimates, key=lambda row: row["months_at_current_rate"])
+
+
+# Only known game categories and numeric values may enter the system-supplied
+# summary. Free-form save and mod strings stay in the untrusted JSON.
+_EXPENSE_CATEGORIES = frozenset(
+    {
+        "ships",
+        "ship_components",
+        "planet_jobs",
+        "planet_pops",
+        "pop_category_drones",
+        "pop_category_slaves",
+        "pop_category_bio_trophy",
+        "pop_category_civilians",
+        "starbase_modules",
+        "starbase_buildings",
+        "edicts",
+        "trade_deals",
+        "situations",
+        "colonies",
+        "orbital_ring_modules",
+        "orbital_ring_buildings",
+        "branch_office_buildings",
+        "planet_buildings",
+        "planet_districts",
+        "starbase_stations",
+        "station_gatherers",
+        "station_researchers",
+        "leader_scientists",
+        "leader_commanders",
+        "leader_officials",
+        "pop_category_workers",
+        "pop_category_specialists",
+        "pop_category_rulers",
+        "armies",
+        "megastructures",
+    }
+)
+
+
+def is_deficit_question(question: str) -> bool:
+    """Match the localized suggested questions and common typed variants."""
+    folded = question.casefold()
+    if re.search(
+        r"\b(?:losing|negative|low on|out of|draining|burning through)\s+(?:my |our )?"
+        r"(?:energy|credits|minerals?|food|consumer goods|alloys?|resources?)\b",
+        folded,
+    ):
+        return True
+    return any(
+        term in folded
+        for term in (
+            "deficit",
+            "déficit",
+            "defizit",
+            "赤字",
+            "ďëƒïçïŧ",
+            "shortage",
+            "running out of",
+            "mangel",
+            "pénurie",
+            "escasez",
+            "falta de",
+            "不足",
+            "短缺",
+            # The first briefing can prioritize war or a crisis in the
+            # appended question. Still include the verified reserve figures.
+            "rank three priorities",
+            "drei prioritäten",
+            "tres prioridades",
+            "trois priorités",
+            "três prioridades",
+            "優先順に3つ",
+            "三项优先任务",
+            "ŕàñķ~ ŧĥŕëë~ ṕŕïõŕïŧïëš",
+        )
+    )
+
+
+def _brief_number(value: float) -> str:
+    """Keep amounts compact without scientific notation or a spurious zero."""
+    if 0 < abs(value) < 0.01:
+        return "<0.01" if value > 0 else ">-0.01"
+    return f"{value:.2f}".rstrip("0").rstrip(".")
+
+
+def deficit_summary(briefing: dict[str, Any], estimates: list[dict[str, Any]]) -> str:
+    """Keep the most urgent verified balances near the question for small models."""
+    if not estimates:
+        return ""
+    budget = briefing["economy"].get("budget_breakdown")
+    by_resource = budget.get("by_resource") if isinstance(budget, dict) else None
+    lines = ["CURRENT RESOURCE DEFICITS (player only, monthly):"]
+    has_expense = False
+    for row in estimates:
+        resource = row["resource"]
+        net = row["net_monthly"]
+        months = _brief_number(row["months_at_current_rate"])
+        unit = "month" if months == "1" else "months"
+        line = (
+            f"{resource.replace('_', ' ').capitalize()}: {_brief_number(row['stockpile'])} in reserve, "
+            f"net {_brief_number(net)} per month. About {months} {unit} "
+            "until depleted if unchanged."
+        )
+        entry = by_resource.get(resource) if isinstance(by_resource, dict) else None
+        if isinstance(entry, dict) and entry.get("net") == net:
+            expenses = entry.get("top_expenses")
+            if isinstance(expenses, list) and expenses and isinstance(expenses[0], dict):
+                source, amount = expenses[0].get("source"), expenses[0].get("amount")
+                if (
+                    isinstance(source, str)
+                    and source in _EXPENSE_CATEGORIES
+                    and type(amount) in (int, float)
+                    and 0 < amount < math.inf
+                ):
+                    has_expense = True
+                    line += (
+                        f" Largest recorded expense: {source.replace('_', ' ')} "
+                        f"({_brief_number(amount)}/month)."
+                    )
+        lines.append(line)
+    expense_hint = "Name the largest recorded expense where listed. " if has_expense else ""
+    lines.append(
+        "For a deficit question, start with the matching figures above. "
+        f"{expense_hint}Suggest a concrete first check. Do not invent causes. "
+        "Keep each priority to one short sentence."
+    )
+    return "\n".join(lines)
 
 
 def build_model_briefing(briefing: dict[str, Any]) -> dict[str, Any]:
@@ -153,6 +320,17 @@ def build_model_briefing(briefing: dict[str, Any]) -> dict[str, Any]:
     nomad = result.get("nomad")
     if isinstance(nomad, dict) and nomad.get("is_nomadic") is True:
         result["model_context"]["nomad_economy"] = _nomad_economy_rules(version)
+    elif isinstance(result.get("economy"), dict):
+        result["model_context"]["economy"] = {
+            # Read raw IDs before display-name localization changes resource keys.
+            "resource_estimates": _resource_estimates(briefing),
+            "instruction": (
+                "Use months_at_current_rate only as an estimate if the monthly balance holds. "
+                "Do not infer depletion from missing reserves. For a deficit, check "
+                "budget_breakdown.by_resource and name the largest recorded expense when relevant. "
+                "A large expense alone does not prove what changed. Suggest a concrete next action."
+            ),
+        }
     return result
 
 

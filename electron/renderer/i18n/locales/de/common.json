@@ -64,7 +64,11 @@
       "send": "SENDEN",
       "label": "Berater fragen",
       "stop": "Stopp",
-      "stopGenerating": "Antwortgenerierung stoppen"
+      "stopGenerating": "Antwortgenerierung stoppen",
+      "compact": "Frage stellen…",
+      "eventScope": "Nur dieses Ereignis",
+      "returnToCampaign": "Kehre zum Senden zu dieser Kampagne zurück",
+      "returnToDraft": "Zurück zum Entwurf"
     },
     "message": {
       "latency": "LATENZ: {{seconds}}s",
@@ -86,7 +90,9 @@
       "tokenUsageCachedRecovered": "Tokens (letzter Versuch): {{input}} rein ({{cached}} aus Cache) · {{output}} raus",
       "streaming": "Antwort wird gestreamt",
       "stopped": "Antwort gestoppt — nicht im Gesprächsverlauf gespeichert.",
-      "stoppedEmpty": "Antwort gestoppt, bevor Text empfangen wurde."
+      "stoppedEmpty": "Antwort gestoppt, bevor Text empfangen wurde.",
+      "interrupted": "Antwort unterbrochen. Versuche es erneut.",
+      "resourceEstimate": "{{resource}} bei gleichem Verbrauch · {{stock}} ÷ {{deficit}}/Monat ≈ {{duration}}"
     },
     "errors": {
       "briefingNotReady": "Der Berater analysiert deine Speicherdatei noch. Bitte versuche es in {{seconds}} Sekunden erneut.",
@@ -263,7 +269,7 @@
     "publish": {
       "eyebrow": "Teilen // Oeffentliche Akte",
       "title": "Chronik teilen",
-      "subtitle": "Erstelle einen oeffentlichen Link und reiche ihn ohne Konto zur Pruefung beim Chronikarchiv ein. Bis zur Bestaetigung wird nichts gesendet.",
+      "subtitle": "Alle mit dem öffentlichen Link können die Geschichte lesen. Nach der Prüfung kann sie auch im Archiv und in Suchergebnissen erscheinen.",
       "close": "Veroeffentlichungsdialog schliessen",
       "checking": "Veroeffentlichungsstatus wird geprueft...",
       "defaultTitle": "Die Chronik von {{empireName}}",
@@ -274,7 +280,7 @@
       "discoverable": "Oeffentliche Auffindbarkeit beantragen",
       "discoverableHelp": "Nach einer Pruefung kann die Geschichte im Chronikarchiv und in Suchmaschinen erscheinen.",
       "privacyTitle": "Das wird geteilt",
-      "privacyStoryOnly": "Titel, Reichsname, Sprache und der hier sichtbare Chroniktext.",
+      "privacyStoryOnly": "Dein Titel, der Name deines Reichs, die Sprache und die Geschichte aus der Vorschau.",
       "privacyNoSave": "Niemals Speicherdatei, Speicherpfad, API-Schluessel, Prompts oder Angaben zum KI-Anbieter.",
       "privacyKey": "Ein zufaelliger Verwaltungsschluessel wird auf diesem Geraet verschluesselt, damit du die Geschichte aendern oder entfernen kannst.",
       "privacyLearnMore": "So funktionieren Aenderungen und Entfernen",
@@ -296,7 +302,16 @@
       "confirmRemove": "Dauerhaftes Entfernen bestaetigen",
       "removing": "Wird entfernt...",
       "cancel": "Schliessen",
-      "unavailable": "Die Chronikveroeffentlichung ist in dieser App-Sitzung nicht verfuegbar."
+      "unavailable": "Die Chronikveroeffentlichung ist in dieser App-Sitzung nicht verfuegbar.",
+      "preview": "Vorschau der Geschichte",
+      "fields": "Alle geteilten Felder (JSON)",
+      "includeEra": "Die laufende Ära einschließen",
+      "eraRequired": "Schließe diese Ära ein oder warte auf ein fertiges Kapitel.",
+      "refreshStatus": "Online-Status prüfen",
+      "audienceUnlisted": "Alle mit dem Link können diese Geschichte lesen. Sie bleibt vom Archiv und von Suchergebnissen ausgeschlossen.",
+      "tooLarge": "Diese Geschichte ist zu lang. Versuche, die laufende Ära wegzulassen.",
+      "chapterLimit": "Kürze „{{field}}“ auf höchstens {{limit}} Zeichen, um Kapitel {{number}} zu teilen.",
+      "invalid": "Die Geschichte konnte nicht vorbereitet werden. Prüfe Titel und Kapiteltext."
     },
     "content": {
       "title": "Die Chroniken von {{empireName}}",
@@ -321,7 +336,11 @@
       "sourceEventsPartial": "Zeigt {{shown}} von {{total}} aufgezeichneten Ereignissen für dieses Kapitel.",
       "sourceEventsEmpty": "Für dieses Kapitel sind keine Quellereignisse hinterlegt.",
       "sourceEventsReconstructed": "Aus dem aufgezeichneten Kampagnenverlauf für diesen Kapitelzeitraum rekonstruiert.",
-      "sourceEventsStale": "Dieses Kapitel wurde seit dem Laden geändert. Aktualisiere die Chronik, um die neuesten Quellereignisse zu sehen."
+      "sourceEventsStale": "Dieses Kapitel wurde seit dem Laden geändert. Aktualisiere die Chronik, um die neuesten Quellereignisse zu sehen.",
+      "eraReview": "Ein früheres Kapitel wurde geändert. Prüfe diese Ära vor dem Teilen.",
+      "eraProtected": "Ein früheres Kapitel wurde geändert. Deine Änderungen an dieser Ära bleiben erhalten.",
+      "refreshEra": "Mit KI aktualisieren",
+      "eventPrompt": "Was bedeutete dieses Ereignis am {{date}} für uns? {{event}}"
     },
     "narrator": {
       "title": "Erzaehler",
@@ -452,7 +471,8 @@
       "updates": "SOFTWARE-UPDATES",
       "diagnostics": "DIAGNOSE",
       "mcpRelay": "MCP-RELAIS",
-      "window": "FENSTER & KURZBEFEHLE"
+      "window": "FENSTER & KURZBEFEHLE",
+      "appearance": "ANZEIGE & SPRACHE"
     },
     "panels": {
       "geminiAccess": "GEMINI-MODELLZUGRIFF",
@@ -537,7 +557,10 @@
       "signalConnecting": "SIGNAL: VERBINDE",
       "signalReconnecting": "SIGNAL: VERBINDE NEU",
       "signalDisconnected": "SIGNAL: GETRENNT",
-      "signalError": "SIGNAL: FEHLER"
+      "signalError": "SIGNAL: FEHLER",
+      "relayReady": "Discord verbunden",
+      "aiReady": "Berater eingerichtet · Kampagne bereit",
+      "aiNeeded": "Verbinde einen KI-Anbieter, um /ask zu nutzen."
     },
     "feedback": {
       "label": "SYSTEMBERICHTE",
@@ -589,11 +612,8 @@
       "otherProviderLabel": "ANBIETER",
       "providerGroups": {
         "gemini": "Gemini",
-        "geminiTag": "EINFACHSTE EINRICHTUNG",
         "local": "Auf diesem Gerät",
-        "localTag": "STANDARDMÄßIG PRIVAT",
-        "other": "Online-Anbieter",
-        "otherTag": "MEHR AUSWAHL"
+        "other": "Online-Anbieter"
       },
       "selected": "AUSGEWÄHLT",
       "apiKeyLabel": "OPENROUTER API SCHLÜSSEL",
@@ -791,6 +811,9 @@
       "advisorOnly": "Für den Berater gespeichert. Chronik benötigt möglicherweise ein anderes Modell.",
       "saveFailed": "KI-Einrichtung konnte nicht gespeichert werden. Bitte erneut versuchen.",
       "cancelled": "Verbindung abgebrochen. Die gespeicherte Einrichtung bleibt unverändert.",
+      "detachedKey": "Dein gespeicherter Schlüssel gehört zu einem anderen Server und wird hier nicht verwendet.",
+      "geminiQuotaUnavailable": "Dieser Gemini-Schlüssel unterstützt {{available}}, hat aber keinen Zugriff auf {{current}}.",
+      "resumeChronicle": "Chronik wieder automatisch aktualisieren ({{mode}})",
       "browserTimeout": "Anmeldung abgelaufen. OpenRouter erneut verbinden.",
       "browserFailed": "Anmeldung fehlgeschlagen. Erneut verbinden oder einen API-Schlüssel verwenden.",
       "details": "Technische Details",
@@ -812,11 +835,11 @@
       "routes": {
         "companion": {
           "title": "In Companion chatten",
-          "description": "Richte den integrierten Berater ein. Wir helfen dir bei der Wahl eines KI-Anbieters."
+          "description": "Mit Konto, API-Schlüssel oder lokalem Modell."
         },
         "relay": {
           "title": "Deine KI-App verbinden",
-          "description": "Besprich deine Kampagne über MCP Relay in Claude Desktop, ChatGPT Desktop oder einer anderen unterstützten App. Kein API-Schlüssel in Companion nötig."
+          "description": "Kein API-Schlüssel in Companion nötig."
         }
       },
       "selectedNotListed": "Dieses Modell wurde im aktuellen Katalog nicht aufgeführt. Deine Auswahl bleibt erhalten. Prüfe das Modell, bevor du ein anderes auswählst.",
@@ -824,9 +847,17 @@
       "latestStableModel": "{{name}} (neueste stabile Version)",
       "latestStableDetails": "Derzeit {{model}}. Folgt automatisch stabilen Versionen dieser Modellfamilie; Preise können sich ändern.",
       "geminiStableUpdates": "Gemini nutzt automatisch die neuesten stabilen Flash- und Flash-Lite-Modelle, die deinem Schlüssel zur Verfügung stehen. Flash wird für Beratung empfohlen; wähle Flash-Lite in den Einstellungen für schnellere Antworten.",
-      "customUrlKeyHint": "Gespeicherte API-Schlüssel sind an diese Serveradresse gebunden. Ein Serverwechsel löscht den gespeicherten Schlüssel.",
-      "customUrlKeyCleared": "Serveradresse geändert. Der gespeicherte API-Schlüssel wurde entfernt — gib bei Bedarf einen Schlüssel für diesen Server ein.",
-      "customKeyNeedsReentry": "Dein gespeicherter benutzerdefinierter API-Schlüssel muss erneut eingegeben werden, um ihn an diese Serveradresse zu binden."
+      "customUrlKeyHint": "Gespeicherte Schlüssel gelten nur auf dem Server, auf dem sie geprüft wurden.",
+      "customUrlKeyCleared": "Server geändert. Gib bei Bedarf einen Schlüssel für diesen Server ein.",
+      "customKeyNeedsReentry": "Dein gespeicherter benutzerdefinierter API-Schlüssel muss erneut eingegeben werden, um ihn an diese Serveradresse zu binden.",
+      "automatic": "Automatische Modellwahl",
+      "configured": "Eingerichtet",
+      "needsAttention": "Verbindung prüfen",
+      "change": "Ändern",
+      "reconnect": "Neu verbinden",
+      "geminiModels": "So wählt Gemini das Modell aus",
+      "backToSummary": "Zur Übersicht",
+      "discardChanges": "Änderungen verwerfen"
     },
     "textSizeHint": "STRG/CMD +/-/0",
     "themes": {
@@ -850,7 +881,10 @@
       "hotkeyConflict": "Dieses Kürzel konnte nicht registriert werden. Möglicherweise nutzt es bereits eine andere Anwendung.",
       "inAppShortcuts": "APP-KURZBEFEHLE",
       "inAppShortcutsHelp": "Strg/Cmd+1 Berater · Strg/Cmd+2 Chronik · Strg/Cmd+3 Einstellungen · Strg/Cmd+N Neuer Chat · Strg/Cmd +/-/0 Textgröße",
-      "hotkeyReserved": "Dieses Kürzel kollidiert mit einem Standard-System- oder Schreibkürzel. Wähle eine andere Kombination wie Ctrl+Shift+S oder Alt+F9."
+      "hotkeyReserved": "Dieses Kürzel kollidiert mit einem Standard-System- oder Schreibkürzel. Wähle eine andere Kombination wie Ctrl+Shift+S oder Alt+F9.",
+      "askShortcut": "TASTENKÜRZEL FÜR BERATER",
+      "askHelp": "Kehre aus jeder App zu deinem Entwurf zurück. Erst mit „Senden“ wird er abgeschickt.",
+      "hotkeyInUse": "Dieses Kürzel ist in Companion bereits belegt. Wähle ein anderes."
     },
     "donate": {
       "label": "SPIELSTAND SPENDEN",
@@ -862,6 +896,9 @@
     "installingBody": "Update wird angewendet und die App neu gestartet. Auf macOS kann das etwas dauern.",
     "readyBody": "Eine neue Version ist installationsbereit. Starte die App neu, um das Update anzuwenden.",
     "whatsNew": "Neuigkeiten",
+    "seeWhatsNew": "Neuerungen ansehen",
+    "release130Title": "Neu in 1.3.0",
+    "release130Body": "Hefte das kompakte Beraterfenster neben Stellaris an und sieh nach, wie lange deine Vorräte reichen. So öffnest du es per Tastenkürzel.",
     "downloading": "Wird heruntergeladen",
     "applying": "Update wird angewendet...",
     "checking": "Suche nach Updates...",
@@ -908,7 +945,7 @@
       "title": "Willkommen bei Stellaris Companion",
       "body": "Wählen Sie Ihren KI-Anbieter und verbinden Sie anschließend Ihre Stellaris-Spielstände.",
       "stepTitle": "Erster Kontakt",
-      "description": "Verbinde deinen Berater. Finde deine Spielstände."
+      "description": "Erhalte Tipps zu deinem letzten Spielstand."
     },
     "ai": {
       "frameTitle": "KI-ANBIETER WÄHLEN",
@@ -966,12 +1003,23 @@
     },
     "completionError": "Die Einrichtung konnte nicht abgeschlossen werden. Bitte erneut versuchen.",
     "slim": {
+      "keyRejected": "{{provider}} hat den Schlüssel abgelehnt. Prüfe ihn oder erstelle einen neuen.",
+      "nextMove": "Was ist dein nächster Zug?",
+      "hydrogen": "Falls Flash und Flash-Lite fehlen, kann Companion Gemini 4 Hydrogen nutzen. Es gelten Googles Limits und Preise.",
+      "freeAlternative": "Kostenloses Modell mit OpenRouter testen",
+      "priorities": "Was sollte ich als Nächstes tun? Nenne drei Prioritäten für mein Reich in der Reihenfolge ihrer Dringlichkeit und jeweils den ersten Schritt.",
+      "briefing": "Erstes Briefing anfordern",
+      "latestSave": "Neuester Spielstand",
+      "routerPrivacy": "OpenRouter leitet relevante Kampagnendaten an den Modellanbieter weiter.",
+      "chooseOwn": "Modell selbst wählen · Kosten möglich",
+      "freeUnavailable": "Kein kostenloses Textmodell mit genug Kontext verfügbar. Versuche es später erneut oder wähle einen anderen Anbieter.",
+      "freeDetails": "Es gelten Nutzungslimits. Die Chronik wird manuell aktualisiert.",
+      "tryFree": "Anmelden und Gratismodell nutzen",
       "connectAdvisor": "Verbinde deinen Berater",
       "connectProvider": "{{provider}} verbinden",
-      "recommended": "Empfohlen",
-      "planHint": "ChatGPT-Tarif · Kein API-Schlüssel",
-      "chatgptDisclosure": "Relevante Kampagnendaten werden bei Anfragen an OpenAI gesendet.",
-      "otherOptions": "Weitere Optionen",
+      "chatgptDisclosure": "Nutzt deinen Tarif oder dein Guthaben. OpenAI erhält relevante Kampagnendaten.",
+      "planHint": "Kein API-Schlüssel nötig",
+      "browserHintShort": "Browser-Anmeldung · Gratisoptionen",
       "customEndpoint": "Eigener Endpunkt",
       "localModels": "Lokale Modelle",
       "localApps": "Ollama · LM Studio",
@@ -1014,12 +1062,12 @@
       "noSavesHint": "Wähle deinen Stellaris-Spielstandordner oder richte ihn später ein.",
       "chooseFolder": "Ordner wählen",
       "browseError": "Ordnerauswahl konnte nicht geöffnet werden. Versuche es erneut.",
-      "cloudDisclosure": "Relevante Kampagnendaten werden bei Anfragen an {{provider}} gesendet.",
+      "cloudDisclosure": "Der Schlüsseltest kann Guthaben kosten. {{provider}} erhält Kampagnendaten für Tipps und die Chronik.",
       "openRouterSignIn": "Mit OpenRouter anmelden",
       "loadingSettings": "Gespeicherte Verbindung wird geladen…",
       "settingsLoadError": "Die gespeicherte Verbindung konnte nicht geladen werden. Versuche es erneut oder richte sie später ein, um deine bisherigen Einstellungen zu behalten.",
       "advisorOnlyTitle": "Berater bereit, Chronik eingeschränkt",
-      "advisorOnlyHint": "Du kannst dieses Modell jetzt für den Berater-Chat nutzen und später in den Einstellungen ein Modell mit strukturierter Ausgabe für die Chronik wählen.",
+      "advisorOnlyHint": "Der Berater kann dieses Modell nutzen. Die Chronik wird auf manuelle Aktualisierungen umgestellt und benötigt eventuell ein anderes Modell.",
       "useForAdvisorOnly": "Nur für Berater verwenden"
     }
   },
@@ -1061,7 +1109,8 @@
       "disconnected": "Getrennt",
       "notConfigured": "Nicht eingerichtet",
       "quit": "Beenden",
-      "alwaysOnTop": "Immer im Vordergrund"
+      "alwaysOnTop": "Immer im Vordergrund",
+      "askAdvisor": "Berater fragen"
     },
     "dialogs": {
       "selectSaveFolder": "Stellaris-Spielstandordner wählen",
@@ -1075,6 +1124,18 @@
     "crash": {
       "title": "Stellaris Companion ist abgestürzt",
       "message": "In der App ist ein unerwarteter Fehler aufgetreten."
+    },
+    "discord": {
+      "generic": "Prüfe Stellaris Companion auf deinem Computer und versuche es erneut.",
+      "expired": "Die Anfrage ist abgelaufen, bevor sie den Berater erreichte. Versuche es erneut.",
+      "noSave": "Lade oder speichere dein Spiel in Stellaris und frage erneut.",
+      "starting": "Companion bereitet deine Kampagne vor. Versuche es in ein paar Sekunden erneut.",
+      "setup": "Öffne die KI-Einrichtung in Stellaris Companion und prüfe die Verbindung zu deinem Anbieter.",
+      "limit": "Dein KI-Nutzungslimit ist erreicht. Warte oder prüfe die Nutzung in Companion.",
+      "timeout": "Die Antwort dauert zu lange. Stelle eine kürzere Frage oder prüfe die Desktop-App.",
+      "long": "Kürze deine Frage und versuche es erneut.",
+      "changed": "Die Kampagne oder Geschichte hat sich geändert. Prüfe die aktive Kampagne und frage erneut.",
+      "unavailable": "Dein KI-Anbieter ist vorübergehend nicht verfügbar. Versuche es später erneut."
     }
   },
   "recovery": {
@@ -1293,7 +1354,8 @@
     "earlierMessages": "Ältere Nachrichten",
     "latestMessages": "Zur neuesten Nachricht",
     "updateStory": "Geschichte aktualisieren",
-    "earlierSave": "Ein früherer Spielstand wurde geladen. Deine aufgezeichnete Geschichte bleibt erhalten."
+    "earlierSave": "Ein früherer Spielstand wurde geladen. Deine aufgezeichnete Geschichte bleibt erhalten.",
+    "basedOnEvent": "Aufgezeichnetes Ereignis · {{date}}"
   },
   "visualQuality": {
     "retry": "Erneut versuchen",
@@ -1383,7 +1445,15 @@
   },
   "window": {
     "pinAria": "Fenster im Vordergrund anheften",
-    "unpinAria": "Fenster-Anheftung aufheben"
+    "unpinAria": "Fenster-Anheftung aufheben",
+    "askOpens": "Berater öffnen in",
+    "full": "Vollständiger Chat",
+    "compact": "Kompaktes Fenster",
+    "preview": "Kompaktes Fenster testen",
+    "pin": "Anheften",
+    "openFull": "Vollständigen Chat öffnen",
+    "answerDate": "Antwort vom {{date}}",
+    "keepOpen": "Fenster beim App-Wechsel offen halten"
   },
   "donate": {
     "title": "Spielstand spenden",

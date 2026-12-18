@@ -111,11 +111,7 @@ function createOpenRouterOAuth({
           const id = crypto.randomBytes(24).toString('hex')
           // Keep the key in the main process until the user verifies and saves setup.
           credential = { id, key: payload.key, expiresAt: Date.now() + 15 * 60_000 }
-          reply(
-            res,
-            200,
-            'OpenRouter connected. Return to Stellaris Companion to choose a model and save setup.'
-          )
+          reply(res, 200, 'OpenRouter sign-in complete. Return to Stellaris Companion.')
           finish({ ok: true, credentialId: id })
         } catch {
           reply(

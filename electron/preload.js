@@ -49,6 +49,19 @@ createManagedListener('backend-status', (status) => {
   latestBackendStatus = status
 })
 
+// A hidden owner can report a visible document while Compact Advisor keeps
+// its renderer awake. Remember native hides even before Chronicle mounts.
+let hiddenByWindow = false
+createManagedListener('window-visibility-changed', visible => { hiddenByWindow = !visible })
+
+// A newly created window can receive the tray command before React subscribes.
+let pendingAdvisorFocus
+let focusAdvisor
+ipcRenderer.on('window-ask-advisor', (_event, deferFocus = false) => {
+  if (focusAdvisor) focusAdvisor(deferFocus)
+  else pendingAdvisorFocus = deferFocus
+})
+
 contextBridge.exposeInMainWorld('electronAPI', {
   // Settings
   getSettings: () => ipcRenderer.invoke('load-settings'),
@@ -104,8 +117,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   revealHistoryData: () => ipcRenderer.invoke('history:reveal-data'),
   backupHistory: () => ipcRenderer.invoke('history:backup'),
   chroniclePublishing: {
+    preview: (publication) => ipcRenderer.invoke('chronicle-publishing:preview', publication),
     publish: (publication) => ipcRenderer.invoke('chronicle-publishing:publish', publication),
-    status: (saveId) => ipcRenderer.invoke('chronicle-publishing:status', { saveId }),
+    status: (saveId, localOnly = false) => ipcRenderer.invoke('chronicle-publishing:status', { saveId, localOnly }),
     delete: (saveId) => ipcRenderer.invoke('chronicle-publishing:delete', { saveId }),
     list: () => ipcRenderer.invoke('chronicle-publishing:list'),
   },
@@ -312,12 +326,29 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // Native window visibility & ergonomics
   getWindowVisible: () => ipcRenderer.invoke('window:get-visible'),
+  isWindowHidden: () => hiddenByWindow,
   onWindowVisibilityChanged: (callback) => createManagedListener('window-visibility-changed', callback),
+  compact: {
+    preference: value => ipcRenderer.invoke('compact:preference', value),
+    preview: () => ipcRenderer.invoke('compact:preview'),
+    onCommand: callback => createManagedListener('compact:owner', callback),
+    snapshot: (focus, state) => ipcRenderer.send('compact:snapshot', { focus, state }),
+  },
   windowControls: {
     getAlwaysOnTop: () => ipcRenderer.invoke('window:get-always-on-top'),
     setAlwaysOnTop: (enabled) => ipcRenderer.invoke('window:set-always-on-top', { enabled: Boolean(enabled) }),
     onAlwaysOnTopChanged: (callback) => createManagedListener('window-always-on-top-changed', callback),
-    getHotkeyStatus: () => ipcRenderer.invoke('window:get-hotkey-status'),
+    getHotkeyStatus: action => ipcRenderer.invoke('window:get-hotkey-status', action),
+    setAskAdvisorHotkey: accelerator => ipcRenderer.invoke('window:set-ask-advisor-hotkey', { accelerator }),
+    onAskAdvisor: callback => {
+      focusAdvisor = callback
+      if (pendingAdvisorFocus !== undefined) {
+        const deferFocus = pendingAdvisorFocus
+        pendingAdvisorFocus = undefined
+        callback(deferFocus)
+      }
+      return () => { if (focusAdvisor === callback) focusAdvisor = undefined }
+    },
     setToggleHotkey: (accelerator) => ipcRenderer.invoke('window:set-toggle-hotkey', { accelerator }),
   },
 

@@ -5,8 +5,9 @@ import type { ChatGPTResult, ChatGPTStatus } from '../global'
 import logo from '../assets/chatgpt-logo-white.svg'
 import ChatGPTModelPicker from './ChatGPTModelPicker'
 
-export default function ChatGPTConnection({ onActivated, compact = false, active = true }: {
+export default function ChatGPTConnection({ onActivated, onBusyChange, compact = false, active = true }: {
   onActivated?: (status: ChatGPTStatus) => void | Promise<void>
+  onBusyChange?: (busy: boolean) => void
   compact?: boolean
   active?: boolean
 }) {
@@ -18,6 +19,7 @@ export default function ChatGPTConnection({ onActivated, compact = false, active
   const connected = status?.connected
   const ready = status?.ready
   async function run(operation: () => Promise<ChatGPTResult>, activates = true) {
+    onBusyChange?.(true)
     setBusy(true); setError(null); setNotice(false)
     try {
       const result = accept(await operation())
@@ -27,7 +29,7 @@ export default function ChatGPTConnection({ onActivated, compact = false, active
         if (result.status.revocationConfirmed === false) setNotice(true)
       }
     } catch { setError('CHATGPT_UNAVAILABLE') }
-    finally { setBusy(false) }
+    finally { setBusy(false); onBusyChange?.(false) }
   }
   const api = window.electronAPI?.chatgpt
   if (!api) return null

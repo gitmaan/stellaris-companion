@@ -390,3 +390,57 @@ def test_a_story_detached_by_rewind_can_be_linked_again(db):
     assert [c["save_id"] for c in offer["candidates"]] == [old[0]]
     continue_from(db, new, old)
     assert store.context(new[0])["status"] == "continued"
+
+
+def test_dated_event_turns_are_excluded_from_inherited_discussions_and_languages_normalize(db):
+    old = capture(db, 0, "2300.01.01")
+    cache(db, old, "The Omnian age.")
+    conversation = db.create_advisor_conversation(old[0])["id"]
+    db.save_advisor_turn(
+        save_id=old[0],
+        conversation_id=conversation,
+        request_id="ordinary-1",
+        question="Ordinary fortification plan.",
+        answer="Hold the border chokepoint.",
+        language="en",
+        game_date="2300.01.01",
+        source_hash="hash-1",
+        snapshot_id=old[2],
+        response={"chronicle_event": None, "story_revision": NO_STORY},
+    )
+    for index in range(15):
+        db.save_advisor_turn(
+            save_id=old[0],
+            conversation_id=conversation,
+            request_id=f"event-{index}",
+            question=f"Dated event question {index}?",
+            answer=f"Dated event answer {index}.",
+            language="en",
+            game_date="2299.03.20",
+            source_hash=f"event-hash-{index}",
+            snapshot_id=None,
+            response={
+                "chronicle_event": {
+                    "save_id": old[0],
+                    "chapter_number": 1,
+                    "chapter_id": "ch-1",
+                    "game_date": "2299.03.20",
+                    "summary": "Recorded first contact.",
+                    "language": "en",
+                },
+                "story_revision": NO_STORY,
+            },
+        )
+    assert db.get_advisor_conversation(old[0], conversation)["last_game_date"] == "2300.01.01"
+
+    new = capture(db, 7, "2301.01.01")
+    linked = continue_from(db, new, old)
+    discussions = linked["parts"][0]["discussions"]
+    assert [turn["question"] for turn in discussions] == ["Ordinary fortification plan."]
+    prompt = story_prompt(linked)
+    assert "Ordinary fortification plan." in prompt
+    assert "Dated event question" not in prompt
+
+    regional = StoryContinuity(db).context(new[0], language="en-US")
+    assert regional["parts"][0]["chronicle"] == linked["parts"][0]["chronicle"]
+    assert regional["parts"][0]["discussions"] == discussions

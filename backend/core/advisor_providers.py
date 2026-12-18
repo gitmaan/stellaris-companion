@@ -8,6 +8,7 @@ import ipaddress
 import json
 import logging
 import os
+import queue
 import ssl
 import threading
 import time
@@ -25,6 +26,7 @@ from backend.core.model_routing import (
     GEMINI_FLASH_LITE_MODEL,
     GEMINI_FLASH_LITE_RESERVE_MODEL,
     GEMINI_FLASH_MODEL,
+    GEMINI_HYDROGEN_MODEL,
     classify_model_error,
     fallback_notice,
     get_model_unavailable_event,
@@ -353,6 +355,7 @@ def generation_output_limits(
     ceiling = 4096
     if config.provider == ADVISOR_PROVIDER_GEMINI and model in {
         GEMINI_FLASH_MODEL,
+        GEMINI_HYDROGEN_MODEL,
         GEMINI_FLASH_LITE_MODEL,
         GEMINI_FLASH_LITE_RESERVE_MODEL,
     }:
@@ -470,7 +473,7 @@ class AdvisorRequestCancelledError(AdvisorProviderError):
 
 
 class CancellationToken(threading.Event):
-    """A ``threading.Event`` that synchronously invokes registered abort hooks on ``set()``."""
+    """A cancellation flag with abort hooks for blocking transports."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -500,14 +503,22 @@ class CancellationToken(threading.Event):
 
         return _remove
 
-    def set(self) -> None:
+    def set(self, *, wait_for_hooks: bool = True) -> None:
         super().set()
         with self._cb_lock:
             callbacks = list(self._callbacks)
             self._callbacks.clear()
-        for callback in callbacks:
-            with contextlib.suppress(Exception):
-                callback()
+
+        def abort() -> None:
+            for callback in callbacks:
+                with contextlib.suppress(Exception):
+                    callback()
+
+        if wait_for_hooks:
+            abort()
+        elif callbacks:
+            # A transport's close() may itself wait for a blocked socket read.
+            threading.Thread(target=abort, name="advisor-abort", daemon=True).start()
 
 
 @contextlib.contextmanager
@@ -626,7 +637,56 @@ def stream_from_generator(
     cancel_event: threading.Event | None = None,
     **kwargs: Any,
 ) -> Iterator[AdvisorStreamEvent]:
-    """Yield streaming events from ``generator``, falling back to ``generate()``."""
+    """Keep blocked SDK calls outside the thread holding conversation locks.
+
+    Only the consumer may finalize a reply. An abandoned producer can finish
+    its transport cleanup, but its events cannot reach history or a newer ask.
+    """
+    if not isinstance(cancel_event, CancellationToken):
+        yield from _provider_events(generator, cancel_event, kwargs)
+        return
+
+    _check_cancelled(cancel_event)
+    events: queue.SimpleQueue[AdvisorStreamEvent | Exception | None] = queue.SimpleQueue()
+    abandoned = threading.Event()
+
+    def produce() -> None:
+        try:
+            for event in _provider_events(generator, cancel_event, kwargs):
+                if abandoned.is_set() or cancel_event.is_set():
+                    return
+                events.put(event)
+                if event.kind == "done":
+                    return
+        except Exception as exc:
+            events.put(exc)
+        finally:
+            events.put(None)
+
+    # Register the wake-up before any SDK close hooks. A blocked close must
+    # never keep the request or conversation lock held after Stop.
+    remove = cancel_event.add_callback(lambda: events.put(None))
+    try:
+        threading.Thread(target=produce, name="advisor-provider", daemon=True).start()
+        while True:
+            item = events.get()
+            _check_cancelled(cancel_event)
+            if item is None:
+                return
+            if isinstance(item, Exception):
+                raise item
+            yield item
+            if item.kind == "done":
+                return
+    finally:
+        abandoned.set()
+        remove()
+
+
+def _provider_events(
+    generator: Any, cancel_event: threading.Event | None, kwargs: dict[str, Any]
+) -> Iterator[AdvisorStreamEvent]:
+    """Use the streaming adapter when available, with a synchronous fallback."""
     _check_cancelled(cancel_event)
     stream_fn = getattr(generator, "generate_stream", None)
     if callable(stream_fn):
@@ -661,6 +721,27 @@ class AdvisorGenerator(Protocol):
     ) -> AdvisorGenerationResult: ...
 
     def close(self) -> None: ...
+
+
+def _gemini_generation_config(
+    model: str, purpose: str, level: str, output_limit: int, options: dict[str, Any]
+) -> tuple[types.GenerateContentConfig, str]:
+    if model == GEMINI_HYDROGEN_MODEL:
+        options = {key: value for key, value in options.items() if key != "temperature"}
+        # Hydrogen defaults to high and rejects minimal. Keep interactive calls fast.
+        if level.lower() in {"dynamic", "minimal", "none"}:
+            level = "low"
+    elif (
+        level == "dynamic"
+        and purpose == "chronicle"
+        and model.startswith("gemini-3")
+        and "flash-lite" not in model
+    ):
+        level = "low"
+    cfg = types.GenerateContentConfig(**options, max_output_tokens=output_limit)
+    if level != "dynamic":
+        cfg.thinking_config = types.ThinkingConfig(thinking_level=level)
+    return cfg, level
 
 
 class GeminiAdvisorGenerator:
@@ -700,10 +781,15 @@ class GeminiAdvisorGenerator:
         flash = [entry["id"] for entry in stable_family_models(entries, "gemini", "gemini-flash")][
             :1
         ]
+        # Do not change existing routes or spend Hydrogen quota after a Flash failure.
+        if not flash and not lite:
+            hydrogen = stable_family_models(entries, "gemini", "gemini-hydrogen")
+            if hydrogen:
+                return [hydrogen[0]["id"]]
         models = lite if fallback[0] == GEMINI_FLASH_LITE_MODEL else [*flash, *lite]
         if not models:
             raise AdvisorProviderError(
-                "No stable Gemini Flash or Flash-Lite model is available for this key.",
+                "No stable Gemini model is available for this routing mode.",
                 code="PROVIDER_MODEL_NOT_FOUND",
             )
         return models
@@ -791,18 +877,9 @@ class GeminiAdvisorGenerator:
             )
             if expand_output:
                 output_limit = min(output_limit * 2, ceiling)
-            cfg = types.GenerateContentConfig(**config_kwargs, max_output_tokens=output_limit)
-            level = thinking_level
-            # Lite already defaults to minimal thinking. Unknown/custom models keep their defaults.
-            if (
-                level == "dynamic"
-                and purpose == "chronicle"
-                and candidate_model.startswith("gemini-3")
-                and "flash-lite" not in candidate_model
-            ):
-                level = "low"
-            if level != "dynamic":
-                cfg.thinking_config = types.ThinkingConfig(thinking_level=level)
+            cfg, level = _gemini_generation_config(
+                candidate_model, purpose, thinking_level, output_limit, config_kwargs
+            )
             call = {
                 "requested_model": candidate_model,
                 "output_limit": output_limit,
@@ -1039,17 +1116,9 @@ class GeminiAdvisorGenerator:
             )
             if expand_output:
                 output_limit = min(output_limit * 2, ceiling)
-            cfg = types.GenerateContentConfig(**config_kwargs, max_output_tokens=output_limit)
-            level = thinking_level
-            if (
-                level == "dynamic"
-                and purpose == "chronicle"
-                and candidate_model.startswith("gemini-3")
-                and "flash-lite" not in candidate_model
-            ):
-                level = "low"
-            if level != "dynamic":
-                cfg.thinking_config = types.ThinkingConfig(thinking_level=level)
+            cfg, level = _gemini_generation_config(
+                candidate_model, purpose, thinking_level, output_limit, config_kwargs
+            )
             call: dict[str, Any] = {
                 "requested_model": candidate_model,
                 "output_limit": output_limit,
@@ -1191,10 +1260,8 @@ class GeminiAdvisorGenerator:
                     "Gemini stream ended unexpectedly before completion",
                     code="PROVIDER_INVALID_RESPONSE",
                 )
-                prompt = (
-                    user_prompt + "\n\nReturn a concise, complete response in the requested format."
-                )
-                continue
+                # EOF may follow a billable generation. Let the player retry.
+                break
             if call["finish_reason"] == "MAX_TOKENS":
                 last_error = AdvisorProviderError(
                     "Gemini reached the response length limit. Please request a shorter response.",
@@ -1719,6 +1786,7 @@ class OpenAICompatibleAdvisorGenerator:
                         yield AdvisorStreamEvent(kind="reset")
                         emitted_any_delta = False
 
+                    response_started = False
                     try:
                         with active_client.stream(
                             "POST",
@@ -1726,6 +1794,7 @@ class OpenAICompatibleAdvisorGenerator:
                             headers=headers,
                             json=request_body,
                         ) as response:
+                            response_started = True
                             with _watch_cancel(cancel_event, response.close):
                                 if not response.is_success:
                                     response.read()
@@ -1841,6 +1910,7 @@ class OpenAICompatibleAdvisorGenerator:
 
                                     def _consume_event(
                                         raw_lines: list[str],
+                                        output: list[str],
                                     ) -> tuple[
                                         str | None,
                                         bool,
@@ -1862,11 +1932,20 @@ class OpenAICompatibleAdvisorGenerator:
                                                 event_obj["error"].get("message")
                                                 or "The provider stopped with an error"
                                             )
+                                            # Only explicit upstream failures can preserve
+                                            # an interrupted reply. Refusals and unknown
+                                            # failures keep the standard error path.
+                                            error = event_obj["error"]
+                                            interrupted = _upstream_interruption(error) and any(
+                                                chunk.strip() for chunk in output
+                                            )
                                             raise AdvisorProviderError(
                                                 _redact_sensitive_text(
                                                     err_msg, self.config.api_key
                                                 ),
-                                                code="PROVIDER_REQUEST_FAILED",
+                                                code="PROVIDER_STREAM_INTERRUPTED"
+                                                if interrupted
+                                                else "PROVIDER_REQUEST_FAILED",
                                             )
                                         ev_model = (
                                             str(event_obj["model"])
@@ -1949,7 +2028,7 @@ class OpenAICompatibleAdvisorGenerator:
                                                     ev_model,
                                                     ev_usage,
                                                     is_done,
-                                                ) = _consume_event(data_lines)
+                                                ) = _consume_event(data_lines, chunks_text)
                                                 data_lines = []
                                                 if is_done:
                                                     saw_done_marker = True
@@ -1981,7 +2060,7 @@ class OpenAICompatibleAdvisorGenerator:
                                             ev_model,
                                             ev_usage,
                                             is_done,
-                                        ) = _consume_event(data_lines)
+                                        ) = _consume_event(data_lines, chunks_text)
                                         if is_done:
                                             saw_done_marker = True
                                         else:
@@ -2067,10 +2146,12 @@ class OpenAICompatibleAdvisorGenerator:
                             and finish_normalized is None
                             and not saw_done_marker
                         ):
-                            raise AdvisorProviderError(
+                            last_error = AdvisorProviderError(
                                 f"{self.config.display_name} stream ended unexpectedly before completion",
                                 code="PROVIDER_INVALID_RESPONSE",
                             )
+                            call["error_code"] = last_error.code
+                            break
                         status = (
                             "truncated"
                             if finish_normalized == "length"
@@ -2111,6 +2192,22 @@ class OpenAICompatibleAdvisorGenerator:
                         return
                     except AdvisorRequestCancelledError:
                         raise
+                    except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+                        _check_cancelled(cancel_event)
+                        timed_out = isinstance(exc, httpx.ConnectTimeout)
+                        last_error = AdvisorProviderError(
+                            f"Could not connect to {self.config.display_name}",
+                            code="PROVIDER_TIMEOUT" if timed_out else "PROVIDER_UNAVAILABLE",
+                            status_code=504 if timed_out else 503,
+                        )
+                        call["error_code"] = last_error.code
+                        # A connect failure before headers cannot have started
+                        # generation. Never replay an established stream.
+                        if response_started or attempt + 1 >= GENERATION_MAX_ATTEMPTS:
+                            break
+                        call["transient_retry"] = True
+                        _sleep_or_cancel(_TRANSIENT_RETRY_DELAY_SECONDS, cancel_event)
+                        continue
                     except httpx.TimeoutException:
                         _check_cancelled(cancel_event)
                         last_error = AdvisorProviderError(
@@ -2137,10 +2234,11 @@ class OpenAICompatibleAdvisorGenerator:
                             )
                         )
                         call["error_code"] = last_error.code
-                        if last_error.code not in {
-                            "PROVIDER_INVALID_RESPONSE",
-                            "PROVIDER_EMPTY_RESPONSE",
-                        }:
+                        # A completed whitespace-only reply qualifies for the
+                        # same one-time repair as an empty reply.
+                        if last_error.code != "PROVIDER_EMPTY_RESPONSE" and (
+                            emitted_any_delta or last_error.code != "PROVIDER_INVALID_RESPONSE"
+                        ):
                             break
                         request_body["messages"][1]["content"] = (
                             user_prompt + "\n\nReturn a non-empty, complete response."
@@ -2153,10 +2251,8 @@ class OpenAICompatibleAdvisorGenerator:
                             status_code=503,
                         )
                         call["error_code"] = last_error.code
-                        if attempt + 1 < GENERATION_MAX_ATTEMPTS:
-                            call["transient_retry"] = True
-                            _sleep_or_cancel(_TRANSIENT_RETRY_DELAY_SECONDS, cancel_event)
-                            continue
+                        # A dropped connection does not prove that the
+                        # provider rejected the request before billing it.
                         break
                     finally:
                         logger.info(
@@ -2639,6 +2735,24 @@ class SharedProviderPool:
 
 def _token_count(value: Any) -> int | None:
     return value if type(value) is int and value >= 0 else None
+
+
+def _upstream_interruption(error: dict[str, Any]) -> bool:
+    # A generic type (e.g. api_error) can accompany a specific status code.
+    # Unknown failures and refusals must still clear any partial content.
+    kinds = {str(error.get(key) or "").strip().lower() for key in ("type", "code")}
+    kinds -= {"", "error", "api_error"}
+    return bool(kinds) and kinds <= {
+        "500",
+        "502",
+        "503",
+        "504",
+        "server_error",
+        "upstream_error",
+        "internal_server_error",
+        "service_unavailable",
+        "timeout",
+    }
 
 
 def _compatible_http_error(

@@ -1,10 +1,10 @@
-// Second-monitor ergonomics: Always-on-Top, opt-in Global Show/Hide Hotkey, and Tray formatting.
+// Second-monitor ergonomics: Always-on-Top, opt-in global shortcuts, and Tray formatting.
 
 const GLOBAL_HOTKEY_PRESETS = [
   '',
   'CommandOrControl+Shift+S',
   'Alt+Shift+S',
-  'CommandOrControl+Alt+S',
+  ...(process.platform === 'win32' ? [] : ['CommandOrControl+Alt+S']),
 ]
 
 const PRIMARY_MODIFIER_MAP = new Map([
@@ -184,12 +184,22 @@ function validateGlobalShortcutAccelerator(rawValue) {
 }
 
 /**
- * Manage registration of a single opt-in global shortcut with rollback on conflict.
+ * Manage registration of a single opt-in global shortcut without releasing the previous binding on conflict.
  */
-function createGlobalHotkeyManager({ globalShortcut, onTrigger, isAvailable = () => true }) {
+function createGlobalHotkeyManager({
+  globalShortcut, onTrigger, isAvailable = () => true,
+  otherAccelerator = () => '', platform = process.platform,
+}) {
   let registeredAccelerator = ''
   let configuredAccelerator = ''
   let lastErrorCode = null
+
+  // Electron registers physical combinations, independent of modifier order
+  // and the spelling of the platform's primary modifier.
+  function identity(value) {
+    return value.replace('CommandOrControl', platform === 'darwin' ? 'Command' : 'Control')
+      .split('+').sort().join('+')
+  }
 
   function unregisterCurrent() {
     if (!registeredAccelerator) return
@@ -209,6 +219,7 @@ function createGlobalHotkeyManager({ globalShortcut, onTrigger, isAvailable = ()
       return false
     }
     try {
+      if (globalShortcut.isRegistered?.(accelerator)) return false
       return Boolean(globalShortcut.register(accelerator, onTrigger))
     } catch {
       return false
@@ -225,7 +236,7 @@ function createGlobalHotkeyManager({ globalShortcut, onTrigger, isAvailable = ()
 
   /**
    * Apply a user-initiated shortcut change.
-   * On validation or OS registration failure, restores the previous active shortcut
+   * On validation or OS registration failure, keeps the previous active shortcut
    * and returns `{ ok: false, errorCode, ... }`.
    */
   function applyInteractive(rawAccelerator) {
@@ -246,33 +257,23 @@ function createGlobalHotkeyManager({ globalShortcut, onTrigger, isAvailable = ()
       return { ok: true, ...getStatus() }
     }
 
-    if (next === registeredAccelerator && configuredAccelerator === next) {
+    if (identity(next) === identity(registeredAccelerator)) {
       lastErrorCode = null
       return { ok: true, ...getStatus() }
     }
+    if (identity(next) === identity(otherAccelerator())) {
+      return { ok: false, ...getStatus(), errorCode: 'SHORTCUT_IN_USE' }
+    }
 
-    const previousRegistered = registeredAccelerator
-    const previousConfigured = configuredAccelerator
-    const previousErrorCode = lastErrorCode
-
-    unregisterCurrent()
+    // Keep the working binding until Electron accepts the replacement. This
+    // also preserves both actions if the other shortcut already owns the key.
     if (tryRegister(next)) {
+      unregisterCurrent()
       registeredAccelerator = next
       configuredAccelerator = next
       lastErrorCode = null
       return { ok: true, ...getStatus() }
     }
-
-    // Roll back to previous active shortcut if one was registered.
-    let restored = false
-    if (previousRegistered) {
-      restored = tryRegister(previousRegistered)
-      if (restored) {
-        registeredAccelerator = previousRegistered
-      }
-    }
-    configuredAccelerator = previousConfigured
-    lastErrorCode = restored ? previousErrorCode : (previousConfigured ? 'REGISTRATION_FAILED' : null)
 
     return {
       ok: false,
@@ -296,7 +297,9 @@ function createGlobalHotkeyManager({ globalShortcut, onTrigger, isAvailable = ()
     }
 
     configuredAccelerator = validated.accelerator
-    if (tryRegister(validated.accelerator)) {
+    if (identity(configuredAccelerator) === identity(otherAccelerator())) {
+      lastErrorCode = 'SHORTCUT_IN_USE'
+    } else if (tryRegister(validated.accelerator)) {
       registeredAccelerator = validated.accelerator
       lastErrorCode = null
     } else {

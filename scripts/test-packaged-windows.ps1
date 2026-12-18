@@ -18,6 +18,8 @@ foreach ($file in @($executable, (Join-Path $installDir 'resources/app.asar'), (
 @{ installer = $installer.Name; sha256 = (Get-FileHash $installer.FullName -Algorithm SHA256).Hash;
    executable = $executable; installedAt = (Get-Date).ToUniversalTime().ToString('o') } |
   ConvertTo-Json | Set-Content (Join-Path $proof 'installer.json')
+# A POSIX-style PYTHON_BIN from the build shell cannot be spawned by Windows Node.
+$env:PYTHON_BIN = (Get-Command python.exe).Source
 $env:E2E_EXECUTABLE_PATH = $executable
 $env:E2E_SHOW_WINDOWS = '1'
 $env:PLAYWRIGHT_JSON_OUTPUT_NAME = Join-Path $proof 'results.json'
@@ -28,7 +30,7 @@ $env:PLAYWRIGHT_JSON_OUTPUT_NAME = Join-Path $proof 'results.json'
 if ($LASTEXITCODE -ne 0) { throw "Installed ChatGPT bridge smoke failed with exit code $LASTEXITCODE." }
 Push-Location $desktop
 try {
-  & node node_modules/@playwright/test/cli.js test e2e/announcements.spec.js e2e/packaged-windows.spec.js e2e/response-completeness.spec.js e2e/feedback-capture.spec.js --reporter=list,json
+  & node node_modules/@playwright/test/cli.js test e2e/announcements.spec.js e2e/packaged-windows.spec.js e2e/packaged-advisor.spec.js e2e/response-completeness.spec.js e2e/feedback-capture.spec.js --reporter=list,json
   if ($LASTEXITCODE -ne 0) { throw "Installed Windows journeys failed with exit code $LASTEXITCODE." }
   $results = Get-Content $env:PLAYWRIGHT_JSON_OUTPUT_NAME -Raw | ConvertFrom-Json
   if ($null -eq $results.stats -or $results.stats.expected -lt 1 -or $results.stats.skipped -ne 0 -or $results.stats.unexpected -ne 0 -or $results.stats.flaky -ne 0) {

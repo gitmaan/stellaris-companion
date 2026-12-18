@@ -1,11 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { AdvisorProvider, Settings } from '../../hooks/useSettings'
+import type { AdvisorProvider, ModelRoutingMode, Settings } from '../../hooks/useSettings'
+import { useChatGPT } from '../../hooks/useChatGPT'
+import {
+  freeTextModel, providerOrigin as getUrlOrigin, requiresManualChronicle, resumableChronicleMode,
+  verifiedProviderSettings,
+  type ProviderCheck as CheckResult, type ProviderModel as Model, type ProviderSettings,
+} from '../../lib/providerSetup'
 import { HUDButton } from '../hud/HUDButton'
 import { HUDInput } from '../hud/HUDInput'
 import { HUDSelect } from '../hud/HUDForm'
 import { HUDMicro } from '../hud/HUDText'
 import { AdvisorProviderChooser } from './AdvisorProviderChooser'
+import { ProviderStorageNotice } from './ProviderStorageNotice'
 import ChatGPTConnection from '../ChatGPTConnection'
 
 export type AISetupValues = Pick<
@@ -18,39 +25,14 @@ export type AISetupValues = Pick<
   | 'deepSeekApiKey'
   | 'customProviderApiKey'
 > & { openRouterCredentialId?: string }
-interface Model {
-  id: string
-  name: string
-  recommended?: boolean
-  updatePolicy?: 'latest_stable'
-  resolvedModel?: string
-  resolvedName?: string
-  contextLength?: number
-  pricing?: { inputPerMillion: number; outputPerMillion: number }
-}
-interface CheckResult {
-  ok: boolean
-  errorCode?: string
-  error?: string
-  status?: number
-  chronicleReady?: boolean
-}
 interface Props {
+  active: boolean
+  onBack?: () => void
   initialSettings?: Partial<Settings> | null
-  onSave: (values: Partial<AISetupValues>) => Promise<boolean>
+  onSave: (values: ProviderSettings) => Promise<boolean>
   onSaved?: () => void
   onProviderChange?: (provider: AdvisorProvider) => void
   onChatGPTActivated?: () => Promise<void>
-}
-
-function getUrlOrigin(url: string): string | null {
-  const trimmed = url.trim()
-  if (!trimmed) return null
-  try {
-    return new URL(trimmed).origin
-  } catch {
-    return null
-  }
 }
 
 function initialValues(settings?: Partial<Settings> | null): AISetupValues {
@@ -87,6 +69,8 @@ const errorKeys: Record<string, string> = {
 }
 
 export function AISetupForm({
+  active,
+  onBack,
   initialSettings,
   onSave,
   onSaved,
@@ -94,14 +78,21 @@ export function AISetupForm({
   onChatGPTActivated,
 }: Props) {
   const { t, i18n } = useTranslation()
+  const { status: chatgptStatus } = useChatGPT()
   const [values, setValues] = useState(() => initialValues(initialSettings))
+  const [dirty, setDirty] = useState(false)
+  const [chatGPTBusy, setChatGPTBusy] = useState(false)
+  const [chatGPTActivated, setChatGPTActivated] = useState(false)
   const [models, setModels] = useState<Model[]>([])
+  const [freeMode, setFreeMode] = useState(false)
   const [allModels, setAllModels] = useState(true)
   const [catalogStatus, setCatalogStatus] = useState<'unchecked' | 'loaded' | 'failed'>('unchecked')
   const [search, setSearch] = useState('')
   const [manualKey, setManualKey] = useState(false)
   const [busy, setBusy] = useState<'models' | 'check' | 'browser' | null>(null)
   const [result, setResult] = useState<CheckResult | null>(null)
+  const [limited, setLimited] = useState<CheckResult | null>(null)
+  const [pendingRoutingMode, setPendingRoutingMode] = useState<ModelRoutingMode | null>(null)
   const [notice, setNotice] = useState('')
   const [savedCustomOrigin, setSavedCustomOrigin] = useState<string | null>(() =>
     initialSettings?.advisorProvider === 'custom'
@@ -133,6 +124,8 @@ export function AISetupForm({
     apiKey.trim() || (provider === 'openrouter' && values.openRouterCredentialId)
   )
   const api = window.electronAPI?.advisorProviders
+  const pausedMode = initialSettings?.pausedChronicleMode
+  const detachedKey = Boolean(initialSettings?.customApiKeyDetached)
 
   useEffect(() => {
     mounted.current = true
@@ -143,9 +136,24 @@ export function AISetupForm({
     }
   }, [])
 
+  useEffect(() => {
+    if (!active && !busy && !chatGPTBusy && !dirty) onBack?.()
+  }, [active, busy, chatGPTBusy, dirty, onBack])
+
+  useEffect(() => {
+    setResult((current) =>
+      current?.alternateRoutingMode && current.routingMode !== initialSettings?.modelRoutingMode
+        ? null
+        : current,
+    )
+  }, [initialSettings?.modelRoutingMode])
+
   const change = (next: Partial<AISetupValues>) => {
+    setDirty(true)
     request.current += 1
     setResult(null)
+    setLimited(null)
+    setPendingRoutingMode(null)
     setNotice('')
     if (
       next.advisorProvider ||
@@ -158,6 +166,8 @@ export function AISetupForm({
       setCatalogStatus('unchecked')
     }
     if (next.advisorProvider && next.advisorProvider !== provider) {
+      setChatGPTActivated(false)
+      setFreeMode(false)
       next.advisorModel = ''
       next.advisorBaseUrl = ''
       setAllModels(true)
@@ -167,15 +177,12 @@ export function AISetupForm({
       onProviderChange?.(next.advisorProvider)
     }
     if (provider === 'custom' && next.advisorBaseUrl !== undefined) {
-      const nextOrigin = getUrlOrigin(next.advisorBaseUrl)
-      const originChanged = Boolean(savedCustomKeyPresent && nextOrigin !== savedCustomOrigin)
-      if (originChanged && (values.customProviderApiKey.includes('...') || !values.customProviderApiKey.trim())) {
-        if (values.customProviderApiKey.includes('...')) {
-          next.customProviderApiKey = ''
-        }
-        setCustomKeyClearedNotice(true)
-      } else if (!originChanged) {
-        setCustomKeyClearedNotice(false)
+      const origin = getUrlOrigin(next.advisorBaseUrl)
+      if (origin !== getUrlOrigin(values.advisorBaseUrl)) {
+        // A typed draft must never follow a switch to a different server.
+        next.customProviderApiKey = ''
+        setCustomKeyClearedNotice(!next.advisorProvider && origin !== savedCustomOrigin
+          && (savedCustomKeyPresent || Boolean(values.customProviderApiKey)))
       }
     }
     if (next.customProviderApiKey !== undefined && next.customProviderApiKey.trim() && !next.customProviderApiKey.includes('...')) {
@@ -207,16 +214,35 @@ export function AISetupForm({
           : draft.advisorProvider === 'deepseek'
             ? draft.deepSeekApiKey
             : draft.advisorProvider === 'custom'
-              ? draft.customProviderApiKey
-              : '',
+              ? draft.customProviderApiKey.trim() || undefined
+              : undefined,
     credentialId: draft.advisorProvider === 'openrouter' ? draft.openRouterCredentialId : undefined,
   })
 
-  const findModels = async (draft = values) => {
+  function showCheckFailure(failure: CheckResult, credentialId?: string) {
+    if (credentialId && failure.errorCode === 'PROVIDER_AUTH_FAILED') {
+      browserPending.current = false
+      void api?.cancelOpenRouter()
+      setValues(current => ({ ...current, openRouterCredentialId: undefined }))
+      setResult({ ok: false, errorCode: 'CONNECTION_FAILED' })
+      return
+    }
+    setResult({ ...failure, ok: false })
+  }
+
+  const findModels = async (draft = values, freeOnly = false) => {
     if (!api) return
     const id = ++request.current
     setBusy('models')
+    setFreeMode(freeOnly)
+    if (freeOnly) {
+      setValues(current => ({ ...current, advisorModel: '' }))
+      setModels([])
+      setSearch('')
+      setAllModels(true)
+    }
     setResult(null)
+    setLimited(null)
     setNotice('')
     setCatalogStatus('unchecked')
     try {
@@ -224,17 +250,31 @@ export function AISetupForm({
       if (!mounted.current || id !== request.current) return
       if (!found.ok) {
         setCatalogStatus('failed')
-        setResult(found)
+        showCheckFailure(found, draft.openRouterCredentialId)
         return
       }
       const available = found.models || []
+      if (freeOnly) {
+        const free = freeTextModel(available)
+        if (!free) {
+          setResult({ ok: false, errorCode: 'FREE_UNAVAILABLE' })
+          return
+        }
+        setModels([free])
+        setDirty(true)
+        setValues(current => ({ ...current, advisorModel: free.id }))
+        setCatalogStatus('loaded')
+        return
+      }
       setModels(available)
       setCatalogStatus('loaded')
       // The main process resolves the shared recommendations against this catalog.
       const suggested = available.find((model) => model.id === found.suggestedModel)
         || (available.length === 1 ? available[0] : null)
-      if (suggested && !draft.advisorModel)
+      if (suggested && !draft.advisorModel) {
+        setDirty(true)
         setValues((current) => ({ ...current, advisorModel: suggested.id }))
+      }
       setNotice(available.length ? 'chooseModel' : 'noModels')
     } catch {
       if (mounted.current && id === request.current) {
@@ -246,28 +286,31 @@ export function AISetupForm({
     }
   }
 
-  const connectBrowser = async () => {
+  const connectBrowser = async (freeOnly = false) => {
     if (!api) return
     const id = ++request.current
     browserPending.current = true
     setBusy('browser')
     setResult(null)
+    setLimited(null)
     setNotice('')
     try {
       const connected = await api.connectOpenRouter()
       if (!mounted.current || id !== request.current) return
-      if (!connected.ok) {
+      if (!connected.ok || !connected.credentialId) {
         browserPending.current = false
-        setResult(connected)
+        setResult({ ok: false, errorCode: connected.errorCode || 'CONNECTION_FAILED' })
         return
       }
       const draft = {
         ...values,
         openRouterCredentialId: connected.credentialId,
         openRouterApiKey: '',
+        advisorModel: freeOnly ? '' : values.advisorModel,
       }
+      setDirty(true)
       setValues(draft)
-      await findModels(draft)
+      await findModels(draft, freeOnly)
     } catch {
       if (mounted.current && id === request.current)
         setResult({ ok: false, errorCode: 'CONNECTION_FAILED' })
@@ -284,36 +327,58 @@ export function AISetupForm({
     setResult({ ok: false, errorCode: 'CONNECTION_CANCELLED' })
   }
 
-  const checkAndSave = async () => {
+  const checkAndSave = async (overrideRoutingMode?: ModelRoutingMode) => {
     if (!api) return
-    if (provider !== 'gemini' && !values.advisorModel.trim()) {
-      await findModels()
+    if ((provider !== 'gemini' && !values.advisorModel.trim()) ||
+        (freeMode && freeTextModel(models)?.id !== values.advisorModel)) {
+      await findModels(values, freeMode)
       return
     }
     const id = ++request.current
+    const effectiveRoutingMode = provider === 'gemini'
+      ? (overrideRoutingMode ?? pendingRoutingMode ?? undefined)
+      : undefined
+    const confirmAdvisorOnly = Boolean(limited && !overrideRoutingMode)
     setBusy('check')
     setResult(null)
+    setLimited(null)
     setNotice('')
     try {
-      const checked = await api.testModel(config())
+      const checked = confirmAdvisorOnly && limited
+        ? limited
+        : await api.testModel({
+            ...config(),
+            ...(effectiveRoutingMode ? { modelRoutingMode: effectiveRoutingMode } : {}),
+          })
       if (!mounted.current || id !== request.current) return
-      if (!checked.ok) {
-        setResult(checked)
+      if (!checked.ok || checked.advisorReady === false) {
+        setPendingRoutingMode(null)
+        showCheckFailure(checked, values.openRouterCredentialId)
         return
       }
-      const saved = await onSave({
-        ...values,
-        advisorModel: provider === 'gemini' ? '' : values.advisorModel.trim(),
-      })
+      if (!confirmAdvisorOnly && !checked.chronicleReady) {
+        setLimited(checked)
+        setPendingRoutingMode(effectiveRoutingMode ?? null)
+        return
+      }
+      const saved = await onSave(verifiedProviderSettings(provider, {
+        model: values.advisorModel,
+        baseUrl: values.advisorBaseUrl,
+        apiKey,
+        credentialId: values.openRouterCredentialId,
+      }, confirmAdvisorOnly, effectiveRoutingMode))
       if (!mounted.current || id !== request.current) return
       if (!saved) {
+        setPendingRoutingMode(null)
         setResult({ ok: false, errorCode: 'SAVE_FAILED' })
         return
       }
+      setPendingRoutingMode(null)
       browserPending.current = false
       const settings = (await window.electronAPI?.getSettings()) as Settings
       if (!mounted.current || id !== request.current) return
       setValues(initialValues(settings))
+      setDirty(false)
       setSavedCustomOrigin(
         settings?.advisorProvider === 'custom' ? getUrlOrigin(settings.advisorBaseUrl || '') : null,
       )
@@ -322,7 +387,7 @@ export function AISetupForm({
       )
       setCustomKeyClearedNotice(false)
       setCustomKeyNeedsReentry(Boolean(settings?.customApiKeyNeedsReentry))
-      setResult(checked)
+      setResult({ ...checked, chronicleReady: Boolean(checked.chronicleReady) })
       onSaved?.()
     } catch {
       if (mounted.current && id === request.current)
@@ -332,10 +397,21 @@ export function AISetupForm({
     }
   }
 
+  const resumeChronicle = async () => {
+    if (!pausedMode || busy) return
+    setBusy('check')
+    try {
+      if (!await onSave({ chronicleRefreshMode: pausedMode })) setNotice('saveFailed')
+    } finally {
+      if (mounted.current) setBusy(null)
+    }
+  }
+
   const removeSavedKey = async () => {
     const id = ++request.current
     setBusy('check')
     setResult(null)
+    setLimited(null)
     setNotice('')
     try {
       const saved = await onSave({ [keyField]: '' })
@@ -349,6 +425,8 @@ export function AISetupForm({
         browserPending.current = false
       }
       setValues((current) => ({ ...current, [keyField]: '', openRouterCredentialId: undefined }))
+      setModels([])
+      setFreeMode(false)
       if (provider === 'custom') {
         setSavedCustomKeyPresent(false)
         setCustomKeyClearedNotice(false)
@@ -388,6 +466,13 @@ export function AISetupForm({
   const requiresKey = provider === 'gemini' || provider === 'openrouter' || provider === 'deepseek'
   const missingRequired =
     (requiresKey && !hasKey) || (provider === 'custom' && !values.advisorBaseUrl.trim())
+  const geminiQuotaUnavailable = provider === 'gemini' && result?.alternateRoutingMode === 'quality_first'
+  const canResume = provider === 'chatgpt'
+    ? chatgptStatus?.ready && (chatGPTActivated || initialSettings?.advisorProvider === 'chatgpt')
+    : result?.ok && result.chronicleReady
+  const resumeMode = canResume
+    ? resumableChronicleMode(initialSettings, provider, { model: values.advisorModel })
+    : null
   const errorKey = errorKeys[result?.errorCode || ''] || 'providerRequestFailed'
   const oauthError = result?.errorCode?.startsWith('CONNECTION_')
   const unitPrice = (value: number) =>
@@ -401,27 +486,41 @@ export function AISetupForm({
     <div className="space-y-4" data-testid="ai-setup-form">
       <fieldset disabled={Boolean(busy)} className="min-w-0 space-y-4 disabled:opacity-70">
         <AdvisorProviderChooser
+          disabled={chatGPTBusy}
+          onBack={onBack}
+          dirty={dirty}
           provider={provider}
           onChange={(advisorProvider) => change({ advisorProvider })}
         />
-        {provider === 'chatgpt' ? <ChatGPTConnection active={initialSettings?.advisorProvider === 'chatgpt'} onActivated={async status => {
-          setValues(current => ({ ...current, advisorModel: status.model, advisorBaseUrl: '' }))
-          await onChatGPTActivated?.()
-          onSaved?.()
-        }} /> : <>
+        {provider === 'chatgpt' ? (
+          <ChatGPTConnection
+            onBusyChange={setChatGPTBusy}
+            active={initialSettings?.advisorProvider === 'chatgpt'}
+            onActivated={async status => {
+              setValues(current => ({ ...current, advisorModel: status.model, advisorBaseUrl: '' }))
+              await onChatGPTActivated?.()
+              setDirty(false)
+              setChatGPTActivated(true)
+              onSaved?.()
+            }}
+          />
+        ) : <>
         <p className="text-sm leading-relaxed text-text-secondary">
           {t(`settings.aiSetup.help.${provider}`)}
         </p>
         {provider === 'gemini' && (
           <>
-            <p className="text-sm text-text-secondary">{t('settings.aiSetup.geminiStableUpdates')}</p>
+            <details className="text-sm text-text-secondary">
+              <summary className="cursor-pointer text-accent-cyan">{t('settings.aiSetup.geminiModels')}</summary>
+              <p className="pt-2">{t('settings.aiSetup.geminiStableUpdates')} {t('onboarding.slim.hydrogen')}</p>
+            </details>
             <HUDInput
               label={t('onboarding.ai.geminiKey')}
               type="password"
               autoComplete="off"
               value={values.googleApiKey}
               onChange={(event) => change({ googleApiKey: event.target.value })}
-              placeholder="AIza…"
+              placeholder={t('onboarding.provider.keyLabel')}
             />
             <a
               className="inline-block text-sm text-accent-cyan underline"
@@ -438,10 +537,24 @@ export function AISetupForm({
             <HUDButton
               type="button"
               variant={hasKey ? 'secondary' : 'primary'}
-              onClick={() => void connectBrowser()}
+              onClick={() => void connectBrowser(freeMode)}
             >
               {t('settings.aiSetup.connectOpenRouter')}
             </HUDButton>
+            <button
+              type="button"
+              className="block text-sm text-accent-cyan underline"
+              onClick={() => {
+                if (freeMode) {
+                  setFreeMode(false)
+                  setModels([])
+                  change({ advisorModel: '' })
+                } else if (hasKey) void findModels(values, true)
+                else void connectBrowser(true)
+              }}
+            >
+              {t(freeMode ? 'onboarding.slim.chooseOwn' : hasKey ? 'onboarding.slim.freeAlternative' : 'onboarding.slim.tryFree')}
+            </button>
             {values.openRouterCredentialId && (
               <p className="text-sm text-text-secondary">{t('settings.aiSetup.accountEntered')}</p>
             )}
@@ -500,6 +613,10 @@ export function AISetupForm({
               <p role="status" className="text-xs leading-relaxed text-accent-yellow">
                 {t('settings.aiSetup.customKeyNeedsReentry')}
               </p>
+            ) : detachedKey && !apiKey ? (
+              <p role="status" className="text-xs leading-relaxed text-text-secondary">
+                {t('settings.aiSetup.detachedKey')}
+              </p>
             ) : savedCustomKeyPresent ? (
               <p className="text-xs leading-relaxed text-text-secondary">
                 {t('settings.aiSetup.customUrlKeyHint')}
@@ -533,7 +650,7 @@ export function AISetupForm({
                 )}
               </button>
             )}
-            {(allModels || !recommended.length) && models.length > 0 && (
+            {!freeMode && (allModels || !recommended.length) && models.length > 0 && (
               <HUDInput
                 label={t('settings.advisor.searchModels')}
                 value={search}
@@ -562,7 +679,9 @@ export function AISetupForm({
                 {t('settings.aiSetup.catalogFailed')}
               </p>
             )}
-            {selected?.pricing && (
+            {requiresManualChronicle(provider, values.advisorModel) ? (
+              <p className="text-sm text-text-secondary">{t('onboarding.slim.freeDetails')}</p>
+            ) : selected?.pricing && (
               <p className="text-sm text-text-secondary">
                 {t(
                   selected.pricing.inputPerMillion === 0 && selected.pricing.outputPerMillion === 0
@@ -576,7 +695,7 @@ export function AISetupForm({
             )}
           </div>
         )}
-        {provider !== 'gemini' && (
+        {provider !== 'gemini' && !freeMode && (
           <details className="border-t border-white/10 pt-3">
             <summary className="cursor-pointer text-sm text-text-secondary">
               {t('settings.aiSetup.advanced')}
@@ -664,6 +783,7 @@ export function AISetupForm({
         )}
         </>}
       </fieldset>
+      <ProviderStorageNotice provider={provider} settings={initialSettings} />
       {provider !== 'chatgpt' && (
         busy === 'browser' ? (
           <div className="space-y-2" role="status">
@@ -671,6 +791,19 @@ export function AISetupForm({
             <HUDButton type="button" variant="secondary" onClick={cancelBrowser}>
               {t('common.cancel')}
             </HUDButton>
+          </div>
+        ) : limited ? (
+          <div role="status" className="space-y-2 text-sm text-accent-yellow">
+            <p>{t('onboarding.slim.advisorOnlyTitle')}</p>
+            <p>{t('onboarding.slim.advisorOnlyHint')}</p>
+            <div className="flex flex-wrap gap-2">
+              <HUDButton type="button" variant="secondary" onClick={() => void checkAndSave()}>
+                {t('onboarding.slim.useForAdvisorOnly')}
+              </HUDButton>
+              <HUDButton type="button" variant="secondary" onClick={() => { setLimited(null); setPendingRoutingMode(null) }}>
+                {t('common.cancel')}
+              </HUDButton>
+            </div>
           </div>
         ) : (
           <>
@@ -711,6 +844,13 @@ export function AISetupForm({
                     ? 'settings.aiSetup.advisorOnly'
                     : 'settings.aiSetup.verified'
                 )
+              : geminiQuotaUnavailable
+                ? t('settings.aiSetup.geminiQuotaUnavailable', {
+                    current: t('settings.geminiQuota.standard'),
+                    available: t('settings.geminiQuota.higher'),
+                  })
+              : result.errorCode === 'FREE_UNAVAILABLE'
+                ? t('onboarding.slim.freeUnavailable')
               : result.errorCode === 'SAVE_FAILED'
                 ? t('settings.aiSetup.saveFailed')
                 : oauthError
@@ -719,6 +859,19 @@ export function AISetupForm({
                     )
                   : t(`chat.errors.${errorKey}`, { provider: names[provider] })}
           </p>
+          {geminiQuotaUnavailable && (
+            <div className="space-y-2">
+              <p className="text-xs text-text-secondary">{t('settings.geminiQuota.higherHelp')}</p>
+              <HUDButton
+                type="button"
+                variant="secondary"
+                disabled={Boolean(busy)}
+                onClick={() => void checkAndSave('quality_first')}
+              >
+                {t('settings.geminiQuota.aria', { mode: t('settings.geminiQuota.higher') })}
+              </HUDButton>
+            </div>
+          )}
           {!result.ok && result.error && (
             <details>
               <summary className="cursor-pointer">{t('settings.aiSetup.details')}</summary>
@@ -751,7 +904,14 @@ export function AISetupForm({
           )}
         </div>
       )}
-      {provider !== 'chatgpt' && !isLocal && (initialSettings?.[`${keyField}Set`] || apiKey.includes('...')) && (
+      {resumeMode && (
+        <button type="button" disabled={Boolean(busy || chatGPTBusy)} className="text-accent-cyan underline"
+          onClick={() => void resumeChronicle()}>
+          {t('settings.aiSetup.resumeChronicle', { mode: t(`settings.chronicleRefresh.${resumeMode}`) })}
+        </button>
+      )}
+      {provider !== 'chatgpt' && !isLocal && (initialSettings?.[`${keyField}Set`] || apiKey.includes('...')
+        || (provider === 'custom' && (detachedKey || initialSettings?.customApiKeyNeedsReentry))) && (
         <button
           type="button"
           disabled={Boolean(busy)}

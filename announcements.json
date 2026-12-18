@@ -2,6 +2,19 @@
   "version": 1,
   "announcements": [
     {
+      "id": "whats-new-1.3.0",
+      "severity": "update",
+      "title": "What’s new in 1.3.0",
+      "body": "Pin Compact Advisor beside Stellaris and see how long your reserves will last. Learn how to open it with a shortcut.",
+      "publishedAt": "2026-12-18T00:00:00Z",
+      "minVersion": "1.3.0",
+      "maxVersion": "1.3.0",
+      "link": {
+        "label": "See what’s new",
+        "url": "https://galacticfilingcabinet.com/changelog/stellaris-companion-1-3-0"
+      }
+    },
+    {
       "id": "feedback-1.1.1-2026-10",
       "severity": "info",
       "title": "How is 1.1.1 working for you?",

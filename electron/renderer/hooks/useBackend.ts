@@ -92,7 +92,23 @@ export type BackendStatusEvent = HealthResponse & {
   error?: string
 }
 
+export interface ChronicleEventReference {
+  save_id: string
+  chapter_number: number
+  chapter_id?: string | null
+  summary: string
+  game_date: string
+  language: string
+}
+
+export interface ChronicleEventDraft {
+  event: ChronicleEventReference
+  empire: string
+  text: string
+}
+
 export interface ChatContinuity {
+  chronicle_event?: ChronicleEventReference
   save_id?: string
   conversation_id?: string
   request_id: string
@@ -164,7 +180,16 @@ export interface GenerationCompletion {
   recovery_error?: string
 }
 
+export interface ResourceEstimate {
+  resource: 'energy' | 'minerals' | 'alloys' | 'consumer_goods' | 'food'
+  stockpile: number
+  net_monthly: number
+  months_at_current_rate: number
+}
+
 export interface ChatResponse {
+  chronicle_event?: ChronicleEventReference | null
+  resource_estimates?: ResourceEstimate[] | null
   save_id?: string
   conversation_id?: string
   turn_id?: string | null
@@ -403,6 +428,8 @@ export interface ChronicleChapter {
 }
 
 export interface CurrentEra {
+  context_stale?: boolean
+  manual_edit_locked?: boolean
   coverage_date?: string | null
   start_date: string
   narrative: string

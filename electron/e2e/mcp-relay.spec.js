@@ -5,7 +5,7 @@ const { test, expect, _electron: electron } = require('@playwright/test')
 const { createMockChronicleBackend } = require('./helpers/mockBackend')
 const { getElectronLaunchArgs } = require('./helpers/electronLaunch')
 
-async function launchRelay() {
+async function launchRelay(options = {}) {
   const backend = createMockChronicleBackend()
   const port = await backend.start()
   const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'stellaris-relay-e2e-'))
@@ -14,7 +14,7 @@ async function launchRelay() {
     env: { ...process.env, NODE_ENV: 'test', E2E: '1', E2E_ONBOARDING_COMPLETE: '1', E2E_BACKEND_CONFIGURED: '1', E2E_FAKE_SECURE_STORAGE: '1', E2E_SKIP_BACKEND_AUTOSTART: '1', E2E_USER_DATA_DIR: profile, STELLARIS_API_PORT: String(port), STELLARIS_API_TOKEN: 'e2e-token' },
   })
   // Replace setup handlers before using any action; never touch installed AI apps.
-  await app.evaluate(({ ipcMain, clipboard }) => {
+  await app.evaluate(({ ipcMain, clipboard }, cursorConfig) => {
     // Keep local journeys from replacing the developer's system clipboard.
     let copiedText = ''
     clipboard.writeText = value => { copiedText = value }
@@ -23,7 +23,7 @@ async function launchRelay() {
       clients: {
         claude: { configured: false, current: false },
         codex: { configured: false, current: false, available: false },
-        cursor: { configured: false, current: false },
+        cursor: { configured: false, current: false, configExists: cursorConfig },
       },
       campaignReady: true, failConnect: false,
     }
@@ -44,7 +44,7 @@ async function launchRelay() {
       state.clients[client] = { configured: false, current: false }
       return { success: true, status: status() }
     })
-  })
+  }, Boolean(options.cursorConfig))
   const page = await app.firstWindow()
   await page.waitForLoadState('domcontentloaded')
   await page.getByRole('button', { name: /Config/i }).click()
@@ -57,7 +57,7 @@ test('guides app setup and keeps first questions available when returning to Set
   try {
     const before = await page.evaluate(() => window.electronAPI.getSettings())
     await expect(panel.getByText('Campaign ready · United Nations of Earth · 2242.06.01')).toBeVisible()
-    await expect(panel.getByRole('heading', { name: 'MCP RELAY', exact: true })).toBeVisible()
+    await expect(panel.getByRole('heading', { name: 'Connect your AI app', exact: true })).toBeVisible()
     await expect(panel.getByText('Setup added. Restart your AI app to use it.')).toHaveCount(0)
     await panel.getByRole('button', { name: 'Add to Claude Desktop', exact: true }).click()
     await expect(panel.getByText('Setup added. Restart your AI app to use it.')).toBeVisible()
@@ -111,5 +111,18 @@ test('offers recovery for failed setup and keeps campaign readiness separate', a
     await expect(disconnectDialog).toHaveCount(0)
     await expect(panel.getByRole('button', { name: 'Add to Cursor', exact: true })).toBeEnabled()
     await expect(panel.getByText('Setup added. Restart your AI app to use it.')).toHaveCount(0)
+  } finally { await cleanup() }
+})
+
+test('suggests a desktop client with local configuration and respects a later manual choice', async () => {
+  const { panel, app, cleanup } = await launchRelay({ cursorConfig: true })
+  try {
+    await expect(panel.getByRole('button', { name: 'Cursor', exact: true })).toHaveAttribute('aria-pressed', 'true')
+    expect(await app.evaluate(() => globalThis.relayFixture.clients.cursor.configured)).toBe(false)
+    const claude = panel.getByRole('button', { name: 'Claude Desktop', exact: true })
+    await claude.click()
+    await panel.getByRole('button', { name: 'Check again' }).click()
+    await expect(panel.getByRole('button', { name: 'Add to Claude Desktop', exact: true })).toBeEnabled()
+    await expect(claude).toHaveAttribute('aria-pressed', 'true')
   } finally { await cleanup() }
 })

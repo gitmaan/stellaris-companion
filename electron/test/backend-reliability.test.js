@@ -81,6 +81,12 @@ test('healthcheck deduplicates unchanged backend-status payloads and resends on 
   assert.equal(sent.length, 3)
   assert.equal(sent[2].win, 2)
 
+  // An intervening one-off health request may have seen a temporary outage.
+  manager.requestStatusReplay()
+  await new Promise((r) => setTimeout(r, 45))
+  assert.equal(sent.length, 4)
+  assert.deepEqual(sent[3], sent[2])
+
   manager.stop()
 })
 

@@ -50,7 +50,23 @@ function sanitizeWindowBounds(windowState, displays = [], defaults = DEFAULT_WIN
   return candidate
 }
 
+// Only move a live window when it is stranded, for example after an unplug.
+// Positioning is in display-independent coordinates, including negative origins.
+function recoverWindowBounds(bounds, displays, primary) {
+  if (!displays?.length || sanitizeWindowBounds(bounds, displays).x !== undefined) return null
+  const area = primary?.workArea || displays[0]?.workArea || displays[0]?.bounds
+  if (!area || !Number.isFinite(area.width) || !Number.isFinite(area.height)) return null
+  const width = Math.max(DEFAULT_WINDOW_BOUNDS.minWidth, Math.min(bounds.width, area.width))
+  const height = Math.max(DEFAULT_WINDOW_BOUNDS.minHeight, Math.min(bounds.height, area.height))
+  return {
+    width, height,
+    x: area.x + Math.max(0, Math.floor((area.width - width) / 2)),
+    y: area.y + Math.max(0, Math.floor((area.height - height) / 2)),
+  }
+}
+
 module.exports = {
+  recoverWindowBounds,
   DEFAULT_WINDOW_BOUNDS,
   sanitizeWindowBounds,
 }

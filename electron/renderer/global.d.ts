@@ -1,3 +1,4 @@
+import type { CompactSnapshot, OwnerCommand } from './compact/protocol'
 import type {
   AdvisorCustomResponse,
   Announcement,
@@ -149,6 +150,7 @@ export interface ChroniclePublicationStatus {
 }
 
 export interface ChroniclePublicationError {
+  chapterLimit?: { number: number; field: 'title' | 'narrative'; limit: number }
   code: string
   message: string
   status?: number
@@ -169,6 +171,10 @@ export interface ChroniclePublicationPayload {
     chapters: ChronicleResponse['chapters']
     current_era?: NonNullable<ChronicleResponse['current_era']>
   }
+}
+
+export interface ChroniclePublicStory extends Omit<ChroniclePublicationPayload, 'saveId' | 'empireName'> {
+  empire_name: string
 }
 
 export interface ChroniclePublicationSummary {
@@ -322,6 +328,7 @@ declare global {
         cancelOpenRouter: () => Promise<{ ok: boolean }>
         listModels: (config: {
           provider: string
+          modelRoutingMode?: ModelRoutingMode
           baseUrl?: string
           apiKey?: string
           credentialId?: string
@@ -339,6 +346,9 @@ declare global {
             resolvedName?: string
             pricing?: { inputPerMillion: number; outputPerMillion: number }
           }>
+          routingMode?: ModelRoutingMode
+          alternateRoutingMode?: ModelRoutingMode
+          candidates?: string[]
           suggestedModel?: string
           baseUrl?: string
           provider?: string
@@ -348,6 +358,7 @@ declare global {
         }>
         testModel: (config: {
           provider: string
+          modelRoutingMode?: ModelRoutingMode
           baseUrl?: string
           apiKey?: string
           credentialId?: string
@@ -357,6 +368,8 @@ declare global {
           model?: string
           baseUrl?: string
           provider?: string
+          routingMode?: ModelRoutingMode
+          alternateRoutingMode?: ModelRoutingMode
           structuredOutput?: boolean
           advisorReady?: boolean
           chronicleReady?: boolean
@@ -398,8 +411,9 @@ declare global {
       revealHistoryData: () => Promise<{ success: boolean; path?: string; error?: string }>
       backupHistory: () => Promise<BackendIpcResponse<{ path: string; bytes: number }> | null>
       chroniclePublishing: {
+        preview: (publication: ChroniclePublicationPayload) => Promise<ChroniclePublicationResult<ChroniclePublicStory>>
         publish: (publication: ChroniclePublicationPayload) => Promise<ChroniclePublicationResult<ChroniclePublicationReceipt>>
-        status: (saveId: string) => Promise<ChroniclePublicationResult<ChroniclePublicationStatus>>
+        status: (saveId: string, localOnly?: boolean) => Promise<ChroniclePublicationResult<ChroniclePublicationStatus>>
         delete: (saveId: string) => Promise<ChroniclePublicationResult<{ removed: true }>>
         list: () => Promise<ChroniclePublicationResult<ChroniclePublicationSummary[]>>
       }
@@ -485,12 +499,26 @@ declare global {
       onDiscordAuthRequired: (callback: (data: { reason: string }) => void) => () => void
       // Native window visibility & ergonomics
       getWindowVisible: () => Promise<boolean>
+      isWindowHidden: () => boolean
       onWindowVisibilityChanged: (callback: (visible: boolean) => void) => () => void
+      compact: {
+        preference: (enabled?: boolean) => Promise<boolean>
+        preview: () => Promise<void>
+        onCommand: (receive: (command: OwnerCommand) => void) => () => void
+        snapshot: (focus: number, state: CompactSnapshot | null) => void
+      }
       windowControls: {
         getAlwaysOnTop: () => Promise<boolean>
         setAlwaysOnTop: (enabled: boolean) => Promise<{ ok: boolean; enabled: boolean }>
         onAlwaysOnTopChanged: (callback: (enabled: boolean) => void) => () => void
-        getHotkeyStatus: () => Promise<{
+        onAskAdvisor: (callback: (deferFocus: boolean) => void) => () => void
+        getHotkeyStatus: (action?: 'toggle' | 'ask') => Promise<{
+          accelerator: string
+          registered: boolean
+          errorCode: string | null
+        }>
+        setAskAdvisorHotkey: (accelerator: string) => Promise<{
+          ok: boolean
           accelerator: string
           registered: boolean
           errorCode: string | null
