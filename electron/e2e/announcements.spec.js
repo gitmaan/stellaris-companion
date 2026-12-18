@@ -92,6 +92,36 @@ async function readIds(page) {
   return page.evaluate(() => window.electronAPI.announcements.getReadIds())
 }
 
+test('the illustrated release announcement opens once and remains available from Config', async ({}, info) => {
+  const version = require('../package.json').version
+  const release = releaseFeed.announcements.find(item => item.id === 'whats-new-' + version)
+  test.skip(!release, 'No illustrated announcement for this release')
+  // Electron launched from source reports its runtime version. The service
+  // tests check version eligibility separately.
+  const item = { ...release, publishedAt: '2020-01-01T00:00:00Z', minVersion: undefined, maxVersion: undefined }
+  const fixture = await setup({ hasCompletedOnboarding: true })
+  try {
+    let page = await fixture.launch([item])
+    const card = page.getByRole('dialog', { name: 'Transmissions' })
+    await expect(card.getByRole('heading', { name: item.title })).toBeVisible()
+    await expect.poll(() => readIds(page)).toContain(item.id)
+    await page.screenshot({ path: info.outputPath('transmission.png'), animations: 'disabled' })
+    await card.getByRole('link', { name: item.link.label }).click()
+    await expect.poll(() => fixture.externalUrls()).toEqual([item.link.url])
+    page = await fixture.launch([item])
+    await page.locator('button[aria-controls="page-settings"]').click()
+    await page.locator('.settings-sections select').selectOption('updates')
+    const link = page.locator('#updates').getByRole('link', { name: item.link.label })
+    await expect(link).toHaveAttribute('href', item.link.url)
+    await link.click()
+    await expect.poll(() => fixture.externalUrls()).toEqual([item.link.url])
+    await expect(page.getByRole('dialog', { name: 'Transmissions' })).toHaveCount(0)
+    await page.screenshot({ path: info.outputPath('config.png'), animations: 'disabled' })
+  } finally {
+    await fixture.dispose()
+  }
+})
+
 test('the release feedback invitation opens once after a legacy campaign was dismissed and opens its link', async ({}, testInfo) => {
   test.setTimeout(90_000)
   const campaign = releaseFeed.announcements.find((item) => item.link?.url.startsWith('https://galacticfilingcabinet.com/feedback?'))

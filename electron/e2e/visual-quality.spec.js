@@ -806,6 +806,33 @@ test('the advisor info panel shows the empire as the game names it', async () =>
   })
 })
 
+test('the update dialog keeps five plain highlights and opens the illustrated article externally', async () => {
+  const article = 'https://galacticfilingcabinet.com/changelog/stellaris-companion-1-3-0'
+  const releaseNotes = require('../package.json').version === '1.3.0'
+    ? await fs.readFile(path.resolve(__dirname, '../release-notes.md'), 'utf8')
+    : ['- One', '- Two', '- Three', '- Four', '- Five', '', '[Read more](' + article + ')'].join('\n')
+  await withApp(createMockChronicleBackend(), async (page, app) => {
+    await expect(page.locator('#page-chat textarea')).toBeEnabled()
+    await app.evaluate(({ BrowserWindow, shell }, notes) => {
+      globalThis.links = []
+      shell.openExternal = async url => { globalThis.links.push(url) }
+      BrowserWindow.getAllWindows()[0].webContents.send('update-downloaded', { version: '1.3.0', releaseNotes: notes })
+    }, releaseNotes)
+    const dialog = page.getByRole('dialog', { name: catalog('en').update.title })
+    await expect(dialog.locator('li')).toHaveCount(5)
+    await expect(dialog).not.toContainText('https://')
+    await screenshot(page, app, 'releases/update-130.png')
+    const link = dialog.getByRole('link', { name: catalog('en').update.seeWhatsNew })
+    await link.click()
+    await expect.poll(() => app.evaluate(() => globalThis.links)).toEqual([article])
+    await expect(dialog).toBeVisible()
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('update-downloaded', {
+      version: '1.3.1', releaseNotes: '- [Details](https://example.invalid/)',
+    }))
+    await expect(link).toHaveAttribute('href', 'https://github.com/gitmaan/stellaris-companion/releases/tag/v1.3.1')
+  })
+})
+
 test('update and report dialogs share keyboard dismissal and focus restoration', async () => {
   await withApp(createMockChronicleBackend(), async (page, app) => {
     await resize(app, 800, 600); await preferences(page, { uiScale: 1.25 })

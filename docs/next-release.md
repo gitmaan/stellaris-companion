@@ -1,7 +1,9 @@
-# Beta 1.3.0-beta.1 candidate
+# Stable 1.3.0 candidate
 
-The first 1.3 beta builds on stable 1.2.0. The [release notes](../electron/release-notes.md)
-supply the five bullets for GitHub and the in-app update dialog.
+This candidate builds on 1.2.0 and includes the unpublished 1.3 beta work.
+The [release notes](../electron/release-notes.md) supply the five highlights
+shown on GitHub and in the app. The separate Markdown link opens the
+[illustrated walkthrough](https://galacticfilingcabinet.com/changelog/stellaris-companion-1-3-0).
 
 - Players can connect a provider during setup, get a campaign briefing and see
   reserve estimates alongside relevant answers.
@@ -14,7 +16,26 @@ supply the five bullets for GitHub and the in-app update dialog.
 
 The Steam overlay and pairing trials remain standalone experiments.
 
+## Illustrated release notes
+
+Deploy the site change first. Until the stable release sync runs, the article
+is an unlisted preview and downloads still point to the published version.
+Verify the article URL before pushing a release tag.
+
+1.2.0 shows plain highlights. After installation, 1.3.0 uses the existing
+Transmissions feed for a one-time introduction and keeps the link in Config
+under Software Updates. For future illustrated releases, append a standalone
+Markdown link to the canonical version page after the bullets. Both Config
+and the update dialog build their destinations from the version. Releases
+without that link use the corresponding GitHub release.
+
 ## Local release validation
+
+The 1.3.0 Linux AppImage and update metadata were checked locally. The packaged
+app opened the announcement once across launches and retained the Config link.
+The site was built against current data and an isolated simulated release sync.
+
+Checks on the preceding beta candidate included the following.
 
 - Python lint and formatting passed. The Python suite passed 1,288 tests with 31
   skips. Rust formatting, Clippy, 43 tests and the release build passed.
@@ -30,9 +51,10 @@ The Steam overlay and pairing trials remain standalone experiments.
 
 Run the four-platform candidate build without publishing and review Windows and
 macOS results. Check focus with the game running and provider changes with live
-accounts. After merging, tag the reviewed commit on main as `v1.3.0-beta.1`.
-Verify the GitHub prerelease, the three beta feeds and the installer checksums.
-Stable should remain on 1.2.0.
+accounts. For publication, tag the reviewed commit on main as `v1.3.0`.
+Verify the stable GitHub release, installer checksums and the stable and beta
+feeds. Confirm the site sync adds the article to the changelog and shows
+the published release date and downloads.
 
 ## Earlier release records
 

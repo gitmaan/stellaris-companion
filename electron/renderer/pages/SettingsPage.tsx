@@ -1,5 +1,8 @@
 import { useState, useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
+import ReleaseNotesLink from '../components/ReleaseNotesLink'
+import { version } from '../package.json'
+import releaseNotes from '../../release-notes.md?raw'
 import { useChatGPT } from '../hooks/useChatGPT'
 import {
   DEFAULT_ADVISOR_PROVIDER,
@@ -978,6 +981,7 @@ function SettingsPage({
                             <HUDMicro className="block text-[10px] leading-relaxed text-white/45 normal-case tracking-[0.02em]">
                               {t(`settings.updateChannel.${updateChannel}Help`)}
                             </HUDMicro>
+                            <ReleaseNotesLink version={version} notes={releaseNotes} />
                             {updateChannel === 'beta' && (
                               <p className="border-l-2 border-accent-yellow/70 pl-3 font-mono text-[10px] leading-relaxed text-accent-yellow/80">
                                 {t('settings.updateChannel.betaWarning')}
