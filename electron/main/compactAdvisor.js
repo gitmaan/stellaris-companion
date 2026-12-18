@@ -121,14 +121,25 @@ function registerCompactAdvisor({
       owner.webContents.send('compact:owner', message)
     }
   }
-  function hide() {
+  function hide({ returnFocus = false } = {}) {
     clearTimeout(timer)
     clearTimeout(moved)
     if (active) notify({ type: 'close', focus: active })
     active = shown = 0
     state = null
     pinned = false
-    if (panel && !panel.isDestroyed()) panel.hide()
+    if (!panel || panel.isDestroyed()) return
+    // Chromium hides Windows panels without activating another window.
+    // On explicit dismissal, leave the topmost group before blur so the
+    // next ordinary window can take focus. A click elsewhere already chose
+    // its target and must never trigger a second focus change.
+    const handoff = returnFocus && platform === 'win32' && panel.isFocused()
+    if (handoff) {
+      panel.setAlwaysOnTop(false)
+      panel.blur()
+    }
+    panel.hide()
+    if (handoff) panel.setAlwaysOnTop(true)
   }
   function destroy() {
     hide()
@@ -236,7 +247,7 @@ function registerCompactAdvisor({
     win.on('close', event => {
       if (panel === win) {
         event.preventDefault()
-        hide()
+        hide({ returnFocus: true })
       }
     })
     win.on('blur', () => {
@@ -329,7 +340,7 @@ function registerCompactAdvisor({
           layout()
         }
         return
-      case 'dismiss': return hide()
+      case 'dismiss': return hide({ returnFocus: true })
       case 'full':
         hide()
         return openFull()

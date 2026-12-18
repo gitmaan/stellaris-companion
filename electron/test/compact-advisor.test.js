@@ -57,6 +57,8 @@ function createFakeMainEnv({
       this.options = options
       this._bounds = { x: options.x, y: options.y, width: options.width, height: options.height }
       this._visible = Boolean(options.show)
+      this._focused = false
+      this._topmost = options.alwaysOnTop
       this._destroyed = false
       this._zoom = options.webPreferences?.zoomFactor ?? 1
       this.menuRemoved = false
@@ -88,8 +90,11 @@ function createFakeMainEnv({
     destroy() { this._destroyed = true; this._visible = false }
     isVisible() { return this._visible }
     show() { this._visible = true; this.showCalls += 1 }
-    hide() { this._visible = false }
-    focus() { this.focusCalls += 1 }
+    hide() { this._visible = this._focused = false }
+    focus() { this._focused = true; this.focusCalls += 1 }
+    isFocused() { return this._focused }
+    setAlwaysOnTop(value) { this._topmost = value }
+    blur() { this._focused = false; this.emit('blur') }
     getBounds() { return roundBounds({ ...this._bounds }) }
     setBounds(next) {
       const prev = this._bounds
@@ -313,6 +318,37 @@ test('auto layout does not overwrite saved panel position, while manual drags st
   assert.equal(corrupt.createdWindows.length, 1)
   assert.equal(corrupt.createdWindows[0].getBounds().width, 480)
   corrupt.advisor.destroy()
+})
+
+test('Windows dismissal yields focus before hiding without overriding an outside click', () => {
+  const env = createFakeMainEnv({ platform: 'win32' })
+  env.advisor.open()
+  const win = env.createdWindows[0]
+  env.sendAction(win, { type: 'ready' })
+  const handoffs = []
+  win.on('blur', () => handoffs.push({ visible: win.isVisible(), topmost: win._topmost }))
+  for (const focus of [1, 2, 3]) {
+    if (focus > 1) env.advisor.open()
+    env.sendSnapshot(focus, { revision: 'rev', ack: 0, draft: '' })
+    env.sendAction(win, { type: 'presented', focus })
+    assert.equal(win.isFocused(), true)
+    assert.equal(win._topmost, true)
+    if (focus === 1) env.sendAction(win, { type: 'dismiss' })
+    if (focus === 2) {
+      env.sendAction(win, { type: 'pin' })
+      win.emit('close', { preventDefault() {} })
+    }
+    if (focus === 3) win.blur()
+    assert.equal(win.isVisible(), false)
+    assert.equal(win._topmost, true)
+  }
+  assert.deepEqual(handoffs, [
+    { visible: true, topmost: false },
+    { visible: true, topmost: false },
+    { visible: false, topmost: true },
+  ])
+  assert.equal(env.ownerMessages.filter(m => m.payload.type === 'close').length, 3)
+  env.advisor.destroy()
 })
 
 test('fractional display rounding does not accumulate on resize or reopen', () => {
