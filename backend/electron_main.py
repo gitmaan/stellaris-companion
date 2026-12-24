@@ -27,12 +27,6 @@ The server listens on 127.0.0.1:8742 by default (localhost only for security).
 
 from __future__ import annotations
 
-import multiprocessing
-
-if __name__ == "__main__":
-    # In the packaged app a save worker runs this file too. It stops here.
-    multiprocessing.freeze_support()
-
 import argparse
 import contextlib
 import logging
@@ -681,4 +675,8 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    import multiprocessing
+
+    # A packaged save worker stops here. It needs the file logging set up above.
+    multiprocessing.freeze_support()
     main()
