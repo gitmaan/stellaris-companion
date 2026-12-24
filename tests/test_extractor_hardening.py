@@ -368,7 +368,7 @@ def test_projects_baol_days_left_zero_and_active_key(tmp_path):
 
     assert "baol" in projects["precursor_progress"]
     assert "inetian" in projects["precursor_progress"]
-    assert projects["soonest_completion"] == 0
+    assert projects["soonest_expiry_days"] == 0
     assert projects["active_projects"][0]["key"] == "SPECIAL_PROJECT_ALPHA"
 
 

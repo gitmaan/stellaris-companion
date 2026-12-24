@@ -8,7 +8,7 @@ import re
 from stellaris_companion.rust_bridge import ParserError, _get_active_session
 
 from .fleet_classification import classify_owned_fleet
-from .save_values import is_yes, one, text
+from .save_values import block, is_yes, one, text
 
 logger = logging.getLogger(__name__)
 
@@ -197,11 +197,12 @@ class MilitaryMixin:
             start_date = war_data.get("start_date")
 
             # Extract war goal
-            war_goal_block = war_data.get("attacker_war_goal", {})
-            war_goal = (
-                war_goal_block.get("type", "unknown")
-                if isinstance(war_goal_block, dict)
-                else "unknown"
+            attacker_goal = text(block(war_data.get("attacker_war_goal")).get("type"))
+            defender_goal = text(block(war_data.get("defender_war_goal")).get("type"))
+            our_goal, their_goal = (
+                (attacker_goal, defender_goal)
+                if player_is_attacker
+                else (defender_goal, attacker_goal)
             )
 
             # Build war info
@@ -235,7 +236,9 @@ class MilitaryMixin:
                     "attackers": attacker_names,
                     "defenders": defender_names,
                 },
-                "war_goal": war_goal,
+                "war_goal": attacker_goal or "unknown",  # The attacker's, whichever side we are on
+                **({"our_war_goal": our_goal} if our_goal else {}),
+                **({"their_war_goal": their_goal} if their_goal else {}),
                 "battle_stats": battle_stats,
                 "strategic_control": self._summarize_war_control(
                     lost_control_records=lost_control_records,
@@ -865,14 +868,18 @@ class MilitaryMixin:
                 name_block = fleet_data.get("name")
                 fleet_name = self._resolve_fleet_name(name_block, fleet_id)
 
-                military_fleets.append(
-                    {
-                        "id": fleet_id,
-                        "name": fleet_name,
-                        "ships": ship_count,
-                        "military_power": round(mp, 0),
-                    }
-                )
+                fleet_info = {
+                    "id": fleet_id,
+                    "name": fleet_name,
+                    "ships": ship_count,
+                    "military_power": round(mp, 0),
+                }
+                system_id = self._fleet_system_id(fleet_data)
+                if system_id is not None and system_id.isdigit():
+                    system_name = self._resolve_system_name(int(system_id))
+                    if system_name:
+                        fleet_info["system_name"] = system_name
+                military_fleets.append(fleet_info)
                 total_military_power += mp
                 military_ships += ship_count
             else:

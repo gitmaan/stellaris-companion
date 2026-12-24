@@ -1388,8 +1388,8 @@ def _extract_menace_signals(extractor: SaveExtractor) -> dict[str, Any]:
     return {
         "has_crisis_perk": bool(raw.get("has_crisis_perk", False)),
         "crisis_path": raw.get("crisis_path"),
-        "menace_level": raw.get("menace_level", 0),
-        "crisis_level": raw.get("crisis_level", 0),
+        "menace_level": raw.get("menace_level") or 0,
+        "crisis_level": raw.get("crisis_level") or 0,
     }
 
 

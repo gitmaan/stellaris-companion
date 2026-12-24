@@ -24,6 +24,7 @@ from stellaris_companion.technology_names import (
     technology_names_for,
     technology_variant_names,
 )
+from stellaris_save_extractor.diplomacy import opinion_summary
 
 MODEL_BRIEFING_SCHEMA_VERSION = 3
 
@@ -270,6 +271,13 @@ def build_model_briefing(briefing: dict[str, Any]) -> dict[str, Any]:
                 "and fallen empires. Use diplomacy.empire_count for contacted empires and "
                 "country_type to identify special contacts."
             ),
+            "opinion_rule": (
+                "opinion is the player's opinion of that empire; opinion_of_player is that "
+                "empire's opinion of the player. Use opinion_of_player to judge who is friendly, "
+                "who may accept a treaty and who may attack; when it is missing, say their "
+                "opinion is not recorded. rivals_player and closed_borders_to_player are stances "
+                "that empire took against the player."
+            ),
         },
         "threats": {
             "instruction": (
@@ -280,6 +288,10 @@ def build_model_briefing(briefing: dict[str, Any]) -> dict[str, Any]:
         },
         "military": {
             "wars": {
+                "war_goal_rule": (
+                    "war_goal is always the attacker's goal. Use our_war_goal and their_war_goal "
+                    "to say what each side wants."
+                ),
                 "participation_scope": (
                     "battle_stats cover only engagements where the player country directly "
                     "participated; allied-only engagements are excluded."
@@ -657,27 +669,11 @@ def _strip_model_spoilers(briefing: dict[str, Any]) -> None:
                     if "total_contacts" in summary:
                         summary["total_contacts"] = len(visible_relations)
                     if any(k in summary for k in ("positive", "negative", "neutral")):
-
-                        def _rel_opinion(rel: dict[str, Any]) -> float:
-                            val = rel.get("opinion")
-                            return (
-                                val
-                                if isinstance(val, (int, float)) and not isinstance(val, bool)
-                                else 0
-                            )
-
-                        if "positive" in summary:
-                            summary["positive"] = sum(
-                                1 for r in visible_dict_relations if _rel_opinion(r) > 0
-                            )
-                        if "negative" in summary:
-                            summary["negative"] = sum(
-                                1 for r in visible_dict_relations if _rel_opinion(r) < 0
-                            )
-                        if "neutral" in summary:
-                            summary["neutral"] = sum(
-                                1 for r in visible_dict_relations if _rel_opinion(r) == 0
-                            )
+                        counts = opinion_summary(visible_dict_relations)
+                        summary.pop("unknown", None)
+                        summary.update(
+                            {k: v for k, v in counts.items() if k in summary or k == "unknown"}
+                        )
                 if "relations_by_type" in diplomacy and isinstance(
                     diplomacy.get("relations_by_type"), dict
                 ):
@@ -906,6 +902,8 @@ def _strip_model_spoilers(briefing: dict[str, Any]) -> None:
         # Both come from the same relation list, which is filtered above.
         situation["contact_count"] = diplomacy["relation_count"]
         situation["contacts_made"] = diplomacy["relation_count"] > 0
+        if "empire_count" in situation and isinstance(diplomacy.get("empire_count"), int):
+            situation["empire_count"] = diplomacy["empire_count"]
 
 
 def _add_model_facing_war_stats(briefing: dict[str, Any]) -> None:
