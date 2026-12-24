@@ -26,6 +26,8 @@ enum Request {
         section: String,
         #[serde(default = "default_batch_size")]
         batch_size: usize,
+        #[serde(default)]
+        fields: Option<Vec<String>>,
     },
     GetEntry {
         section: String,
@@ -345,8 +347,35 @@ fn handle_extract_sections(parsed: &ParsedSave, sections: Vec<String>) -> io::Re
     write_extract_sections_to(&mut writer, parsed, &sections)
 }
 
+/// A streamed entry, reduced to the requested fields if it is a block
+struct StreamedEntry<'r, 't> {
+    entry: &'r Node<'t>,
+    fields: Option<&'r [String]>,
+}
+
+impl Serialize for StreamedEntry<'_, '_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        match self
+            .fields
+            .and_then(|fields| Some((fields, self.entry.entries()?)))
+        {
+            Some((fields, values)) => {
+                let mut projection = Projection::new();
+                project(&mut projection, &values, fields);
+                projection.serialize(serializer)
+            }
+            None => self.entry.serialize(serializer),
+        }
+    }
+}
+
 /// Handle iter_section operation (streaming) using a single stdout lock & buffer.
-fn handle_iter_section(parsed: &ParsedSave, section: String, batch_size: usize) -> io::Result<()> {
+fn handle_iter_section(
+    parsed: &ParsedSave,
+    section: String,
+    batch_size: usize,
+    fields: Option<&[String]>,
+) -> io::Result<()> {
     let stdout = io::stdout();
     let mut writer = BufWriter::new(stdout.lock());
 
@@ -365,14 +394,15 @@ fn handle_iter_section(parsed: &ParsedSave, section: String, batch_size: usize) 
 
     // Get section and iterate
     let entries = parsed.gamestate.section_entries(&section);
-    if batch_size <= 1 {
-        // Single-entry mode (backward compatible)
-        for (key, value) in entries.iter() {
-            write_stream_entry_to(&mut writer, key, value)?;
-        }
-    } else {
-        for batch in entries.chunks(batch_size) {
-            write_stream_batch_to(&mut writer, batch)?;
+    for chunk in entries.chunks(batch_size.max(1)) {
+        let batch: Vec<_> = chunk
+            .iter()
+            .map(|(key, entry)| (key, StreamedEntry { entry, fields }))
+            .collect();
+        match batch.as_slice() {
+            // Single-entry mode (backward compatible)
+            [(key, entry)] if batch_size <= 1 => write_stream_entry_to(&mut writer, key, entry)?,
+            _ => write_stream_batch_to(&mut writer, &batch)?,
         }
     }
 
@@ -779,7 +809,8 @@ pub fn run(path: &str) -> Result<()> {
             Request::IterSection {
                 section,
                 batch_size,
-            } => handle_iter_section(&parsed, section, batch_size),
+                fields,
+            } => handle_iter_section(&parsed, section, batch_size, fields.as_deref()),
             Request::GetEntry { section, key } => write_success(get_entry(&parsed, &section, &key)),
             Request::GetEntries {
                 section,
@@ -844,25 +875,30 @@ mod tests {
             Request::IterSection {
                 section,
                 batch_size,
+                fields,
             } => {
                 assert_eq!(section, "country");
                 assert_eq!(batch_size, 100); // Default batch size
+                assert!(fields.is_none());
             }
             _ => panic!("Wrong request type"),
         }
     }
 
     #[test]
-    fn test_iter_section_request_with_batch_size() {
-        let json = r#"{"op": "iter_section", "section": "country", "batch_size": 50}"#;
+    fn test_iter_section_request_with_batch_size_and_fields() {
+        let json =
+            r#"{"op": "iter_section", "section": "country", "batch_size": 50, "fields": ["name"]}"#;
         let req: Request = serde_json::from_str(json).unwrap();
         match req {
             Request::IterSection {
                 section,
                 batch_size,
+                fields,
             } => {
                 assert_eq!(section, "country");
                 assert_eq!(batch_size, 50);
+                assert_eq!(fields, Some(vec!["name".to_string()]));
             }
             _ => panic!("Wrong request type"),
         }

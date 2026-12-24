@@ -53,9 +53,9 @@ class SpySession(SyntheticSession):
         self.extract_sections_calls.append(list(sections))
         return super().extract_sections(sections)
 
-    def iter_section(self, section: str, batch_size: int = 100, *, timeout: float | None = None):
+    def iter_section(self, section: str, batch_size: int = 100, **options):
         self.iter_calls.append(section)
-        yield from super().iter_section(section, batch_size=batch_size, timeout=timeout)
+        yield from super().iter_section(section, batch_size=batch_size, **options)
 
     def get_entries(
         self, section: str, keys: list[str], fields: list[str] | None = None
