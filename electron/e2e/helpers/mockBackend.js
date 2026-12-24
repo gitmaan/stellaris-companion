@@ -327,6 +327,7 @@ function createMockChronicleBackend(options = {}) {
     }
 
     if (url.pathname === '/api/session-advisor-custom' && ['GET', 'POST'].includes(req.method)) {
+      if (options.advisorCustomError) { sendJson(res, 500, { detail: { error: 'Database is busy' } }); return }
       if (req.method === 'POST') advisorCustomInstructions = String((await readJsonBody(req)).custom_instructions || '').trim()
       sendJson(res, 200, { custom_instructions: advisorCustomInstructions || null, persisted: true })
       return
@@ -808,6 +809,7 @@ function createMockChronicleBackend(options = {}) {
     advanceCampaign,
     changeArchive,
     setChronicleCustomError: value => { options.chronicleCustomError = value },
+    setAdvisorCustomError: value => { options.advisorCustomError = value },
     setHealth: (payload) => { healthOverrides = payload },
     setChatError: error => { options.chatError = error },
     setChronicleError,

@@ -52,3 +52,49 @@ function parseQuote(paragraph: string): NarrativeSection {
   const unwrapped = text.match(/^"([^"]+)"$/)?.[1]
   return { type: 'quote', text: unwrapped ?? text, attribution: attribution ?? '' }
 }
+
+// Limits for one published chapter.
+const MAX_SECTIONS = 40
+const MAX_SECTION_TEXT = 20000
+const MAX_ATTRIBUTION = 200
+
+/**
+ * Turn marked-up plain text into sections, for readers that show prose as written.
+ * Returns null when there is no markup, or when the result would not fit a section list.
+ */
+export function narrativeSections(text: string): NarrativeSection[] | null {
+  const blocks = parseNarrative(text)
+  if (blocks.every(block => block.type === 'prose')) return null
+  const sections: NarrativeSection[] = []
+  for (const block of blocks) {
+    if (block.type === 'divider') continue
+    const section: NarrativeSection = block.type === 'heading'
+      ? { type: 'prose', text: block.text, attribution: '' }
+      : block
+    const previous = sections[sections.length - 1]
+    if (section.type === 'prose' && previous?.type === 'prose'
+      && previous.text.length + section.text.length + 2 <= MAX_SECTION_TEXT) {
+      previous.text += `\n\n${section.text}`
+    } else {
+      sections.push({ ...section })
+    }
+  }
+  const fits = sections.length > 0 && sections.length <= MAX_SECTIONS && sections.every(section =>
+    section.text.trim() && section.text.length <= MAX_SECTION_TEXT && (section.attribution?.length ?? 0) <= MAX_ATTRIBUTION)
+  return fits ? sections : null
+}
+
+/**
+ * The sections to show for a chapter. An AI app can save only the plain text, which
+ * is stored as one prose section with the markup still inside it.
+ */
+export function chapterSections({ narrative, sections }: {
+  narrative: string
+  sections?: NarrativeSection[] | null
+}): NarrativeSection[] | null {
+  if (!sections?.length) return null
+  if (sections.length === 1 && sections[0].type === 'prose' && sections[0].text === narrative) {
+    return narrativeSections(narrative) ?? sections
+  }
+  return sections
+}

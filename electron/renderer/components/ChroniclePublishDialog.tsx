@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Modal from './Modal'
 import { useTranslation } from 'react-i18next'
-import type { ChronicleResponse } from '../hooks/useBackend'
+import type { ChronicleResponse, NarrativeSection } from '../hooks/useBackend'
 import { normalizeResolvedLanguage } from '../hooks/useSettings'
+import { chapterSections, narrativeSections } from '../lib/chronicleNarrative'
 import { publishingErrorText } from '../lib/publishingErrors'
 import type {
   ChroniclePublicStory,
@@ -58,6 +59,12 @@ function PublicationPreview({ story }: { story: ChroniclePublicStory }) {
       </div>
     </details>
   )
+}
+
+// The public page shows text without sections exactly as written, markup included.
+function withSections<T extends { narrative: string; sections?: NarrativeSection[] | null }>(chapter: T): T {
+  const sections = chapterSections(chapter) ?? narrativeSections(chapter.narrative)
+  return sections ? { ...chapter, sections } : chapter
 }
 
 function PreviewProse({ narrative, sections }: Pick<NonNullable<ChronicleResponse['current_era']>, 'narrative' | 'sections'>) {
@@ -173,8 +180,8 @@ function ChroniclePublishDialog({
       language: normalizeResolvedLanguage(language || chronicle.language || i18n.resolvedLanguage || i18n.language),
       visibility,
       document: {
-        chapters: chronicle.chapters,
-        ...(includeEra && chronicle.current_era ? { current_era: chronicle.current_era } : {}),
+        chapters: chronicle.chapters.map(withSections),
+        ...(includeEra && chronicle.current_era ? { current_era: withSections(chronicle.current_era) } : {}),
       },
     }
   }, [isOpen, statusReady, saveId, chronicle, title, emptyStory, empireName, language, i18n.resolvedLanguage, i18n.language, visibility, includeEra])

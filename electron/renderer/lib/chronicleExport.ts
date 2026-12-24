@@ -1,5 +1,5 @@
 import type { ChronicleChapter, CurrentEra, NarrativeSection } from '../hooks/useBackend'
-import { parseNarrative } from './chronicleNarrative'
+import { chapterSections, parseNarrative } from './chronicleNarrative'
 import { toRoman } from './roman'
 
 type ChronicleExportTheme = 'stellaris-cyan' | 'tactica-green' | 'command-amber'
@@ -199,8 +199,9 @@ export function generateChronicleMarkdown(
       `*${escapeMarkdownInline(collapseSingleLine(chapter.start_date))} – ${escapeMarkdownInline(collapseSingleLine(chapter.end_date))}*`,
     ]
 
-    if (chapter.sections?.length) {
-      chapterLines.push(renderMarkdownSections(chapter.sections, chapter.epigraph))
+    const sections = chapterSections(chapter)
+    if (sections) {
+      chapterLines.push(renderMarkdownSections(sections, chapter.epigraph))
     } else if (chapter.narrative?.trim()) {
       chapterLines.push(renderMarkdownNarrative(chapter.narrative))
     }
@@ -220,8 +221,9 @@ export function generateChronicleMarkdown(
       `*${escapeMarkdownInline(collapseSingleLine(currentEra.start_date))} – ${escapeMarkdownInline(collapseSingleLine(currentEra.coverage_date || options.labels.present))}*`,
     ]
 
-    if (currentEra.sections?.length) {
-      eraLines.push(renderMarkdownSections(currentEra.sections))
+    const sections = chapterSections(currentEra)
+    if (sections) {
+      eraLines.push(renderMarkdownSections(sections))
     } else if (currentEra.narrative?.trim()) {
       eraLines.push(renderMarkdownNarrative(currentEra.narrative))
     }
@@ -629,8 +631,9 @@ html:lang(ja) .drop-cap::first-letter, html:lang(zh-Hans) .drop-cap::first-lette
 
 function renderChapter(chapter: ChronicleChapter, options: ChronicleExportOptions): string {
   const title = cleanTitle(chapter.title)
-  const narrative = chapter.sections?.length
-    ? renderSections(chapter.sections, chapter.epigraph)
+  const sections = chapterSections(chapter)
+  const narrative = sections
+    ? renderSections(sections, chapter.epigraph)
     : chapter.narrative ? renderNarrativeText(chapter.narrative) : ''
 
   const summary = chapter.summary
@@ -654,8 +657,9 @@ ${summary}
 }
 
 function renderCurrentEra(era: CurrentEra, options: ChronicleExportOptions): string {
-  const narrative = era.sections?.length
-    ? renderSections(era.sections)
+  const sections = chapterSections(era)
+  const narrative = sections
+    ? renderSections(sections)
     : era.narrative ? renderNarrativeText(era.narrative) : ''
 
   return `  <section class="chapter-panel">

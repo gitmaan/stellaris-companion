@@ -116,6 +116,53 @@ test('Story style cannot overwrite instructions that failed to load', async () =
   })
 })
 
+test('Advisor style cannot overwrite instructions that failed to load', async () => {
+  const backend = createMockChronicleBackend({ chapters: [chapter] })
+  await withApp(backend, async page => {
+    const openPanel = page.getByRole('button', { name: en.chat.input.advisorInfo, exact: true })
+    const panel = page.getByRole('dialog', { name: en.advisorPanel.title })
+    const style = panel.getByRole('textbox')
+    const save = panel.getByRole('button', { name: en.advisorPanel.saveStyle, exact: true })
+    await openPanel.click()
+    await style.fill('Dry and formal')
+    await save.click()
+    await expect(panel.getByText(en.advisorPanel.saved)).toBeVisible()
+    await panel.getByRole('button', { name: en.advisorPanel.close }).click()
+    await expect(panel).toHaveCount(0)
+
+    backend.setAdvisorCustomError(true)
+    await openPanel.click()
+    await expect(panel.getByRole('alert')).toContainText(en.chronicle.narrator.loadError)
+    await expect(save).toBeDisabled()
+    backend.setAdvisorCustomError(false)
+    await panel.getByRole('button', { name: en.common.retry, exact: true }).click()
+    await expect(style).toHaveValue('Dry and formal')
+    await expect(save).toBeEnabled()
+
+    // The button's tooltip must not come back when a click closes the panel.
+    await panel.getByRole('button', { name: en.advisorPanel.close }).click()
+    await expect(panel).toHaveCount(0)
+    await page.waitForTimeout(400)
+    await expect(page.getByRole('tooltip')).toHaveCount(0)
+  })
+})
+
+test('Publishing an edited chapter sends its quotes and declarations as sections', async () => {
+  await withApp(createMockChronicleBackend({ chapters: [chapter] }), async page => {
+    await open(page, 'chronicle')
+    await expect(page.locator('#chapter-1')).toBeVisible()
+    const navigation = await openChapterNavigation(page)
+    await navigation.getByRole('button', { name: 'Share Chronicle' }).click()
+    await expect(page.getByTestId('publication-json')).toBeAttached()
+    const story = JSON.parse(await page.getByTestId('publication-json').textContent())
+    expect(story.document.chapters[0].sections).toEqual([
+      { type: 'prose', text: 'The fleets gathered.' },
+      { type: 'declaration', text: 'THE WAR IS OVER' },
+      { type: 'quote', text: "We won't kneel.", attribution: 'Admiral Kira' },
+    ])
+  })
+})
+
 test('Campaign Insights translates the monthly unit', async () => {
   await withApp(createMockChronicleBackend({ chapters: [chapter] }), async page => {
     await page.evaluate(() => window.electronAPI.saveSettings({ language: 'de' }))

@@ -7,7 +7,7 @@ import {
   type ChapterSourceEventsResponse,
   type ChronicleEventReference,
 } from '../hooks/useBackend'
-import { parseNarrative } from '../lib/chronicleNarrative'
+import { chapterSections, parseNarrative } from '../lib/chronicleNarrative'
 import { toRoman } from '../lib/roman'
 import Tooltip from './Tooltip'
 
@@ -199,8 +199,9 @@ function ChapterBlock({
 
   const renderedNarrative = useMemo(
     () => {
-      if (chapter.sections?.length) {
-        return renderSections(chapter.sections, chapter.epigraph)
+      const sections = chapterSections(chapter)
+      if (sections) {
+        return renderSections(sections, chapter.epigraph)
       }
       return chapter.narrative ? renderNarrative(chapter.narrative) : []
     },
@@ -435,8 +436,9 @@ function CurrentEraBlock({ currentEra, onRefresh, busy }: {
   const [dismissed, setDismissed] = useState(false)
   const renderedNarrative = useMemo(
     () => {
-      if (currentEra.sections?.length) {
-        return renderSections(currentEra.sections)
+      const sections = chapterSections(currentEra)
+      if (sections) {
+        return renderSections(sections)
       }
       return currentEra.narrative ? renderNarrative(currentEra.narrative) : []
     },

@@ -147,8 +147,32 @@ function loadChronicleExport() {
     new Function('require', 'module', 'exports', outputText)(id => modules[id], mod, mod.exports)
     return mod.exports
   }
-  return load('chronicleExport', { './roman': load('roman'), './chronicleNarrative': load('chronicleNarrative') })
+  const narrative = load('chronicleNarrative')
+  return { ...load('chronicleExport', { './roman': load('roman'), './chronicleNarrative': narrative }), ...narrative }
 }
+
+test('plain chapter text becomes sections for the public page only when it holds markup', () => {
+  const { narrativeSections, chapterSections, generateChronicleMarkdown } = loadChronicleExport()
+  const narrative = '# Dawn\n\nThe fleets\ngathered.\n\n---\n\n=== WAR IS OVER ===\n\n> "We won\'t kneel."\n> \u2014 Admiral Kira'
+  const expected = [
+    { type: 'prose', text: 'Dawn\n\nThe fleets\ngathered.', attribution: '' },
+    { type: 'declaration', text: 'WAR IS OVER', attribution: '' },
+    { type: 'quote', text: "We won't kneel.", attribution: 'Admiral Kira' },
+  ]
+  assert.deepEqual(narrativeSections(narrative), expected)
+  assert.equal(narrativeSections('Quiet years.\n\nMore quiet years.'), null)
+  assert.equal(narrativeSections('---'), null)
+  assert.equal(narrativeSections('=== LAW ===\n\nPeace.\n\n'.repeat(21)), null)
+
+  // An AI app that saves only text stores it as a single prose section.
+  assert.deepEqual(chapterSections({ narrative, sections: [{ type: 'prose', text: narrative }] }), expected)
+  const kept = [{ type: 'prose', text: 'Generated.' }]
+  assert.equal(chapterSections({ narrative, sections: kept }), kept)
+  assert.equal(chapterSections({ narrative, sections: null }), null)
+  const chapter = { number: 1, title: 'One', start_date: '2200.01.01', end_date: '2210.01.01', narrative, summary: '', sections: [{ type: 'prose', text: narrative }] }
+  const markdown = generateChronicleMarkdown('Empire', [chapter], null, { locale: 'en', labels: { chronicle: 'C', chapter: 'Ch', summary: 'S', currentEra: 'E', storyContinues: 'SC', events: '{count}', title: 'T', stardateRange: 'R', exported: 'X' } })
+  assert.ok(!markdown.includes('=== WAR'))
+})
 
 test('generateChronicleMarkdown escapes literal metadata, block markers, and multi-line quotes cleanly', () => {
   const { generateChronicleMarkdown } = loadChronicleExport()
