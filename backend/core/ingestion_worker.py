@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import gc
 import logging
 import multiprocessing as mp
 import os
@@ -156,6 +157,13 @@ def _process_main(job: WorkerJob, out_q: mp.Queue[dict[str, Any]]) -> None:
         out_q.put({"ok": False, "error": str(e), "worker_pid": os.getpid()})
 
 
+def _worker_main(job: WorkerJob, out_q: mp.Queue[dict[str, Any]]) -> None:
+    """Entry point of the worker process, which exits after one save."""
+    # The save data stays in use until the process exits, so collecting only costs time.
+    gc.disable()
+    _process_main(job, out_q)
+
+
 def run_worker_job(
     *,
     job: WorkerJob,
@@ -168,7 +176,7 @@ def run_worker_job(
     """
     ctx = mp.get_context("spawn")
     q: mp.Queue[dict[str, Any]] = ctx.Queue(maxsize=1)
-    proc = ctx.Process(target=_process_main, args=(job, q), daemon=True)
+    proc = ctx.Process(target=_worker_main, args=(job, q), daemon=True)
     proc.start()
 
     worker_pid = proc.pid or None
