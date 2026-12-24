@@ -2073,7 +2073,7 @@ ipcMain.handle('get-install-id', async (event) => {
 ipcMain.handle('copy-to-clipboard', async (event, { text }) => {
   validateSender(event)
   if (typeof text !== 'string') return { success: false }
-  clipboard.writeText(text)
+  await clipboard.writeText(text)
   return { success: true }
 })
 

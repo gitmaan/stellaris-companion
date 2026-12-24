@@ -3,7 +3,7 @@ const os = require('node:os')
 const path = require('node:path')
 const { test, expect, _electron: electron } = require('@playwright/test')
 const { createMockChronicleBackend } = require('./helpers/mockBackend')
-const { getElectronLaunchArgs } = require('./helpers/electronLaunch')
+const { firstLoadedWindow, getElectronLaunchArgs } = require('./helpers/electronLaunch')
 
 async function withApp(saved, run) {
   const backend = createMockChronicleBackend({
@@ -24,8 +24,7 @@ async function withApp(saved, run) {
           E2E_BACKEND_CONFIGURED: '1', E2E_SKIP_BACKEND_AUTOSTART: '1',
           E2E_FAKE_SECURE_STORAGE: '1', E2E_USER_DATA_DIR: cwd,
           STELLARIS_API_PORT: String(port), STELLARIS_API_TOKEN: 'routing-test' } })
-      const page = await app.firstWindow()
-      await page.waitForLoadState('domcontentloaded')
+      const page = await firstLoadedWindow(app)
       await expect(page.locator('#page-chat textarea')).toBeEnabled()
       return page
     }

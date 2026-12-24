@@ -3,7 +3,7 @@ const os = require('node:os')
 const path = require('node:path')
 const { test, expect, _electron: electron } = require('@playwright/test')
 const { createMockChronicleBackend } = require('./helpers/mockBackend')
-const { getElectronLaunchArgs } = require('./helpers/electronLaunch')
+const { firstLoadedWindow, getElectronLaunchArgs } = require('./helpers/electronLaunch')
 
 const electronDir = path.resolve(__dirname, '..')
 const japanese = require('../renderer/i18n/locales/ja/common.json')
@@ -33,7 +33,7 @@ test('Windows Electron first run, language persistence, and native folder label'
   let app
   try {
     app = await launch()
-    let page = await app.firstWindow()
+    let page = await firstLoadedWindow(app)
     await expect(page.locator('html')).toHaveAttribute('lang', 'ja')
     await expect(page.getByText(japanese.onboarding.slim.connectAdvisor)).toBeVisible()
     await page.screenshot({ path: testInfo.outputPath('windows-ja-onboarding-1000x700-scale100.png') })
@@ -62,7 +62,7 @@ test('Windows Electron first run, language persistence, and native folder label'
 
     await app.close()
     app = await launch()
-    page = await app.firstWindow()
+    page = await firstLoadedWindow(app)
     await expect(page.locator('html')).toHaveAttribute('lang', 'de')
     await expect(page.getByRole('dialog')).toHaveCount(0)
     await page.screenshot({ path: testInfo.outputPath('windows-de-relaunch-1000x700-scale100.png') })

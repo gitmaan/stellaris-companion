@@ -4,7 +4,7 @@ const path = require('path')
 
 const { test, expect, _electron: electron } = require('@playwright/test')
 
-const { getElectronLaunchArgs } = require('./helpers/electronLaunch')
+const { firstLoadedWindow, getElectronLaunchArgs } = require('./helpers/electronLaunch')
 
 const electronDir = path.resolve(__dirname, '..')
 
@@ -24,8 +24,7 @@ function launchApp(userDataDir) {
 }
 
 async function openUpdateSettings(app) {
-  const page = await app.firstWindow()
-  await page.waitForLoadState('domcontentloaded')
+  const page = await firstLoadedWindow(app)
   await page.getByRole('button', { name: 'Config' }).click()
   await page.getByText('MORE SETTINGS', { exact: true }).click()
   const control = page.getByTestId('update-channel-control')

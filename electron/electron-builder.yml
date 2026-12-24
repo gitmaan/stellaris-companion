@@ -40,7 +40,7 @@ extraResources:
 mac:
   category: public.app-category.games
   icon: assets/icon.png
-  minimumSystemVersion: "12.0"
+  minimumSystemVersion: "13.0"
   target:
     # electron-updater on macOS requires a .zip artifact for auto-updates.
     # Keep .dmg for manual installs, but publish .zip so updates work.

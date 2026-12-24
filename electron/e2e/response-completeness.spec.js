@@ -3,7 +3,7 @@ const os = require('node:os')
 const path = require('node:path')
 const { test, expect, _electron: electron } = require('@playwright/test')
 const { createMockChronicleBackend } = require('./helpers/mockBackend')
-const { getElectronLaunchOptions, assertPackagedApp } = require('./helpers/electronLaunch')
+const { firstLoadedWindow, getElectronLaunchOptions, assertPackagedApp } = require('./helpers/electronLaunch')
 const zh = require('../renderer/i18n/locales/zh-Hans/common.json')
 
 async function withApp(backend, run, { scale = 1, uiScale = 1 } = {}) {
@@ -25,7 +25,7 @@ async function withApp(backend, run, { scale = 1, uiScale = 1 } = {}) {
         clipboard.writeText = text => { globalThis.__completionCopiedText = text }
       })
       await assertPackagedApp(app)
-      const page = await app.firstWindow()
+      const page = await firstLoadedWindow(app)
       await expect(page.locator('html')).toHaveAttribute('lang', 'zh-Hans')
       await expect(page.locator('#page-chat textarea')).toBeEnabled()
       return { page, app }

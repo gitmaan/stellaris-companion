@@ -6,7 +6,7 @@ const path = require('path')
 const { test, expect, _electron: electron } = require('@playwright/test')
 
 const { createMockChronicleBackend } = require('./helpers/mockBackend')
-const { getElectronLaunchArgs } = require('./helpers/electronLaunch')
+const { firstLoadedWindow, getElectronLaunchArgs } = require('./helpers/electronLaunch')
 
 const electronDir = path.resolve(__dirname, '..')
 
@@ -49,9 +49,7 @@ test('publishes, updates, and removes a Chronicle without sending save data', as
   const app = await launchApp(backendPort, userDataDir)
 
   try {
-    const page = await app.firstWindow()
-    await page.waitForLoadState('domcontentloaded')
-
+    const page = await firstLoadedWindow(app)
     await page.getByRole('button', { name: /Chronicle/i }).click()
     await expect(page.getByText('Old teaser.')).toBeVisible()
 
@@ -129,8 +127,7 @@ test('updating an existing unlisted Chronicle preserves its visibility', async (
   const app = await launchApp(backendPort, userDataDir)
 
   try {
-    const page = await app.firstWindow()
-    await page.waitForLoadState('domcontentloaded')
+    const page = await firstLoadedWindow(app)
     await page.getByRole('button', { name: /Chronicle/i }).click()
     await expect(page.getByText('Old teaser.')).toBeVisible()
 
@@ -190,7 +187,7 @@ test('edited chapters preview the exact public fields and can omit the unfinishe
   const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'stellaris-companion-preview-'))
   const app = await launchApp(port, profile)
   try {
-    const page = await app.firstWindow()
+    const page = await firstLoadedWindow(app)
     await page.getByRole('button', { name: /Chronicle/i }).click()
     await expect(page.locator('#current-era')).toContainText('unfinished sentence')
     await (await openChapterNavigation(page)).getByRole('button', { name: 'Share Chronicle' }).click()
@@ -248,7 +245,7 @@ test('a revision conflict refreshes the preview once and a late status cannot re
         return { ok: false, error: { code: 'revision_conflict', message: 'A newer revision exists.' } }
       })
     })
-    const page = await app.firstWindow()
+    const page = await firstLoadedWindow(app)
     await page.locator('button[aria-controls="page-chronicle"]').click()
     await expect(page.getByText('Old teaser.')).toBeVisible()
     const open = async () => (await openChapterNavigation(page)).getByRole('button', { name: 'Share Chronicle' }).click()
@@ -297,7 +294,7 @@ test('a long local chapter is preserved with specific sharing guidance', async (
   const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'stellaris-companion-preview-'))
   const app = await launchApp(port, profile)
   try {
-    const page = await app.firstWindow()
+    const page = await firstLoadedWindow(app)
     await page.getByRole('button', { name: /Chronicle/i }).click()
     await expect(page.locator('#current-era')).toContainText('The current era.')
     await (await openChapterNavigation(page)).getByRole('button', { name: 'Share Chronicle' }).click()

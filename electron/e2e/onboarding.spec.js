@@ -5,7 +5,7 @@ const path = require('path')
 const { test, expect, _electron: electron } = require('@playwright/test')
 
 const { createMockChronicleBackend } = require('./helpers/mockBackend')
-const { getElectronLaunchArgs } = require('./helpers/electronLaunch')
+const { firstLoadedWindow, getElectronLaunchArgs } = require('./helpers/electronLaunch')
 
 const electronDir = path.resolve(__dirname, '..')
 
@@ -37,7 +37,7 @@ test('guides first-time players through a visual AI choice without forcing setup
   const app = await launchApp(backendPort, userDataDir)
 
   try {
-    const page = await app.firstWindow()
+    const page = await firstLoadedWindow(app)
     await page.setViewportSize({ width: 800, height: 650 })
     await page.waitForLoadState('domcontentloaded')
 
@@ -100,7 +100,7 @@ test('opens existing AI app connections after onboarding without a provider key'
   const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'stellaris-ai-app-onboarding-'))
   const app = await launchApp(port, profile)
   try {
-    const page = await app.firstWindow()
+    const page = await firstLoadedWindow(app)
     const dialog = page.getByRole('dialog')
     await dialog.getByRole('button', { name: /Connect your AI app/ }).click()
     await expect(dialog.getByRole('heading', { name: 'Find your saves' })).toBeVisible()

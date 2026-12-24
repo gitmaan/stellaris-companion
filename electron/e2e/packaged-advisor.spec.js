@@ -4,7 +4,7 @@ const os = require('node:os')
 const path = require('node:path')
 const { execFileSync } = require('node:child_process')
 const { test, expect, _electron: electron } = require('@playwright/test')
-const { getElectronLaunchOptions, assertPackagedApp } = require('./helpers/electronLaunch')
+const { firstLoadedWindow, getElectronLaunchOptions, assertPackagedApp } = require('./helpers/electronLaunch')
 
 function writeCampaign(file) {
   const python = process.env.PYTHON_BIN || (process.platform === 'win32' ? 'python' : 'python3')
@@ -62,7 +62,7 @@ test('packaged Advisor connects, briefs a synthetic campaign once and remembers 
     app = await electron.launch({ ...getElectronLaunchOptions(), env })
     await assertPackagedApp(app)
     expect(await app.evaluate(({ app }) => app.getPath('userData'))).toBe(profile)
-    const page = await app.firstWindow()
+    const page = await firstLoadedWindow(app)
     await expect.poll(async () => (await page.evaluate(() => window.electronAPI.backend.health()))?.data?.status,
       { timeout: 45000 }).toBe('ok')
     return page

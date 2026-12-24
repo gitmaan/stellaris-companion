@@ -3,7 +3,7 @@ const os = require('node:os')
 const path = require('node:path')
 const { test, expect, _electron: electron } = require('@playwright/test')
 const { createMockChronicleBackend } = require('./helpers/mockBackend')
-const { getElectronLaunchOptions, assertPackagedApp } = require('./helpers/electronLaunch')
+const { firstLoadedWindow, getElectronLaunchOptions, assertPackagedApp } = require('./helpers/electronLaunch')
 const releaseFeed = require('../../announcements.json')
 
 const electronDir = path.resolve(__dirname, '..')
@@ -43,7 +43,7 @@ async function setup(settings) {
         globalThis.announcementExternalUrls = []
         shell.openExternal = async (url) => { globalThis.announcementExternalUrls.push(url) }
       })
-      return app.firstWindow()
+      return firstLoadedWindow(app)
     },
     async externalUrls() {
       return app.evaluate(() => globalThis.announcementExternalUrls)

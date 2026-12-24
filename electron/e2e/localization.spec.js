@@ -4,7 +4,7 @@ const os = require('node:os')
 const path = require('node:path')
 const { test, expect, _electron: electron } = require('@playwright/test')
 const { createMockChronicleBackend } = require('./helpers/mockBackend')
-const { getElectronLaunchArgs } = require('./helpers/electronLaunch')
+const { firstLoadedWindow, getElectronLaunchArgs } = require('./helpers/electronLaunch')
 const pseudoCatalog = require('../renderer/i18n/locales/en-XA/common.json')
 const japanese = require('../renderer/i18n/locales/ja/common.json')
 const chinese = require('../renderer/i18n/locales/zh-Hans/common.json')
@@ -72,7 +72,7 @@ test('first-run language selection persists and never configures the backend', a
   let app
   try {
     app = await launch(port, profile, saves)
-    const page = await app.firstWindow()
+    const page = await firstLoadedWindow(app)
     await expect(page.getByRole('dialog')).toBeVisible()
     await page.locator('#onboarding-language').selectOption('ja')
     await expect(page.locator('html')).toHaveAttribute('lang', 'ja')
@@ -103,7 +103,7 @@ test('first-run language selection persists and never configures the backend', a
 
     await app.close()
     app = await launch(port, profile, saves)
-    const relaunched = await app.firstWindow()
+    const relaunched = await firstLoadedWindow(app)
     await expect(relaunched.locator('html')).toHaveAttribute('lang', 'ja')
     await expect(relaunched.getByText(japanese.onboarding.slim.connectAdvisor)).toBeVisible()
 
@@ -187,7 +187,7 @@ test('Japanese onboarding finds fictional Unicode saves and localizes folder pic
   let app
   try {
     app = await launch(port, profile, saves)
-    const page = await app.firstWindow()
+    const page = await firstLoadedWindow(app)
     await page.getByRole('button', { name: /Gemini API キー/ }).click()
     await page.getByRole('button', { name: '戻る', exact: true }).click()
     await page.getByRole('button', { name: '後で設定' }).click()
@@ -228,7 +228,7 @@ test('skipping optional onboarding steps preserves saved credentials and folder'
   let app
   try {
     app = await launch(port, profile, saves)
-    const page = await app.firstWindow()
+    const page = await firstLoadedWindow(app)
     await page.evaluate(() => window.electronAPI.saveSettings({ googleApiKey: 'fictional-preserved-key' }))
     expect((await page.evaluate(() => window.electronAPI.getSettings())).googleApiKeySet).toBe(true)
 
@@ -261,7 +261,7 @@ test('macOS native tray menu rebuilds in the selected language', async () => {
   let app
   try {
     app = await launch(port, profile, saves, '', { E2E_ENABLE_TRAY: '1' })
-    const page = await app.firstWindow()
+    const page = await firstLoadedWindow(app)
     await expect(page.getByRole('dialog')).toBeVisible()
     await expect.poll(() => app.evaluate(() => globalThis.__e2eTrayLabels?.[0])).toBe('Open Stellaris Companion')
     await page.locator('#onboarding-language').selectOption('ja')
@@ -293,7 +293,7 @@ test('Chinese active workflows remain readable at default and maximum text scale
   let app
   try {
     app = await launch(port, profile, saves)
-    const page = await app.firstWindow()
+    const page = await firstLoadedWindow(app)
     await expect(page.locator('html')).toHaveAttribute('lang', 'zh-Hans')
     await page.getByRole('button', { name: '顾问信息' }).click()
     await expect(page.getByText(chinese.advisorPanel.personality)).toBeVisible()
@@ -353,7 +353,7 @@ test('Japanese announcement panel ignores composition Escape', async () => {
   let app
   try {
     app = await launch(port, profile, saves, '', { E2E_ANNOUNCEMENTS_FIXTURE: JSON.stringify(fixture) })
-    const page = await app.firstWindow()
+    const page = await firstLoadedWindow(app)
     await expect(page.locator('html')).toHaveAttribute('lang', 'ja')
     if (process.env.E2E_SHOW_WINDOWS !== '1') {
       await page.getByTitle(japanese.announcements.title, { exact: true }).click()
@@ -401,7 +401,7 @@ test('Japanese active workflows and offline Chronicle export retain Unicode and 
       }
       globalThis.__localizationHtmlPath = process.env.E2E_EXPORT_PATH
     })
-    const page = await app.firstWindow()
+    const page = await firstLoadedWindow(app)
     await expect(page.locator('html')).toHaveAttribute('lang', 'ja')
     await page.getByRole('button', { name: 'アドバイザー情報' }).click()
     await expect(page.getByText(japanese.advisorPanel.personality)).toBeVisible()
@@ -525,7 +525,7 @@ test('German Chronicle export translates chapter structure and opens offline', a
         return { canceled: false, filePath: process.env.E2E_EXPORT_PATH }
       }
     })
-    const page = await app.firstWindow()
+    const page = await firstLoadedWindow(app)
     const chatInput = page.locator('form textarea')
     await expect(chatInput).toBeEnabled()
     await chatInput.fill('Wie steht das Reich?')

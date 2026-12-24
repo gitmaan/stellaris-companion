@@ -3,7 +3,7 @@ const os = require('os')
 const path = require('path')
 const { test, expect, _electron: electron } = require('@playwright/test')
 const { createMockChronicleBackend } = require('./helpers/mockBackend')
-const { getElectronLaunchArgs } = require('./helpers/electronLaunch')
+const { firstLoadedWindow, getElectronLaunchArgs } = require('./helpers/electronLaunch')
 
 test('campaign switches reset chat and discard late replies; autosaves retain chat', async () => {
   let releaseOldReply
@@ -151,8 +151,7 @@ async function withApp(backend, run, beforeClose = () => {}) {
         STELLARIS_API_PORT: String(port), STELLARIS_API_TOKEN: 'e2e-token',
       },
     })
-    const page = await app.firstWindow()
-    await page.waitForLoadState('domcontentloaded')
+    const page = await firstLoadedWindow(app)
     await run(page, app, profile)
   } finally {
     beforeClose()

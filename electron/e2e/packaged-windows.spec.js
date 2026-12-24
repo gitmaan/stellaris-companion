@@ -5,7 +5,7 @@ const net = require('node:net')
 const crypto = require('node:crypto')
 const { execFileSync } = require('node:child_process')
 const { test, expect, _electron: electron } = require('@playwright/test')
-const { getElectronLaunchOptions, assertPackagedApp } = require('./helpers/electronLaunch')
+const { firstLoadedWindow, getElectronLaunchOptions, assertPackagedApp } = require('./helpers/electronLaunch')
 const zh = require('../renderer/i18n/locales/zh-Hans/common.json')
 const ja = require('../renderer/i18n/locales/ja/common.json')
 
@@ -39,7 +39,7 @@ test('installed app starts its bundled backend and restores settings with offlin
     app.process().stderr.on('data', data => log.push(data.toString()))
     await assertPackagedApp(app)
     expect(await app.evaluate(({ app }) => app.getPath('userData'))).toBe(profile)
-    const page = await app.firstWindow()
+    const page = await firstLoadedWindow(app)
     page.on('pageerror', error => log.push(`PAGE ERROR: ${error.message}\n`))
     await expect.poll(async () => (await page.evaluate(() => window.electronAPI.backend.health()))?.data?.status,
       { timeout: 45_000 }).toBe('ok')

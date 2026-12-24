@@ -437,7 +437,7 @@ jobs:
           node scripts/finalize_mac_update_manifest.js \
             --version "$VERSION" \
             --assets-dir /tmp/update-feed \
-            --minimum-system-version 21.0.0 \
+            --minimum-system-version 22.0.0 \
             --notes electron/release-notes.md \
             --output "/tmp/update-feed/${CHANNEL}-mac.yml"
 

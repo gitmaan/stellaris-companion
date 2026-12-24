@@ -66,6 +66,16 @@ test('builds one architecture-complete macOS manifest for a stable release', asy
   assert.match(manifest, /releaseNotes: \|\n  - Publish your Chronicle\./)
 })
 
+test('does not offer updates to Macs older than the packaged app supports', () => {
+  const root = path.join(__dirname, '..', '..')
+  const builder = fs.readFileSync(path.join(root, 'electron/electron-builder.yml'), 'utf8')
+  const workflow = fs.readFileSync(path.join(root, '.github/workflows/electron-release.yml'), 'utf8')
+  const macos = Number(builder.match(/minimumSystemVersion: "(\d+)\.0"/)[1])
+  const darwin = Number(workflow.match(/--minimum-system-version (\d+)\.0\.0/)[1])
+  // The updater compares Darwin kernel versions: macOS 13 is Darwin 22.
+  assert.equal(darwin, macos + 9)
+})
+
 test('supports beta asset names and refuses a partial macOS manifest', async (t) => {
   const assetsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'stellaris-mac-update-'))
   t.after(() => fs.rmSync(assetsDir, { recursive: true, force: true }))
