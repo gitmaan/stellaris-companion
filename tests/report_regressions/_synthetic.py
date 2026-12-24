@@ -248,7 +248,7 @@ def advisor_request(monkeypatch, payload: dict, question: str):
 
     from backend.core.companion import Companion
 
-    monkeypatch.setattr("backend.core.companion.genai.Client", lambda **kwargs: None)
+    monkeypatch.setattr("google.genai.Client", lambda **kwargs: None)
     recorder = RecordingAdvisor()
     companion = Companion(
         auto_precompute=False,

@@ -36,6 +36,7 @@ import socket
 import sys
 import threading
 import time
+from collections.abc import Callable
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any
@@ -506,8 +507,15 @@ def _bind_server_socket(host: str, port: int) -> tuple[socket.socket, int]:
 class _ReadyAnnouncingServer(uvicorn.Server):
     """Uvicorn server that emits STELLARIS_BACKEND_READY only after startup succeeds."""
 
-    def __init__(self, config: uvicorn.Config, *, ready_payload: dict[str, Any]) -> None:
+    def __init__(
+        self,
+        config: uvicorn.Config,
+        *,
+        ready_payload: dict[str, Any],
+        on_ready: Callable[[], None] | None = None,
+    ) -> None:
         super().__init__(config)
+        self._on_ready = on_ready
         self._ready_payload = dict(ready_payload)
         self._ready_announced = False
 
@@ -521,6 +529,24 @@ class _ReadyAnnouncingServer(uvicorn.Server):
                 sys.stdout.flush()
             else:
                 logger.warning("sys.stdout is unavailable; could not emit STELLARIS_BACKEND_READY")
+            if self._on_ready is not None:
+                self._on_ready()
+
+
+def _preload_gemini(companion: Any) -> None:
+    """Load the Gemini SDK in the background so the first question does not wait for it."""
+    preload = getattr(companion.client, "preload", None)
+    if preload is None:
+        return
+
+    def _load() -> None:
+        try:
+            preload()
+        except Exception as e:
+            # The first question tries again and reports the problem to the player.
+            logger.warning("Could not load the Gemini SDK early: %s", e)
+
+    threading.Thread(target=_load, name="gemini-preload", daemon=True).start()
 
 
 def main() -> None:
@@ -654,7 +680,11 @@ def main() -> None:
             port=bound_port,
             log_level="info",
         )
-        server = _ReadyAnnouncingServer(config, ready_payload=ready_payload)
+        server = _ReadyAnnouncingServer(
+            config,
+            ready_payload=ready_payload,
+            on_ready=lambda: _preload_gemini(companion),
+        )
         server.run(sockets=[sock])
     except KeyboardInterrupt:
         logger.info("Shutting down...")

@@ -6,6 +6,8 @@ import asyncio
 import hashlib
 import json
 import sqlite3
+import subprocess
+import sys
 import threading
 import time
 import zipfile
@@ -908,9 +910,7 @@ def test_companion_memoization_multilingual_naval_intent_and_backtick_escape(mon
         return real_builder(b)
 
     monkeypatch.setattr("backend.core.companion.build_model_briefing", _counting_builder)
-    monkeypatch.setattr(
-        "backend.core.companion.genai.Client", lambda **_k: SimpleNamespace(models=None)
-    )
+    monkeypatch.setattr("google.genai.Client", lambda **_k: SimpleNamespace(models=None))
 
     class _FakeGen:
         def generate(self, **_kwargs):
@@ -2741,3 +2741,24 @@ def test_legacy_v113_snapshot_fingerprint_deduplicates_unchanged_save_on_upgrade
         event_state_json="{}",
     )
     assert inserted2 is False
+
+
+def test_backend_starts_without_loading_the_gemini_sdk():
+    """google-genai takes most of a second to import, so only its first use loads it."""
+    script = (
+        "import sys\n"
+        "import backend.api.server, backend.core.chronicle, backend.core.ingestion\n"
+        "from backend.core.companion import Companion\n"
+        "companion = Companion(api_key='test-key', advisor_provider='gemini',"
+        " auto_precompute=False)\n"
+        "assert 'google.genai' not in sys.modules\n"
+        "companion.client.close()\n"
+        "assert 'google.genai' not in sys.modules\n"
+        "assert callable(companion.client.models.generate_content)\n"
+        "assert 'google.genai' in sys.modules\n"
+    )
+    root = Path(__file__).resolve().parents[1]
+    result = subprocess.run(
+        [sys.executable, "-c", script], cwd=root, capture_output=True, text=True, timeout=60
+    )
+    assert result.returncode == 0, result.stderr
