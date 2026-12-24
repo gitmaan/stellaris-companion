@@ -84,8 +84,8 @@ test('a locked credential stays masked and intact when settings are saved', asyn
   await withApp(createMockChronicleBackend(), async (page, app, profile) => {
     const ciphertext = Buffer.from('original-unreadable-ciphertext').toString('base64')
     await app.evaluate(({ safeStorage }) => {
-      safeStorage.isEncryptionAvailable = () => true
-      safeStorage.decryptString = () => { throw new Error('Keychain locked for test') }
+      safeStorage.isAsyncEncryptionAvailable = async () => true
+      safeStorage.decryptStringAsync = async () => { throw new Error('Keychain locked for test') }
     })
     const settingsPath = path.join(profile, 'settings.json')
     const stored = JSON.parse(await fs.readFile(settingsPath, 'utf8'))
@@ -111,8 +111,8 @@ test('local providers ignore an unrelated locked custom key', async () => {
   const backend = createMockChronicleBackend({ advisorProvider: 'ollama' })
   await withApp(backend, async (page, app, profile) => {
     await app.evaluate(({ safeStorage }) => {
-      safeStorage.isEncryptionAvailable = () => true
-      safeStorage.decryptString = () => { throw new Error('Keychain locked for test') }
+      safeStorage.isAsyncEncryptionAvailable = async () => true
+      safeStorage.decryptStringAsync = async () => { throw new Error('Keychain locked for test') }
     })
     const settingsPath = path.join(profile, 'settings.json')
     const stored = JSON.parse(await fs.readFile(settingsPath, 'utf8'))
