@@ -162,6 +162,11 @@ def _worker_main(job: WorkerJob, out_q: mp.Queue[dict[str, Any]]) -> None:
     # The save data stays in use until the process exits, so collecting only costs time.
     gc.disable()
     _process_main(job, out_q)
+    out_q.close()
+    out_q.join_thread()
+    logging.shutdown()
+    # The result is sent, so do not spend time freeing the save data.
+    os._exit(0)
 
 
 def run_worker_job(
