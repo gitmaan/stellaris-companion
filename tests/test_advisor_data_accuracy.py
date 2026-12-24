@@ -6,6 +6,8 @@ import json
 
 import pytest
 
+from backend.core.chronicle import ChronicleGenerator
+from backend.core.chronicle_store import compact_chronicle_context
 from backend.core.model_briefing import build_model_briefing
 from stellaris_save_extractor.fleet_classification import classify_owned_fleet
 from tests.report_regressions._synthetic import ingest_synthetic_save
@@ -135,6 +137,14 @@ def test_the_other_empires_opinion_and_stances_are_reported(briefing):
         "unknown": 1,
         "total_contacts": 2,
     }
+
+
+def test_the_chronicle_is_told_that_a_neighbor_is_hostile(briefing):
+    stored = compact_chronicle_context(briefing)
+    text = ChronicleGenerator._format_diplomatic_context(None, stored)
+    [line] = [line for line in text.splitlines() if "Neighbors" in line]
+    assert "their opinion of us -350 | our opinion of them +400" in line
+    assert "declared us a rival, closed their borders to us" in line
 
 
 def test_hiding_an_unmet_empire_recounts_the_opinions(briefing):

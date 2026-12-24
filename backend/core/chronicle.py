@@ -2508,15 +2508,22 @@ Do NOT give advice. Write as a historian, not an advisor.
             if authority:
                 parts.append(authority.replace("auth_", ""))
 
-            # Opinion
+            # Opinion. Older briefings hold only the player's own opinion, unlabelled.
             opinion = rel.get("opinion")
-            if opinion is not None:
+            their_opinion = rel.get("opinion_of_player")
+            if their_opinion is not None:
+                parts.append(f"their opinion of us {their_opinion:+d}")
+                if opinion is not None:
+                    parts.append(f"our opinion of them {opinion:+d}")
+            elif opinion is not None:
                 parts.append(f"opinion {opinion:+d}")
 
             # Key diplomatic statuses
             statuses = []
             if rel.get("rival"):
                 statuses.append("rival")
+            if rel.get("rivals_player"):
+                statuses.append("declared us a rival")
             if rel.get("alliance"):
                 statuses.append("ally")
             if rel.get("defensive_pact"):
@@ -2529,6 +2536,8 @@ Do NOT give advice. Write as a historian, not an advisor.
                 statuses.append("research agreement")
             if rel.get("closed_borders"):
                 statuses.append("closed borders")
+            if rel.get("closed_borders_to_player"):
+                statuses.append("closed their borders to us")
             if rel.get("has_truce"):
                 statuses.append("truce")
             if statuses:
