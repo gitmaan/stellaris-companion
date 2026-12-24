@@ -174,6 +174,25 @@ test('plain chapter text becomes sections for the public page only when it holds
   assert.ok(!markdown.includes('=== WAR'))
 })
 
+test('quotes and declarations keep blank lines inside them', () => {
+  const { parseNarrative, narrativeSections } = loadChronicleExport()
+  // Outer quotation marks stay when the text has its own.
+  const quote = { type: 'quote', text: '"He said "no".\n\nThen he left."', attribution: 'Kira' }
+  const declaration = { type: 'declaration', text: 'FIRST DECREE\n\nSECOND DECREE', attribution: '' }
+  const prose = { type: 'prose', text: 'Peace.', attribution: '' }
+  const after = '\n\n=== FIRST DECREE\n\nSECOND DECREE ===\n\nPeace.'
+
+  // Earlier versions marked only the first line of a quote.
+  for (const text of ['> "He said "no".\n\nThen he left."\n> \u2014 Kira', '> "He said "no".\n>\n> Then he left."\n> \u2014 Kira']) {
+    assert.deepEqual(narrativeSections(text + after), [quote, declaration, prose])
+    assert.deepEqual(parseNarrative((text + after).replace(/\n/g, '\r\n')).map(block => block.type), ['quote', 'declaration', 'prose'])
+  }
+
+  // A mark that is never closed must not swallow the text after it.
+  assert.deepEqual(parseNarrative('> "Open.\n\nPeace.').map(block => block.type), ['quote', 'prose'])
+  assert.deepEqual(parseNarrative('=== Open\n\nPeace.\n\n=== LAW ===').map(block => block.type), ['prose', 'prose', 'declaration'])
+})
+
 test('generateChronicleMarkdown escapes literal metadata, block markers, and multi-line quotes cleanly', () => {
   const { generateChronicleMarkdown } = loadChronicleExport()
   const md = generateChronicleMarkdown(

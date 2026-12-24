@@ -110,7 +110,8 @@ def _sections_to_text(sections: list[dict], epigraph: str = "") -> str:
         text = section.get("text", "")
         if stype == "quote":
             attribution = section.get("attribution", "")
-            parts.append(f'> "{text}"')
+            # Mark every line, so a blank line does not end the quote.
+            parts.extend(f"> {line}".rstrip() for line in f'"{text}"'.splitlines())
             if attribution:
                 parts.append(f"> \u2014 {attribution}")
             parts.append("")

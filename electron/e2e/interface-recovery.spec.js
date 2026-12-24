@@ -148,17 +148,19 @@ test('Advisor style cannot overwrite instructions that failed to load', async ()
 })
 
 test('Publishing an edited chapter sends its quotes and declarations as sections', async () => {
-  await withApp(createMockChronicleBackend({ chapters: [chapter] }), async page => {
+  const edited = { ...chapter, narrative: 'The fleets gathered.\n\n=== THE WAR\n\nIS OVER ===\n\n> "We won\'t kneel.\n\nNot today."\n> — Admiral Kira' }
+  await withApp(createMockChronicleBackend({ chapters: [edited] }), async page => {
     await open(page, 'chronicle')
-    await expect(page.locator('#chapter-1')).toBeVisible()
+    await expect(page.locator('#chapter-1 .chronicle-quote footer')).toHaveText('— Admiral Kira')
+    await expect(page.locator('#chapter-1 .chronicle-narrative')).not.toContainText(/===|>/)
     const navigation = await openChapterNavigation(page)
     await navigation.getByRole('button', { name: 'Share Chronicle' }).click()
     await expect(page.getByTestId('publication-json')).toBeAttached()
     const story = JSON.parse(await page.getByTestId('publication-json').textContent())
     expect(story.document.chapters[0].sections).toEqual([
       { type: 'prose', text: 'The fleets gathered.' },
-      { type: 'declaration', text: 'THE WAR IS OVER' },
-      { type: 'quote', text: "We won't kneel.", attribution: 'Admiral Kira' },
+      { type: 'declaration', text: 'THE WAR\n\nIS OVER' },
+      { type: 'quote', text: "We won't kneel.\n\nNot today.", attribution: 'Admiral Kira' },
     ])
   })
 })

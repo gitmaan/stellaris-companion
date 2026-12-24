@@ -14,7 +14,7 @@ const DECLARATION = /^={3,}\s+(\S(?:[\s\S]*\S)?)\s+={3,}$/
  */
 export function parseNarrative(text: string): NarrativeBlock[] {
   const blocks: NarrativeBlock[] = []
-  for (const paragraph of text.split(/\r?\n(?:[ \t]*\r?\n)+/)) {
+  for (const paragraph of splitParagraphs(text)) {
     let rest = paragraph.trim()
     while (rest) {
       const [first, ...others] = rest.split(/\r?\n/)
@@ -41,6 +41,38 @@ export function parseNarrative(text: string): NarrativeBlock[] {
     }
   }
   return blocks
+}
+
+/**
+ * Split at blank lines, but keep a quote or declaration that contains blank lines
+ * whole. Chapters saved by earlier versions mark only its first and last lines.
+ */
+function splitParagraphs(text: string): string[] {
+  const parts = text.split(/\r?\n(?:[ \t]*\r?\n)+/).map(part => part.trim())
+  const paragraphs: string[] = []
+  for (let i = 0; i < parts.length; i += 1) {
+    const isClosed = closingCheck(parts[i])
+    let joined = parts[i]
+    let end = i
+    while (isClosed && !isClosed(joined) && end + 1 < parts.length && !/^(?:>|={3,}|#{1,3} )/.test(parts[end + 1])) {
+      end += 1
+      joined += `\n\n${parts[end]}`
+    }
+    // Without an ending, the opening mark was only text.
+    if (isClosed?.(joined)) i = end
+    else joined = parts[i]
+    paragraphs.push(joined)
+  }
+  return paragraphs
+}
+
+function closingCheck(part: string): ((text: string) => boolean) | null {
+  if (/^>\s*"/.test(part)) {
+    return text => (text.match(/"/g) ?? []).length % 2 === 0 && /"(?:\n>?\s*[—–][^\n]*)?$/.test(text.replace(/\r/g, ''))
+  }
+  const first = part.split(/\r?\n/)[0].trim()
+  if (/^={3,}\s+\S/.test(first) && !DECLARATION.test(first)) return text => DECLARATION.test(text)
+  return null
 }
 
 function parseQuote(paragraph: string): NarrativeSection {
