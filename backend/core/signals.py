@@ -28,7 +28,8 @@ SIGNALS_FORMAT_VERSION = 1
 # differently are not compared, so a corrected reading is not recorded in the
 # campaign history as treaties signed or ended on the day the app was updated.
 # 3: embassies and truces are also read from the player's relation flags.
-TREATY_READING_VERSION = 3
+# 4: a tie or a war with the player counts as contact without communications.
+TREATY_READING_VERSION = 4
 
 _MEGASTRUCTURE_STAGE_SUFFIX_RE = re.compile(r"_(\d+)$")
 
@@ -608,7 +609,7 @@ def _extract_diplomacy_signals(extractor: SaveExtractor) -> dict[str, Any]:
     # This includes all empires we have any relation entry with
     known_empire_ids: list[int] = sorted(empire_names.keys())
 
-    # Convert int keys to strings for JSON serialization (orjson requires str keys)
+    # Convert int keys to strings for JSON serialization
     str_names = {str(k): v for k, v in empire_names.items()}
 
     return {
@@ -757,7 +758,7 @@ def _extract_subjects_signals(extractor: SaveExtractor) -> dict[str, Any]:
                             if isinstance(resolved, str) and resolved.strip():
                                 empire_names[cid] = resolved.strip()
 
-    # Convert int keys to strings for JSON serialization (orjson requires str keys)
+    # Convert int keys to strings for JSON serialization
     str_details = {str(k): v for k, v in details.items()}
     str_names = {str(k): v for k, v in empire_names.items()}
 
