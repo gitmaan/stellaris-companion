@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import uuid
 from contextlib import contextmanager
 from copy import deepcopy
@@ -117,6 +118,24 @@ FOCUS_SECTIONS = {
         "endgame",
     ],
 }
+
+# The first match decides what a question is about.
+_FOCUS_WORDS = (
+    ("nomad", r"nomad\w*|arkships?|waystations?|operational reserves?|logistics? ships?"),
+    ("economy", r"econom\w*|energy|minerals?|alloys?|consumer goods|deficits?"),
+    ("crisis", r"crisis|crises|khan|fallen empires?|war in heaven|endgame"),
+    (
+        "military",
+        r"fleets?|wars?|warfare|warships?|battleships?|naval|ships?|army|armies|starbases?|power",
+    ),
+    (
+        "diplomacy",
+        r"diploma\w*|federations?|ally|allies|alliances?|rival\w*|subjects?|vassal\w*",
+    ),
+    ("technology", r"tech|techs|technolog\w*|research\w*|traditions?|ascension|projects?"),
+    ("territory", r"planet\w*|colony|colonies|coloni\w*|systems?|sectors?|claim\w*|borders?"),
+    ("chronicle", r"chronicle\w*|chapters?|history|story|stories|narrative\w*"),
+)
 
 ADVISOR_BRIEFING_SECTIONS = [
     "situation",
@@ -1666,19 +1685,10 @@ class StellarisMcpContext:
         if raw_focus in FOCUS_SECTIONS:
             return raw_focus
 
+        # Whole words only: "warp" is not about war, nor "leadership" about ships.
         text = question.lower()
-        rules = [
-            ("nomad", ("nomad", "arkship", "waystation", "operational reserves", "logistic ship")),
-            ("economy", ("economy", "energy", "minerals", "alloys", "consumer", "deficit")),
-            ("military", ("fleet", "war", "naval", "ship", "army", "starbase", "power")),
-            ("diplomacy", ("diplomacy", "federation", "ally", "rival", "subject", "vassal")),
-            ("technology", ("tech", "research", "tradition", "ascension", "project")),
-            ("territory", ("planet", "colony", "system", "sector", "claim", "border")),
-            ("crisis", ("crisis", "khan", "fallen empire", "war in heaven", "endgame")),
-            ("chronicle", ("chronicle", "chapter", "history", "story", "narrative")),
-        ]
-        for name, tokens in rules:
-            if any(token in text for token in tokens):
+        for name, words in _FOCUS_WORDS:
+            if re.search(rf"\b(?:{words})\b", text):
                 return name
         return "general"
 

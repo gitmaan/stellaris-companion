@@ -58,6 +58,9 @@ class DetectedEvent:
 
 from backend.core.utils import safe_float, safe_int
 
+# get_strategic_geography() lists at most this many border neighbors.
+_MAX_LISTED_BORDER_NEIGHBORS = 15
+
 _MEGASTRUCTURE_UNDER_CONSTRUCTION_STATUSES = {"under_construction", "building"}
 
 
@@ -289,6 +292,16 @@ def _format_precursor_name(precursor_key: str) -> str:
     return name.replace("_", " ").title()
 
 
+def _active_crises(crisis: dict[str, Any]) -> set[str]:
+    """Every crisis in progress. ``crisis_types_detected`` is only stored for several."""
+    if not crisis.get("active"):
+        return set()
+    several = crisis.get("crisis_types_detected")
+    if isinstance(several, list) and several:
+        return {str(crisis_type) for crisis_type in several}
+    return {str(crisis.get("type") or "unknown")}
+
+
 def carry_unread_history(
     prev: dict[str, Any], curr: dict[str, Any]
 ) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -349,6 +362,39 @@ def carry_unread_history(
     else:
         curr_history.pop("unread", None)
     return prev, curr
+
+
+def carry_met_empires(prev: dict[str, Any], curr: dict[str, Any]) -> dict[str, Any]:
+    """Return ``curr`` still knowing every empire ``prev`` knew.
+
+    An empire can drop out of what a save shows, for example one seen only through
+    a war that has ended. It was still met, so meeting it again is not a first
+    contact. Returns ``curr`` itself when there is nothing to add.
+    """
+    prev_history, history = prev.get("history"), curr.get("history")
+    if not isinstance(prev_history, dict) or not isinstance(history, dict):
+        return curr
+    before, now = prev_history.get("diplomacy"), history.get("diplomacy")
+    if not isinstance(before, dict) or not isinstance(now, dict):
+        return curr
+    # After the player takes over another empire, its contacts are its own.
+    if before.get("player_id") != now.get("player_id"):
+        return curr
+
+    known = get_known_empire_ids(curr)
+    forgotten = get_known_empire_ids(prev) - known
+    if not forgotten:
+        return curr
+
+    old_names = before.get("empire_names")
+    new_names = now.get("empire_names")
+    names = dict(new_names) if isinstance(new_names, dict) else {}
+    if isinstance(old_names, dict):
+        for cid in map(str, forgotten):
+            if cid in old_names:
+                names.setdefault(cid, old_names[cid])
+    diplomacy = {**now, "known_empire_ids": sorted(known | forgotten), "empire_names": names}
+    return {**curr, "history": {**history, "diplomacy": diplomacy}}
 
 
 def compute_events(
@@ -691,6 +737,9 @@ def compute_events(
     prev_neighbors = neighbors_by_id(prev_border)
     curr_neighbors = neighbors_by_id(curr_border)
     new_neighbors = [curr_neighbors[key] for key in set(curr_neighbors) - set(prev_neighbors)]
+    if len(prev_border) >= _MAX_LISTED_BORDER_NEIGHBORS:
+        # The list was cut short, so an empire missing from it may not be new.
+        new_neighbors = []
     for neighbor in sorted(new_neighbors, key=lambda n: n["empire_name"])[:3]:
         name = neighbor["empire_name"]
         direction = neighbor.get("direction", "")
@@ -1301,10 +1350,11 @@ def compute_events(
                 )
 
     # Crisis events
+    # With every crisis enabled, one can begin or end while another is in progress.
     prev_crisis = get_crisis(prev)
     curr_crisis = get_crisis(curr)
-    if not prev_crisis.get("active") and curr_crisis.get("active"):
-        crisis_type = curr_crisis.get("type", "unknown")
+    prev_crises, curr_crises = _active_crises(prev_crisis), _active_crises(curr_crisis)
+    for crisis_type in sorted(curr_crises - prev_crises):
         events.append(
             DetectedEvent(
                 event_type="crisis_started",
@@ -1316,8 +1366,7 @@ def compute_events(
                 },
             )
         )
-    elif prev_crisis.get("active") and not curr_crisis.get("active"):
-        crisis_type = prev_crisis.get("type", "unknown")
+    for crisis_type in sorted(prev_crises - curr_crises):
         events.append(
             DetectedEvent(
                 event_type="crisis_defeated",

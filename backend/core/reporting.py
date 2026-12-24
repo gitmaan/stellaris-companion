@@ -34,10 +34,9 @@ def _fmt_delta(before: Any, after: Any) -> str:
         return f"{before} → None"
     if isinstance(before, (int, float)) and isinstance(after, (int, float)):
         delta = after - before
-        sign = "+" if delta > 0 else ""
         if isinstance(before, float) or isinstance(after, float):
-            return f"{before:+.1f} → {after:+.1f} ({sign}{delta:+.1f})"
-        return f"{before:,} → {after:,} ({sign}{delta:,})"
+            return f"{before:+.1f} → {after:+.1f} ({delta:+.1f})"
+        return f"{before:,} → {after:,} ({delta:+,})"
     return f"{before} → {after}"
 
 
