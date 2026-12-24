@@ -24,6 +24,7 @@ from fastapi.security import HTTPAuthorizationCredentials
 from fastapi.testclient import TestClient
 
 from backend.api import server as api_server
+from backend.api.ready_server import ReadyAnnouncingServer
 from backend.core import advisor_providers, model_routing
 from backend.core import chronicle as chronicle_mod
 from backend.core.advisor_providers import (
@@ -65,7 +66,6 @@ from backend.core.signals import (
     build_snapshot_signals,
 )
 from backend.core.utils import compute_save_hash_from_briefing
-from backend.electron_main import _ReadyAnnouncingServer
 from backend.mcp.context import FOCUS_SECTIONS, StellarisMcpContext
 from backend.mcp.server import SERVER_INSTRUCTIONS, build_tool_definitions
 
@@ -2310,7 +2310,7 @@ def test_ready_announcing_server_emits_only_after_startup_succeeds(monkeypatch, 
 
     monkeypatch.setattr(uvicorn.Server, "startup", _ok_startup)
     app = api_server.create_app()
-    server_ok = _ReadyAnnouncingServer(
+    server_ok = ReadyAnnouncingServer(
         uvicorn.Config(app, host="127.0.0.1", port=0),
         ready_payload={"host": "127.0.0.1", "port": 12345, "pid": 1, "instance_nonce": "n1"},
     )
@@ -2327,7 +2327,7 @@ def test_ready_announcing_server_emits_only_after_startup_succeeds(monkeypatch, 
         raise RuntimeError("startup boom")
 
     monkeypatch.setattr(uvicorn.Server, "startup", _fail_startup)
-    server_fail = _ReadyAnnouncingServer(
+    server_fail = ReadyAnnouncingServer(
         uvicorn.Config(app, host="127.0.0.1", port=0),
         ready_payload={"host": "127.0.0.1", "port": 12345, "pid": 1, "instance_nonce": "n2"},
     )
@@ -2340,7 +2340,7 @@ def test_ready_announcing_server_emits_only_after_startup_succeeds(monkeypatch, 
         self.should_exit = True
 
     monkeypatch.setattr(uvicorn.Server, "startup", _aborted_startup)
-    server_exit = _ReadyAnnouncingServer(
+    server_exit = ReadyAnnouncingServer(
         uvicorn.Config(app, host="127.0.0.1", port=0),
         ready_payload={"host": "127.0.0.1", "port": 12345, "pid": 1, "instance_nonce": "n3"},
     )
@@ -2757,6 +2757,16 @@ def test_backend_starts_without_loading_the_gemini_sdk():
         "assert callable(companion.client.models.generate_content)\n"
         "assert 'google.genai' in sys.modules\n"
     )
+    root = Path(__file__).resolve().parents[1]
+    result = subprocess.run(
+        [sys.executable, "-c", script], cwd=root, capture_output=True, text=True, timeout=60
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_save_workers_start_without_loading_the_web_server():
+    """A spawned worker imports electron_main again, so its imports delay every save."""
+    script = "import sys, backend.electron_main; assert 'uvicorn' not in sys.modules"
     root = Path(__file__).resolve().parents[1]
     result = subprocess.run(
         [sys.executable, "-c", script], cwd=root, capture_output=True, text=True, timeout=60
