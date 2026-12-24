@@ -3,10 +3,11 @@ import { useTranslation } from 'react-i18next'
 import type { AdvisorProvider, ModelRoutingMode, Settings } from '../../hooks/useSettings'
 import { useChatGPT } from '../../hooks/useChatGPT'
 import {
-  freeTextModel, providerOrigin as getUrlOrigin, requiresManualChronicle, resumableChronicleMode,
+  freeTextModel, providerOrigin as getUrlOrigin, replaceMaskedKey, requiresManualChronicle, resumableChronicleMode,
   verifiedProviderSettings,
   type ProviderCheck as CheckResult, type ProviderModel as Model, type ProviderSettings,
 } from '../../lib/providerSetup'
+import { getAdvisorProviderName } from '../../lib/providerName'
 import { HUDButton } from '../hud/HUDButton'
 import { HUDInput } from '../hud/HUDInput'
 import { HUDSelect } from '../hud/HUDForm'
@@ -46,18 +47,10 @@ function initialValues(settings?: Partial<Settings> | null): AISetupValues {
     customProviderApiKey: settings?.customProviderApiKey || '',
   }
 }
-const names: Record<AdvisorProvider, string> = {
-  chatgpt: 'ChatGPT',
-  gemini: 'Gemini',
-  openrouter: 'OpenRouter',
-  deepseek: 'DeepSeek',
-  ollama: 'Ollama',
-  lm_studio: 'LM Studio',
-  custom: 'Custom',
-}
 const errorKeys: Record<string, string> = {
   PROVIDER_AUTH_FAILED: 'providerAuthFailed',
   PROVIDER_MODEL_NOT_FOUND: 'providerModelNotFound',
+  PROVIDER_INVALID_URL: 'providerInvalidUrl',
   PROVIDER_UNAVAILABLE: 'providerUnavailable',
   PROVIDER_TIMEOUT: 'providerTimeout',
   PROVIDER_RATE_LIMITED: 'providerRateLimited',
@@ -286,6 +279,13 @@ export function AISetupForm({
     }
   }
 
+  // Starting another sign-in discards the previous one, so fall back to the saved key.
+  const dropBrowserCredential = () => setValues(current => ({
+    ...current,
+    openRouterCredentialId: undefined,
+    openRouterApiKey: current.openRouterApiKey || initialSettings?.openRouterApiKey || '',
+  }))
+
   const connectBrowser = async (freeOnly = false) => {
     if (!api) return
     const id = ++request.current
@@ -299,6 +299,7 @@ export function AISetupForm({
       if (!mounted.current || id !== request.current) return
       if (!connected.ok || !connected.credentialId) {
         browserPending.current = false
+        dropBrowserCredential()
         setResult({ ok: false, errorCode: connected.errorCode || 'CONNECTION_FAILED' })
         return
       }
@@ -323,6 +324,7 @@ export function AISetupForm({
     request.current += 1
     browserPending.current = false
     void api?.cancelOpenRouter()
+    dropBrowserCredential()
     setBusy(null)
     setResult({ ok: false, errorCode: 'CONNECTION_CANCELLED' })
   }
@@ -519,7 +521,7 @@ export function AISetupForm({
               type="password"
               autoComplete="off"
               value={values.googleApiKey}
-              onChange={(event) => change({ googleApiKey: event.target.value })}
+              onChange={(event) => change({ googleApiKey: replaceMaskedKey(values.googleApiKey, event.target.value) })}
               placeholder={t('onboarding.provider.keyLabel')}
             />
             <a
@@ -571,7 +573,7 @@ export function AISetupForm({
                   type="password"
                   autoComplete="off"
                   value={values.openRouterApiKey}
-                  onChange={(event) => change({ openRouterApiKey: event.target.value })}
+                  onChange={(event) => change({ openRouterApiKey: replaceMaskedKey(values.openRouterApiKey, event.target.value) })}
                 />
               </div>
             </details>
@@ -584,7 +586,7 @@ export function AISetupForm({
               type="password"
               autoComplete="off"
               value={values.deepSeekApiKey}
-              onChange={(event) => change({ deepSeekApiKey: event.target.value })}
+              onChange={(event) => change({ deepSeekApiKey: replaceMaskedKey(values.deepSeekApiKey, event.target.value) })}
               placeholder="sk-…"
             />
             <a
@@ -627,7 +629,7 @@ export function AISetupForm({
               type="password"
               autoComplete="off"
               value={values.customProviderApiKey}
-              onChange={(event) => change({ customProviderApiKey: event.target.value })}
+              onChange={(event) => change({ customProviderApiKey: replaceMaskedKey(values.customProviderApiKey, event.target.value) })}
               placeholder={t('settings.advisor.optional')}
             />
           </>
@@ -857,7 +859,7 @@ export function AISetupForm({
                   ? t(
                       `settings.aiSetup.${result.errorCode === 'CONNECTION_CANCELLED' ? 'cancelled' : result.errorCode === 'CONNECTION_TIMEOUT' ? 'browserTimeout' : 'browserFailed'}`
                     )
-                  : t(`chat.errors.${errorKey}`, { provider: names[provider] })}
+                  : t(`chat.errors.${errorKey}`, { provider: getAdvisorProviderName(provider, t) })}
           </p>
           {geminiQuotaUnavailable && (
             <div className="space-y-2">

@@ -47,15 +47,18 @@ function rawHttpRequest({ port, method = 'GET', path = '/', host }) {
   })
 }
 
-test('discord IPC handlers do not expose dead discord:get-tokens channel', () => {
+test('discord IPC handlers cancel sign-in and do not expose dead discord:get-tokens channel', async () => {
+  let cancelled = 0
   const handlers = new Map()
   registerDiscordIpcHandlers({
     ipcMain: { handle: (channel, fn) => handlers.set(channel, fn) },
     validateSender: () => {},
-    discordOAuth: {},
+    discordOAuth: { cancel: () => { cancelled += 1 } },
     discordRelay: {},
   })
   assert.equal(handlers.has('discord:get-tokens'), false)
+  await handlers.get('discord:cancel-connect')({})
+  assert.equal(cancelled, 1)
   assert.equal(handlers.has('discord:connect'), true)
   assert.equal(handlers.has('discord:status'), true)
 })
@@ -743,6 +746,19 @@ test('Discord relay delivers /ask replies across same-user reconnect, drops for 
   assert.equal(sessionCalls, 2)
   assert.equal(retrySockets.length, 1)
   retryingRelay.disconnectFromDiscordRelay()
+
+  // A refusal that a retry cannot fix is shown instead of leaving Retry silent.
+  const refusedRelay = createDiscordRelay({
+    relayUrl: 'https://relay.example',
+    getMainWindow: () => ({ isDestroyed: () => false, webContents: { send: () => {} } }),
+    callBackendApiOrThrow: async () => ({ text: 'ok' }),
+    getDiscordTokens: async () => ({ accessToken: 'tok-3', userId: 'u-3' }),
+    ensureValidTokens: async () => ({ accessToken: 'tok-3', userId: 'u-3' }),
+    WebSocketImpl: RetrySocket,
+    fetchImpl: async () => ({ ok: false, status: 403, headers: new Headers() }),
+  })
+  assert.equal((await refusedRelay.connectFromStoredTokens()).success, false)
+  assert.equal(refusedRelay.getDiscordRelayConnectionState().state, 'error')
 })
 
 test('Discord relay refreshes the Discord token once on a /relay/session 401 and asks for re-auth if it is still rejected', async () => {

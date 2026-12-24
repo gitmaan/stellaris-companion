@@ -25,6 +25,8 @@ export default function ChronicleInfoPanel({
 }: ChronicleInfoPanelProps) {
   const { t } = useTranslation()
   const [customInstructions, setCustomInstructions] = useState('')
+  const [loadState, setLoadState] = useState<'loading' | 'ready' | 'failed'>('loading')
+  const [loadAttempt, setLoadAttempt] = useState(0)
   const [saving, setSaving] = useState(false)
   const [saveResult, setSaveResult] = useState<{ ok: boolean; message: string } | null>(null)
   const editedSinceOpen = useRef(false)
@@ -44,6 +46,7 @@ export default function ChronicleInfoPanel({
     setSaving(false)
     editedSinceOpen.current = false
     setCustomInstructions('')
+    setLoadState('loading')
     if (!isOpen || !selectedSaveId) return
     const requestId = requestIdRef.current
     const targetSaveId = selectedSaveId
@@ -58,10 +61,11 @@ export default function ChronicleInfoPanel({
         ) {
           return
         }
-        if (res && typeof res === 'object' && 'ok' in res && res.ok) {
+        if (res && typeof res === 'object' && 'ok' in res && res.ok && !res.data.error) {
           setCustomInstructions((res.data.custom_instructions || '') as string)
+          setLoadState('ready')
         } else {
-          setCustomInstructions('')
+          setLoadState('failed')
         }
       } catch {
         if (
@@ -69,13 +73,13 @@ export default function ChronicleInfoPanel({
           && activeSaveIdRef.current === targetSaveId
           && !editedSinceOpen.current
         ) {
-          setCustomInstructions('')
+          setLoadState('failed')
         }
       }
     }
 
     void load()
-  }, [isOpen, selectedSaveId])
+  }, [isOpen, selectedSaveId, loadAttempt])
 
   const handleApply = async () => {
     if (!selectedSaveId || !window.electronAPI?.backend?.setChronicleCustom) return
@@ -111,6 +115,8 @@ export default function ChronicleInfoPanel({
   }
 
   const hasSave = !!selectedSaveId
+  // Applying before the saved instructions arrive would replace them.
+  const canEdit = hasSave && loadState === 'ready' && !saving
 
   return (
     <Modal open={isOpen} onClose={onClose} placement="right" label={t('chronicle.narrator.title')} className="w-full">
@@ -159,11 +165,11 @@ export default function ChronicleInfoPanel({
                     aria-label={t('chronicle.narrator.instructions')}
                     maxLength={500}
                     rows={4}
-                    disabled={!hasSave || saving}
+                    disabled={!canEdit}
                     className="w-full px-4 py-3 border border-border rounded-md bg-bg-primary/50 text-text-primary text-sm font-sans outline-none transition-all duration-200 focus:border-accent-cyan/50 focus:shadow-glow-sm placeholder:text-text-secondary/60 resize-none disabled:opacity-60 disabled:cursor-not-allowed"
                   />
 
-                  {!customInstructions && (
+                  {!customInstructions && loadState !== 'failed' && (
                     <div className="mt-3">
                       <p className="text-[11px] text-text-secondary uppercase tracking-wider mb-2">{t('chronicle.narrator.tryStyle')}</p>
                       <div className="flex flex-wrap gap-1.5">
@@ -173,7 +179,7 @@ export default function ChronicleInfoPanel({
                             <button
                               key={exampleKey}
                               type="button"
-                              disabled={!hasSave || saving}
+                              disabled={!canEdit}
                               onClick={() => editInstructions(example)}
                               className="px-2.5 py-1.5 text-xs text-text-secondary border border-border/60 rounded bg-bg-primary/30 hover:text-accent-cyan hover:border-accent-cyan/40 hover:bg-accent-cyan/5 transition-all duration-150 text-left disabled:opacity-40 disabled:cursor-not-allowed"
                             >
@@ -189,9 +195,9 @@ export default function ChronicleInfoPanel({
                     <button
                       type="button"
                       onClick={handleApply}
-                      disabled={!hasSave || saving}
+                      disabled={!canEdit}
                       className={`py-2 px-4 border rounded-md text-xs font-semibold uppercase tracking-wider cursor-pointer transition-all duration-200 ${
-                        hasSave && !saving
+                        canEdit
                           ? 'bg-accent-cyan/20 border-accent-cyan/50 text-accent-cyan hover:bg-accent-cyan/30 hover:shadow-glow-sm'
                           : 'bg-bg-tertiary/50 border-border text-text-secondary opacity-50 cursor-not-allowed'
                       }`}
@@ -199,6 +205,13 @@ export default function ChronicleInfoPanel({
                       {saving ? t('chronicle.narrator.applying') : t('chronicle.narrator.apply')}
                     </button>
                   </div>
+
+                  {hasSave && loadState === 'failed' && (
+                    <div role="alert" className="mt-3 flex flex-wrap items-center gap-3 rounded border border-accent-red/30 bg-accent-red/10 px-3 py-2 text-xs text-accent-red">
+                      <span>{t('chronicle.narrator.loadError')}</span>
+                      <button type="button" className="underline" onClick={() => setLoadAttempt(attempt => attempt + 1)}>{t('common.retry')}</button>
+                    </div>
+                  )}
 
                   {saveResult && (
                     <div

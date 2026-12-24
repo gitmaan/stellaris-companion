@@ -912,7 +912,7 @@ function ChatPage({
       return
     }
 
-    if (advisorConfigured === false || historyError) {
+    if (advisorConfigured === false) {
       lastConsumedPromptIdRef.current = pendingPrompt.id
       onPendingPromptConsumed?.()
       return
@@ -945,7 +945,6 @@ function ChatPage({
     pendingPrompt,
     isActive,
     advisorConfigured,
-    historyError,
     viewingEarlier,
     activeCampaignId,
     conversationId,

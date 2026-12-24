@@ -3,6 +3,7 @@ import Modal from './Modal'
 import { useTranslation } from 'react-i18next'
 import type { ChronicleResponse } from '../hooks/useBackend'
 import { normalizeResolvedLanguage } from '../hooks/useSettings'
+import { publishingErrorText } from '../lib/publishingErrors'
 import type {
   ChroniclePublicStory,
   ChroniclePublicationPayload,
@@ -92,6 +93,7 @@ function ChroniclePublishDialog({
   const [receipt, setReceipt] = useState<ChroniclePublicationReceipt | null>(null)
   const [loadingStatus, setLoadingStatus] = useState(true)
   const statusSequence = useRef(0)
+  const titleEdited = useRef(false)
   const [statusReady, setStatusReady] = useState(false)
   const [eraSelection, setEraSelection] = useState<boolean | null>(null)
   const [preview, setPreview] = useState<{
@@ -106,6 +108,8 @@ function ChroniclePublishDialog({
   const [error, setError] = useState<string | null>(null)
   const [syncWarning, setSyncWarning] = useState<string | null>(null)
 
+  const errorText = useCallback((error: { code?: string; message: string }) => publishingErrorText(error, t), [t])
+
   const loadStatus = useCallback(async (localOnly = true) => {
     const sequence = ++statusSequence.current
     setStatusReady(false)
@@ -119,18 +123,19 @@ function ChroniclePublishDialog({
       const result = await window.electronAPI.chroniclePublishing.status(saveId, localOnly)
       if (sequence !== statusSequence.current) return
       if (!result.ok) {
-        setError(result.error.message)
+        setError(errorText(result.error))
         return
       }
       setStatusReady(true)
-      setSyncWarning(result.data.syncWarning || null)
+      setSyncWarning(result.data.syncWarning
+        ? errorText({ code: result.data.syncWarningCode, message: result.data.syncWarning }) : null)
       const nextReceipt = result.data.receipt || null
       setReceipt(nextReceipt)
       if (nextReceipt) {
-        setTitle(nextReceipt.title || defaultTitle)
+        if (!titleEdited.current) setTitle(nextReceipt.title || defaultTitle)
         setVisibility(nextReceipt.visibility)
       } else {
-        setTitle(defaultTitle)
+        if (!titleEdited.current) setTitle(defaultTitle)
         setVisibility('discoverable')
       }
     } catch {
@@ -138,10 +143,11 @@ function ChroniclePublishDialog({
     } finally {
       if (sequence === statusSequence.current) setLoadingStatus(false)
     }
-  }, [defaultTitle, saveId, t])
+  }, [defaultTitle, errorText, saveId, t])
 
   useEffect(() => {
     if (!isOpen) return
+    titleEdited.current = false
     setConfirmRemove(false)
     setCopied(false)
     setError(null)
@@ -214,14 +220,17 @@ function ChroniclePublishDialog({
         document: story.document,
       })
       if (!result.ok) {
-        setError(result.error.message)
+        setError(errorText(result.error))
         if (result.error.code === 'revision_conflict') {
+          // Show the newer story as it stands before anything replaces it.
+          titleEdited.current = false
           await loadStatus(false)
-          setError(result.error.message)
+          setError(errorText(result.error))
         }
         return
       }
       setReceipt(result.data)
+      titleEdited.current = false
       setTitle(result.data.title || title)
       setVisibility(result.data.visibility)
       setCopied(false)
@@ -258,10 +267,11 @@ function ChroniclePublishDialog({
     try {
       const result = await window.electronAPI.chroniclePublishing.delete(saveId)
       if (!result.ok) {
-        setError(result.error.message)
+        setError(errorText(result.error))
         return
       }
       setReceipt(null)
+      titleEdited.current = false
       setTitle(defaultTitle)
       setVisibility('discoverable')
       setConfirmRemove(false)
@@ -338,7 +348,7 @@ function ChroniclePublishDialog({
                     <input
                       id="chronicle-publication-title"
                       value={title}
-                      onChange={(event) => setTitle(event.target.value.slice(0, 120))}
+                      onChange={(event) => { titleEdited.current = true; setTitle(event.target.value.slice(0, 120)) }}
                       disabled={submitting || removing}
                       maxLength={120}
                       className="w-full rounded-md border border-border bg-bg-tertiary px-3 py-2.5 text-sm text-text-primary focus:outline-none focus:border-accent-cyan/60"

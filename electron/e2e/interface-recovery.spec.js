@@ -1,0 +1,186 @@
+const fs = require('fs/promises')
+const os = require('os')
+const path = require('path')
+const { test, expect, _electron: electron } = require('@playwright/test')
+const { createMockChronicleBackend } = require('./helpers/mockBackend')
+const { getElectronLaunchArgs } = require('./helpers/electronLaunch')
+const { openChapterNavigation } = require('./helpers/chronicleNavigation')
+const en = require('../renderer/i18n/locales/en/common.json')
+const de = require('../renderer/i18n/locales/de/common.json')
+
+const chapter = {
+  id: 'chapter-1', number: 1, title: 'The Long War', start_date: '2200.01.01', end_date: '2210.01.01', summary: '',
+  is_finalized: true, context_stale: false, can_regenerate: true,
+  narrative: 'The fleets gathered.\n\n=== THE WAR IS OVER ===\n\n> "We won\'t kneel."\n> — Admiral Kira',
+}
+
+async function withApp(backend, run) {
+  const port = await backend.start()
+  const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'stellaris-interface-'))
+  let app
+  try {
+    app = await electron.launch({
+      args: getElectronLaunchArgs(path.resolve(__dirname, '../main.js')),
+      env: { ...process.env, NODE_ENV: 'test', E2E: '1', E2E_ONBOARDING_COMPLETE: '1', E2E_BACKEND_CONFIGURED: '1', E2E_SKIP_BACKEND_AUTOSTART: '1', E2E_FAKE_SECURE_STORAGE: '1', E2E_HEALTH_CHECK_INTERVAL_MS: '200', E2E_USER_DATA_DIR: profile, STELLARIS_API_PORT: String(port), STELLARIS_API_TOKEN: 'interface-test' },
+    })
+    const page = await app.firstWindow()
+    await page.waitForLoadState('domcontentloaded')
+    await page.evaluate(() => window.electronAPI.saveSettings({ chronicleRefreshMode: 'manual' }))
+    await page.reload()
+    await expect(page.locator('#page-chat textarea')).toBeEnabled()
+    await run(page, app)
+  } finally {
+    if (app) await app.close()
+    await backend.stop()
+    await fs.rm(profile, { recursive: true, force: true })
+  }
+}
+
+const open = (page, tab) => page.locator(`button[aria-controls="page-${tab}"]`).click()
+const send = (app, channel, payload) => app.evaluate(({ BrowserWindow }, [channel, payload]) => {
+  BrowserWindow.getAllWindows()[0].webContents.send(channel, payload)
+}, [channel, payload])
+
+test('Chronicle keeps the open story and a chapter draft while the archive changes', async () => {
+  const backend = createMockChronicleBackend({
+    chapters: [chapter],
+    campaigns: [
+      { saveId: 'save-1', empireName: 'United Nations of Earth', current: true, hasChronicle: true, snapshotCount: 3, eventCount: 2 },
+      { saveId: 'save-2', empireName: 'Tzynn Empire', current: false, hasChronicle: false, snapshotCount: 1, eventCount: 0 },
+    ],
+  })
+  await withApp(backend, async page => {
+    await open(page, 'chronicle')
+    const block = page.locator('#chapter-1')
+    await expect(block).toBeVisible()
+
+    // Choosing the campaign that is already open must not blank the story.
+    await openChapterNavigation(page)
+    await page.locator('[aria-haspopup="listbox"]').click()
+    await page.getByRole('option', { name: /United Nations of Earth/ }).click()
+    await expect(block).toBeVisible()
+
+    // Another part of the archive changes during an edit. The save still works.
+    const text = page.getByRole('textbox', { name: en.continuity.chapterText, exact: true })
+    const save = page.getByRole('button', { name: en.continuity.saveChanges, exact: true })
+    const edit = async () => {
+      await block.locator('summary').click()
+      await block.getByRole('button', { name: en.continuity.editText, exact: true }).click()
+    }
+    const reload = async () => {
+      const loaded = page.waitForFunction(() => window.electronAPI.backend.cachedChronicle('save-1', 'en').then(() => true))
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+      await loaded
+    }
+    await edit()
+    await text.fill(`Edited opening.\n\n${chapter.narrative}`)
+    backend.changeArchive()
+    await page.waitForTimeout(2100) // Focus refreshes are limited to one every two seconds.
+    await reload()
+    await save.click()
+    await expect(block.getByText('Edited opening.')).toBeVisible()
+
+    // Quotes and declarations keep their formatting once a chapter is plain text.
+    await expect(block.locator('.chronicle-declaration')).toHaveText('THE WAR IS OVER')
+    await expect(block.locator('.chronicle-quote')).toContainText("We won't kneel.")
+    await expect(block.locator('.chronicle-quote footer')).toHaveText('— Admiral Kira')
+    await expect(block.locator('.chronicle-narrative')).not.toContainText('===')
+
+    // A change to this chapter is still a conflict, and the draft stays.
+    await edit()
+    await text.fill('My draft.')
+    backend.changeArchive(chapters => { chapters[0].narrative = 'Changed elsewhere.' })
+    await page.waitForTimeout(2100)
+    await reload()
+    await save.click()
+    await expect(page.getByText(en.continuity.editConflict)).toBeVisible()
+    await expect(text).toHaveValue('My draft.')
+  })
+})
+
+test('Story style cannot overwrite instructions that failed to load', async () => {
+  const backend = createMockChronicleBackend({ chapters: [chapter], chronicleCustomInstructions: { 'save-1': 'Dry and formal' } })
+  backend.setChronicleCustomError(true)
+  await withApp(backend, async page => {
+    await open(page, 'chronicle')
+    await expect(page.locator('#chapter-1')).toBeVisible()
+    const navigation = await openChapterNavigation(page)
+    await navigation.getByRole('button', { name: en.chronicle.sidebar.storyStyle }).click()
+    const panel = page.getByRole('dialog', { name: en.chronicle.narrator.title })
+    await expect(panel.getByText(en.chronicle.narrator.loadError)).toBeVisible()
+    await expect(panel.getByRole('button', { name: en.chronicle.narrator.apply, exact: true })).toBeDisabled()
+    backend.setChronicleCustomError(false)
+    await panel.getByRole('button', { name: en.common.retry, exact: true }).click()
+    await expect(panel.getByRole('textbox')).toHaveValue('Dry and formal')
+    await expect(panel.getByRole('button', { name: en.chronicle.narrator.apply, exact: true })).toBeEnabled()
+  })
+})
+
+test('Campaign Insights translates the monthly unit', async () => {
+  await withApp(createMockChronicleBackend({ chapters: [chapter] }), async page => {
+    await page.evaluate(() => window.electronAPI.saveSettings({ language: 'de' }))
+    await page.reload()
+    await open(page, 'chronicle')
+    await expect(page.locator('#chapter-1')).toBeVisible()
+    const navigation = await openChapterNavigation(page)
+    await navigation.getByRole('button', { name: de.insights.openButton }).click()
+    await expect(page.getByRole('dialog').getByText(de.insights.perMonth, { exact: true }).first()).toBeVisible()
+  })
+})
+
+test('Later hides an update until it is ready, and a failed check keeps Install', async () => {
+  await withApp(createMockChronicleBackend(), async (page, app) => {
+    const dialog = page.getByRole('dialog', { name: en.update.title })
+    const later = dialog.getByRole('button', { name: en.common.later, exact: true })
+    await send(app, 'update-available', { version: '9.9.9' })
+    await later.click()
+    await send(app, 'update-download-progress', 40)
+    await page.waitForTimeout(400)
+    await expect(dialog).toHaveCount(0)
+
+    await send(app, 'update-downloaded', { version: '9.9.9' })
+    await expect(dialog).toBeVisible()
+    await send(app, 'update-error', 'net::ERR_INTERNET_DISCONNECTED')
+    await page.waitForTimeout(400)
+    await expect(dialog.getByRole('button', { name: en.update.installRestart })).toBeEnabled()
+    await expect(dialog).not.toContainText('ERR_INTERNET')
+
+    // The hourly check reports the same version again.
+    await later.click()
+    await send(app, 'update-available', { version: '9.9.9' })
+    await send(app, 'update-downloaded', { version: '9.9.9' })
+    await page.waitForTimeout(400)
+    await expect(dialog).toHaveCount(0)
+    await send(app, 'update-available', { version: '9.9.10' })
+    await expect(dialog).toBeVisible()
+  })
+})
+
+test('Settings follows zoom shortcuts, cancels Discord sign-in and keeps an unsent report', async () => {
+  await withApp(createMockChronicleBackend(), async (page, app) => {
+    await open(page, 'settings')
+    const textSize = page.getByLabel(en.settings.textSize, { exact: true })
+    await expect(textSize).toHaveValue('1')
+    await app.evaluate(({ BrowserWindow, shell }) => {
+      shell.openExternal = async () => {}
+      BrowserWindow.getAllWindows()[0].webContents.emit('before-input-event', { preventDefault() {} }, { type: 'keyDown', key: '=', control: true, meta: true })
+    })
+    await expect(textSize).toHaveValue('1.1')
+
+    await page.locator('#page-settings details summary').filter({ hasText: en.settings.moreSettings.title }).click()
+    const discord = page.locator('#communications')
+    await discord.getByRole('button', { name: en.settings.discord.connect, exact: true }).click()
+    await expect(discord.getByRole('button', { name: en.common.cancel, exact: true })).toBeVisible()
+    await discord.getByRole('button', { name: en.common.cancel, exact: true }).click()
+    await expect(discord.getByRole('button', { name: en.settings.discord.connect, exact: true })).toBeEnabled()
+
+    const report = page.locator('#diagnostics').getByRole('button', { name: en.common.reportIssue, exact: true })
+    await report.click()
+    const description = page.getByPlaceholder(en.report.descriptionPlaceholder)
+    await description.fill('The fleet total looks wrong.')
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await report.click()
+    await expect(description).toHaveValue('The fleet total looks wrong.')
+  })
+})

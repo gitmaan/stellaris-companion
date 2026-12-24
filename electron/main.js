@@ -1051,9 +1051,17 @@ function stepUiScale(direction) {
   const safeCurrentIndex = currentIndex === -1 ? 0 : currentIndex
   const nextIndex = Math.max(0, Math.min(UI_SCALE_PRESETS.length - 1, safeCurrentIndex + direction))
   const nextScale = UI_SCALE_PRESETS[nextIndex]
-  store.set('uiScale', nextScale)
-  applyUiScaleToWindow()
+  setUiScaleFromShortcut(nextScale)
   return nextScale
+}
+
+// Settings stays open while a shortcut changes the text size, so tell it.
+function setUiScaleFromShortcut(scale) {
+  store.set('uiScale', scale)
+  applyUiScaleToWindow()
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('window-ui-scale-changed', scale)
+  }
 }
 
 /**
@@ -1878,8 +1886,7 @@ function createWindow() {
 
     if (key === '0') {
       event.preventDefault()
-      store.set('uiScale', DEFAULT_UI_SCALE)
-      applyUiScaleToWindow()
+      setUiScaleFromShortcut(DEFAULT_UI_SCALE)
     }
   })
 
