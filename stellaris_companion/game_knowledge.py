@@ -158,7 +158,7 @@ _SEARCH_ALIASES: dict[str, tuple[str, ...]] = {
     "directive": ("ideology", "willpower", "gestalt", "policy"),
     "religion": ("ideology", "willpower", "spiritualist"),
     "instinct": ("ideology", "willpower", "hive"),
-    "envoy": ("force", "willpower", "ideology", "diplomacy"),
+    "envoy": ("diplomacy",),
     "willpower": ("ideology", "force", "tenet", "hall"),
     "hall": ("galactic", "ideology", "willpower", "reach"),
     "culture": ("worker", "unity", "monument", "memorial"),

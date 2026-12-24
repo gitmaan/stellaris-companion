@@ -385,6 +385,25 @@ def test_generic_war_question_is_not_crowded_out_by_ideology_rules():
     assert "**Unification Perk:**" not in prompt
 
 
+@pytest.mark.parametrize(
+    "question",
+    ["Where should I assign my envoys?", "Should I use an envoy to improve relations?"],
+)
+def test_ordinary_envoy_question_gets_diplomacy_not_willpower_rules(question):
+    prompt = build_game_knowledge_prompt("4.6.2", purpose="advisor", topics=question)
+
+    assert "### Diplomacy and Subjugation" in prompt
+    assert "### Ideologies and Willpower" not in prompt
+    assert "### Ideology and Civic Updates" not in prompt
+
+
+def test_cultural_envoy_question_still_gets_the_force_of_will_rule():
+    prompt = build_game_knowledge_prompt(
+        "4.6.2", purpose="advisor", topics="How do Cultural Envoys work?"
+    )
+    assert "**Cultural Envoys:**" in prompt
+
+
 def test_462_replaces_only_the_force_of_will_eligibility_rule():
     before = load_game_knowledge("4.6.1").content or ""
     after = load_game_knowledge("4.6.2").content or ""
