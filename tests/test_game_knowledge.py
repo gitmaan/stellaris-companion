@@ -204,12 +204,12 @@ def test_cygnus_boundary_stays_safe_when_snapshot_resources_are_missing(tmp_path
 
 
 def test_unknown_newer_release_still_does_not_receive_old_mechanics():
-    knowledge = load_game_knowledge("v4.6.0")
-    prompt = build_game_knowledge_prompt("v4.6.0", purpose="advisor")
+    knowledge = load_game_knowledge("v4.7.0")
+    prompt = build_game_knowledge_prompt("v4.7.0", purpose="advisor")
 
     assert knowledge.status == "unsupported_newer"
     assert knowledge.content is None
-    assert "No verified mechanics pack covers v4.6.0" in prompt
+    assert "No verified mechanics pack covers v4.7.0" in prompt
 
 
 def test_chronicle_prompt_keeps_mechanics_subordinate_to_recorded_evidence():
@@ -294,11 +294,106 @@ def test_452_rules_are_version_gated_and_remain_partial(version):
     assert knowledge.status == "partial"
     assert knowledge.notes_only is True
     assert ("-50% Specialist Job Efficiency" in knowledge.content) == (version >= "4.5.2")
+    assert ("Betharian Processing" in knowledge.content) == (version >= "4.5.3")
+    assert ("summed rather than multiplied" in knowledge.content) == (version >= "4.5.3")
     assert (
         knowledge.loaded_through
-        == {"4.5.0": "4.5", "4.5.1": "4.5.1", "4.5.2": "4.5.2", "4.5.3": "4.5.2"}[version]
+        == {"4.5.0": "4.5", "4.5.1": "4.5.1", "4.5.2": "4.5.2", "4.5.3": "4.5.3"}[version]
     )
     assert "A normal Anchorage adds 5 Naval Capacity" not in knowledge.content
+
+
+@pytest.mark.parametrize(
+    ("version", "expected_loaded", "expect_461", "expect_462"),
+    [
+        ("Corona Borealis v4.6.0", "4.6", False, False),
+        ("Corona Borealis v4.6.1", "4.6.1", True, False),
+        ("Corona Borealis v4.6.2", "4.6.2", True, True),
+        ("Corona Borealis v4.6.3", "4.6.2", True, True),
+    ],
+)
+def test_corona_borealis_and_willpower_rules_extend_cygnus_without_pegasus(
+    version, expected_loaded, expect_461, expect_462
+):
+    knowledge = load_game_knowledge(version)
+    prompt = build_game_knowledge_prompt(version, purpose="chronicle")
+
+    assert knowledge.status == "partial"
+    assert knowledge.notes_only is True
+    assert knowledge.loaded_through == expected_loaded
+    assert "Founding an Ideology" in (knowledge.content or "")
+    assert "Pop Groups" in (knowledge.content or "")
+    assert ("1,125 points" in (knowledge.content or "")) is expect_461
+    assert ("75% Ideological Strength" in (knowledge.content or "")) is expect_461
+    assert ("Install Cryo-Pods" in (knowledge.content or "")) is expect_461
+    assert ("Automatically Sell Surpluses" in (knowledge.content or "")) is expect_462
+    assert "A normal Anchorage adds 5 Naval Capacity" not in (knowledge.content or "")
+    assert f"verified through {expected_loaded}" in prompt
+
+
+@pytest.mark.parametrize(
+    ("question", "expected_text"),
+    [
+        ("How do Ideologies and Galactic Halls spread?", "Ideological Reach"),
+        ("How do I unlock the 5th council seat?", "Galactic Administration"),
+        (
+            "Do Autochthon Monuments still skip Culture Workers?",
+            "Culture Worker jobs have returned",
+        ),
+        ("How does docked ship repair work now?", "Hull and Armor Regen Speed"),
+        ("How do Arkship Cryo-Pods work?", "1,500 Alloys"),
+    ],
+)
+def test_corona_borealis_questions_retrieve_expected_sections(question, expected_text):
+    prompt = build_game_knowledge_prompt(
+        "Corona Borealis v4.6.1",
+        purpose="advisor",
+        topics=question,
+    )
+
+    assert expected_text in prompt
+    assert "Only the listed mechanics changes are verified through 4.6.1" in prompt
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "My energy stockpile is full. Am I wasting income?",
+        "What does the surplus policy do?",
+    ],
+)
+def test_462_surplus_policy_reaches_full_stockpile_questions(question):
+    kwargs = {"purpose": "advisor", "topics": question}
+    assert "Automatically Sell Surpluses" in build_game_knowledge_prompt("4.6.2", **kwargs)
+    assert "Automatically Sell Surpluses" not in build_game_knowledge_prompt("4.6.1", **kwargs)
+
+
+def test_462_authoritarian_force_of_will_question_gets_the_current_rule():
+    prompt = build_game_knowledge_prompt(
+        "4.6.2",
+        purpose="advisor",
+        topics="Can my authoritarian empire take Force of Will?",
+    )
+    assert "Authoritarian Ideologies are eligible" in prompt
+
+
+def test_generic_war_question_is_not_crowded_out_by_ideology_rules():
+    prompt = build_game_knowledge_prompt(
+        "4.6.2", purpose="advisor", topics="How should I prepare my fleet for war?"
+    )
+    assert "**Fleet Doctrine:**" in prompt
+    assert "**Unification Perk:**" not in prompt
+
+
+def test_462_replaces_only_the_force_of_will_eligibility_rule():
+    before = load_game_knowledge("4.6.1").content or ""
+    after = load_game_knowledge("4.6.2").content or ""
+
+    assert "not Militarist, Authoritarian, or Xenophobe" in before
+    assert "not Militarist, Authoritarian, or Xenophobe" not in after
+    assert "Authoritarian Ideologies are eligible" in after
+    assert after.count("**Force of Will Eligibility:**") == 1
+    assert "**Force of Will Victory:**" in after
 
 
 @pytest.mark.parametrize("version", ["4.5.1", "4.5.2"])
