@@ -170,8 +170,8 @@ GAME_TERMS: dict[str, tuple[str, str, str, str, str, str]] = {
     "disengage": (
         "ruckzug*|zieh* sich zuruck|abkoppel*|loslos*|sich zuruckzieh*|losen sich|sich losen|entkomm*|absetz*|disengag*|ziehen sich|zieht sich|zuruckzieh*|flieh*|flucht|fluchten",
         "desengag*|desengager|se retir*|retraite*|decroch*|se replie*|fuient|fuir|fuite",
-        "desenganch*|retir*|se desacopl*|desvincul*|se separan|huyen|huir|huye",
-        "desengaj*|retir*|recuam|recuar|recuo|se desvincul*|fogem|fugir|foge",
+        "desenganch*|retira|retiran|retiram|retirar|retirarse|retirad*|se desacopl*|desvincul*|se separan|huyen|huir|huye",
+        "desengaj*|retira|retiran|retiram|retirar|retirarse|retirad*|recuam|recuar|recuo|se desvincul*|fogem|fugir|foge",
         "離脱|撤退|戦線離脱|逃げ",
         "脱离|撤退|脱战|撤离|逃跑|逃离",
     ),
@@ -288,6 +288,75 @@ GAME_TERMS: dict[str, tuple[str, str, str, str, str, str]] = {
         "casus belli",
         "開戦事由",
         "宣战理由",
+    ),
+    "command limit": (
+        "kommandolimit*|befehlslimit*|kommandogrenze*|kommandokapazitat*|flottengrossenlimit*",
+        "limite* de commandement|capacite* de commandement",
+        "limite* de mando|limite* de comando|capacidad* de mando",
+        "limite* de comando|capacidade* de comando",
+        "指揮上限|指揮限界|コマンド上限|コマンドリミット",
+        "指挥上限|指挥限制|统率上限",
+    ),
+    "civilian": (
+        "zivilist*|zivilbevolkerung*",
+        "civil|civils",
+        "civil|civiles",
+        "civil|civis",
+        "民間人|市民",
+        "平民",
+    ),
+    "revolt": (
+        "revolt*|aufstand*|rebell*",
+        "revolte*|rebellion*|souleve*",
+        "revuelta*|rebelion*|sublevacion*",
+        "revolta*|rebeliao|rebelioes",
+        "反乱|暴動",
+        "叛乱|起义|暴动|叛变",
+    ),
+    "corvette": ("korvette*", "corvette*", "corbeta*", "corveta*", "コルベット", "护卫舰"),
+    "destroyer": (
+        "zerstorer*",
+        "destroyer*",
+        "destructor*",
+        "destroier*|contratorpedeiro*",
+        "駆逐艦",
+        "驱逐舰",
+    ),
+    "cruiser": ("kreuzer*", "croiseur*", "crucero*", "cruzador*", "巡洋艦", "巡洋舰"),
+    "battleship": ("schlachtschiff*", "cuirasse*", "acorazado*", "encouracado*", "戦艦", "战列舰"),
+    "module": (
+        "modul|module|modulen",
+        "module|modules",
+        "modulo|modulos",
+        "modulo|modulos",
+        "モジュール",
+        "模块",
+    ),
+    "fortress": ("festung*", "forteresse*", "fortaleza*", "fortaleza*", "要塞", "要塞"),
+    "status quo": (
+        "status quo",
+        "status quo",
+        "status quo",
+        "status quo",
+        "現状維持",
+        "维持现状|现状和平",
+    ),
+    "claim": (
+        "anspruch*|anspruche*",
+        "revendi*",
+        "reclamacion*|reclamo*|reivindic*",
+        "reivindic*",
+        "請求権|領有権",
+        "宣称",
+    ),
+    "enemy": ("feind*|gegner*", "ennemi*", "enemig*", "inimig*", "敵", "敌人|敌方|敌国"),
+    "total war": (
+        "totaler krieg|totale* krieg*",
+        "guerre* totale*",
+        "guerra* total*",
+        "guerra* tota*",
+        "総力戦|全面戦争",
+        "全面战争",
     ),
     # Economy
     "trade": (
@@ -430,7 +499,7 @@ GAME_TERMS: dict[str, tuple[str, str, str, str, str, str]] = {
         "kost*|*kosten*",
         "cout*",
         "cuesta|cuestan|coste|costes|costo*",
-        "custo*|custa|custam",
+        "custo|custos|custa|custam",
         "コスト|費用|かかる|必要な影響力",
         "成本|花费|消耗|需要多少影响力|要多少影响力|花多少",
     ),
@@ -649,7 +718,7 @@ GAME_TERMS: dict[str, tuple[str, str, str, str, str, str]] = {
     "stability": (
         "*stabilitat*|instabil*",
         "stabilite|instab*",
-        "estabilidad|inestab*|inestable*|estable*",
+        "estabilidad|inestab*|inestable*|estable|estables|estabiliz*",
         "estabilidade|instav*|estav*",
         "安定度|安定性|安定",
         "稳定度|稳定性|稳定|动荡|不稳",
@@ -946,7 +1015,7 @@ GAME_TERMS: dict[str, tuple[str, str, str, str, str, str]] = {
         "自动化|自动",
     ),
     "explore": (
-        "erkund*|erforsch*|explor*",
+        "erkund*|explor*",
         "explor*",
         "explor*",
         "explor*",
@@ -998,7 +1067,7 @@ GAME_TERMS: dict[str, tuple[str, str, str, str, str, str]] = {
         "*errungenschaft*|erfolge",
         "succes",
         "logro|logros",
-        "conquista|conquistas",
+        "conquistas",
         "実績",
         "成就",
     ),
@@ -1128,7 +1197,7 @@ GAME_TERMS: dict[str, tuple[str, str, str, str, str, str]] = {
     ),
     "culture": ("kultur*", "cultur*", "cultur*", "cultur*", "文化", "文化"),
     "council": (
-        "rat|rats|rates|reichsrat*|regierungsrat*|ratssitz*|ratsmitglied*",
+        "rat|reichsrat*|regierungsrat*|ratssitz*|ratsmitglied*",
         "conseil|conseils|conseiller*",
         "consejo*|consejero*",
         "conselho*|conselheir*",
@@ -1143,7 +1212,7 @@ GAME_TERMS: dict[str, tuple[str, str, str, str, str, str]] = {
         "評議会の席|評議会席|評議会の議席|評議会議席|評議会の枠|評議会枠|評議会ポスト|評議員",
         "内阁席位|内阁位置|议会席位|议会的席位|议会位置|内阁的席位|内阁职位|评议会席位",
     ),
-    "seat": ("sitz|sitze", "siege|sieges", "asiento*", "assento*", "議席|席", "席位"),
+    "seat": ("sitz|sitze", "", "asiento*", "assento*", "議席|席", "席位"),
     "leader": (
         "anfuhrer*|*fuhrer*|leader*",
         "dirigeant*|leader*|chef|chefs",
@@ -1442,7 +1511,7 @@ GAME_TERMS: dict[str, tuple[str, str, str, str, str, str]] = {
     ),
     "loyal": ("loyal*", "loyal*|loyaux", "leal*", "leal|leais|lealdade", "忠誠|忠実", "忠诚"),
     "conserve": (
-        "sparen|einspar*|schonen",
+        "sparen|einspar*",
         "economiser|preserver",
         "ahorr*",
         "economizo|economizar|poupar|poupo",
@@ -1555,7 +1624,7 @@ def _wording_pattern(wording: str) -> str:
 _NOT_TERMS = (
     # German
     "krieg ich|kriege ich|ich krieg|ich kriege|kriegen|kriegt|kriegst|einen rat|rat geben|"
-    "arten von|zum gluck|es handelt|handelt es|behandel*|verhandel*|"
+    "arten von|zum gluck|gestalten|gestaltet|es handelt|handelt es|behandel*|verhandel*|"
     # French
     "comment marche|ca marche|marchent|un conseil|des conseils|conseils pour|au sujet de|"
     # Spanish
@@ -1598,19 +1667,21 @@ _INDEX = _build_index()
 _USED = "\0"
 
 
-def _is_english(folded: str) -> bool:
-    if _is_cjk(folded):
-        return False
+def _has_grammar_of(folded: str) -> tuple[bool, bool]:
+    """Tell whether a question reads as English, and whether as another language."""
     words = re.findall(r"[^\W_]+", folded)
-    other = sum(word in _OTHER_WORDS - _SHARED_WORDS for word in words)
     english = sum(word in _ENGLISH_WORDS and word not in _OTHER_WORDS for word in words)
-    return english > 0 and english >= other
+    other = sum(word in _OTHER_WORDS - _SHARED_WORDS for word in words)
+    if _is_cjk(folded):
+        return False, True
+    return english > 0 and english >= other, other > 0
 
 
 def to_english_game_terms(question: str) -> str:
     """Return the English game terms in a question, or an English question unchanged."""
     folded = _fold(question)
-    if _is_english(folded):
+    is_english, is_other = _has_grammar_of(folded)
+    if is_english:
         return question
     terms: list[str] = []
     rest: list[str] = []
@@ -1631,4 +1702,7 @@ def to_english_game_terms(question: str) -> str:
         for word in re.findall(rf"[\w{_USED}]+", "".join(rest))
         if word.isascii() and _USED not in word and word not in _OTHER_WORDS
     )
+    if not is_other:
+        # A short phrase such as "War score" may be English, so keep its own words too.
+        terms.insert(0, question)
     return " ".join(term for term in terms if term)

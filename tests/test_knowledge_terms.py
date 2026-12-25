@@ -63,6 +63,7 @@ def test_prompts_translate_the_question(question):
     "question",
     [
         "Danke, das war sehr hilfreich!",
+        "Einen schönen Tag noch!",
         "Das ist der Grund, warum ich frage.",
         "Merci, c'était très utile !",
         "Tu as un conseil ?",
@@ -91,8 +92,8 @@ def test_english_names_survive_in_other_languages():
     ("question", "expected"),
     [
         ("Wie krieg ich mehr Pops?", "pop"),
-        ("poblacion", "population"),
-        ("Flottenstärke", "military power"),
+        ("poblacion", "poblacion population"),
+        ("Meine Flottenstärke", "military power"),
         ("POPの幸福度", "pop happiness"),
         ("メガストラクチャー", "megastructure"),
     ],
@@ -115,3 +116,50 @@ def test_rule_names_keep_their_words_when_typed_alone():
     for version in ("4.4.6", "4.6.2"):
         for label in re.findall(r"(?m)^[*-]\s+\*\*([^\n*]+):\*\*", _rules(version)):
             assert _sections(version, label), label
+
+
+@pytest.mark.parametrize("question", ["War score", "Best war strategy", "Help, losing war!"])
+@pytest.mark.parametrize("version", ["4.4.6", "4.6.2"])
+def test_short_english_war_questions_find_war_rules(version, question):
+    war_sections = {
+        "Combat, Wars & Strategic Threats",
+        "Occupation and Surrender",
+        "War Exhaustion and Peace",
+    }
+    assert war_sections & set(_sections(version, question))
+
+
+def test_invading_a_planet_finds_the_surrender_rules():
+    question = "How do I invade an enemy planet?"
+    assert "Occupation and Surrender" in _sections("4.6.2", question)
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    ["Research rates low", "custodianship", "retirement home", "siege weapons", "rats"],
+)
+def test_short_english_phrases_gain_no_other_meaning(phrase):
+    assert set(to_english_game_terms(phrase).lower().split()) == set(phrase.lower().split())
+
+
+@pytest.mark.parametrize(
+    ("question", "expected"),
+    [
+        ("Was soll ich erforschen?", "research"),
+        ("Wie soll ich meine Schiffe gestalten?", "ship"),
+        ("¿Cómo establecer una colonia?", "colony establecer"),
+        ("Como funciona a conquista de planetas?", "conquer planet"),
+        ("¿Cómo va la conquista de planetas?", "conquer planet va"),
+        ("Was ist das Kommandolimit?", "command limit"),
+        ("Quelle est la limite de commandement ?", "command limit"),
+        ("¿Qué es el límite de mando?", "command limit"),
+        ("O que é o limite de comando?", "command limit"),
+        ("指揮上限とは？", "command limit"),
+        ("指挥上限是什么？", "command limit"),
+        ("Warum habe ich so viele Zivilisten?", "civilian viele"),
+        ("民間人がなぜ反乱を起こすの？", "civilian revolt"),
+        ("为什么平民会叛乱？", "civilian revolt"),
+    ],
+)
+def test_words_with_easily_confused_meanings(question, expected):
+    assert to_english_game_terms(question) == expected

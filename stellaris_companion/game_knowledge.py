@@ -167,7 +167,6 @@ _SEARCH_STOP_WORDS = frozenset(
 # Forms of one word that a question and a rule may use differently.
 _WORD_FORMS = {
     "automate": "automation",
-    "invade": "invasion",
     "occupy": "occupation",
     "unhappy": "happiness",
     "vassalize": "vassal",
