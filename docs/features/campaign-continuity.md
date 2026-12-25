@@ -22,6 +22,8 @@ Chapter actions contains native Edit text, the existing confirmed AI rewrite, an
 
 All Chronicle writers use shared revision checks. Automatic generation, regeneration, native editing and MCP patches cannot overwrite a newer archive, recreate a reset archive or resurrect a deleted campaign. Generated history uses bounded events and retained period-specific source context. New chapters keep compact source bundles for later rewrites; legacy rewrites use recorded period evidence rather than today's political identities. Edited passages and externally edited current-era prose remain protected during routine refreshes.
 
+In the default Relaxed setting, saves that arrive while Chronicle stays open rewrite the current era at most once every ten minutes, followed by one catch-up when newer events are waiting. Major events such as the end of a war, opening or returning to Chronicle, Refresh, due chapters and the Sooner setting do not wait.
+
 Manual is part of the existing Story updates setting. Ingestion continues to collect history, while opening Chronicle, changing tabs, focus/visibility events, timers and ingestion notifications remain cache reads. Update story explicitly requests new writing. Relaxed and Sooner retain their existing behavior.
 
 Validation uses synthetic campaign data and provider doubles. Database tests cover restart, deduplication, provenance, pagination, rewind, lifecycle and overlapping writers. Desktop tests cover restoration, minimal menus, native edit/undo, conflict recovery, reading position, refresh controls and existing history/refresh flows. No paid model calls are required for these checks.

@@ -1,22 +1,24 @@
-//! Read a parsed save without copying it.
+//! Read a save without copying it.
 //!
-//! The parser's tape already locates every value in a save. Building a JSON tree
-//! of the whole save on top of it costs several times the parse itself and most of
-//! the memory, while a session asks for a fraction of it. A [`Document`] keeps the
-//! tape and turns a value into JSON only when a request needs it, with the same
-//! result as [`crate::grouped::parse_document`]: repeated keys become a list in
-//! save order and keys are sorted.
+//! A session asks for a fraction of a save, while a JSON tree or even the parser's
+//! tape of the whole save takes several times the memory of its text. A [`Document`]
+//! finds where each section is and parses a value only when a request needs it. If it
+//! is not certain where a section ends, the save is parsed from there on when it is
+//! loaded, or as a whole, and read from its tape. All give the same result as
+//! [`crate::grouped::parse_document`]: repeated keys become a list in save order and
+//! keys are sorted.
 
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use jomini::{Encoding, TextToken};
-use serde::ser::{Serialize, SerializeMap, SerializeSeq, Serializer};
-use serde_json::Value;
+use jomini::{Encoding, TextTape, TextToken};
+use serde::ser::{Error, Serialize, SerializeMap, SerializeSeq, Serializer};
+use serde_json::{Map, Value};
 
-use crate::grouped::SaveEncoding;
+use crate::grouped::{parse_document, parse_tape, SaveEncoding};
+use crate::scan::{self, Field};
 
 /// Whether every value on the tape is plain text, a list or a block.
 ///
@@ -44,12 +46,16 @@ type Entries<'t> = Vec<(Cow<'t, str>, Node<'t>)>;
 /// One value in a document.
 #[derive(Clone)]
 pub enum Node<'t> {
+    /// A field that is not parsed yet.
+    Text(Field<'t>),
     /// The value that starts at this index of a plain tape.
     Token(&'t [TextToken<'t>], usize),
     /// The values of a repeated key, in save order.
-    Repeated(&'t [TextToken<'t>], Vec<usize>),
+    Repeated(Vec<Node<'t>>),
     /// A value of a document that was parsed in full.
     Parsed(&'t Value),
+    /// A value from a field with unusual syntax, parsed for a request.
+    Owned(Rc<Value>),
 }
 
 /// The index after the list or block that opens at `index`, or after a scalar.
@@ -60,48 +66,113 @@ fn after(tokens: &[TextToken], index: usize) -> usize {
     }
 }
 
-/// The sorted entries of the fields in `start..end`, with repeated keys grouped.
-fn fields<'t>(tokens: &'t [TextToken<'t>], start: usize, end: usize) -> Entries<'t> {
-    let mut found: Vec<(Cow<'t, str>, usize)> = Vec::new();
+/// The fields in `start..end`, in save order.
+fn token_fields<'t>(tokens: &'t [TextToken<'t>], start: usize, end: usize) -> Entries<'t> {
+    let mut found = Vec::new();
     let mut index = start;
     while index < end {
         let Some(key) = tokens[index].as_scalar() else {
             break;
         };
         let value = index + 1;
-        found.push((SaveEncoding.decode(key.as_bytes()), value));
+        found.push((
+            SaveEncoding.decode(key.as_bytes()),
+            Node::Token(tokens, value),
+        ));
         index = match tokens[value] {
             TextToken::Header(_) => after(tokens, value + 1),
             _ => after(tokens, value),
         };
     }
+    found
+}
+
+/// Sort fields by key and group the values of repeated keys.
+fn group(mut found: Entries<'_>) -> Entries<'_> {
     // Stable, so the values of a repeated key stay in save order.
     found.sort_by(|a, b| a.0.cmp(&b.0));
 
-    let mut entries: Entries<'t> = Vec::with_capacity(found.len());
+    let mut entries: Entries = Vec::with_capacity(found.len());
     for (key, value) in found {
         match entries.last_mut() {
             Some((last, node)) if *last == key => match node {
-                Node::Repeated(_, values) => values.push(value),
-                Node::Token(_, first) => *node = Node::Repeated(tokens, vec![*first, value]),
-                Node::Parsed(_) => unreachable!("tape fields are never parsed values"),
+                Node::Repeated(values) => values.push(value),
+                _ => *node = Node::Repeated(vec![node.clone(), value]),
             },
-            _ => entries.push((key, Node::Token(tokens, value))),
+            _ => entries.push((key, value)),
         }
     }
     entries
+}
+
+fn text_node(field: Field<'_>) -> (Cow<'_, str>, Node<'_>) {
+    (SaveEncoding.decode(field.key), Node::Text(field))
+}
+
+/// The sorted entries of plain text, with repeated keys grouped, or `None` if the
+/// text needs the full parser.
+fn text_fields(text: &[u8]) -> Option<Entries<'_>> {
+    let (found, rest) = scan::fields(text);
+    rest.is_empty()
+        .then(|| group(found.into_iter().map(text_node).collect()))
+}
+
+/// Parse a field with unusual syntax like the full parser does.
+fn parse_field(field: &Field) -> Result<Value, jomini::Error> {
+    let parsed = parse_document(field.text)?;
+    Ok(parsed.into_values().next().unwrap_or_default())
+}
+
+fn owned_entries<'t>(map: Map<String, Value>) -> Entries<'t> {
+    map.into_iter()
+        .map(|(key, value)| (Cow::Owned(key), Node::Owned(Rc::new(value))))
+        .collect()
+}
+
+/// Whether the full parser accepts a field.
+fn is_valid(field: &Field) -> bool {
+    field.plain
+        || TextTape::from_slice(field.text)
+            .is_ok_and(|tape| is_plain(tape.tokens()) || parse_tape(&tape).is_ok())
+}
+
+/// Whether the full parser accepts a section. Parses only its unusual entries if it can,
+/// because a section can be most of a save.
+fn is_valid_section(section: &Field) -> bool {
+    if section.plain {
+        return true;
+    }
+    match section.inside().map(scan::fields) {
+        Some((entries, [])) => entries.iter().all(is_valid),
+        _ => is_valid(section),
+    }
 }
 
 impl<'t> Node<'t> {
     /// The entries of this value sorted by key, or `None` if it is not a block.
     pub fn entries(&self) -> Option<Entries<'t>> {
         match self {
+            Node::Text(field) => {
+                let inside = field.inside()?;
+                if inside.trim_ascii().is_empty() {
+                    return None;
+                }
+                match text_fields(inside) {
+                    // If the inside of a plain value is not fields it is a list.
+                    None if !field.plain => match parse_field(field).ok()? {
+                        Value::Object(map) => Some(owned_entries(map)),
+                        _ => None,
+                    },
+                    entries => entries,
+                }
+            }
             Node::Token(tokens, index) => match tokens[*index] {
-                TextToken::Object { end, .. } => Some(fields(tokens, index + 1, end)),
+                TextToken::Object { end, .. } => Some(group(token_fields(tokens, index + 1, end))),
                 TextToken::Header(_) => Node::Token(tokens, index + 1).entries(),
                 _ => None,
             },
-            Node::Repeated(..) => None,
+            Node::Repeated(_) => None,
+            Node::Owned(value) => value.as_object().cloned().map(owned_entries),
             Node::Parsed(value) => value.as_object().map(|map| {
                 map.iter()
                     .map(|(key, value)| (Cow::Borrowed(key.as_str()), Node::Parsed(value)))
@@ -120,16 +191,28 @@ impl Serialize for Node<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self {
             Node::Parsed(value) => value.serialize(serializer),
-            Node::Repeated(tokens, values) => {
-                let mut list = serializer.serialize_seq(Some(values.len()))?;
-                for value in values {
-                    list.serialize_element(&Node::Token(tokens, *value))?;
+            Node::Owned(value) => value.serialize(serializer),
+            Node::Text(field) => {
+                let value = &field.text[field.value..];
+                if !value.starts_with(b"{") {
+                    let text = value
+                        .strip_prefix(b"\"")
+                        .and_then(|quoted| quoted.strip_suffix(b"\""))
+                        .unwrap_or(value);
+                    return serializer.serialize_str(&SaveEncoding.decode(text));
                 }
-                list.end()
+                let tape = TextTape::from_slice(field.text).map_err(S::Error::custom)?;
+                if !field.plain && !is_plain(tape.tokens()) {
+                    let value = parse_field(field).map_err(S::Error::custom)?;
+                    return value.serialize(serializer);
+                }
+                // The key is the first token.
+                Node::Token(tape.tokens(), 1).serialize(serializer)
             }
+            Node::Repeated(values) => values.serialize(serializer),
             Node::Token(tokens, index) => match &tokens[*index] {
                 TextToken::Object { end, .. } => {
-                    let entries = fields(tokens, index + 1, *end);
+                    let entries = group(token_fields(tokens, index + 1, *end));
                     let mut map = serializer.serialize_map(Some(entries.len()))?;
                     for (key, value) in &entries {
                         map.serialize_entry(key, value)?;
@@ -155,6 +238,66 @@ impl Serialize for Node<'_> {
     }
 }
 
+/// The text of a save file entry, checked and ready to be read as a [`Document`].
+pub struct Loaded<'t> {
+    /// The sections that are parsed on demand.
+    sections: Vec<Field<'t>>,
+    /// Tokens of the text after them, or of the whole text if there are none.
+    tape: TextTape<'t>,
+    /// The whole document, only when its tape cannot be read directly.
+    parsed: Option<HashMap<String, Value>>,
+}
+
+impl<'t> Loaded<'t> {
+    pub fn new(text: &'t [u8]) -> Result<Self, jomini::Error> {
+        let (sections, rest) = scan::fields(text);
+        if sections.iter().all(is_valid_section) {
+            match TextTape::from_slice(rest) {
+                Ok(tape) if is_plain(tape.tokens()) => {
+                    return Ok(Self {
+                        sections,
+                        tape,
+                        parsed: None,
+                    })
+                }
+                _ => {}
+            }
+        }
+        Self::whole(text)
+    }
+
+    /// Parse the whole text now.
+    pub fn whole(text: &'t [u8]) -> Result<Self, jomini::Error> {
+        let tape = TextTape::from_slice(text)?;
+        let parsed = if is_plain(tape.tokens()) {
+            None
+        } else {
+            Some(parse_tape(&tape)?)
+        };
+        Ok(Self {
+            sections: Vec::new(),
+            tape,
+            parsed,
+        })
+    }
+
+    pub fn document(&'t self) -> Document<'t> {
+        if let Some(parsed) = &self.parsed {
+            return Document::from_parsed(parsed);
+        }
+        let tokens = self.tape.tokens();
+        let mut found: Entries = self.sections.iter().copied().map(text_node).collect();
+        found.extend(token_fields(tokens, 0, tokens.len()));
+        Document::new(group(found))
+    }
+
+    /// Whether every section is parsed on demand.
+    #[cfg(test)]
+    pub fn is_on_demand(&self) -> bool {
+        self.tape.tokens().is_empty()
+    }
+}
+
 /// The top-level sections of a save file entry.
 pub struct Document<'t> {
     sections: HashMap<Cow<'t, str>, Node<'t>>,
@@ -163,11 +306,6 @@ pub struct Document<'t> {
 }
 
 impl<'t> Document<'t> {
-    /// Read sections straight from a tape that `is_plain`.
-    pub fn from_tape(tokens: &'t [TextToken<'t>]) -> Self {
-        Self::new(fields(tokens, 0, tokens.len()))
-    }
-
     /// Read sections from a document that was parsed in full.
     pub fn from_parsed(parsed: &'t HashMap<String, Value>) -> Self {
         Self::new(
@@ -220,14 +358,12 @@ pub fn find<'e, 't>(entries: &'e [(Cow<'t, str>, Node<'t>)], key: &str) -> Optio
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::grouped::parse_document;
-    use jomini::TextTape;
 
     /// Every value read from the tape matches the full parse, byte for byte.
     fn assert_matches_full_parse(data: &[u8]) {
-        let tape = TextTape::from_slice(data).unwrap();
-        assert!(is_plain(tape.tokens()));
-        let document = Document::from_tape(tape.tokens());
+        let loaded = Loaded::whole(data).unwrap();
+        assert!(loaded.parsed.is_none());
+        let document = loaded.document();
         let parsed = parse_document(data).unwrap();
         assert_eq!(document.sections().count(), parsed.len());
         for (section, node) in document.sections() {

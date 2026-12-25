@@ -19,8 +19,12 @@ use serde_json::{Map, Number, Value};
 
 /// Parse a whole Clausewitz document (a save's `gamestate` or `meta`).
 pub fn parse_document(data: &[u8]) -> Result<HashMap<String, Value>, jomini::Error> {
-    let tape = TextTape::from_slice(data)?;
-    let Root(map) = TextDeserializer::from_encoded_tape(&tape, SaveEncoding).deserialize()?;
+    parse_tape(&TextTape::from_slice(data)?)
+}
+
+/// Read the tokens of a whole document.
+pub fn parse_tape(tape: &TextTape) -> Result<HashMap<String, Value>, jomini::Error> {
+    let Root(map) = TextDeserializer::from_encoded_tape(tape, SaveEncoding).deserialize()?;
     Ok(map.into_iter().collect())
 }
 

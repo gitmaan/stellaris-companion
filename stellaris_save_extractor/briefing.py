@@ -306,6 +306,7 @@ class BriefingMixin:
             "economy": {
                 "economy_power": player_clean.get("economy_power"),
                 "tech_power": player_clean.get("tech_power"),
+                "empire_size": player_clean.get("empire_size"),
                 "resources": resources,
                 "net_monthly": resources.get("net_monthly", {}),
                 "key_resources": {

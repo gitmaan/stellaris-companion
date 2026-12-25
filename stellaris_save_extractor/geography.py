@@ -451,7 +451,7 @@ class GeographyMixin:
         iter_fn = getattr(self, "_iter_section_if_session", None)
         if callable(iter_fn):
             try:
-                for _, war in iter_fn("war"):
+                for _, war in iter_fn("war", ["attackers", "defenders"]):
                     if not isinstance(war, dict):
                         continue
                     attackers: set[str] = set()
@@ -483,6 +483,10 @@ class GeographyMixin:
 
     def _resolve_system_name(self, system_id: int) -> str | None:
         """Resolve galactic_object ID to a display name."""
+        cached = self._system_names_cache.get(system_id)
+        if cached is not None:
+            return cached
+
         galactic_objects = self._get_galactic_objects_cached()
         sys_data = galactic_objects.get(str(system_id))
         if not isinstance(sys_data, dict):
@@ -492,9 +496,11 @@ class GeographyMixin:
         if name_block is None:
             return None
 
-        return self.resolve_name(
+        name = self.resolve_name(
             name_block, default=f"System #{system_id}", context="generic"
         ).display
+        self._system_names_cache[system_id] = name
+        return name
 
     def _angle_to_compass(self, dx: float, dy: float) -> str:
         """Convert delta-x, delta-y to 8-point compass direction.

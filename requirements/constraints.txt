@@ -64,7 +64,9 @@ h11==0.16.0
     #   httpcore2
     #   uvicorn
 httpcore==1.0.9
-    # via httpx
+    # via
+    #   stellaris-companion (pyproject.toml)
+    #   httpx
 httpcore2==2.14.0 ; python_full_version < '3.11' and sys_platform != 'emscripten'
     # via httpx2
 httpcore2==2.18.0 ; python_full_version >= '3.11' and sys_platform != 'emscripten'
