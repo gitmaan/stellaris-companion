@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
@@ -15,6 +16,7 @@ from .knowledge_applicability import (
     KnowledgeScope,
     load_scope_registry,
 )
+from .knowledge_terms import to_english_game_terms
 from .paths import get_repo_root
 
 
@@ -127,10 +129,48 @@ _SEARCH_STOP_WORDS = frozenset(
         "advice",
         "explain",
         "tell",
+        # Everyday words that match rules on unrelated subjects.
+        "against",
+        "am",
+        "another",
+        "become",
+        "being",
+        "best",
+        "better",
+        "change",
+        "gain",
+        "go",
+        "happen",
+        "improve",
+        "increase",
+        "make",
+        "many",
+        "much",
+        "need",
+        "one",
+        "other",
+        "out",
+        "pick",
+        "play",
+        "raise",
+        "reduce",
+        "share",
+        "stop",
+        "take",
+        "unlock",
+        "want",
+        "worth",
         # Part of many unrelated names: Community, Market, Administration, Halls.
         "galactic",
     ]
 )
+# Forms of one word that a question and a rule may use differently.
+_WORD_FORMS = {
+    "automate": "automation",
+    "occupy": "occupation",
+    "unhappy": "happiness",
+    "vassalize": "vassal",
+}
 _SEARCH_ALIASES: dict[str, tuple[str, ...]] = {
     "pop": ("population", "workforce", "colony"),
     "growth": ("population", "workforce", "colony"),
@@ -152,6 +192,7 @@ _SEARCH_ALIASES: dict[str, tuple[str, ...]] = {
     "battle": ("combat", "war", "threat"),
     "army": ("combat", "war", "military"),
     "invasion": ("combat", "war", "military"),
+    "conquer": ("invasion", "occupation", "combat", "war"),
     "occupation": ("combat", "war"),
     "ideology": ("willpower", "tenet", "momentum", "reach", "faction", "directive"),
     "ideologies": ("ideology", "willpower", "tenet", "momentum", "reach"),
@@ -195,160 +236,6 @@ _SEARCH_ALIASES: dict[str, tuple[str, ...]] = {
     "ascension": ("psionic", "cybernetic", "biomorphosis", "shroud", "perk"),
     "armor": ("shield", "fleet", "starbase", "combat", "upkeep"),
     "shield": ("armor", "fleet", "starbase", "combat", "upkeep"),
-    # Multilingual aliases: German (DE)
-    "flotte": ("fleet", "naval", "combat", "ship"),
-    "flottenkapazität": ("naval", "fleet", "capacity", "anchorage"),
-    "raumstation": ("starbase", "fleet", "defense"),
-    "sternbasis": ("starbase", "fleet", "defense"),
-    "handel": ("trade", "economy", "market"),
-    "handelswert": ("trade", "economy", "market"),
-    "wirtschaft": ("economy", "trade", "production"),
-    "ressource": ("economy", "production", "reserve"),
-    "ressourcen": ("economy", "production", "reserve"),
-    "energie": ("energy", "economy", "production"),
-    "mineralien": ("mineral", "economy", "production"),
-    "legierungen": ("alloy", "economy", "production"),
-    "bevölkerung": ("population", "workforce", "colony"),
-    "forschung": ("research", "science", "technology"),
-    "technologie": ("research", "science", "technology"),
-    "krieg": ("war", "combat", "threat"),
-    "kampf": ("combat", "war", "fleet"),
-    "vasall": ("subject", "subjugation", "diplomacy"),
-    "vasallen": ("subject", "subjugation", "diplomacy"),
-    "untertan": ("subject", "subjugation", "diplomacy"),
-    "föderation": ("federation", "diplomacy", "pact"),
-    "krise": ("crisis", "threat", "combat"),
-    "gefallenes": ("fallen", "dormant", "threat"),
-    "megastruktur": ("megastructure", "cannon", "gateway"),
-    "spionage": ("espionage", "diplomacy"),
-    "aufstieg": ("ascension", "psionic", "cybernetic"),
-    "panzerung": ("armor", "shield", "fleet", "combat"),
-    "schild": ("shield", "armor", "fleet", "combat"),
-    "schilde": ("shield", "armor", "fleet", "combat"),
-    "bezirk": ("district", "planet", "development"),
-    "bezirke": ("district", "planet", "development"),
-    "kolonie": ("colony", "planet", "population"),
-    # Multilingual aliases: French (FR)
-    "capacité": ("naval", "fleet", "capacity"),
-    "navale": ("naval", "fleet", "capacity"),
-    "commerce": ("trade", "economy", "market"),
-    "marché": ("market", "trade", "economy"),
-    "économie": ("economy", "trade", "production"),
-    "énergie": ("energy", "economy", "production"),
-    "minéraux": ("mineral", "economy", "production"),
-    "alliages": ("alloy", "economy", "production"),
-    "recherche": ("research", "science", "technology"),
-    "guerre": ("war", "combat", "threat"),
-    "vassaux": ("subject", "subjugation", "diplomacy"),
-    "sujet": ("subject", "subjugation", "diplomacy"),
-    "fédération": ("federation", "diplomacy", "pact"),
-    "crise": ("crisis", "threat", "combat"),
-    "déchu": ("fallen", "dormant", "threat"),
-    "mégastructure": ("megastructure", "cannon", "gateway"),
-    "espionnage": ("espionage", "diplomacy"),
-    "blindage": ("armor", "shield", "fleet", "combat"),
-    "bouclier": ("shield", "armor", "fleet", "combat"),
-    "quartier": ("district", "planet", "development"),
-    "colonie": ("colony", "planet", "population"),
-    # Multilingual aliases: Spanish (ES)
-    "flota": ("fleet", "naval", "combat", "ship"),
-    "comercio": ("trade", "economy", "market"),
-    "mercado": ("market", "trade", "economy"),
-    "economía": ("economy", "trade", "production"),
-    "energía": ("energy", "economy", "production"),
-    "minerales": ("mineral", "economy", "production"),
-    "aleaciones": ("alloy", "economy", "production"),
-    "población": ("population", "workforce", "colony"),
-    "investigación": ("research", "science", "technology"),
-    "tecnología": ("research", "science", "technology"),
-    "guerra": ("war", "combat", "threat"),
-    "vasallo": ("subject", "subjugation", "diplomacy"),
-    "súbdito": ("subject", "subjugation", "diplomacy"),
-    "federación": ("federation", "diplomacy", "pact"),
-    "caído": ("fallen", "dormant", "threat"),
-    "megaestructura": ("megastructure", "cannon", "gateway"),
-    "espionaje": ("espionage", "diplomacy"),
-    "tradición": ("tradition", "ascension"),
-    "ascensión": ("ascension", "psionic", "cybernetic"),
-    "blindaje": ("armor", "shield", "fleet", "combat"),
-    "escudo": ("shield", "armor", "fleet", "combat"),
-    "distrito": ("district", "planet", "development"),
-    "colonia": ("colony", "planet", "population"),
-    # Multilingual aliases: Brazilian Portuguese (PT-BR)
-    "frota": ("fleet", "naval", "combat", "ship"),
-    "comércio": ("trade", "economy", "market"),
-    "economia": ("economy", "trade", "production"),
-    "energia": ("energy", "economy", "production"),
-    "minérios": ("mineral", "economy", "production"),
-    "ligas": ("alloy", "economy", "production"),
-    "população": ("population", "workforce", "colony"),
-    "pesquisa": ("research", "science", "technology"),
-    "tecnologia": ("research", "science", "technology"),
-    "vassalo": ("subject", "subjugation", "diplomacy"),
-    "súdito": ("subject", "subjugation", "diplomacy"),
-    "federação": ("federation", "diplomacy", "pact"),
-    "megaestrutura": ("megastructure", "cannon", "gateway"),
-    "espionagem": ("espionage", "diplomacy"),
-    "tradição": ("tradition", "ascension"),
-    "ascensão": ("ascension", "psionic", "cybernetic"),
-    "blindagem": ("armor", "shield", "fleet", "combat"),
-    "colônia": ("colony", "planet", "population"),
-}
-
-# CJK terms appear inside unsegmented sentences, so match them by substring.
-_CJK_SEARCH_ALIASES: dict[str, tuple[str, ...]] = {
-    # Japanese (JA)
-    "艦隊": ("fleet", "naval", "combat", "ship"),
-    "海軍": ("naval", "fleet", "capacity"),
-    "星系基地": ("starbase", "fleet", "defense"),
-    "交易": ("trade", "economy", "market"),
-    "市場": ("market", "trade", "economy"),
-    "経済": ("economy", "trade", "production"),
-    "人口": ("population", "workforce", "colony"),
-    "研究": ("research", "science", "technology"),
-    "戦争": ("war", "combat", "threat"),
-    "戦闘": ("combat", "war", "fleet"),
-    "属国": ("subject", "subjugation", "diplomacy", "vassal"),
-    "従属": ("subject", "subjugation", "diplomacy", "vassal"),
-    "連邦": ("federation", "diplomacy", "pact"),
-    "危機": ("crisis", "threat", "combat"),
-    "没落": ("fallen", "dormant", "threat"),
-    "巨大構造物": ("megastructure", "cannon", "gateway"),
-    "メガストラクチャー": ("megastructure", "cannon", "gateway"),
-    "諜報": ("espionage", "diplomacy"),
-    "伝統": ("tradition", "ascension"),
-    "アセンション": ("ascension", "psionic", "cybernetic"),
-    "装甲": ("armor", "shield", "fleet", "combat"),
-    "シールド": ("shield", "armor", "fleet", "combat"),
-    "区域": ("district", "planet", "development"),
-    "植民地": ("colony", "planet", "population"),
-    "遊牧": ("nomad", "arkship", "reserve"),
-    # Simplified Chinese (ZH-Hans)
-    "舰队": ("fleet", "naval", "combat", "ship"),
-    "海军": ("naval", "fleet", "capacity"),
-    "恒星基地": ("starbase", "fleet", "defense"),
-    "贸易": ("trade", "economy", "market"),
-    "星海市场": ("market", "trade", "economy"),
-    "经济": ("economy", "trade", "production"),
-    "科研": ("research", "science", "technology"),
-    "科技": ("research", "science", "technology"),
-    "战争": ("war", "combat", "threat"),
-    "战斗": ("combat", "war", "fleet"),
-    "附庸": ("subject", "subjugation", "diplomacy", "vassal"),
-    "联邦": ("federation", "diplomacy", "pact"),
-    "天灾": ("crisis", "threat", "combat"),
-    "危机": ("crisis", "threat", "combat"),
-    "堕落": ("fallen", "dormant", "threat"),
-    "巨构": ("megastructure", "cannon", "gateway"),
-    "谍报": ("espionage", "diplomacy"),
-    "间谍": ("espionage", "diplomacy"),
-    "传统": ("tradition", "ascension"),
-    "飞升": ("ascension", "psionic", "cybernetic"),
-    "护盾": ("shield", "armor", "fleet", "combat"),
-    "护甲": ("armor", "shield", "fleet", "combat"),
-    "区划": ("district", "planet", "development"),
-    "殖民地": ("colony", "planet", "population"),
-    "游牧": ("nomad", "arkship", "reserve"),
 }
 
 KnowledgeStatus = Literal["exact", "partial", "unsupported_newer", "unavailable"]
@@ -505,28 +392,28 @@ def _apply_applicability(
     return clean_knowledge_content("\n\n".join(section for section in sections if section))
 
 
-def _search_terms(text: str, *, expand_aliases: bool = True) -> set[str]:
+@lru_cache(maxsize=1024)
+def _search_terms(text: str, *, expand_aliases: bool = True) -> frozenset[str]:
     # Cultural Envoys are ships, not the envoys sent on diplomatic missions.
     lowered = text.lower().replace("cultural envoy", "culturalenvoy")
     terms = {
-        term
+        _WORD_FORMS.get(term, term)
         for term in re.findall(r"[^\W_]+", lowered)
         if term not in _SEARCH_STOP_WORDS and not term.isdigit()
     }
-    singular_terms = {
-        f"{term[:-3]}y" if term.endswith("ies") else term[:-1]
+    # Count a word once, whether the question or the rule uses its plural.
+    terms = {
+        f"{term[:-3]}y"
+        if len(term) > 3 and term.endswith("ies")
+        else term[:-1]
+        if len(term) > 3 and term.endswith("s") and not term.endswith(("is", "ss", "us"))
+        else term
         for term in terms
-        if len(term) > 3 and term.endswith(("ies", "s"))
     }
-    terms.update(singular_terms)
     if expand_aliases:
         for term in tuple(terms):
             terms.update(_SEARCH_ALIASES.get(term, ()))
-        if any(ord(ch) > 0x2E7F for ch in lowered):
-            for cjk_term, targets in _CJK_SEARCH_ALIASES.items():
-                if cjk_term in lowered:
-                    terms.update(targets)
-    return terms
+    return frozenset(terms)
 
 
 def _partition_relevant_sections(
@@ -815,6 +702,8 @@ def build_game_knowledge_prompt(
     snapshots_dir: Path = DEFAULT_SNAPSHOTS_DIR,
 ) -> str:
     """Build shared evidence rules and verified mechanics for a model system prompt."""
+    if topics is not None:
+        topics = to_english_game_terms(topics)
     knowledge = load_game_knowledge(
         version,
         patches_dir=patches_dir,
@@ -937,6 +826,7 @@ def split_game_knowledge_prompt(
       headed with the exact status-appropriate coverage caveat (never escalating
       partial or notes-only rules to full authority).
     """
+    topics = to_english_game_terms(topics)
     knowledge = load_game_knowledge(
         version,
         patches_dir=patches_dir,

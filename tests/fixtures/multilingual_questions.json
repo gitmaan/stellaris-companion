@@ -1,0 +1,680 @@
+[
+  {
+    "en": "How do I raise my naval capacity?",
+    "de": "Wie erhöhe ich meine Flottenkapazität?",
+    "fr": "Comment augmenter ma capacité navale ?",
+    "es": "¿Cómo aumento mi capacidad naval?",
+    "pt-BR": "Como aumento minha capacidade naval?",
+    "ja": "海軍許容量を増やすにはどうすればいい？",
+    "zh-Hans": "怎么提高我的舰队容量？"
+  },
+  {
+    "en": "How can I speed up population growth?",
+    "de": "Wie kann ich das Bevölkerungswachstum beschleunigen?",
+    "fr": "Comment accélérer la croissance de la population ?",
+    "es": "¿Cómo puedo acelerar el crecimiento de la población?",
+    "pt-BR": "Como faço para acelerar o crescimento populacional?",
+    "ja": "POPの成長を早めるにはどうしたらいいですか？",
+    "zh-Hans": "怎样才能加快人口增长？"
+  },
+  {
+    "en": "Which faction should I promote?",
+    "de": "Welche Fraktion sollte ich fördern?",
+    "fr": "Quelle faction devrais-je promouvoir ?",
+    "es": "¿Qué facción debería promover?",
+    "pt-BR": "Qual facção devo promover?",
+    "ja": "どの派閥を支援すべき？",
+    "zh-Hans": "我应该扶持哪个派系？"
+  },
+  {
+    "en": "Should I found an Ideology?",
+    "de": "Soll ich eine Ideologie gründen?",
+    "fr": "Est-ce que je devrais fonder une idéologie ?",
+    "es": "¿Debería fundar una ideología?",
+    "pt-BR": "Devo fundar uma Ideologia?",
+    "ja": "イデオロギーを創始したほうがいい？",
+    "zh-Hans": "我该不该创立一个意识形态？"
+  },
+  {
+    "en": "How does trade work as a market currency?",
+    "de": "Wie funktioniert Handel als Marktwährung?",
+    "fr": "Comment fonctionne le commerce en tant que monnaie du marché ?",
+    "es": "¿Cómo funciona el comercio como moneda del mercado?",
+    "pt-BR": "Como funciona o comércio como moeda de mercado?",
+    "ja": "市場通貨としての交易はどういう仕組み？",
+    "zh-Hans": "贸易作为市场货币是怎么运作的？"
+  },
+  {
+    "en": "My energy stockpile is full. What does the surplus policy do?",
+    "de": "Mein Energielager ist voll. Was bewirkt die Überschuss-Richtlinie?",
+    "fr": "Mon stock d'énergie est plein. À quoi sert la politique d'excédent ?",
+    "es": "Mi reserva de energía está llena. ¿Qué hace la política de excedentes?",
+    "pt-BR": "Meu estoque de energia está cheio. O que a política de excedentes faz?",
+    "ja": "エネルギーの備蓄が満杯です。余剰ポリシーは何をするの？",
+    "zh-Hans": "我的能量币库存满了，盈余政策有什么用？"
+  },
+  {
+    "en": "How should I prepare my fleet for war?",
+    "de": "Wie bereite ich meine Flotte am besten auf einen Krieg vor?",
+    "fr": "Comment préparer ma flotte à la guerre ?",
+    "es": "¿Cómo debería preparar mi flota para la guerra?",
+    "pt-BR": "Como devo preparar minha frota para a guerra?",
+    "ja": "戦争に向けて艦隊をどう準備すればいい？",
+    "zh-Hans": "我该如何让舰队做好战争准备？"
+  },
+  {
+    "en": "Why do ships disengage from combat?",
+    "de": "Warum ziehen sich Schiffe aus dem Kampf zurück?",
+    "fr": "Pourquoi les vaisseaux se désengagent-ils du combat ?",
+    "es": "¿Por qué las naves se retiran del combate?",
+    "pt-BR": "Por que as naves se desengajam do combate?",
+    "ja": "なぜ艦船は戦闘から離脱するの？",
+    "zh-Hans": "为什么舰船会脱离战斗？"
+  },
+  {
+    "en": "Should I use armor or shields?",
+    "de": "Soll ich Panzerung oder Schilde nehmen?",
+    "fr": "Vaut-il mieux utiliser du blindage ou des boucliers ?",
+    "es": "¿Uso blindaje o escudos?",
+    "pt-BR": "Devo usar blindagem ou escudos?",
+    "ja": "装甲とシールド、どっちを使うべき？",
+    "zh-Hans": "我应该用装甲还是护盾？"
+  },
+  {
+    "en": "How can I increase my research output?",
+    "de": "Wie kann ich meinen Forschungsertrag steigern?",
+    "fr": "Comment augmenter ma production de recherche ?",
+    "es": "¿Cómo puedo aumentar mi producción de investigación?",
+    "pt-BR": "Como posso aumentar minha produção de pesquisa?",
+    "ja": "研究力の産出を増やすには？",
+    "zh-Hans": "如何提高我的科研产出？"
+  },
+  {
+    "en": "How do I unlock another council seat?",
+    "de": "Wie schalte ich einen weiteren Ratssitz frei?",
+    "fr": "Comment débloquer un autre siège au conseil ?",
+    "es": "¿Cómo desbloqueo otro puesto en el consejo?",
+    "pt-BR": "Como desbloqueio mais uma vaga no conselho?",
+    "ja": "評議会の席をもう一つ解放するにはどうすればいい？",
+    "zh-Hans": "怎么再解锁一个内阁席位？"
+  },
+  {
+    "en": "Which leaders should I recruit?",
+    "de": "Welche Anführer sollte ich rekrutieren?",
+    "fr": "Quels dirigeants devrais-je recruter ?",
+    "es": "¿Qué líderes debería reclutar?",
+    "pt-BR": "Quais líderes devo recrutar?",
+    "ja": "どのリーダーを雇用すべきですか？",
+    "zh-Hans": "我应该招募哪些领袖？"
+  },
+  {
+    "en": "How do I make another empire my vassal?",
+    "de": "Wie mache ich ein anderes Reich zu meinem Vasallen?",
+    "fr": "Comment faire d'un autre empire mon vassal ?",
+    "es": "¿Cómo convierto a otro imperio en mi vasallo?",
+    "pt-BR": "Como transformo outro império em meu vassalo?",
+    "ja": "他の帝国を属国にするにはどうすればいい？",
+    "zh-Hans": "怎样让别的帝国成为我的附庸？"
+  },
+  {
+    "en": "Should I join a federation?",
+    "de": "Sollte ich einer Föderation beitreten?",
+    "fr": "Dois-je rejoindre une fédération ?",
+    "es": "¿Debería unirme a una federación?",
+    "pt-BR": "Devo entrar em uma federação?",
+    "ja": "連邦に加盟すべき？",
+    "zh-Hans": "我应该加入联邦吗？"
+  },
+  {
+    "en": "Where should I assign my envoys?",
+    "de": "Wo setze ich meine Gesandten am besten ein?",
+    "fr": "Où affecter mes émissaires ?",
+    "es": "¿Dónde debería asignar a mis enviados?",
+    "pt-BR": "Para onde devo designar meus enviados?",
+    "ja": "使節はどこに割り当てるべき？",
+    "zh-Hans": "我的使节应该派到哪里？"
+  },
+  {
+    "en": "How do I prepare for the endgame crisis?",
+    "de": "Wie bereite ich mich auf die Endgame-Krise vor?",
+    "fr": "Comment me préparer à la crise de fin de partie ?",
+    "es": "¿Cómo me preparo para la crisis del final de la partida?",
+    "pt-BR": "Como me preparo para a crise de fim de jogo?",
+    "ja": "終盤の危機にはどう備えればいいですか？",
+    "zh-Hans": "我该怎么为终局危机做准备？"
+  },
+  {
+    "en": "Can I defeat a fallen empire?",
+    "de": "Kann ich ein gefallenes Reich besiegen?",
+    "fr": "Puis-je vaincre un empire déchu ?",
+    "es": "¿Puedo derrotar a un imperio caído?",
+    "pt-BR": "Consigo derrotar um império decaído?",
+    "ja": "没落帝国に勝てる？",
+    "zh-Hans": "我能打败堕落帝国吗？"
+  },
+  {
+    "en": "Which megastructure should I build first?",
+    "de": "Welche Megastruktur sollte ich zuerst bauen?",
+    "fr": "Quelle mégastructure construire en premier ?",
+    "es": "¿Qué megaestructura debería construir primero?",
+    "pt-BR": "Qual megaestrutura devo construir primeiro?",
+    "ja": "最初に建てるべき巨大構造物はどれ？",
+    "zh-Hans": "我应该先造哪个巨型结构？"
+  },
+  {
+    "en": "What should I build on my starbases?",
+    "de": "Was soll ich auf meinen Sternenbasen bauen?",
+    "fr": "Que dois-je construire sur mes bases stellaires ?",
+    "es": "¿Qué construyo en mis bases estelares?",
+    "pt-BR": "O que devo construir nas minhas bases estelares?",
+    "ja": "星系基地には何を建設すべき？",
+    "zh-Hans": "我的恒星基地上应该建什么？"
+  },
+  {
+    "en": "Which districts and buildings should my planets have?",
+    "de": "Welche Bezirke und Gebäude sollten meine Planeten haben?",
+    "fr": "Quels districts et bâtiments mettre sur mes planètes ?",
+    "es": "¿Qué distritos y edificios deberían tener mis planetas?",
+    "pt-BR": "Quais distritos e edifícios meus planetas devem ter?",
+    "ja": "惑星にはどの区域と建造物を置くべき？",
+    "zh-Hans": "我的星球应该有哪些区划和建筑？"
+  },
+  {
+    "en": "How can I produce more alloys?",
+    "de": "Wie kann ich mehr Legierungen produzieren?",
+    "fr": "Comment produire plus d'alliages ?",
+    "es": "¿Cómo puedo producir más aleaciones?",
+    "pt-BR": "Como posso produzir mais ligas?",
+    "ja": "合金をもっと生産するには？",
+    "zh-Hans": "怎样才能生产更多合金？"
+  },
+  {
+    "en": "Why am I running out of minerals and energy?",
+    "de": "Warum gehen mir Mineralien und Energie aus?",
+    "fr": "Pourquoi est-ce que je manque de minerais et d'énergie ?",
+    "es": "¿Por qué me estoy quedando sin minerales ni energía?",
+    "pt-BR": "Por que estou ficando sem minerais e energia?",
+    "ja": "なぜ鉱物とエネルギーが不足しているの？",
+    "zh-Hans": "为什么我的矿物和能量币快用光了？"
+  },
+  {
+    "en": "Which ascension perk should I take?",
+    "de": "Welchen Aufstiegsvorteil sollte ich nehmen?",
+    "fr": "Quel atout d'ascension devrais-je prendre ?",
+    "es": "¿Qué ventaja de ascensión debería elegir?",
+    "pt-BR": "Qual vantagem de ascensão devo escolher?",
+    "ja": "どのアセンションパークを取るべき？",
+    "zh-Hans": "我应该选哪个飞升天赋？"
+  },
+  {
+    "en": "Which traditions should I pick next?",
+    "de": "Welche Traditionen soll ich als Nächstes wählen?",
+    "fr": "Quelles traditions choisir ensuite ?",
+    "es": "¿Qué tradiciones debería escoger ahora?",
+    "pt-BR": "Quais tradições devo escolher a seguir?",
+    "ja": "次はどの伝統を選ぶべきですか？",
+    "zh-Hans": "接下来我该选哪些传统？"
+  },
+  {
+    "en": "How does psionic ascension and the Shroud work?",
+    "de": "Wie funktionieren der psionische Aufstieg und der Schleier?",
+    "fr": "Comment fonctionnent l'ascension psionique et le Voile ?",
+    "es": "¿Cómo funcionan la ascensión psiónica y el Velo?",
+    "pt-BR": "Como funcionam a ascensão psiônica e a Mortalha?",
+    "ja": "サイオニック・アセンションとシュラウドはどういう仕組み？",
+    "zh-Hans": "灵能飞升和虚境是怎么运作的？"
+  },
+  {
+    "en": "Is cybernetic ascension worth it?",
+    "de": "Lohnt sich der kybernetische Aufstieg?",
+    "fr": "L'ascension cybernétique vaut-elle le coup ?",
+    "es": "¿Merece la pena la ascensión cibernética?",
+    "pt-BR": "A ascensão cibernética vale a pena?",
+    "ja": "サイバネティック・アセンションはやる価値ある？",
+    "zh-Hans": "义体飞升值得走吗？"
+  },
+  {
+    "en": "How do I reduce my empire size?",
+    "de": "Wie verringere ich meine Reichsgröße?",
+    "fr": "Comment réduire la taille de mon empire ?",
+    "es": "¿Cómo reduzco el tamaño de mi imperio?",
+    "pt-BR": "Como reduzo o tamanho do meu império?",
+    "ja": "帝国の規模を減らすにはどうすればいい？",
+    "zh-Hans": "怎么降低我的帝国规模？"
+  },
+  {
+    "en": "How can I change the ethics of my pops?",
+    "de": "Wie kann ich die Ethik meiner Pops ändern?",
+    "fr": "Comment changer l'éthique de mes pops ?",
+    "es": "¿Cómo puedo cambiar la ética de mis pops?",
+    "pt-BR": "Como posso mudar a ética dos meus pops?",
+    "ja": "POPの志向を変えるにはどうすればいい？"
+  },
+  {
+    "en": "How do I improve stability and happiness on my colonies?",
+    "de": "Wie verbessere ich Stabilität und Zufriedenheit auf meinen Kolonien?",
+    "fr": "Comment améliorer la stabilité et le bonheur dans mes colonies ?",
+    "es": "¿Cómo mejoro la estabilidad y la felicidad en mis colonias?",
+    "pt-BR": "Como melhoro a estabilidade e a felicidade nas minhas colônias?",
+    "ja": "植民地の安定度と幸福度を上げるには？",
+    "zh-Hans": "怎么提高殖民地的稳定度和幸福度？"
+  },
+  {
+    "en": "Why are my pops unemployed?",
+    "de": "Warum sind meine Pops arbeitslos?",
+    "fr": "Pourquoi mes pops sont-elles au chômage ?",
+    "es": "¿Por qué mis pops están desempleados?",
+    "pt-BR": "Por que meus pops estão desempregados?",
+    "ja": "なぜPOPが失業しているの？"
+  },
+  {
+    "en": "Should I automate my science ships?",
+    "de": "Sollte ich meine Forschungsschiffe automatisieren?",
+    "fr": "Dois-je automatiser mes vaisseaux scientifiques ?",
+    "es": "¿Debería automatizar mis naves científicas?",
+    "pt-BR": "Devo automatizar minhas naves científicas?",
+    "ja": "科学船は自動化したほうがいい？",
+    "zh-Hans": "我应该让科研船自动化吗？"
+  },
+  {
+    "en": "How do I explore astral rifts?",
+    "de": "Wie erkunde ich Astralrisse?",
+    "fr": "Comment explorer les failles astrales ?",
+    "es": "¿Cómo exploro las grietas astrales?",
+    "pt-BR": "Como exploro fendas astrais?",
+    "ja": "アストラルリフトはどうやって探索するの？",
+    "zh-Hans": "怎么探索星界裂隙？"
+  },
+  {
+    "en": "How do arkships and waystations work for nomads?",
+    "de": "Wie funktionieren Archenschiffe und Wegstationen bei Nomaden?",
+    "fr": "Comment fonctionnent les vaisseaux-arches et les relais pour les nomades ?",
+    "es": "¿Cómo funcionan las naves arca y las estaciones de paso para los nómadas?",
+    "pt-BR": "Como funcionam as naves-arca e as estações de passagem para os nômades?",
+    "ja": "遊牧民のアークシップとウェイステーションはどう機能するの？",
+    "zh-Hans": "游牧民的方舟舰和驿站是怎么运作的？"
+  },
+  {
+    "en": "How much influence does a branch office cost?",
+    "de": "Wie viel Einfluss kostet eine Zweigstelle?",
+    "fr": "Combien d'influence coûte une succursale ?",
+    "es": "¿Cuánta influencia cuesta una sucursal?",
+    "pt-BR": "Quanta influência custa uma filial?",
+    "ja": "支社の設立に影響力はどれくらいかかる？",
+    "zh-Hans": "开一个分部要花多少影响力？"
+  },
+  {
+    "en": "How do I build a colossus?",
+    "de": "Wie baue ich einen Koloss?",
+    "fr": "Comment construire un colosse ?",
+    "es": "¿Cómo construyo un coloso?",
+    "pt-BR": "Como construo um colosso?",
+    "ja": "コロッサスはどうやって建造するの？",
+    "zh-Hans": "怎么建造巨像？"
+  },
+  {
+    "en": "How many armies do I need to invade a planet?",
+    "fr": "Combien d'armées me faut-il pour envahir une planète ?",
+    "es": "¿Cuántos ejércitos necesito para invadir un planeta?",
+    "pt-BR": "De quantos exércitos preciso para invadir um planeta?",
+    "ja": "惑星に侵攻するには地上軍がいくつ必要？",
+    "zh-Hans": "入侵一颗行星需要多少陆军？"
+  },
+  {
+    "en": "Should I assimilate or enslave other species?",
+    "de": "Soll ich andere Spezies assimilieren oder versklaven?",
+    "fr": "Vaut-il mieux assimiler ou réduire en esclavage les autres espèces ?",
+    "es": "¿Debería asimilar o esclavizar a otras especies?",
+    "pt-BR": "Devo assimilar ou escravizar outras espécies?",
+    "ja": "他の種族は同化すべき？それとも奴隷にすべき？",
+    "zh-Hans": "我应该同化还是奴役其他物种？"
+  },
+  {
+    "en": "How do I gain more Willpower and momentum for my ideology?",
+    "de": "Wie bekomme ich mehr Willenskraft und Momentum für meine Ideologie?",
+    "fr": "Comment gagner plus de volonté et d'élan pour mon idéologie ?",
+    "es": "¿Cómo consigo más voluntad e impulso para mi ideología?",
+    "pt-BR": "Como ganho mais Força de Vontade e ímpeto para minha ideologia?",
+    "ja": "イデオロギーの意志力と勢いをもっと得るには？",
+    "zh-Hans": "怎样为我的意识形态获得更多意志力和势头？"
+  },
+  {
+    "en": "How do I play a devouring swarm hive mind?",
+    "de": "Wie spielt man ein Schwarmbewusstsein als Verschlingender Schwarm?",
+    "fr": "Comment jouer une ruche de type Essaim dévorant ?",
+    "es": "¿Cómo se juega una mente colmena de Enjambre devorador?",
+    "pt-BR": "Como jogar com uma mente coletiva de enxame devorador?",
+    "ja": "貪食する群れの集合意識はどうプレイすればいい？",
+    "zh-Hans": "吞噬蜂群的蜂巢思维该怎么玩？"
+  },
+  {
+    "en": "What does a rogue servitor need bio-trophies for?",
+    "de": "Wofür braucht ein Abtrünniger Diener Bio-Trophäen?",
+    "fr": "À quoi servent les bio-trophées pour un Serviteur dévoyé ?",
+    "es": "¿Para qué necesita biotrofeos un Servidor rebelde?",
+    "pt-BR": "Para que um servidor rebelde precisa de biotroféus?",
+    "ja": "ローグ・サーヴィターはなぜバイオトロフィーが必要なの？",
+    "zh-Hans": "失控机仆要生物战利品干什么？"
+  },
+  {
+    "en": "How can I terraform planets into Gaia worlds?",
+    "de": "Wie kann ich Planeten zu Gaia-Welten terraformen?",
+    "fr": "Comment terraformer des planètes en mondes Gaïa ?",
+    "es": "¿Cómo puedo terraformar planetas en mundos Gaia?",
+    "pt-BR": "Como posso terraformar planetas em mundos Gaia?",
+    "ja": "惑星をガイア型惑星にテラフォーミングするには？"
+  },
+  {
+    "en": "Does orbital bombardment make a planet surrender?",
+    "de": "Führt orbitales Bombardement dazu, dass ein Planet kapituliert?",
+    "fr": "Est-ce que le bombardement orbital fait capituler une planète ?",
+    "es": "¿El bombardeo orbital hace que un planeta se rinda?",
+    "pt-BR": "O bombardeio orbital faz um planeta se render?",
+    "ja": "軌道爆撃で惑星は降伏する？",
+    "zh-Hans": "轨道轰炸能让星球投降吗？"
+  },
+  {
+    "en": "How do I get more unity and culture workers?",
+    "de": "Wie bekomme ich mehr Einigkeit und Kulturarbeiter?",
+    "fr": "Comment obtenir plus d'unité et de travailleurs culturels ?",
+    "es": "¿Cómo consigo más unidad y trabajadores culturales?",
+    "pt-BR": "Como consigo mais unidade e trabalhadores culturais?",
+    "ja": "統合力と文化労働者を増やすにはどうすればいい？",
+    "zh-Hans": "怎样获得更多凝聚力和文化工作者？"
+  },
+  {
+    "en": "Should I sign a migration treaty?",
+    "de": "Sollte ich ein Migrationsabkommen unterzeichnen?",
+    "fr": "Devrais-je signer un traité de migration ?",
+    "es": "¿Debería firmar un tratado de migración?",
+    "pt-BR": "Devo assinar um tratado de migração?",
+    "ja": "移民条約は結ぶべき？",
+    "zh-Hans": "我应该签移民条约吗？"
+  },
+  {
+    "en": "How does espionage work?",
+    "de": "Wie funktioniert Spionage?",
+    "fr": "Comment marche l'espionnage ?",
+    "es": "¿Cómo funciona el espionaje?",
+    "pt-BR": "Como funciona a espionagem?",
+    "ja": "諜報活動はどういう仕組みですか？",
+    "zh-Hans": "间谍活动是怎么运作的？"
+  },
+  {
+    "en": "What should I prioritize next?",
+    "de": "Worauf sollte ich mich als Nächstes konzentrieren?",
+    "fr": "Quelle devrait être ma prochaine priorité ?",
+    "es": "¿Qué debería priorizar ahora?",
+    "pt-BR": "O que devo priorizar agora?",
+    "ja": "次は何を優先すべき？",
+    "zh-Hans": "接下来我应该优先做什么？"
+  },
+  {
+    "en": "Thank you, that was very helpful!",
+    "de": "Danke, das war sehr hilfreich!",
+    "fr": "Merci, ça m'a beaucoup aidé !",
+    "es": "¡Gracias, me ha servido de mucho!",
+    "pt-BR": "Obrigado, isso ajudou muito!",
+    "ja": "ありがとう、とても助かりました！",
+    "zh-Hans": "谢谢，这对我帮助很大！"
+  },
+  {
+    "en": "What is a good name for my empire?",
+    "de": "Was wäre ein guter Name für mein Reich?",
+    "fr": "Quel serait un bon nom pour mon empire ?",
+    "es": "¿Cuál sería un buen nombre para mi imperio?",
+    "pt-BR": "Qual seria um bom nome para o meu império?",
+    "ja": "私の帝国にいい名前はある？",
+    "zh-Hans": "我的帝国叫什么名字好？"
+  },
+  {
+    "en": "Do anchorages increase my naval cap?",
+    "de": "Erhöhen Ankerplätze meine Flottenkapazität?",
+    "fr": "Est-ce que les mouillages augmentent ma capacité navale ?",
+    "es": "¿Los fondeaderos aumentan mi capacidad naval?",
+    "pt-BR": "Ancoradouros aumentam minha capacidade naval?",
+    "ja": "停泊地を建てると艦隊許容量は増えますか？",
+    "zh-Hans": "锚地能增加我的舰队容量吗？"
+  },
+  {
+    "en": "Why is my trade income negative?",
+    "de": "Warum ist mein Handelseinkommen negativ?",
+    "fr": "Pourquoi mes revenus commerciaux sont négatifs ?",
+    "es": "¿Por qué mis ingresos comerciales son negativos?",
+    "pt-BR": "Por que minha renda comercial está negativa?",
+    "ja": "交易収入がマイナスなのはなぜ？",
+    "zh-Hans": "为什么我的贸易收入是负的？"
+  },
+  {
+    "en": "What do Galactic Halls do?",
+    "de": "Was bringen die Galaktischen Hallen?",
+    "fr": "À quoi servent les Salles galactiques ?",
+    "es": "¿Qué hacen los Salones Galácticos?",
+    "pt-BR": "O que os Salões Galácticos fazem?",
+    "ja": "銀河の殿堂にはどんな効果がありますか？",
+    "zh-Hans": "银河大厅有什么用？"
+  },
+  {
+    "en": "Can a Federation share one ideology?",
+    "de": "Kann eine Föderation eine gemeinsame Ideologie haben?",
+    "fr": "Est-ce qu'une fédération peut partager une seule idéologie ?",
+    "es": "¿Puede una federación compartir una misma ideología?",
+    "pt-BR": "Uma federação pode compartilhar uma única ideologia?",
+    "ja": "連邦全体で一つのイデオロギーを共有できますか？",
+    "zh-Hans": "联邦能共享同一种意识形态吗？"
+  },
+  {
+    "en": "Who can win a Force of Will victory?",
+    "de": "Wer kann einen Sieg durch Willenskraft erringen?",
+    "fr": "Qui peut remporter une victoire par la Force de volonté ?",
+    "es": "¿Quién puede ganar una victoria por Fuerza de Voluntad?",
+    "pt-BR": "Quem pode ganhar uma vitória por Força de Vontade?",
+    "ja": "「意志の力」による勝利は誰が達成できますか？",
+    "zh-Hans": "谁能取得“意志之力”胜利？"
+  },
+  {
+    "en": "How do I repair damaged ships?",
+    "de": "Wie repariere ich beschädigte Schiffe?",
+    "fr": "Comment réparer des vaisseaux endommagés ?",
+    "es": "¿Cómo reparo las naves dañadas?",
+    "pt-BR": "Como eu conserto naves danificadas?",
+    "ja": "損傷した艦船はどうやって修理しますか？",
+    "zh-Hans": "受损的舰船怎么修理？"
+  },
+  {
+    "en": "How do I stop my factions from being unhappy?",
+    "de": "Wie verhindere ich, dass meine Fraktionen unzufrieden sind?",
+    "fr": "Comment faire pour que mes factions ne soient plus mécontentes ?",
+    "es": "¿Cómo evito que mis facciones estén descontentas?",
+    "pt-BR": "Como faço para minhas facções pararem de ficar insatisfeitas?",
+    "ja": "派閥の不満をなくすにはどうすればいい？",
+    "zh-Hans": "怎么让我的派系不再不满？"
+  },
+  {
+    "en": "Which buildings give the most research?",
+    "de": "Welche Gebäude bringen am meisten Forschung?",
+    "fr": "Quels bâtiments donnent le plus de recherche ?",
+    "es": "¿Qué edificios dan más investigación?",
+    "pt-BR": "Quais construções dão mais pesquisa?",
+    "ja": "研究力が一番多く得られる建造物はどれ？",
+    "zh-Hans": "哪些建筑提供的科研最多？"
+  },
+  {
+    "en": "How do I grow a hive mind population faster?",
+    "de": "Wie lasse ich die Bevölkerung eines Schwarmbewusstseins schneller wachsen?",
+    "fr": "Comment faire croître plus vite la population d'un esprit de ruche ?",
+    "es": "¿Cómo hago crecer más rápido la población de una mente colmena?",
+    "pt-BR": "Como faço a população de uma mente coletiva crescer mais rápido?",
+    "ja": "集合意識の人口をもっと早く増やすには？"
+  },
+  {
+    "en": "How do clone vats work?",
+    "de": "Wie funktionieren Klonbottiche?",
+    "fr": "Comment fonctionnent les cuves de clonage ?",
+    "es": "¿Cómo funcionan las cubas de clonación?",
+    "pt-BR": "Como funcionam os tanques de clonagem?",
+    "ja": "クローン培養槽はどういう仕組みですか？",
+    "zh-Hans": "克隆缸是怎么运作的？"
+  },
+  {
+    "en": "What can I do against pirates and crime?",
+    "de": "Was kann ich gegen Piraten und Kriminalität tun?",
+    "fr": "Qu'est-ce que je peux faire contre les pirates et la criminalité ?",
+    "es": "¿Qué puedo hacer contra los piratas y la delincuencia?",
+    "pt-BR": "O que posso fazer contra piratas e criminalidade?",
+    "ja": "海賊や犯罪にはどう対処すればいい？",
+    "zh-Hans": "怎么对付海盗和犯罪？"
+  },
+  {
+    "en": "How do I conserve operational reserves with my arkship?",
+    "de": "Wie spare ich mit meinem Archenschiff Einsatzreserven?",
+    "fr": "Comment économiser les réserves opérationnelles avec mon vaisseau-arche ?",
+    "es": "¿Cómo ahorro reservas operativas con mi nave arca?",
+    "pt-BR": "Como economizo reservas operacionais com minha nave-arca?",
+    "ja": "アークシップで作戦備蓄を節約するには？",
+    "zh-Hans": "用方舟舰时怎么节省作战储备？"
+  },
+  {
+    "en": "How does colony automation work?",
+    "de": "Wie funktioniert die Kolonieautomatisierung?",
+    "fr": "Comment fonctionne l'automatisation des colonies ?",
+    "es": "¿Cómo funciona la automatización de colonias?",
+    "pt-BR": "Como funciona a automação de colônias?",
+    "ja": "植民地の自動化はどういう仕組みですか？",
+    "zh-Hans": "殖民地自动化是怎么运作的？"
+  },
+  {
+    "en": "What happens when I go over my naval capacity?",
+    "de": "Was passiert, wenn ich meine Flottenkapazität überschreite?",
+    "fr": "Que se passe-t-il quand je dépasse ma capacité navale ?",
+    "es": "¿Qué pasa cuando supero mi capacidad naval?",
+    "pt-BR": "O que acontece quando eu passo da minha capacidade naval?",
+    "ja": "艦隊許容量を超えるとどうなりますか？",
+    "zh-Hans": "超出舰队容量会怎么样？"
+  },
+  {
+    "en": "How do my subjects become loyal?",
+    "de": "Wie werden meine Untertanen loyal?",
+    "fr": "Comment rendre mes sujets loyaux ?",
+    "es": "¿Cómo consigo que mis súbditos sean leales?",
+    "pt-BR": "Como faço meus súditos ficarem leais?",
+    "zh-Hans": "怎么让我的附属国变得忠诚？"
+  },
+  {
+    "en": "Which district specialization is best for alloys?",
+    "de": "Welche Bezirksspezialisierung ist am besten für Legierungen?",
+    "fr": "Quelle spécialisation de district est la meilleure pour les alliages ?",
+    "es": "¿Qué especialización de distrito es mejor para las aleaciones?",
+    "pt-BR": "Qual especialização de distrito é melhor para ligas metálicas?",
+    "ja": "合金に一番向いている区域の特化はどれ？",
+    "zh-Hans": "哪种区划专精最适合产合金？"
+  },
+  {
+    "en": "What does nerve stapling do?",
+    "de": "Was bewirkt Nervenklammerung?",
+    "fr": "Que fait l'agrafage neural ?",
+    "es": "¿Qué hace el grapado neural?",
+    "pt-BR": "O que o grampeamento neural faz?",
+    "ja": "神経ステープルにはどんな効果がありますか？",
+    "zh-Hans": "神经切除有什么效果？"
+  },
+  {
+    "en": "How do I form a covenant with a Shroud patron?",
+    "de": "Wie schließe ich einen Pakt mit einem Patron aus dem Schleier?",
+    "fr": "Comment conclure un pacte avec un protecteur du Voile ?",
+    "es": "¿Cómo formo un pacto con un patrón del Velo?",
+    "pt-BR": "Como formo um pacto com um patrono da Mortalha?",
+    "ja": "シュラウドの後援者と盟約を結ぶには？",
+    "zh-Hans": "怎么和虚境的庇护者缔结盟约？"
+  },
+  {
+    "en": "How many logistic ships do I need?",
+    "de": "Wie viele Logistikschiffe brauche ich?",
+    "fr": "De combien de vaisseaux logistiques ai-je besoin ?",
+    "es": "¿Cuántas naves logísticas necesito?",
+    "pt-BR": "De quantas naves logísticas eu preciso?",
+    "ja": "兵站艦は何隻必要ですか？",
+    "zh-Hans": "我需要多少艘后勤舰？"
+  },
+  {
+    "en": "Should I use virtual or cybernetic ascension?",
+    "de": "Soll ich den virtuellen oder den kybernetischen Aufstieg nehmen?",
+    "fr": "Je devrais choisir l'ascension virtuelle ou cybernétique ?",
+    "es": "¿Debería elegir la ascensión virtual o la cibernética?",
+    "pt-BR": "Devo usar a ascensão virtual ou a cibernética?",
+    "ja": "仮想化の昇華とサイバネティックの昇華、どちらを選ぶべき？",
+    "zh-Hans": "我该选虚拟飞升还是赛博格飞升？"
+  },
+  {
+    "en": "Can I occupy a citadel or a waystation?",
+    "de": "Kann ich eine Zitadelle oder eine Wegstation besetzen?",
+    "fr": "Est-ce que je peux occuper une citadelle ou un relais ?",
+    "es": "¿Puedo ocupar una ciudadela o una estación de paso?",
+    "pt-BR": "Posso ocupar uma cidadela ou uma estação de passagem?",
+    "ja": "シタデルや中継基地は占領できますか？",
+    "zh-Hans": "我能占领星堡或者中继站吗？"
+  },
+  {
+    "en": "What happens when a fallen empire awakens?",
+    "de": "Was passiert, wenn ein Gefallenes Imperium erwacht?",
+    "fr": "Que se passe-t-il quand un empire déchu s'éveille ?",
+    "es": "¿Qué pasa cuando despierta un imperio caído?",
+    "pt-BR": "O que acontece quando um império decaído desperta?",
+    "ja": "没落帝国が覚醒するとどうなりますか？",
+    "zh-Hans": "失落帝国觉醒后会发生什么？"
+  },
+  {
+    "en": "How do culture workers produce unity?",
+    "de": "Wie produzieren Kulturarbeiter Einigkeit?",
+    "fr": "Comment les travailleurs culturels produisent-ils de l'unité ?",
+    "es": "¿Cómo producen unidad los trabajadores culturales?",
+    "pt-BR": "Como os trabalhadores culturais produzem unidade?",
+    "ja": "文化労働者はどうやって統合力を産出しますか？",
+    "zh-Hans": "文化工作者是怎么产出凝聚力的？"
+  },
+  {
+    "en": "How does the Cultural Envoy ship work?",
+    "de": "Wie funktioniert das Schiff „Kulturgesandter“?",
+    "fr": "Comment fonctionne le vaisseau Émissaire culturel ?",
+    "es": "¿Cómo funciona la nave Enviado Cultural?",
+    "pt-BR": "Como funciona a nave Enviado Cultural?",
+    "ja": "文化使節船はどういう仕組みですか？",
+    "zh-Hans": "文化使节船是怎么运作的？"
+  },
+  {
+    "en": "How do I survive war exhaustion and get peace?",
+    "de": "Wie überstehe ich Kriegsmüdigkeit und bekomme Frieden?",
+    "fr": "Comment survivre à la lassitude de guerre et obtenir la paix ?",
+    "es": "¿Cómo sobrevivo al agotamiento bélico y consigo la paz?",
+    "pt-BR": "Como sobrevivo à exaustão de guerra e consigo a paz?",
+    "ja": "戦争疲弊を乗り切って和平に持ち込むには？",
+    "zh-Hans": "怎么撑过战争疲劳并实现和平？"
+  },
+  {
+    "en": "What does empire size do to technology costs?",
+    "de": "Wie wirkt sich die Imperiumsgröße auf die Technologiekosten aus?",
+    "fr": "Quel est l'effet de la taille de l'empire sur le coût des technologies ?",
+    "es": "¿Cómo afecta el tamaño del imperio al coste de las tecnologías?",
+    "pt-BR": "O que o tamanho do império faz com o custo das tecnologias?",
+    "ja": "帝国の規模は技術コストにどう影響しますか？",
+    "zh-Hans": "帝国规模对科技成本有什么影响？"
+  },
+  {
+    "en": "How do I increase habitability on my planets?",
+    "de": "Wie erhöhe ich die Bewohnbarkeit meiner Planeten?",
+    "fr": "Comment augmenter l'habitabilité de mes planètes ?",
+    "es": "¿Cómo aumento la habitabilidad de mis planetas?",
+    "pt-BR": "Como aumento a habitabilidade dos meus planetas?",
+    "ja": "惑星の居住性を上げるには？",
+    "zh-Hans": "怎么提高我星球的宜居性？"
+  },
+  {
+    "en": "Tell me a joke.",
+    "de": "Erzähl mir einen Witz.",
+    "fr": "Raconte-moi une blague.",
+    "es": "Cuéntame un chiste.",
+    "pt-BR": "Me conta uma piada.",
+    "ja": "何かジョークを言って。",
+    "zh-Hans": "给我讲个笑话。"
+  }
+]
