@@ -23,7 +23,7 @@ from .colony_resolver import (
 from .fleet_classification import classify_owned_fleet
 from .name_resolution import ResolvedName
 from .name_resolution import resolve_name as _resolve_name
-from .save_values import block, ethics_of, is_yes, one, repeated
+from .save_values import block, ethics_of, is_yes, one, repeated, text
 
 logger = logging.getLogger(__name__)
 
@@ -104,6 +104,7 @@ class SaveExtractorBase:
         self._section_cache: dict[str, str | None] = {}
         self._section_bounds_cache: dict[str, tuple[int, int] | None] = {}
         self._building_types = None  # Lazy-loaded building ID→type map
+        self._district_levels = None  # Lazy-loaded district ID→level map
         self._country_names = None  # Lazy-loaded country ID→name map
         self._country_authorities = None  # Lazy-loaded country ID→authority map
         self._country_ethics = None  # Lazy-loaded country ID→ethics list map
@@ -142,6 +143,7 @@ class SaveExtractorBase:
         self._section_cache.clear()
         self._section_bounds_cache.clear()
         self._building_types = None
+        self._district_levels = None
         self._country_names = None
         self._country_authorities = None
         self._country_ethics = None
@@ -227,6 +229,27 @@ class SaveExtractorBase:
             if isinstance(data, dict) and "type" in data
         }
         return self._building_types
+
+    def _get_district_levels(self) -> dict[str, int]:
+        """How many of each district are built, by district ID.
+
+        From 4.0 a colony lists one ID per kind of district it has, and the global
+        districts section holds that kind's ``level``: the number built. Entries
+        without a readable level are left out.
+        """
+        if self._district_levels is None:
+            sections = extract_sections(self.gamestate_path, ["districts"])
+            levels = {
+                district_id: text(one(data).get("level"))
+                for district_id, data in block(sections.get("districts")).items()
+                if isinstance(one(data), dict)
+            }
+            self._district_levels = {
+                district_id: int(level)
+                for district_id, level in levels.items()
+                if level.isascii() and level.isdigit()
+            }
+        return self._district_levels
 
     def _load_meta(self) -> None:
         """Extract meta from the save file (cheap, used for Tier 0 status)."""

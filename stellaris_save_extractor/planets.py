@@ -35,7 +35,7 @@ class PlanetsMixin:
 
         Handles formats:
         - {"key": "NAME_Earth"} -> "Earth"
-        - {"key": "NEW_COLONY_NAME_1", "variables": [{"key": "NAME", "value": {"key": "NAME_Alpha_Centauri"}}]} -> "Alpha Centauri 1"
+        - {"key": "NEW_COLONY_NAME_1", "variables": [{"key": "NAME", "value": {"key": "NAME_Alpha_Centauri"}}]} -> "Alpha Centauri Prime"
         - {"key": "HABITAT_PLANET_NAME", "variables": [{"key": "FROM.from.solar_system.GetName", "value": {"key": "Omicron_Persei"}}]} -> "Omicron Persei Habitat"
         - {"key": "HUMAN2_PLANET_StCaspar"} -> "StCaspar"
 
@@ -91,6 +91,7 @@ class PlanetsMixin:
         if not districts_have_levels:
             version = re.search(r"(\d+)\.\d+", str(self.get_metadata().get("version") or ""))
             districts_have_levels = version is not None and int(version.group(1)) >= 4
+        district_levels = self._get_district_levels() if districts_have_levels else {}
 
         def colony_value(colony: dict, carrier: dict, key: str, default=None):
             value = colony.get(key)
@@ -252,10 +253,17 @@ class PlanetsMixin:
             # Extract districts count
             raw_districts = colony_value(colony, carrier, "districts", [])
             if isinstance(raw_districts, (list, dict)):
-                # From 4.0 the list has one entry per kind of district, whose level is
-                # stored elsewhere, so its length is not the number of districts built.
-                key = "district_kinds" if districts_have_levels else "district_count"
-                planet_info[key] = len(list_values(raw_districts))
+                districts = list_values(raw_districts)
+                if districts_have_levels:
+                    # One entry per kind of district; its level is how many are built.
+                    planet_info["district_kinds"] = len(districts)
+                    built = [district_levels.get(str(district)) for district in districts]
+                    if None not in built:
+                        planet_info["district_count"] = sum(built)
+                else:
+                    # Before 4.0 a planet repeats ``district`` for each one built.
+                    districts = repeated(colony_value(colony, carrier, "district")) or districts
+                    planet_info["district_count"] = len(districts)
 
             # Extract last building/district changed for context
             last_building = colony_value(colony, carrier, "last_building_changed")
