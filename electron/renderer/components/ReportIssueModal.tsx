@@ -88,6 +88,8 @@ export default function ReportIssueModal({ isOpen, onClose, prefill, onDonateSav
   const [screenshot, setScreenshot] = useState<string | null>(null)
   const [captureHidden, setCaptureHidden] = useState(false)
   const captureSequence = useRef(0)
+  // Closing the dialog keeps unsent text for the next time it opens for the same reason.
+  const draftCategory = useRef<string | null>(null)
 
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState<string | null>(null)
@@ -110,8 +112,11 @@ export default function ReportIssueModal({ isOpen, onClose, prefill, onDonateSav
     })().catch(() => setContext(null))
 
     const initial = prefill?.category || ''
-    setCategory(initial)
-    setDescription('')
+    if (draftCategory.current !== initial) {
+      setCategory(initial)
+      setDescription('')
+    }
+    draftCategory.current = initial
     setIncludeDiagnostics(false)
     setIncludeBackendLogs(false)
     setIncludeScreenshot(false)
@@ -449,10 +454,14 @@ export default function ReportIssueModal({ isOpen, onClose, prefill, onDonateSav
         setIncludeSave(false)
         setSelectedSave(null)
         if (!result.ok) {
-          if (result.attachmentId) setSubmitted(true)
+          if (result.attachmentId) {
+            setSubmitted(true)
+            draftCategory.current = null
+          }
           throw new Error(result.error)
         }
         setSubmitted(true)
+        draftCategory.current = null
         setStatus(t('report.saves.uploaded'))
         return
       }
@@ -465,6 +474,7 @@ export default function ReportIssueModal({ isOpen, onClose, prefill, onDonateSav
 
       const data = await res.json().catch(() => ({}))
       if (res.ok) {
+        draftCategory.current = null
         const issueUrl = typeof data.issueUrl === 'string' ? data.issueUrl : undefined
         setStatus(issueUrl ? t('report.submittedIssue', { issueUrl }) : t('report.submitted'))
       } else {

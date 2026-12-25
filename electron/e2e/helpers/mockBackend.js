@@ -298,6 +298,7 @@ function createMockChronicleBackend(options = {}) {
     }
 
     if (url.pathname === '/api/chronicle-custom-instructions' && ['GET', 'POST'].includes(req.method)) {
+      if (options.chronicleCustomError) { sendJson(res, 500, { detail: { error: 'Database is busy' } }); return }
       if (req.method === 'GET') {
         const rawSaveId = url.searchParams.get('save_id')
         const targetSaveId = (rawSaveId && rawSaveId.trim()) || currentHealthPayload().save_id || null
@@ -326,6 +327,7 @@ function createMockChronicleBackend(options = {}) {
     }
 
     if (url.pathname === '/api/session-advisor-custom' && ['GET', 'POST'].includes(req.method)) {
+      if (options.advisorCustomError) { sendJson(res, 500, { detail: { error: 'Database is busy' } }); return }
       if (req.method === 'POST') advisorCustomInstructions = String((await readJsonBody(req)).custom_instructions || '').trim()
       sendJson(res, 200, { custom_instructions: advisorCustomInstructions || null, persisted: true })
       return
@@ -765,6 +767,12 @@ function createMockChronicleBackend(options = {}) {
     healthUpdatedAt += 1_000
   }
 
+  // Another part of the archive changed, such as a chapter edited in a connected AI app.
+  function changeArchive(change = () => {}) {
+    change(chapters)
+    revision += 1
+  }
+
   function setChronicleError(error) {
     chronicleError = error
   }
@@ -799,6 +807,9 @@ function createMockChronicleBackend(options = {}) {
     start,
     stop,
     advanceCampaign,
+    changeArchive,
+    setChronicleCustomError: value => { options.chronicleCustomError = value },
+    setAdvisorCustomError: value => { options.advisorCustomError = value },
     setHealth: (payload) => { healthOverrides = payload },
     setChatError: error => { options.chatError = error },
     setChronicleError,

@@ -49,7 +49,7 @@ def _situation() -> dict:
 @pytest.fixture
 def companion(monkeypatch):
     clear_model_state()
-    monkeypatch.setattr("backend.core.companion.genai.Client", _DummyClient)
+    monkeypatch.setattr("google.genai.Client", _DummyClient)
     yield Companion(save_path=None, api_key="test-key", auto_precompute=False)
     clear_model_state()
 

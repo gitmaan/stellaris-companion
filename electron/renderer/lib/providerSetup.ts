@@ -15,6 +15,14 @@ export function freeTextModel(models: ProviderModel[]) {
     && (model.contextLength ?? 0) >= 32768 && model.outputModalities?.includes('text'))
 }
 
+// A saved key is shown as a short mask. Typing or pasting into that field starts a new key.
+export function replaceMaskedKey(previous: string, next: string) {
+  if (!previous.includes('...') || next === previous) return next
+  if (next.includes(previous)) return next.replace(previous, '')
+  // Part of the mask is left, so there is no usable key to keep.
+  return next.includes('..') ? '' : next
+}
+
 export function providerOrigin(url: string) {
   try { return new URL(url.trim()).origin } catch { return null }
 }

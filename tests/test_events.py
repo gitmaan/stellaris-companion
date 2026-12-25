@@ -898,6 +898,57 @@ class TestComputeEvents:
         event_types = [e.event_type for e in result]
         assert "crisis_defeated" in event_types
 
+    def test_tells_crises_apart_when_several_run(self, base_prev_snapshot, base_curr_snapshot):
+        """One crisis can end or begin while another is still in progress."""
+        both = {
+            "active": True,
+            "type": "prethoryn",
+            "crisis_types_detected": ["contingency", "prethoryn"],
+        }
+        one = {"active": True, "type": "contingency"}
+
+        def crisis_events(before, after):
+            base_prev_snapshot["history"]["crisis"] = before
+            base_curr_snapshot["history"]["crisis"] = after
+            result = compute_events(
+                prev=base_prev_snapshot,
+                curr=base_curr_snapshot,
+                from_snapshot_id=1,
+                to_snapshot_id=2,
+            )
+            return [
+                (e.event_type, e.data["crisis_type"])
+                for e in result
+                if e.event_type.startswith("crisis_")
+            ]
+
+        assert crisis_events(both, one) == [("crisis_defeated", "prethoryn")]
+        assert crisis_events(one, both) == [("crisis_started", "prethoryn")]
+        assert crisis_events(both, both) == []
+
+    def test_full_border_list_does_not_invent_new_neighbors(
+        self, base_prev_snapshot, base_curr_snapshot
+    ):
+        """The save reader lists 15 neighbors; one that moves up the list is not new."""
+
+        def new_neighbors(before, after):
+            for snapshot, ids in ((base_prev_snapshot, before), (base_curr_snapshot, after)):
+                snapshot["history"]["geography"] = {
+                    "border_neighbors": [
+                        {"empire_id": i, "empire_name": f"Empire {i}"} for i in ids
+                    ]
+                }
+            result = compute_events(
+                prev=base_prev_snapshot,
+                curr=base_curr_snapshot,
+                from_snapshot_id=1,
+                to_snapshot_id=2,
+            )
+            return [e.summary for e in result if e.event_type == "new_border_contact"]
+
+        assert new_neighbors(range(15), [*range(14), 20]) == []
+        assert new_neighbors(range(14), [*range(14), 20]) == ["New border neighbor: Empire 20"]
+
     def test_detects_fallen_empire_awakened(self, base_prev_snapshot, base_curr_snapshot):
         """Detects fallen empire awakening."""
         base_prev_snapshot["history"]["fallen_empires"]["fallen_empires"] = [

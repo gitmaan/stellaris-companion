@@ -127,6 +127,8 @@ _SEARCH_STOP_WORDS = frozenset(
         "advice",
         "explain",
         "tell",
+        # Part of many unrelated names: Community, Market, Administration, Halls.
+        "galactic",
     ]
 )
 _SEARCH_ALIASES: dict[str, tuple[str, ...]] = {
@@ -151,6 +153,23 @@ _SEARCH_ALIASES: dict[str, tuple[str, ...]] = {
     "army": ("combat", "war", "military"),
     "invasion": ("combat", "war", "military"),
     "occupation": ("combat", "war"),
+    "ideology": ("willpower", "tenet", "momentum", "reach", "faction", "directive"),
+    "ideologies": ("ideology", "willpower", "tenet", "momentum", "reach"),
+    "tenet": ("ideology", "willpower", "momentum"),
+    "momentum": ("ideology", "willpower", "faction"),
+    "directive": ("ideology", "willpower", "gestalt", "policy"),
+    "religion": ("ideology", "willpower", "spiritualist"),
+    "instinct": ("ideology", "willpower", "hive"),
+    "envoy": ("diplomacy",),
+    "willpower": ("ideology", "force", "tenet", "hall"),
+    "hall": ("galactic", "ideology", "willpower", "reach"),
+    "culture": ("worker", "unity", "monument", "memorial"),
+    "regen": ("repair", "hull", "armor", "starbase", "fleet"),
+    "repair": ("regen", "hull", "armor", "starbase", "fleet"),
+    "council": ("administration", "leader", "agenda", "seat"),
+    "surplus": ("trade", "stockpile", "policy"),
+    "stockpile": ("surplus",),
+    "cryo": ("arkship", "nomad", "deep", "sleep"),
     "arkship": ("nomad", "logistics"),
     "waystation": ("nomad", "logistics", "contract"),
     "wayline": ("nomad", "logistics"),
@@ -487,7 +506,8 @@ def _apply_applicability(
 
 
 def _search_terms(text: str, *, expand_aliases: bool = True) -> set[str]:
-    lowered = text.lower()
+    # Cultural Envoys are ships, not the envoys sent on diplomatic missions.
+    lowered = text.lower().replace("cultural envoy", "culturalenvoy")
     terms = {
         term
         for term in re.findall(r"[^\W_]+", lowered)

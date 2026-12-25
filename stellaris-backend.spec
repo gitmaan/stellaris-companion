@@ -109,8 +109,6 @@ a = Analysis(
         # Watchdog for save file monitoring
         'watchdog.observers',
         'watchdog.events',
-        # Performance: orjson for ~3x faster JSON serialization
-        'orjson',
         # Standard library modules that may be missed
         'sqlite3',
         'json',
@@ -124,6 +122,8 @@ a = Analysis(
     excludes=[
         # Exclude discord.py - not needed for Electron backend
         'discord',
+        # PyInstaller would import it in every process, including each save worker
+        'setuptools',
         # Exclude test modules
         'pytest',
         'unittest',

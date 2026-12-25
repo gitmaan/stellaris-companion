@@ -63,7 +63,8 @@ function Tooltip({ content, children, position = 'top', delay = 100 }: TooltipPr
         ref={triggerRef}
         onMouseEnter={showTooltip}
         onMouseLeave={hideTooltip}
-        onFocusCapture={showTooltip}
+        // Closing a dialog with the mouse returns focus here without the pointer.
+        onFocusCapture={event => { if (event.target.matches(':focus-visible')) showTooltip() }}
         onBlurCapture={hideTooltip}
         className="inline-flex"
       >

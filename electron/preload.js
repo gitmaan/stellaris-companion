@@ -81,7 +81,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     selectAccount: id => ipcRenderer.invoke('chatgpt:select-account', id),
     selectModel: model => ipcRenderer.invoke('chatgpt:select-model', model),
     disconnect: () => ipcRenderer.invoke('chatgpt:disconnect'),
-    check: () => ipcRenderer.invoke('chatgpt:check'),
+    check: options => ipcRenderer.invoke('chatgpt:check', options),
     models: () => ipcRenderer.invoke('chatgpt:models'),
     acknowledgeWelcome: () => ipcRenderer.invoke('chatgpt:acknowledge-welcome'),
     onChanged: callback => createManagedListener('chatgpt:changed', callback),
@@ -298,6 +298,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   discord: {
     // Start OAuth PKCE flow - opens browser for user authorization
     connect: () => ipcRenderer.invoke('discord:connect'),
+    // Stop waiting for the browser sign-in
+    cancelConnect: () => ipcRenderer.invoke('discord:cancel-connect'),
     // Disconnect from Discord - clears tokens and relay connection
     disconnect: () => ipcRenderer.invoke('discord:disconnect'),
     // Get current Discord connection status (connected, username, etc.)
@@ -337,6 +339,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   windowControls: {
     getAlwaysOnTop: () => ipcRenderer.invoke('window:get-always-on-top'),
     setAlwaysOnTop: (enabled) => ipcRenderer.invoke('window:set-always-on-top', { enabled: Boolean(enabled) }),
+    onUiScaleChanged: (callback) => createManagedListener('window-ui-scale-changed', callback),
     onAlwaysOnTopChanged: (callback) => createManagedListener('window-always-on-top-changed', callback),
     getHotkeyStatus: action => ipcRenderer.invoke('window:get-hotkey-status', action),
     setAskAdvisorHotkey: accelerator => ipcRenderer.invoke('window:set-ask-advisor-hotkey', { accelerator }),

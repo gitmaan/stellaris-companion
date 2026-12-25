@@ -19,6 +19,9 @@ from stellaris_save_extractor import SaveExtractor
 
 logger = logging.getLogger(__name__)
 
+# A save nobody has written to for this long is not being written now.
+_SETTLED_SAVE_AGE_SECONDS = 10.0
+
 IngestionStage = Literal[
     "idle",
     "waiting_for_stable_save",
@@ -399,9 +402,14 @@ class IngestionManager:
             current_identity = (stat.st_mtime_ns, stat.st_size)
             if last_identity is None:
                 last_identity = current_identity
-                stable_for = 0.0
-                time.sleep(0.2)
-                continue
+                # At startup the newest save is usually old. Only its meta has to be
+                # readable, which fails for an incomplete copy with an old time.
+                if time.time() - stat.st_mtime >= _SETTLED_SAVE_AGE_SECONDS:
+                    stable_for = self._stable_window_seconds
+                else:
+                    stable_for = 0.0
+                    time.sleep(0.2)
+                    continue
 
             if current_identity == last_identity:
                 stable_for += 0.2

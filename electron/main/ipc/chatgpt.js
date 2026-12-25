@@ -18,7 +18,10 @@ function registerChatGPTIpcHandlers({ ipcMain, validateSender, service, activate
       validateSender(event)
       try {
         const status = await operation(payload)
-        if (['connect', 'select-account', 'select-model', 'check'].includes(name) && status.ready) await activate(status, name)
+        // A connection check for a player who uses another provider must not switch them.
+        const activates = name === 'check' ? payload?.activate !== false
+          : ['connect', 'select-account', 'select-model'].includes(name)
+        if (activates && status.ready) await activate(status, name)
         if (name === 'disconnect') await changed()
         return { ok: true, status }
       } catch (error) {

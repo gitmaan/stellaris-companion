@@ -19,8 +19,8 @@ coverage when a new game version has not yet been fully audited.
    coverage metadata, in both structured output and an untruncated text block.
 4. Unknown newer release lines do not receive older mechanics presented as current.
 
-The 4.5, 4.5.1, and 4.5.2 Cygnus files are partial release-note coverage. They do not
-establish that the save extractor supports Cygnus. A future snapshot cannot change the
+The 4.5.x Cygnus and 4.6.x Corona Borealis files are partial release-note coverage. They
+do not establish that the save extractor supports either release. A future snapshot cannot change the
 coverage of an earlier save: only readable snapshots at or before its version, on the
 same side of a breaking-release boundary, are eligible.
 
