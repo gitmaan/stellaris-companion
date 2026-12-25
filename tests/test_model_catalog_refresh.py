@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 from google.genai import types
+from pydantic import BaseModel
 
 from backend.core import advisor_providers
 from backend.core.advisor_providers import (
@@ -264,6 +265,35 @@ def test_rejected_model_that_is_still_listed_is_not_replaced(status, stream):
     with pytest.raises(AdvisorProviderError, match="Rejected"):
         ask(provider.generator, stream)
     assert provider.asked[1:] == [provider.old]
+
+
+def test_unsupported_schema_is_dropped_before_the_model_is_replaced():
+    class Answer(BaseModel):
+        title: str
+
+    provider = OpenRouter()
+    ask(provider.generator, False)
+    provider.listed = [provider.new]
+    provider.now[0] = 3601
+    sent = []
+
+    def handle(request):
+        if request.method == "GET":
+            return provider.handle(request)
+        body = json.loads(request.content)
+        sent.append((body["model"], "response_format" in body))
+        if "response_format" in body:
+            message = "No endpoints found that can handle requested parameters"
+            return httpx.Response(404, json={"error": {"message": message}})
+        choice = {"message": {"content": '{"title": "x"}'}, "finish_reason": "stop"}
+        return httpx.Response(200, json={"model": body["model"], "choices": [choice]})
+
+    provider.generator._client = httpx.Client(transport=httpx.MockTransport(handle))
+    result = provider.generator.generate(
+        system_prompt="s", user_prompt="u", response_schema=Answer, purpose="chronicle"
+    )
+    assert json.loads(result.text) == {"title": "x"}
+    assert sent == [(provider.old, True), (provider.old, False)]
 
 
 @pytest.mark.parametrize("stream", [False, True])

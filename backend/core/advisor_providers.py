@@ -1615,20 +1615,26 @@ class OpenAICompatibleAdvisorGenerator:
                 if not response.is_success:
                     last_error = _compatible_http_error(response, self.config)
                     call["error_code"] = last_error.code
-                    if attempt + 1 < GENERATION_MAX_ATTEMPTS and (
-                        replacement := self._replacement_model(
-                            requested_model, resolved_model, catalog_entries, last_error
+                    drop_schema = (
+                        "response_format" in request_body
+                        and allow_schema_fallback
+                        and last_error.code != "PROVIDER_CONTEXT_LIMIT"
+                        and _should_retry_without_schema(response, provider=self.config.provider)
+                    )
+                    # OpenRouter's 404 for unsupported parameters is not about the model.
+                    schema_unsupported = drop_schema and response.status_code == 404
+                    if (
+                        attempt + 1 < GENERATION_MAX_ATTEMPTS
+                        and not schema_unsupported
+                        and (
+                            replacement := self._replacement_model(
+                                requested_model, resolved_model, catalog_entries, last_error
+                            )
                         )
                     ):
                         resolved_model = request_body["model"] = replacement
                         continue
-                    if (
-                        attempt + 1 < GENERATION_MAX_ATTEMPTS
-                        and "response_format" in request_body
-                        and allow_schema_fallback
-                        and last_error.code != "PROVIDER_CONTEXT_LIMIT"
-                        and _should_retry_without_schema(response, provider=self.config.provider)
-                    ):
+                    if attempt + 1 < GENERATION_MAX_ATTEMPTS and drop_schema:
                         request_body.pop("response_format", None)
                         request_body.pop("provider", None)
                         schema_fallback_used = True
