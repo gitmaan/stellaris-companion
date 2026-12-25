@@ -3,7 +3,7 @@ const os = require('os')
 const path = require('path')
 const { test, expect, _electron: electron } = require('@playwright/test')
 const { createMockChronicleBackend } = require('./helpers/mockBackend')
-const { getElectronLaunchArgs } = require('./helpers/electronLaunch')
+const { firstLoadedWindow, getElectronLaunchArgs } = require('./helpers/electronLaunch')
 
 async function launchRelay(options = {}) {
   const backend = createMockChronicleBackend()
@@ -45,8 +45,7 @@ async function launchRelay(options = {}) {
       return { success: true, status: status() }
     })
   }, Boolean(options.cursorConfig))
-  const page = await app.firstWindow()
-  await page.waitForLoadState('domcontentloaded')
+  const page = await firstLoadedWindow(app)
   await page.getByRole('button', { name: /Config/i }).click()
   await page.getByRole('button', { name: /Connect your AI app/ }).click()
   return { app, page, panel: page.locator('#ai-app-connections'), cleanup: async () => { await app.close(); await backend.stop(); await fs.rm(profile, { recursive: true, force: true }) } }

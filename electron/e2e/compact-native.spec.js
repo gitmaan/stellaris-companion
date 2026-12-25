@@ -3,7 +3,7 @@ const { test, expect, _electron: electron } = require('@playwright/test')
 const { execFileSync } = require('node:child_process')
 const path = require('node:path')
 const { withAdvisor } = require('./helpers/withAdvisor')
-const { getElectronLaunchArgs } = require('./helpers/electronLaunch')
+const { firstLoadedWindow, getElectronLaunchArgs } = require('./helpers/electronLaunch')
 
 const windows = process.platform === 'win32'
 const enabled = process.env.COMPACT_NATIVE_TEST === '1' && process.env.E2E_SHOW_WINDOWS === '1' &&
@@ -57,7 +57,7 @@ test('native Ask takes input from another process and returns focus on Escape', 
     const other = await electron.launch({ args: getElectronLaunchArgs(require.resolve('./helpers/foreground.cjs')),
       env: { ...process.env, FIXTURE_PROFILE: path.join(profile, 'foreground') } })
     try {
-      const fixture = await other.firstWindow()
+      const fixture = await firstLoadedWindow(other)
       const background = await other.browserWindow(fixture)
       const target = await idOf(background)
       await background.evaluate(w => { w.show(); w.focus() })

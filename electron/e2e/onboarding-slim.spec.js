@@ -4,7 +4,7 @@ const path = require('node:path')
 const http = require('node:http')
 const { test, expect, _electron: electron } = require('@playwright/test')
 const { createMockChronicleBackend } = require('./helpers/mockBackend')
-const { getElectronLaunchArgs } = require('./helpers/electronLaunch')
+const { firstLoadedWindow, getElectronLaunchArgs } = require('./helpers/electronLaunch')
 const zhHans = require('../renderer/i18n/locales/zh-Hans/common.json')
 const dir = path.resolve(__dirname, '..')
 const artifacts = path.resolve(dir, '..', 'artifacts/onboarding-slim-2026-10-02')
@@ -23,7 +23,7 @@ async function fixture(options = {}) {
       E2E_ONBOARDING_COMPLETE: '0', E2E_SKIP_BACKEND_AUTOSTART: '1', E2E_BACKEND_CONFIGURED: '1',
       STELLARIS_API_PORT: String(port), STELLARIS_API_TOKEN: 'e2e-token', E2E_HEALTH_CHECK_INTERVAL_MS: '200', ...options.env,
     } })
-    const page = await app.firstWindow()
+    const page = await firstLoadedWindow(app)
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1000, 700))
     return { app, page, saves, profile, backend, close: async () => { await app.close(); await backend.stop(); await fs.rm(profile, { recursive: true, force: true }) } }
   } catch (error) { await app?.close(); await backend.stop(); await fs.rm(profile, { recursive: true, force: true }); throw error }

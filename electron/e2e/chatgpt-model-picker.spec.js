@@ -3,7 +3,7 @@ const os = require('os')
 const path = require('path')
 const { test, expect, _electron: electron } = require('@playwright/test')
 const { createMockChronicleBackend } = require('./helpers/mockBackend')
-const { getElectronLaunchArgs } = require('./helpers/electronLaunch')
+const { firstLoadedWindow, getElectronLaunchArgs } = require('./helpers/electronLaunch')
 const electronDir = path.resolve(__dirname, '..')
 const proofDir = path.resolve(electronDir, '../artifacts/chatgpt-picker-polish-2026-10-02')
 const picker = page => page.getByRole('combobox', { name: 'ChatGPT model', exact: true })
@@ -20,7 +20,7 @@ async function fixture(options = {}) {
     E2E_USER_DATA_DIR: userData, E2E_SAVE_DIR: saves, E2E_ONBOARDING_COMPLETE: '1', E2E_BACKEND_CONFIGURED: '1',
     E2E_SKIP_BACKEND_AUTOSTART: '1', E2E_HEALTH_CHECK_INTERVAL_MS: '200', STELLARIS_API_PORT: String(port), STELLARIS_API_TOKEN: 'e2e-token',
   } })
-  const page = await app.firstWindow()
+  const page = await firstLoadedWindow(app)
   await page.getByRole('button', { name: /Config/i }).click()
   await page.getByRole('button', { name: /^ChatGPT/ }).click()
   await page.getByRole('button', { name: 'Continue with ChatGPT', exact: true }).click()

@@ -3,7 +3,7 @@ const os = require('os')
 const path = require('path')
 const { test, expect, _electron: electron } = require('@playwright/test')
 const { createMockChronicleBackend } = require('./helpers/mockBackend')
-const { getElectronLaunchArgs } = require('./helpers/electronLaunch')
+const { firstLoadedWindow, getElectronLaunchArgs } = require('./helpers/electronLaunch')
 
 async function captureProof(page, filename) {
   if (!process.env.STORY_CONTINUITY_SCREENSHOTS) return
@@ -34,8 +34,7 @@ async function scenario(run, options = {}) {
         E2E_BACKEND_CONFIGURED: '1', E2E_FAKE_SECURE_STORAGE: '1', E2E_SKIP_BACKEND_AUTOSTART: '1',
         E2E_USER_DATA_DIR: userDataDir, STELLARIS_API_PORT: String(port), STELLARIS_API_TOKEN: 'e2e-token' },
     })
-    const page = await app.firstWindow()
-    await page.waitForLoadState('domcontentloaded')
+    const page = await firstLoadedWindow(app)
     await run(page)
   } finally {
     if (app) await app.close()

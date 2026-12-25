@@ -3,7 +3,7 @@ const os = require('node:os')
 const path = require('node:path')
 const { expect, _electron: electron } = require('@playwright/test')
 const { createMockChronicleBackend } = require('./mockBackend')
-const { getElectronLaunchArgs } = require('./electronLaunch')
+const { firstLoadedWindow, getElectronLaunchArgs } = require('./electronLaunch')
 async function withAdvisor(run, options = {}, settings = {}, { native = false, display } = {}) {
   const backend = createMockChronicleBackend({
     onChatStream(res) {
@@ -29,7 +29,7 @@ async function withAdvisor(run, options = {}, settings = {}, { native = false, d
         STELLARIS_API_PORT: String(port), STELLARIS_API_TOKEN: 'synthetic-ask-advisor',
       },
     })
-    const page = await app.firstWindow()
+    const page = await firstLoadedWindow(app)
     const input = page.locator('#page-chat textarea')
     await expect(input).toBeEnabled()
     // Invoke the real menu and hotkey callbacks without reserving OS shortcuts.

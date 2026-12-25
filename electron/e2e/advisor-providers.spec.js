@@ -6,7 +6,7 @@ const path = require('path')
 const { test, expect, _electron: electron } = require('@playwright/test')
 
 const { createMockChronicleBackend } = require('./helpers/mockBackend')
-const { getElectronLaunchArgs } = require('./helpers/electronLaunch')
+const { firstLoadedWindow, getElectronLaunchArgs } = require('./helpers/electronLaunch')
 const zhHans = require('../renderer/i18n/locales/zh-Hans/common.json')
 
 const electronDir = path.resolve(__dirname, '..')
@@ -98,9 +98,7 @@ test('keeps response diagnostics optional and humanizes Advisor style details', 
   const app = await launchApp(backendPort, userDataDir)
 
   try {
-    const page = await app.firstWindow()
-    await page.waitForLoadState('domcontentloaded')
-
+    const page = await firstLoadedWindow(app)
     const chatInput = page.getByPlaceholder('HOW CAN WE HELP?')
     await chatInput.fill('What should I do next?')
     await page.getByRole('button', { name: 'SEND' }).click()
@@ -136,8 +134,7 @@ test('configures a compatible Advisor provider and discovers its models', async 
   let app = await launchApp(backendPort, userDataDir)
 
   try {
-    const page = await app.firstWindow()
-    await page.waitForLoadState('domcontentloaded')
+    const page = await firstLoadedWindow(app)
     await page.getByRole('button', { name: /Config/i }).click()
 
     await expect(page.getByRole('button', { name: /Gemini.*API key/i })).toHaveAttribute('aria-pressed', 'true')
@@ -178,8 +175,7 @@ test('configures a compatible Advisor provider and discovers its models', async 
 
     await app.close()
     app = await launchApp(backendPort, userDataDir)
-    const reloadedPage = await app.firstWindow()
-    await reloadedPage.waitForLoadState('domcontentloaded')
+    const reloadedPage = await firstLoadedWindow(app)
     await reloadedPage.getByRole('button', { name: /Config/i }).click()
     await reloadedPage.getByTestId('provider-summary').getByRole('button', { name: /^(Change|Reconnect)$/ }).click()
     await expect(reloadedPage.getByLabel('PROVIDER')).toHaveValue('custom')
@@ -215,9 +211,7 @@ test('shows a reportable reference for unexpected local Advisor failures', async
   const app = await launchApp(backendPort, userDataDir)
 
   try {
-    const page = await app.firstWindow()
-    await page.waitForLoadState('domcontentloaded')
-
+    const page = await firstLoadedWindow(app)
     const chatInput = page.getByPlaceholder('HOW CAN WE HELP?')
     await expect(chatInput).toBeEnabled()
     await chatInput.fill('Continue the story with our new empire.')
@@ -249,9 +243,7 @@ test('turns provider failures into actionable Chat recovery', async () => {
   const app = await launchApp(backendPort, userDataDir)
 
   try {
-    const page = await app.firstWindow()
-    await page.waitForLoadState('domcontentloaded')
-
+    const page = await firstLoadedWindow(app)
     const chatInput = page.getByPlaceholder('HOW CAN WE HELP?')
     await expect(chatInput).toBeEnabled()
     await chatInput.fill('Could we win a war right now?')
@@ -279,9 +271,7 @@ test('guides an unconfigured Advisor directly to provider settings', async () =>
   const app = await launchApp(backendPort, userDataDir)
 
   try {
-    const page = await app.firstWindow()
-    await page.waitForLoadState('domcontentloaded')
-
+    const page = await firstLoadedWindow(app)
     await expect(page.getByText('ADVISOR CONNECTION REQUIRED')).toBeVisible()
     await expect(page.getByText(/Ollama is selected but not ready/i)).toBeVisible()
 
@@ -304,8 +294,7 @@ test('keeps existing Chronicle readable while guiding provider setup', async () 
   const app = await launchApp(backendPort, userDataDir)
 
   try {
-    const page = await app.firstWindow()
-    await page.waitForLoadState('domcontentloaded')
+    const page = await firstLoadedWindow(app)
     await page.getByRole('button', { name: /Chronicle/i }).click()
 
     await expect(page.getByText('Old teaser.')).toBeVisible()
@@ -331,8 +320,7 @@ test('keeps cached Chronicle readable when its provider goes offline', async () 
   const app = await launchApp(backendPort, userDataDir)
 
   try {
-    const page = await app.firstWindow()
-    await page.waitForLoadState('domcontentloaded')
+    const page = await firstLoadedWindow(app)
     await page.getByRole('button', { name: /Chronicle/i }).click()
     await expect(page.getByText('Old teaser.')).toBeVisible()
     await backend.waitForChronicleRequest((request) => request.chapter_only === false)
@@ -374,7 +362,7 @@ test('cancels browser sign-in and shows model costs before saving OpenRouter', a
         return new Response(JSON.stringify(payload), { status: 200 })
       }
     })
-    const page = await app.firstWindow()
+    const page = await firstLoadedWindow(app)
     await page.getByRole('button', { name: /Config/i }).click()
     await page.getByRole('button', { name: /Online provider/i }).click()
     await page.evaluate(() => window.electronAPI.saveSettings({ deepSeekApiKey: 'preserve-through-cancel' }))
@@ -442,7 +430,7 @@ test('latest stable survives reload and resolves new releases without selecting 
         return Response.json({ model: globalThis.__requestedModel, choices: [{ message: { content: '{"status":"ok"}' } }] })
       }
     })
-    const page = await app.firstWindow()
+    const page = await firstLoadedWindow(app)
     await page.evaluate(() => window.electronAPI.saveSettings({ advisorProvider: 'openrouter', advisorModel: '', openRouterApiKey: 'fixture-key' }))
     await page.getByRole('button', { name: /Config/i }).click()
     await page.getByTestId('provider-summary').getByRole('button', { name: /^(Change|Reconnect)$/ }).click()
@@ -503,7 +491,7 @@ test('model discovery exposes the full catalog and preserves saved choices acros
         return Response.json({ model: 'provider/resolved-snapshot', choices: [{ message: { content: '{"status":"ok"}' } }] })
       }
     })
-    const page = await app.firstWindow()
+    const page = await firstLoadedWindow(app)
     await page.evaluate(() => window.electronAPI.saveSettings({ advisorProvider: 'openrouter', advisorModel: 'anthropic/claude-sonnet-5', openRouterApiKey: 'fixture-key' }))
     await page.getByRole('button', { name: /Config/i }).click()
     await page.getByTestId('provider-summary').getByRole('button', { name: /^(Change|Reconnect)$/ }).click()
@@ -593,8 +581,7 @@ test('configures DeepSeek in Settings, persists across reload, and shows zh-Hans
 
   try {
     await installDeepSeekMock(app, 'ok')
-    const page = await app.firstWindow()
-    await page.waitForLoadState('domcontentloaded')
+    const page = await firstLoadedWindow(app)
     await page.getByRole('button', { name: /Config/i }).click()
     await page.getByRole('button', { name: /Online provider/i }).click()
 
@@ -637,8 +624,7 @@ test('configures DeepSeek in Settings, persists across reload, and shows zh-Hans
     await app.close()
     app = await launchApp(backendPort, profile)
     await installDeepSeekMock(app, 'billing')
-    const reloadedPage = await app.firstWindow()
-    await reloadedPage.waitForLoadState('domcontentloaded')
+    const reloadedPage = await firstLoadedWindow(app)
     await reloadedPage.getByRole('button', { name: /Config/i }).click()
     await reloadedPage.getByTestId('provider-summary').getByRole('button', { name: /^(Change|Reconnect)$/ }).click()
     await expect(reloadedPage.getByLabel('PROVIDER')).toHaveValue('deepseek')
@@ -707,7 +693,7 @@ test('Config verifies only the selected provider and preserves saved keys across
         return original(url, options)
       }
     })
-    return app.firstWindow()
+    return firstLoadedWindow(app)
   }
   try {
     let page = await start()
@@ -776,7 +762,7 @@ test('Config free setup fails closed, asks before Advisor-only use and never rep
         return { ok: true, advisorReady: true, chronicleReady: model === 'paid' }
       })
     })
-    const page = await app.firstWindow()
+    const page = await firstLoadedWindow(app)
     const settings = () => page.evaluate(() => window.electronAPI.getSettings())
     const original = await settings()
     await page.getByRole('button', { name: /Config/i }).click()
@@ -841,7 +827,7 @@ test('a verified keyless custom server keeps the previous key isolated and remov
       safeStorage.encryptStringAsync = async value => Buffer.from('fixture:' + value)
       safeStorage.decryptStringAsync = async bytes => ({ result: bytes.toString().slice('fixture:'.length), shouldReEncrypt: false })
     })
-    return app.firstWindow()
+    return firstLoadedWindow(app)
   }
   try {
     let page = await start()

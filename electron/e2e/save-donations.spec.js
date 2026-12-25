@@ -3,7 +3,7 @@ const os = require('node:os')
 const path = require('node:path')
 const { test, expect, _electron: electron } = require('@playwright/test')
 const { createMockChronicleBackend } = require('./helpers/mockBackend')
-const { getElectronLaunchOptions } = require('./helpers/electronLaunch')
+const { firstLoadedWindow, getElectronLaunchOptions } = require('./helpers/electronLaunch')
 const en = require('../renderer/i18n/locales/en/common.json')
 
 test('donating saves from Settings: choice, multiplayer warning, consent and receipt', async ({}, testInfo) => {
@@ -18,7 +18,7 @@ test('donating saves from Settings: choice, multiplayer warning, consent and rec
       ...process.env, NODE_ENV: 'test', E2E: '1', E2E_BACKEND_CONFIGURED: '1', E2E_SKIP_BACKEND_AUTOSTART: '1', E2E_FAKE_SECURE_STORAGE: '1',
       E2E_USER_DATA_DIR: profile, STELLARIS_API_PORT: String(port), STELLARIS_API_TOKEN: 'donation-test',
     } })
-    const page = await app.firstWindow()
+    const page = await firstLoadedWindow(app)
     await page.route(/^https?:\/\//, route => route.abort())
     await app.evaluate(async ({ app, ipcMain, BrowserWindow }) => {
       const require = process.mainModule.require.bind(process.mainModule)
@@ -98,7 +98,7 @@ test('the one-time invitation appears for a campaign with saves and stays dismis
       ...process.env, NODE_ENV: 'test', E2E: '1', E2E_BACKEND_CONFIGURED: '1', E2E_SKIP_BACKEND_AUTOSTART: '1', E2E_FAKE_SECURE_STORAGE: '1',
       E2E_USER_DATA_DIR: profile, STELLARIS_API_PORT: String(port), STELLARIS_API_TOKEN: 'donation-test', E2E_DONATION_PROMPT: '1',
     } })
-    const page = await app.firstWindow()
+    const page = await firstLoadedWindow(app)
     await page.route(/^https?:\/\//, route => route.abort())
     const card = page.getByRole('group', { name: en.donate.prompt.title })
     await expect(card).toBeVisible({ timeout: 30_000 })

@@ -4,7 +4,7 @@ const os = require('os')
 const path = require('path')
 const { test, expect, _electron: electron } = require('@playwright/test')
 const { createMockChronicleBackend } = require('./helpers/mockBackend')
-const { getElectronLaunchArgs } = require('./helpers/electronLaunch')
+const { firstLoadedWindow, getElectronLaunchArgs } = require('./helpers/electronLaunch')
 const proof = process.env.CONTINUITY_SCREENSHOTS || path.resolve(__dirname, '../../artifacts/campaign-continuity')
 const chapter = (number, title, text) => ({ id: `chapter-${number}`, number, title, narrative: text, start_date: `220${number - 1}.01.01`, end_date: `220${number}.01.01`, summary: '', is_finalized: true, context_stale: false, can_regenerate: true })
 const chapters = [chapter(1, 'A Quiet Beginning', 'The first survey ships left Sol with a modest promise: to return with a map worth following.\n\nOn Earth, the assembly approved a new colony ship. Engineers carried their plans to the docks, while scientists argued over the faint signals arriving from nearby stars.'), chapter(2, 'Beyond the Familiar', Array.from({ length: 8 }, (_, i) => `Record ${i + 1}. The crews explored another stretch of the frontier. Each report made the distance from Earth feel smaller, and the responsibilities waiting there more tangible.`).join('\n\n'))]
@@ -15,7 +15,7 @@ async function withApp(backend, run) {
   let app
   try {
     app = await electron.launch({ args: getElectronLaunchArgs(path.resolve(__dirname, '..', 'main.js')), env: { ...process.env, NODE_ENV: 'test', E2E: '1', E2E_ONBOARDING_COMPLETE: '1', E2E_BACKEND_CONFIGURED: '1', E2E_SKIP_BACKEND_AUTOSTART: '1', E2E_HEALTH_CHECK_INTERVAL_MS: '200', E2E_USER_DATA_DIR: profile, STELLARIS_API_PORT: String(port), STELLARIS_API_TOKEN: 'e2e-token' } })
-    const page = await app.firstWindow(); await page.waitForLoadState('domcontentloaded'); await run(page, app)
+    const page = await firstLoadedWindow(app); await run(page, app)
   } finally { if (app) await app.close(); await backend.stop(); await fs.rm(profile, { recursive: true, force: true }) }
 }
 async function manual(page) { await page.evaluate(() => window.electronAPI.saveSettings({ chronicleRefreshMode: 'manual' })); await page.reload(); await expect(page.getByPlaceholder('HOW CAN WE HELP?')).toBeEnabled() }

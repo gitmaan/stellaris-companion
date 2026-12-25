@@ -32,4 +32,12 @@ async function assertPackagedApp(electronApp) {
   assert.match(runtime.appPath, /app\.asar$/)
 }
 
-module.exports = { getElectronLaunchArgs, getElectronLaunchOptions, assertPackagedApp }
+// Playwright can hand over the window while it still shows its initial empty
+// document. Wait for the real page so the first evaluate() is not interrupted.
+async function firstLoadedWindow(electronApp) {
+  const page = await electronApp.firstWindow()
+  await page.waitForURL(/^(file|data):/, { waitUntil: 'domcontentloaded' })
+  return page
+}
+
+module.exports = { firstLoadedWindow, getElectronLaunchArgs, getElectronLaunchOptions, assertPackagedApp }

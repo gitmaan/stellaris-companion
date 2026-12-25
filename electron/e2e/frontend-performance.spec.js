@@ -3,7 +3,7 @@ const path = require('node:path')
 const os = require('node:os')
 const { test, expect, _electron: electron } = require('@playwright/test')
 const { createMockChronicleBackend } = require('./helpers/mockBackend')
-const { getElectronLaunchArgs } = require('./helpers/electronLaunch')
+const { firstLoadedWindow, getElectronLaunchArgs } = require('./helpers/electronLaunch')
 const en = require('../renderer/i18n/locales/en/common.json')
 const ja = require('../renderer/i18n/locales/ja/common.json')
 const dist = path.resolve(__dirname, '../renderer/dist')
@@ -18,7 +18,7 @@ async function withApp(run, { backend = createMockChronicleBackend(), settings =
       args: getElectronLaunchArgs(path.resolve(__dirname, '../main.js')),
       env: { ...process.env, NODE_ENV: 'test', E2E: '1', E2E_ONBOARDING_COMPLETE: '1', E2E_BACKEND_CONFIGURED: '1', E2E_SKIP_BACKEND_AUTOSTART: '1', E2E_FAKE_SECURE_STORAGE: '1', E2E_HEALTH_CHECK_INTERVAL_MS: '200', E2E_USER_DATA_DIR: profile, STELLARIS_API_PORT: String(port), STELLARIS_API_TOKEN: 'renderer-perf-test-token', ...extraEnv },
     })
-    const page = await app.firstWindow()
+    const page = await firstLoadedWindow(app)
     await expect(page.locator('#page-chat textarea')).toBeEnabled()
     await run(page, app, backend)
   } finally {

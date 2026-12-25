@@ -5,7 +5,7 @@ const path = require('path')
 const { test, expect, _electron: electron } = require('@playwright/test')
 
 const { createMockChronicleBackend } = require('./helpers/mockBackend')
-const { getElectronLaunchArgs } = require('./helpers/electronLaunch')
+const { firstLoadedWindow, getElectronLaunchArgs } = require('./helpers/electronLaunch')
 
 const electronDir = path.resolve(__dirname, '..')
 
@@ -65,8 +65,7 @@ test('provider failure preserves the story and pauses automatic requests until R
   const userDataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'stellaris-companion-e2e-'))
   const app = await launchApp(backendPort, userDataDir)
   try {
-    const page = await app.firstWindow()
-    await page.waitForLoadState('domcontentloaded')
+    const page = await firstLoadedWindow(app)
     await installVisibilityShim(page)
     await page.getByRole('button', { name: /Chronicle/i }).click()
     await expect(page.getByText('Old teaser.')).toBeVisible()
@@ -106,8 +105,7 @@ test('chronicle auto-refreshes with a visible full refresh after live progress a
   const app = await launchApp(backendPort, userDataDir)
 
   try {
-    const page = await app.firstWindow()
-    await page.waitForLoadState('domcontentloaded')
+    const page = await firstLoadedWindow(app)
     await installVisibilityShim(page)
 
     await page.getByRole('button', { name: /Chronicle/i }).click()
@@ -144,8 +142,7 @@ test('chronicle waits until the tab is active before spending current-era calls'
   const app = await launchApp(backendPort, userDataDir)
 
   try {
-    const page = await app.firstWindow()
-    await page.waitForLoadState('domcontentloaded')
+    const page = await firstLoadedWindow(app)
     await installVisibilityShim(page)
 
     backend.advanceCampaign()
@@ -175,8 +172,7 @@ test('chronicle defers teaser refresh while hidden and catches up after the wind
   const app = await launchApp(backendPort, userDataDir)
 
   try {
-    const page = await app.firstWindow()
-    await page.waitForLoadState('domcontentloaded')
+    const page = await firstLoadedWindow(app)
     await installVisibilityShim(page)
 
     await page.getByRole('button', { name: /Chronicle/i }).click()
@@ -231,8 +227,7 @@ test('enhanced mode refreshes current era sooner while Chronicle is open', async
   const app = await launchApp(backendPort, userDataDir)
 
   try {
-    const page = await app.firstWindow()
-    await page.waitForLoadState('domcontentloaded')
+    const page = await firstLoadedWindow(app)
     await installVisibilityShim(page)
 
     await page.getByRole('button', { name: /Config/i }).click()

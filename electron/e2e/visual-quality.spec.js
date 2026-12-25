@@ -3,7 +3,7 @@ const os = require('node:os')
 const path = require('node:path')
 const { test, expect, _electron: electron } = require('@playwright/test')
 const { createMockChronicleBackend } = require('./helpers/mockBackend')
-const { getElectronLaunchArgs } = require('./helpers/electronLaunch')
+const { firstLoadedWindow, getElectronLaunchArgs } = require('./helpers/electronLaunch')
 
 const proof = path.resolve(__dirname, '../../artifacts/visual-quality')
 const catalog = locale => require(`../renderer/i18n/locales/${locale}/common.json`)
@@ -37,8 +37,7 @@ async function withApp(backend, run) {
       args: getElectronLaunchArgs(path.resolve(__dirname, '../main.js')),
       env: { ...process.env, NODE_ENV: 'test', E2E: '1', E2E_ONBOARDING_COMPLETE: '1', E2E_BACKEND_CONFIGURED: '1', E2E_SKIP_BACKEND_AUTOSTART: '1', E2E_FAKE_SECURE_STORAGE: '1', E2E_HEALTH_CHECK_INTERVAL_MS: '200', E2E_USER_DATA_DIR: profile, STELLARIS_API_PORT: String(port), STELLARIS_API_TOKEN: 'visual-quality-test-token' },
     })
-    const page = await app.firstWindow()
-    await page.waitForLoadState('domcontentloaded')
+    const page = await firstLoadedWindow(app)
     const errors = []
     page.on('pageerror', error => errors.push(error.message))
     await run(page, app)

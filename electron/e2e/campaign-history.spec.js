@@ -6,7 +6,7 @@ const path = require('path')
 const { test, expect, _electron: electron } = require('@playwright/test')
 
 const { createMockChronicleBackend } = require('./helpers/mockBackend')
-const { getElectronLaunchArgs } = require('./helpers/electronLaunch')
+const { firstLoadedWindow, getElectronLaunchArgs } = require('./helpers/electronLaunch')
 
 const electronDir = path.resolve(__dirname, '..')
 
@@ -65,8 +65,7 @@ test('campaign manager supports bulk cleanup, restore, labels, reset undo, and p
   const app = await launchApp(backendPort, userDataDir)
 
   try {
-    const page = await app.firstWindow()
-    await page.waitForLoadState('domcontentloaded')
+    const page = await firstLoadedWindow(app)
     await page.getByRole('button', { name: /Chronicle/i }).click()
     await expect(page.getByText('Old teaser.')).toBeVisible()
 
@@ -134,8 +133,7 @@ test('game data settings use plain language and open campaign management directl
       }
     })
 
-    const page = await app.firstWindow()
-    await page.waitForLoadState('domcontentloaded')
+    const page = await firstLoadedWindow(app)
     await page.getByRole('button', { name: /Config/i }).click()
 
     await expect(page.getByRole('heading', { name: 'GAME & CAMPAIGNS', exact: true })).toBeVisible()
@@ -206,8 +204,7 @@ test('selecting historical campaigns reads cache without generating Chronicle co
   const app = await launchApp(backendPort, userDataDir)
 
   try {
-    const page = await app.firstWindow()
-    await page.waitForLoadState('domcontentloaded')
+    const page = await firstLoadedWindow(app)
     await page.getByRole('button', { name: /Chronicle/i }).click()
     await expect(page.getByText('Old teaser.')).toBeVisible()
     await backend.waitForChronicleRequest(() => true)

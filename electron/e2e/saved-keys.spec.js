@@ -2,7 +2,7 @@ const fs = require('node:fs/promises')
 const os = require('node:os')
 const path = require('node:path')
 const { test, expect, _electron: electron } = require('@playwright/test')
-const { getElectronLaunchArgs } = require('./helpers/electronLaunch')
+const { firstLoadedWindow, getElectronLaunchArgs } = require('./helpers/electronLaunch')
 
 // Uses the real OS key store, so it skips on Linux without a keyring. It also skips
 // from Electron 46, which can no longer create keys in the earlier way.
@@ -17,7 +17,7 @@ test('keys saved with the earlier synchronous calls still open', async () => {
       args: getElectronLaunchArgs(path.resolve(__dirname, '..', 'main.js')),
       env: { ...process.env, NODE_ENV: 'test', E2E: '1', E2E_ONBOARDING_COMPLETE: '1', E2E_SKIP_BACKEND_AUTOSTART: '1', E2E_USER_DATA_DIR: profile },
     })
-    const page = await app.firstWindow()
+    const page = await firstLoadedWindow(app)
     await expect(page.locator('#page-chat')).toBeAttached()
     return page
   }

@@ -1,6 +1,6 @@
 const { test, expect, _electron: electron } = require('@playwright/test')
 const { start } = require('../../scripts/steam-trial/server.cjs')
-const { getElectronLaunchArgs } = require('./helpers/electronLaunch')
+const { firstLoadedWindow, getElectronLaunchArgs } = require('./helpers/electronLaunch')
 const fs = require('node:fs/promises')
 const os = require('node:os')
 const path = require('node:path')
@@ -12,7 +12,7 @@ test('isolated browser trial requires approval, streams dummy updates and forget
   try {
     app = await electron.launch({ args: getElectronLaunchArgs(require.resolve('./helpers/foreground.cjs')),
       env: { ...process.env, FIXTURE_PROFILE: profile } })
-    const page = await app.firstWindow()
+    const page = await firstLoadedWindow(app)
     const payloads = []
     page.on('request', req => { if (req.method() === 'POST') payloads.push(req.postData()) })
     await page.goto(trial.origin)

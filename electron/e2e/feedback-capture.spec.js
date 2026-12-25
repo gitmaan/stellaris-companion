@@ -3,7 +3,7 @@ const os = require('node:os')
 const path = require('node:path')
 const { test, expect, _electron: electron } = require('@playwright/test')
 const { createMockChronicleBackend } = require('./helpers/mockBackend')
-const { getElectronLaunchOptions, assertPackagedApp } = require('./helpers/electronLaunch')
+const { firstLoadedWindow, getElectronLaunchOptions, assertPackagedApp } = require('./helpers/electronLaunch')
 const zh = require('../renderer/i18n/locales/zh-Hans/common.json')
 // Match the local test build's placeholder and the packaged feedback host.
 const feedbackEndpoint = /^https:\/\/(?:report\.invalid|feedback\.galacticfilingcabinet\.com)\//
@@ -20,7 +20,7 @@ async function withApp(run, backendOptions = {}) {
       E2E_USER_DATA_DIR: profile, STELLARIS_API_PORT: String(port), STELLARIS_API_TOKEN: 'feedback-fixture',
     } })
     await assertPackagedApp(app)
-    const page = await app.firstWindow()
+    const page = await firstLoadedWindow(app)
     // Deny all renderer network traffic; the one feedback request below is fulfilled locally.
     await page.route(/^https?:\/\//, route => route.abort())
     const errors = []
