@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 from datetime import datetime, timezone
 from typing import Any, Literal
@@ -197,6 +198,7 @@ NOTABLE_EVENT_TYPES = {
     "lgate_opened",
     "crisis_level_increased",
     "megastructure_construction_completed",
+    "megastructure_gained",
     "megastructure_restored",
     "megastructure_ruined",
     "ruler_changed",
@@ -206,6 +208,7 @@ NOTABLE_EVENT_TYPES = {
     "galactic_community_joined",
     "galactic_community_left",
     "galactic_community_council_joined",
+    "galactic_community_council_left",
     "tradition_tree_completed",
     "precursor_homeworld_discovered",
     # Subjects / Vassals
@@ -243,14 +246,20 @@ AUTO_CHAPTER_PENDING_INTERVAL_SECONDS = 30
 # Refresh current-era teaser only after meaningful event growth.
 CURRENT_ERA_REGEN_MIN_NEW_EVENTS = 3
 ENHANCED_CURRENT_ERA_REGEN_MIN_NEW_EVENTS = 1
+# While the reader only stays open, autosaves arrive far faster than the teaser is read.
+# Major events do not wait.
+PASSIVE_CURRENT_ERA_REWRITE_INTERVAL_SECONDS = 10 * 60
 CHRONICLE_REFRESH_MODE_BALANCED = "balanced"
 CHRONICLE_REFRESH_MODE_ENHANCED = "enhanced"
 CHRONICLE_REFRESH_MODE_MANUAL = "manual"
+# Balanced, for new saves arriving while the reader stays open. Never a user setting.
+CHRONICLE_REFRESH_MODE_PASSIVE = "passive"
 DEFAULT_CHRONICLE_REFRESH_MODE = CHRONICLE_REFRESH_MODE_BALANCED
 CHRONICLE_REFRESH_MODES = {
     CHRONICLE_REFRESH_MODE_BALANCED,
     CHRONICLE_REFRESH_MODE_ENHANCED,
     CHRONICLE_REFRESH_MODE_MANUAL,
+    CHRONICLE_REFRESH_MODE_PASSIVE,
 }
 
 CHRONICLE_EVIDENCE_RULES = """=== EVIDENCE RULES ===
@@ -274,6 +283,17 @@ def normalize_chronicle_refresh_mode(value: Any) -> str:
     if normalized in CHRONICLE_REFRESH_MODES:
         return normalized
     return DEFAULT_CHRONICLE_REFRESH_MODE
+
+
+def _passive_rewrite_wait_ms(current_era_cache: dict[str, Any]) -> int:
+    """Return how long an open reader keeps this current era before its next rewrite."""
+    written = _parse_iso_datetime(current_era_cache.get("generated_at"))
+    if written is None:
+        return 0
+    age = (datetime.now(timezone.utc) - written).total_seconds()
+    if age < 0:  # The clock went back, so the real age is unknown.
+        return 0
+    return max(0, math.ceil((PASSIVE_CURRENT_ERA_REWRITE_INTERVAL_SECONDS - age) * 1000))
 
 
 def _chapter_continuity(chapter: dict[str, Any]) -> str:
@@ -759,6 +779,7 @@ class ChronicleGenerator:
         )
 
         regenerate_for_event_growth = False
+        era_refresh_after_ms = 0
 
         if cached_current_era and cached_current_era.get("manual_edit_locked"):
             # External/player prose remains protected even after a chapter boundary moves.
@@ -788,14 +809,26 @@ class ChronicleGenerator:
                     chapters_data.pop("current_era_cache", None)
         else:
             if cache_matches_era and not force_refresh:
+                growth = {
+                    "save_id": save_id,
+                    "era_start_snapshot_id": era_start_snapshot_id,
+                    "cached_current_era": cached_current_era,
+                    "refresh_mode": refresh_mode,
+                    "current_snapshot_id": current_snapshot_id,
+                    "current_date": current_date,
+                }
                 regenerate_for_event_growth = self._should_regenerate_current_era_for_event_growth(
-                    save_id=save_id,
-                    era_start_snapshot_id=era_start_snapshot_id,
-                    cached_current_era=cached_current_era,
-                    refresh_mode=refresh_mode,
-                    current_snapshot_id=current_snapshot_id,
-                    current_date=current_date,
+                    **growth
                 )
+                if (
+                    regenerate_for_event_growth
+                    and refresh_mode == CHRONICLE_REFRESH_MODE_PASSIVE
+                    and not self._should_regenerate_current_era_for_event_growth(
+                        **growth, major_events_only=True
+                    )
+                ):
+                    era_refresh_after_ms = _passive_rewrite_wait_ms(current_era_cache)
+                    regenerate_for_event_growth = era_refresh_after_ms == 0
                 if not regenerate_for_event_growth:
                     used_cached_current_era = True
                     current_era = cached_current_era
@@ -870,6 +903,8 @@ class ChronicleGenerator:
             ),
             model_routing=self._model_routing_response(),
         )
+        if era_refresh_after_ms:
+            response["era_refresh_after_ms"] = era_refresh_after_ms
         return response
 
     def _should_regenerate_current_era_for_event_growth(
@@ -881,6 +916,7 @@ class ChronicleGenerator:
         refresh_mode: str = DEFAULT_CHRONICLE_REFRESH_MODE,
         current_snapshot_id: int | None = None,
         current_date: str | None = None,
+        major_events_only: bool = False,
     ) -> bool:
         """Refresh current era when enough new events accumulated for this era."""
         if era_start_snapshot_id is None:
@@ -912,6 +948,8 @@ class ChronicleGenerator:
             for event in recent_events
         ):
             return True
+        if major_events_only:
+            return False
 
         return new_events >= get_current_era_regen_min_new_events(refresh_mode)
 
