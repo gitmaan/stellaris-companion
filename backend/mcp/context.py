@@ -371,12 +371,13 @@ class StellarisMcpContext:
         briefing_size = len(json.dumps(payload["briefing"], ensure_ascii=False))
         if briefing_size > MAX_ADVISOR_BRIEFING_CHARS:
             payload["briefing_mode"] = "focused_fallback"
-            payload["briefing"] = self._select_briefing_sections(briefing, resolved_focus)
-            payload["briefing_note"] = (
-                "The rich Advisor Briefing exceeded the local payload ceiling, so this "
-                "response includes a focused section fallback. Use get_empire_briefing "
-                "for follow-up detail if needed."
-            )
+            payload["briefing"], left_out = _fit_briefing(payload["briefing"], resolved_focus)
+            if left_out:
+                payload["briefing_note"] = (
+                    "The rich Advisor Briefing exceeded the local payload ceiling, so these "
+                    f"sections were left out: {', '.join(left_out)}. Read them with "
+                    "get_empire_briefing before saying that something in them is unknown."
+                )
         payload["briefing_size_chars"] = len(json.dumps(payload["briefing"], ensure_ascii=False))
         return _drop_empty(payload)
 
@@ -2215,6 +2216,36 @@ def _technology_instruction() -> str:
         "rather than filling the gap. Never invent a technology or present a guess as the exact "
         "in-game name."
     )
+
+
+def _fit_briefing(briefing: dict[str, Any], focus: str) -> tuple[dict[str, Any], list[str]]:
+    """Leave out the sections that do not fit the payload ceiling, and name them.
+
+    ``briefing`` lists its sections by importance. Those the question is about always
+    stay; each of the others stays while there is room for it.
+    """
+    always = {
+        "meta",
+        "identity",
+        "model_context",
+        *FOCUS_SECTIONS.get(focus, FOCUS_SECTIONS["general"]),
+    }
+    # One section's own JSON object is as long as its share of the whole one.
+    sizes = {
+        section: len(json.dumps({section: value}, ensure_ascii=False))
+        for section, value in briefing.items()
+    }
+    room = MAX_ADVISOR_BRIEFING_CHARS - sum(sizes[key] for key in briefing if key in always)
+    kept: dict[str, Any] = {}
+    left_out: list[str] = []
+    for section, value in briefing.items():
+        if section not in always:
+            if sizes[section] > room:
+                left_out.append(section)
+                continue
+            room -= sizes[section]
+        kept[section] = value
+    return kept, left_out
 
 
 def _compact_briefing_section(section: str, value: Any, **limits: Any) -> Any:
