@@ -48,6 +48,11 @@ ENGLISH = {
     "adj_format": "adj $1$",
     "adj_NNi": "*ian $1$",
     "adj_NNid": "*an $1$",
+    # An Ideology's ending, with its form for words that end in a vowel
+    "ideology_single_word_format": "$1$",
+    "ideo_suffix_6": "$ideo_suffix_alism$|||vowel_ended:$ideo_suffix_lism$",
+    "ideo_suffix_alism": "alism",
+    "ideo_suffix_lism": "lism",
     # Number formats and names that use them
     "C": "(100?:(0 1 2 3 4 5 6 7 8 9); 10?:(0 1 2 3 4 5 6 7 8 9); 1:(0 1 2 3 4 5 6 7 8 9))",
     "R": (
@@ -157,6 +162,21 @@ def test_a_noun_becomes_an_adjective_by_its_ending() -> None:
     # No rule for the ending: the noun is used as it is, in the language's word order.
     assert adjective("SPEC_Hadadesh", block("Union")) == "Hadadesh Union"
     assert adjective("MOD_unknown_species") is None
+
+
+def test_an_ideology_joins_a_word_to_its_ending() -> None:
+    def ideology(word: dict, ending: str = "ideo_suffix_6") -> dict:
+        prefix = block("%PREFIX%", adjective=word, **{"1": block(ending)})
+        return block("ideology_single_word_format", **{"1": prefix})
+
+    hadadesh = ideology(block("%ADJECTIVE%", adjective=block("SPEC_Hadadesh")))
+    assert shown(hadadesh) == "Hadadeshalism"
+    # A word that ends in a vowel takes the ending's other form.
+    assert shown(ideology(block("SPEC_Xani"))) == "Xanilism"
+    assert shown(ideology(block("SPEC_Xani"), "MOD_unknown_ending")) is None
+    # Without the game's text the ending is left out, not shown as an ID.
+    game_names.use_names(None)
+    assert resolve_name(hadadesh).display == "Hadadesh"
 
 
 def test_a_leader_has_both_names() -> None:
