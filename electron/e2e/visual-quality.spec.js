@@ -674,6 +674,72 @@ test('reduced motion disables decorative animation, tab scaling, and smooth chap
   })
 })
 
+test('choosing a distant chapter opens it at once while a nearby one still scrolls smoothly', async () => {
+  const chapters = [1, 2, 3, 4, 5, 6].map(number => chapter(number, number === 5 ? 2 : 24))
+  await withApp(createMockChronicleBackend({ chapters }), async (page, app) => {
+    await resize(app, 1280, 800)
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+    await preferences(page, {})
+    await page.locator('button[aria-controls="page-chronicle"]').click()
+    await expect(page.locator('#chapter-6')).toBeAttached()
+    const reader = page.locator('[data-chronicle-scroll]')
+    const entries = page.getByRole('complementary').locator('nav li button')
+    // An instant scroll is finished before the click handler returns; a smooth one has not started.
+    const choose = index => entries.nth(index).evaluate((button, id) => {
+      const container = document.querySelector('[data-chronicle-scroll]')
+      const before = container.scrollTop
+      button.focus()
+      button.click()
+      const end = Math.min(container.scrollHeight - container.clientHeight,
+        container.scrollTop + document.getElementById(id).getBoundingClientRect().top - container.getBoundingClientRect().top)
+      return { moved: container.scrollTop !== before, left: Math.abs(container.scrollTop - end) }
+    }, index === 6 ? 'current-era' : `chapter-${index + 1}`)
+    const settled = async index => {
+      // Outlast the pause in scroll tracking, so a late update would show.
+      await page.waitForTimeout(1000)
+      await expect(entries.nth(index)).toHaveAttribute('aria-current', 'true')
+      await expect(page.getByRole('complementary').locator('nav [aria-current]')).toHaveCount(1)
+      await expect(entries.nth(index)).toBeFocused()
+    }
+
+    for (const index of [3, 6, 0]) {
+      const jump = await choose(index)
+      expect(jump.moved).toBe(true)
+      expect(jump.left).toBeLessThanOrEqual(1)
+      await expect(entries.nth(index)).toHaveAttribute('aria-current', 'true')
+      // The last entry is too short to reach the top. Hidden windows draw about once a second,
+      // which can outlast the pause in scroll tracking and select the chapter above it.
+      if (index !== 6) await settled(index)
+    }
+
+    // The last of several quick choices wins, also over a smooth scroll in progress.
+    await choose(4)
+    expect((await choose(5)).moved).toBe(false)
+    expect((await choose(1)).left).toBeLessThanOrEqual(1)
+    const chosen = await reader.evaluate(element => element.scrollTop)
+    await settled(1)
+    // The interrupted scroll may still add a frame's worth of movement, but not carry on.
+    expect(Math.abs(await reader.evaluate(element => element.scrollTop) - chosen)).toBeLessThanOrEqual(10)
+
+    await choose(4)
+    const near = await choose(5)
+    expect(near.moved).toBe(false)
+    expect(near.left).toBeGreaterThan(100)
+    await expect.poll(() => reader.evaluate(element => Math.abs(
+      element.querySelector('#chapter-6').getBoundingClientRect().top - element.getBoundingClientRect().top,
+    ))).toBeLessThanOrEqual(1)
+    await settled(5)
+
+    // Tracking resumes soon after a jump, for a reader who scrolls straight on.
+    await choose(0)
+    await page.waitForTimeout(250)
+    await reader.evaluate(element => {
+      element.scrollTop += element.querySelector('#chapter-3').getBoundingClientRect().top - element.getBoundingClientRect().top
+    })
+    await expect(entries.nth(2)).toHaveAttribute('aria-current', 'true')
+  })
+})
+
 test('long ChatGPT chat keeps provider and history controls usable and preserves reading position', async () => {
   let release
   const turns = Array.from({ length: 151 }, (_, i) => ({

@@ -135,6 +135,9 @@ class PlanetsMixin:
                     }
                 )
 
+            if ref.occupied:
+                planet_info["occupied_by_enemy"] = True
+
             # Extract name
             name_data = carrier.get("name") or colony.get("name")
             if name_data:

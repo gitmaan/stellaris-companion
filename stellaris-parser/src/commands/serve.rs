@@ -3,11 +3,10 @@
 //! Loads and parses a save file once, then responds to JSON requests via stdin/stdout.
 //! This eliminates re-parsing overhead when making multiple queries against the same save.
 
-use crate::document::{find, is_plain, Document, Node};
+use crate::document::{find, Document, Loaded, Node};
 use crate::error::{ErrorKind, SCHEMA_VERSION, TOOL_VERSION};
 use aho_corasick::AhoCorasick;
 use anyhow::{Context, Result};
-use jomini::TextTape;
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Value;
@@ -163,32 +162,6 @@ impl ErrorResponse {
     }
 }
 
-/// Tokens of one save file entry. They borrow the text, and `ParsedSave` borrows them.
-struct ParsedFile<'t> {
-    tape: TextTape<'t>,
-    /// The whole document, only when its tape cannot be read directly.
-    parsed: Option<HashMap<String, Value>>,
-}
-
-impl<'t> ParsedFile<'t> {
-    fn new(data: &'t [u8]) -> std::result::Result<Self, jomini::Error> {
-        let tape = TextTape::from_slice(data)?;
-        let parsed = if is_plain(tape.tokens()) {
-            None
-        } else {
-            Some(crate::grouped::parse_document(data)?)
-        };
-        Ok(Self { tape, parsed })
-    }
-
-    fn document(&'t self) -> Document<'t> {
-        match &self.parsed {
-            Some(parsed) => Document::from_parsed(parsed),
-            None => Document::from_tape(self.tape.tokens()),
-        }
-    }
-}
-
 /// Parsed save data held in memory for the session
 struct ParsedSave<'t> {
     gamestate: Document<'t>,
@@ -211,9 +184,9 @@ fn write_response<T: Serialize>(response: &T) -> io::Result<()> {
     write_response_to(&mut writer, response)
 }
 
-/// Write a successful response to stdout.
-fn write_success<T: Serialize>(data: T) -> io::Result<()> {
-    write_response(&SuccessResponse { ok: true, data })
+/// Write a successful response.
+fn write_success<W: Write, T: Serialize>(writer: &mut W, data: T) -> io::Result<()> {
+    write_response_to(writer, &SuccessResponse { ok: true, data })
 }
 
 /// Write a stream entry directly to `writer` without cloning the value,
@@ -340,13 +313,6 @@ fn write_extract_sections_to<W: Write>(
     )
 }
 
-/// Handle extract_sections operation
-fn handle_extract_sections(parsed: &ParsedSave, sections: Vec<String>) -> io::Result<()> {
-    let stdout = io::stdout();
-    let mut writer = BufWriter::new(stdout.lock());
-    write_extract_sections_to(&mut writer, parsed, &sections)
-}
-
 /// A streamed entry, reduced to the requested fields if it is a block
 struct StreamedEntry<'r, 't> {
     entry: &'r Node<'t>,
@@ -369,19 +335,17 @@ impl Serialize for StreamedEntry<'_, '_> {
     }
 }
 
-/// Handle iter_section operation (streaming) using a single stdout lock & buffer.
-fn handle_iter_section(
+/// Handle iter_section operation (streaming).
+fn handle_iter_section<W: Write>(
+    writer: &mut W,
     parsed: &ParsedSave,
     section: String,
     batch_size: usize,
     fields: Option<&[String]>,
 ) -> io::Result<()> {
-    let stdout = io::stdout();
-    let mut writer = BufWriter::new(stdout.lock());
-
     // Write stream header
     write_response_to(
-        &mut writer,
+        writer,
         &SuccessResponse {
             ok: true,
             data: ResponseData::StreamHeader {
@@ -401,14 +365,14 @@ fn handle_iter_section(
             .collect();
         match batch.as_slice() {
             // Single-entry mode (backward compatible)
-            [(key, entry)] if batch_size <= 1 => write_stream_entry_to(&mut writer, key, entry)?,
-            _ => write_stream_batch_to(&mut writer, &batch)?,
+            [(key, entry)] if batch_size <= 1 => write_stream_entry_to(writer, key, entry)?,
+            _ => write_stream_batch_to(writer, &batch)?,
         }
     }
 
     // Write done marker
     write_response_to(
-        &mut writer,
+        writer,
         &SuccessResponse {
             ok: true,
             data: ResponseData::StreamDone {
@@ -689,7 +653,11 @@ struct BorrowedMultiResults<'r, 't> {
 /// to reduce IPC round-trip overhead.
 ///
 /// Returns results in the same order as the input operations.
-fn handle_multi_op(parsed: &ParsedSave, ops: Vec<MultiOp>) -> io::Result<()> {
+fn handle_multi_op<W: Write>(
+    writer: &mut W,
+    parsed: &ParsedSave,
+    ops: Vec<MultiOp>,
+) -> io::Result<()> {
     let countries = parsed.gamestate.section_entries("country");
     let results = ops
         .iter()
@@ -720,10 +688,66 @@ fn handle_multi_op(parsed: &ParsedSave, ops: Vec<MultiOp>) -> io::Result<()> {
         })
         .collect();
 
-    write_response(&BorrowedSuccessResponse {
-        ok: true,
-        data: BorrowedMultiResults { results },
-    })
+    write_response_to(
+        writer,
+        &BorrowedSuccessResponse {
+            ok: true,
+            data: BorrowedMultiResults { results },
+        },
+    )
+}
+
+/// Answer one request
+fn handle_request<W: Write>(
+    writer: &mut W,
+    parsed: &ParsedSave,
+    request: Request,
+) -> io::Result<()> {
+    match request {
+        Request::ExtractSections { sections } => {
+            write_extract_sections_to(writer, parsed, &sections)
+        }
+        Request::IterSection {
+            section,
+            batch_size,
+            fields,
+        } => handle_iter_section(writer, parsed, section, batch_size, fields.as_deref()),
+        Request::GetEntry { section, key } => {
+            write_success(writer, get_entry(parsed, &section, &key))
+        }
+        Request::GetEntries {
+            section,
+            keys,
+            fields,
+        } => write_success(
+            writer,
+            get_entries(parsed, &section, &keys, fields.as_deref()),
+        ),
+        Request::CountKeys { keys } => write_success(
+            writer,
+            ResponseData::KeyCounts {
+                counts: count_keys(parsed, &keys),
+            },
+        ),
+        Request::ContainsTokens { tokens } => write_success(
+            writer,
+            ResponseData::TokenMatches {
+                matches: contains_tokens(parsed.gamestate_bytes, &tokens),
+            },
+        ),
+        Request::ContainsKv { pairs } => write_success(
+            writer,
+            ResponseData::KvMatches {
+                matches: match_contains_kv(parsed, &pairs),
+            },
+        ),
+        Request::GetCountrySummaries { fields } => write_success(
+            writer,
+            get_country_summaries(&parsed.gamestate.section_entries("country"), &fields),
+        ),
+        Request::Multi { ops } => handle_multi_op(writer, parsed, ops),
+        Request::Close => write_success(writer, ResponseData::Closed { closed: true }),
+    }
 }
 
 fn classify_load_error(err: &anyhow::Error) -> (&'static str, i32) {
@@ -757,7 +781,7 @@ pub fn run(path: &str) -> Result<()> {
     // Load and parse the save file once
     let (gamestate_bytes, meta_bytes) =
         crate::commands::extract::read_sav_file(path).unwrap_or_else(|e| exit_load_error(e));
-    let gamestate = ParsedFile::new(&gamestate_bytes)
+    let gamestate = Loaded::new(&gamestate_bytes)
         .with_context(|| "Failed to parse gamestate")
         .unwrap_or_else(|e| exit_load_error(e));
     let meta = meta_bytes
@@ -803,40 +827,15 @@ pub fn run(path: &str) -> Result<()> {
             }
         };
 
-        // Handle the request
-        let result = match request {
-            Request::ExtractSections { sections } => handle_extract_sections(&parsed, sections),
-            Request::IterSection {
-                section,
-                batch_size,
-                fields,
-            } => handle_iter_section(&parsed, section, batch_size, fields.as_deref()),
-            Request::GetEntry { section, key } => write_success(get_entry(&parsed, &section, &key)),
-            Request::GetEntries {
-                section,
-                keys,
-                fields,
-            } => write_success(get_entries(&parsed, &section, &keys, fields.as_deref())),
-            Request::CountKeys { keys } => write_success(ResponseData::KeyCounts {
-                counts: count_keys(&parsed, &keys),
-            }),
-            Request::ContainsTokens { tokens } => write_success(ResponseData::TokenMatches {
-                matches: contains_tokens(parsed.gamestate_bytes, &tokens),
-            }),
-            Request::ContainsKv { pairs } => write_success(ResponseData::KvMatches {
-                matches: match_contains_kv(&parsed, &pairs),
-            }),
-            Request::GetCountrySummaries { fields } => write_success(get_country_summaries(
-                &parsed.gamestate.section_entries("country"),
-                &fields,
-            )),
-            Request::Multi { ops } => handle_multi_op(&parsed, ops),
-            Request::Close => {
-                eprintln!("[serve] Received close request, shutting down");
-                write_success(ResponseData::Closed { closed: true })?;
-                break;
-            }
-        };
+        let closing = matches!(request, Request::Close);
+        if closing {
+            eprintln!("[serve] Received close request, shutting down");
+        }
+        let result = handle_request(&mut BufWriter::new(io::stdout().lock()), &parsed, request);
+        if closing {
+            result?;
+            break;
+        }
 
         if let Err(e) = result {
             eprintln!("[serve] Error writing response: {}", e);
@@ -1174,6 +1173,426 @@ mod tests {
         assert_eq!(
             classify_load_error(&denied),
             ("ParseError", ErrorKind::ParseError.exit_code())
+        );
+    }
+
+    /// All that a session answers about `parsed` for `requests`.
+    fn answers(parsed: &ParsedSave, requests: &[Value]) -> Vec<String> {
+        requests
+            .iter()
+            .map(|request| {
+                let mut answer = Vec::new();
+                let request = serde_json::from_value(request.clone()).unwrap();
+                handle_request(&mut answer, parsed, request).unwrap();
+                String::from_utf8(answer).unwrap()
+            })
+            .collect()
+    }
+
+    /// Every operation on every section, with its real keys and fields and unknown ones.
+    /// One key for each count or match, so that the answers have a fixed order.
+    fn requests_for(document: &Document) -> Vec<Value> {
+        let mut sections: Vec<&str> = document.sections().map(|(name, _)| name).collect();
+        sections.sort_unstable();
+        sections.push("missing");
+        let mut requests = vec![json!({"op": "extract_sections", "sections": sections})];
+        let mut names: Vec<String> = sections.iter().map(|name| name.to_string()).collect();
+        for section in &sections {
+            let mut keys = vec!["missing".to_string()];
+            let mut fields = vec!["missing".to_string()];
+            for (key, entry) in document.section_entries(section).iter() {
+                keys.push(key.to_string());
+                for (field, _) in entry.entries().unwrap_or_default() {
+                    fields.push(field.to_string());
+                }
+            }
+            let some_fields = &fields[..fields.len().min(3)];
+            let mut section_requests = vec![
+                json!({"op": "get_entries", "section": section, "keys": keys}),
+                json!({"op": "get_entries", "section": section, "keys": keys, "fields": fields}),
+            ];
+            for key in &keys {
+                section_requests.push(json!({"op": "get_entry", "section": section, "key": key}));
+            }
+            requests.push(json!({"op": "multi", "ops": section_requests}));
+            requests.append(&mut section_requests);
+            for (batch_size, fields) in [(1, None), (2, Some(some_fields)), (100, Some(&fields))] {
+                requests.push(json!({
+                    "op": "iter_section", "section": section, "batch_size": batch_size, "fields": fields
+                }));
+            }
+            requests.push(json!({"op": "get_country_summaries", "fields": fields}));
+            names.append(&mut keys);
+            names.append(&mut fields);
+        }
+        names.sort_unstable();
+        names.dedup();
+        for name in &names {
+            requests.push(json!({"op": "count_keys", "keys": [name]}));
+            requests.push(json!({"op": "contains_tokens", "tokens": [name]}));
+            for value in ["a", "1", "yes", "none"] {
+                requests.push(json!({"op": "contains_kv", "pairs": [[name, value]]}));
+            }
+        }
+        requests
+    }
+
+    /// How a session holds a save after it loads.
+    #[derive(Debug, PartialEq)]
+    enum Load {
+        /// Every section is parsed on demand.
+        OnDemand,
+        /// The save, or its end, was parsed.
+        Parsed,
+        Error,
+    }
+
+    /// Check that a save answers, or fails, like one parsed as a whole.
+    fn load_like_full_parse(data: &[u8]) -> Load {
+        let text = String::from_utf8_lossy(data);
+        let (loaded, whole) = match (Loaded::new(data), Loaded::whole(data)) {
+            (Ok(loaded), Ok(whole)) => (loaded, whole),
+            (Err(actual), Err(expected)) => {
+                assert_eq!(actual.to_string(), expected.to_string(), "{text}");
+                return Load::Error;
+            }
+            (loaded, whole) => {
+                panic!("{:?} instead of {:?}: {text}", loaded.err(), whole.err())
+            }
+        };
+        let requests = requests_for(&whole.document());
+        let session = |gamestate| ParsedSave {
+            gamestate,
+            gamestate_bytes: data,
+            meta: None,
+        };
+        let expected = answers(&session(whole.document()), &requests);
+        let actual = answers(&session(loaded.document()), &requests);
+        for ((request, expected), actual) in requests.iter().zip(&expected).zip(&actual) {
+            assert_eq!(expected, actual, "{request} on {text}");
+        }
+        if loaded.is_on_demand() {
+            Load::OnDemand
+        } else {
+            Load::Parsed
+        }
+    }
+
+    const REGULAR_SAVES: &[&[u8]] = &[
+        b"",
+        b" \r\n\t",
+        b"a=1",
+        b"a = 1\r\nb\t=\t{ }",
+        br#"version="Pegasus v4.4.6"
+date="2350.01.01"
+required_dlcs={ "Utopia" "Federations" }
+player={ { name="p" country=0 } }
+country={
+	10={ name="Ten" ethos={ ethic="a" ethic="b" } }
+	2={ list={ 1 2 3 } blocks={ { id=1 } { id=2 } } empty={} spaced={ } }
+	2=none
+	0={ p={ 1 } p={ 2 } p=none date="2200.01.01" on=yes "quoted key"="say \"hi\" } " }
+	7="{ not a block }" 8={} 9={ { } } 11={ 1 2 }
+}
+intel={ { 14 { intel=10 stale={ } } } { 3 { intel=2 } } }
+"country 2"={ "1 2"=-0.5 }
+"#,
+        b"flag=1 \"flag\"=2 country={ 0={ name=a } } flag={ a=1 } country={ 1={ name=b } }",
+        br#"a={b="1"c={d="2"e="3"}f=g}h={{i=1}{i=2}}"#,
+        br#"a="C:\\" b={ c="\\\"" d="\\" }"#,
+        b"a={ {} } b={ {} {} } c={ {} 1 } d={ {} { e=1 } }",
+        b"a={ { { { 1 } } } } b={ c={ d={ e={ f=1 } } } }",
+        b"a={ city=\"M\xfcnchen\" b\xe9=\"\x80\" c=\"\x15Btext\x15!\" } \xe9=\xfc",
+        "a={ name=\"Fédération 星海共同体\" clé=é }".as_bytes(),
+        b"a={ b=\"# not a comment = { \" c=\"x\ny\" }",
+        b"a={ hidden:trigger=x|y%z a.b=c/d-e 'f'=$g$ }",
+        // Forms known from the game's saves
+        b"nebula={ name=\"N1\" radius=30 } nebula={ name=\"N2\" } a=1 nebula={ name=\"N3\" }",
+        b"flags={ met_country@16777216=62808000 a_b.c-d=62808024 } x={ @y=1 b={ @z 2 } }",
+        b"date=\"-1.01.01\" a={ start=-1.01.01 b=\"-2500.12.30\" n=-9223372036854775808 }",
+        b"\"a b\"={ \"\"=1 \"\"={ \"c\"=2 } } \"\"=x",
+        b"a={ name=\"The \\\"Great\\\" { Empire = \" b=\"C:\\\\\" }",
+        b"a={ b=c?d e=f;g h=i\"j\"k l=\\m }",
+    ];
+
+    /// Values that only the full parser can read, each in one section.
+    const IRREGULAR_SECTIONS: &[&[u8]] = &[
+        // Lists and blocks with parts of the other
+        b"z={ a=1 2 3 }",
+        b"z={ {} a=1 }",
+        b"z={ { a=1 } {} 2 b }  y={ 1={ a=1 } 2={ a={ b=2 } 3 } 4={ c={ d=4 5 } } }",
+        // Fields without a key or value, seen in the game's saves
+        b"country={ 0={ flags={ =64218240 } a=1 } 1={ flags={ a=1 =64218240 } } }",
+        b"a={ { key=subject value=c } { key= value=c } }",
+        // Unescaped quotes in a name
+        b"country={ 0={ name=\"\"X\"\" } 1={ name=\"X\" Y\" } 2={ a=\"b\" } }",
+        // Headers and empty blocks between fields
+        b"a={ b=hsv { 1 2 } 1={ color=rgb { 1 2 3 } c=1 } 2={ rgb { c=1 } } }",
+        b"a={ b=1 {} c=2 }",
+        b"a={ {} b=1 } a={ 0={ {} {} c=1 } }",
+        // Operators, comments and other script syntax
+        b"a={ b>1 c<=2 e?=4 f==5 }",
+        b"a={ 0={ b<1 } 1={ c=1 } }",
+        b"a={ # }\n b=1 }",
+        b"a={ # \"\n 0={ b=1 # {\r\n c=2 } }",
+        b"a={ b=1; c=2 ;\"d\"=3 ; }",
+    ];
+
+    /// Saves where the end of a section is not certain.
+    const UNCERTAIN_SAVES: &[&[u8]] = &[
+        b"a=1 2 b=3",
+        b"a=rgb { 1 2 3 }",
+        b"a=1 nebula={ b=1 } nebula=rgb { 1 2 3 } c=1",
+        b"a=b {} c=1",
+        b"a={ b=1 } } c=1",
+        b"a={ b=1 }\n;\n",
+        b"a={ b=1 } {} c=2",
+        b"a={ b={ c=1 }",
+        b"a==b",
+        b"a{ b=1 }",
+        b"# comment\na=1",
+        b"a=1#}",
+        b"@x=1 a=@x b=@[ x + 1 ]",
+        b"a={ [[skill] b=1 ] }",
+        b"a={ b=x!yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy }",
+        b"a={ b=x!y c!=1 }",
+        b"a={ b=x\x0by\x0c }",
+        b"a=1;b=2;",
+        b"a",
+        b"=a",
+        b"a=!b",
+        b"a=b\x0bc=d",
+        b"a={ b=1 }\0\0\0",
+        b"a=b\"c d\"",
+        b"\xef\xbb\xbfa=1",
+        b"\xef\xbb\xbf=1",
+        b"a={ b=1 } \xef\xbb\xbfc=1",
+        b"a={ \xef\xbb\xbfb=1 c={ \xef\xbb\xbf 2 } }",
+        b"a={ b=1 ] c=2",
+    ];
+
+    /// Saves that the full parser refuses.
+    const DAMAGED_SAVES: &[&[u8]] = &[
+        b"a={ b=1 c={",
+        b"a={ b=\"x } c=1",
+        b"a=\"x\\\"",
+        b"a={ b= }",
+        b"a={ b=1 \"c\" {} d={ e= } }",
+        b"a={ \"b\"=\"c\" { d=1 } }",
+        b"a=",
+        b"{ a=1 }",
+        // A field after other content of a list
+        b"z={ 1 2 a=3 }",
+        b"z={ { b=1 } a=1 }",
+        b"country={ 0={ flags={ a=1 =64218240 b=2 } } }",
+        b"species_db={ 174={ name=x } =175 176={ name=y } }",
+        b"a={ b={ c=1 }= 100000 d=100000 }",
+        b"country={ 0={ name=\"The \"Great\" Empire\" a=1 } }",
+        b"a={ g ?= 5 }",
+    ];
+
+    #[test]
+    fn regular_saves_are_read_on_demand_with_the_same_answers() {
+        for data in REGULAR_SAVES {
+            let text = String::from_utf8_lossy(data);
+            assert!(
+                crate::scan::fields(data).0.iter().all(|f| f.plain),
+                "{text}"
+            );
+            assert_eq!(load_like_full_parse(data), Load::OnDemand, "{text}");
+        }
+    }
+
+    /// The text alone, and before, between and after regular sections.
+    fn places(data: &[u8]) -> [Vec<u8>; 4] {
+        let section = b"\ncountry={ 0={ name=\"x\" } }\n";
+        [
+            data.to_vec(),
+            [data, section].concat(),
+            [section, data].concat(),
+            [section, data, section].concat(),
+        ]
+    }
+
+    #[test]
+    fn irregular_sections_do_not_stop_reading_on_demand() {
+        for data in IRREGULAR_SECTIONS {
+            for data in places(data) {
+                let text = String::from_utf8_lossy(&data);
+                assert!(
+                    crate::scan::fields(&data).0.iter().any(|f| !f.plain),
+                    "{text}"
+                );
+                assert_eq!(load_like_full_parse(&data), Load::OnDemand, "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn saves_with_uncertain_sections_have_the_same_answers_or_error() {
+        for data in UNCERTAIN_SAVES {
+            for data in places(data) {
+                let text = String::from_utf8_lossy(&data);
+                assert_ne!(load_like_full_parse(&data), Load::OnDemand, "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn sections_before_an_uncertain_one_stay_on_demand() {
+        let (sections, rest) = crate::scan::fields(b"a={ 1 } b=2 c=rgb { 3 } d=4");
+        assert_eq!(sections.len(), 2);
+        assert_eq!(rest, b"c=rgb { 3 } d=4");
+    }
+
+    #[test]
+    fn damaged_saves_have_the_same_error() {
+        for data in DAMAGED_SAVES {
+            let after = [b"country={ 0={ name=\"x\" } }\n", *data].concat();
+            for data in [data, after.as_slice()] {
+                let text = String::from_utf8_lossy(data);
+                assert_eq!(load_like_full_parse(data), Load::Error, "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn truncated_saves_have_the_same_answers_or_error() {
+        for data in [REGULAR_SAVES, IRREGULAR_SECTIONS, UNCERTAIN_SAVES].concat() {
+            for end in 0..data.len() {
+                load_like_full_parse(&data[..end]);
+            }
+        }
+    }
+
+    /// Small deterministic generator (xorshift), so that a failure can be repeated.
+    struct Random(u64);
+
+    impl Random {
+        fn below(&mut self, limit: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 % limit as u64) as usize
+        }
+
+        fn pick<'a>(&mut self, items: &[&'a [u8]]) -> &'a [u8] {
+            items[self.below(items.len())]
+        }
+
+        fn scalar(&mut self, out: &mut Vec<u8>) {
+            out.extend(self.pick(&[
+                b"a",
+                b"b",
+                b"1",
+                b"yes",
+                b"none",
+                b"-0.5",
+                b"2200.01.01",
+                b"\"\"",
+                b"\"a\"",
+                b"\"x { y\"",
+                b"\"q\\\"} \"",
+                b"\"trailing \"",
+                b"\"\\\\\"",
+                b"\xc3\xa9",
+                b"\"\xe9\"",
+            ]));
+        }
+
+        fn space(&mut self, out: &mut Vec<u8>) {
+            out.extend(self.pick(&[b" ", b"\n", b"\t", b"\r\n", b"  "]));
+        }
+
+        fn value(&mut self, out: &mut Vec<u8>, depth: usize) {
+            let kind = if depth == 0 { 0 } else { self.below(4) };
+            match kind {
+                0 | 1 => self.scalar(out),
+                2 => {
+                    out.push(b'{');
+                    for _ in 0..self.below(4) {
+                        self.space(out);
+                        self.value(out, depth - 1);
+                    }
+                    self.space(out);
+                    out.push(b'}');
+                }
+                _ => {
+                    out.push(b'{');
+                    for _ in 0..self.below(5) {
+                        self.space(out);
+                        self.scalar(out);
+                        out.push(b'=');
+                        self.value(out, depth - 1);
+                    }
+                    self.space(out);
+                    out.push(b'}');
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn random_saves_have_the_same_answers_or_error() {
+        let mut random = Random(0x5eed_1234_5678_9abc);
+        let mut on_demand = 0;
+        let mut parsed = 0;
+        let mut errors = 0;
+        for _ in 0..1000 {
+            let mut save = Vec::new();
+            for section in [&b"country"[..], b"a", b"country", b"fleet"] {
+                save.extend(section);
+                save.push(b'=');
+                random.value(&mut save, 4);
+                random.space(&mut save);
+            }
+            assert_eq!(load_like_full_parse(&save), Load::OnDemand);
+
+            // Damage it in up to three places.
+            for _ in 0..=random.below(3) {
+                let at = random.below(save.len());
+                let bytes = random.pick(&[
+                    b"{",
+                    b"}",
+                    b"=",
+                    b"\"",
+                    b"\\",
+                    b" ",
+                    b"#",
+                    b"<",
+                    b"!",
+                    b"?",
+                    b"[",
+                    b"]",
+                    b"@",
+                    b";",
+                    b"\0",
+                    b"\x0b",
+                    b"\xef\xbb\xbf",
+                    b"\xff",
+                    b"a",
+                    b" {} ",
+                    b"a=",
+                    b" 1 ",
+                    b" =1 ",
+                    b"#}\n",
+                    b" rgb { 1 } ",
+                    b"\"\"",
+                    b" a=1 2 ",
+                ]);
+                let removed = random.below(3).min(save.len() - at);
+                save.splice(at..at + removed, bytes.iter().copied());
+            }
+            match load_like_full_parse(&save) {
+                Load::OnDemand => on_demand += 1,
+                Load::Parsed => parsed += 1,
+                Load::Error => errors += 1,
+            }
+        }
+        // Every path was exercised after the damage.
+        assert!(
+            on_demand > 200 && parsed > 100 && errors > 50,
+            "{on_demand} {parsed} {errors}"
         );
     }
 }

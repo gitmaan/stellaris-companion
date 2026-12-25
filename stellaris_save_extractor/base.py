@@ -59,6 +59,7 @@ def _has_diplomatic_tie(relation: dict) -> bool:
 # whole with ``_get_player_country_entry``. Add a field here before reading it.
 _COUNTRY_FIELDS = [
     "capital",
+    "controlled_colonies",
     "country_type",
     "ethos",
     "federation",
@@ -111,6 +112,7 @@ class SaveExtractorBase:
         self._countries_cache = None  # Lazy-loaded full country section cache
         self._global_flags = None  # Lazy-loaded top-level flags block
         self._galactic_objects_cache = None  # Lazy-loaded galactic_object section cache
+        self._system_names_cache: dict[int, str] = {}  # Resolved system ID→name
         self._fleets_cache = None  # Lazy-loaded fleet section cache
         self._player_fleets_cache: dict[str, dict] = {}  # Lazy-loaded targeted player fleets
         self._pop_groups_cache = None  # Lazy-loaded pop_groups section cache
@@ -149,6 +151,7 @@ class SaveExtractorBase:
         self._countries_cache = None
         self._global_flags = None
         self._galactic_objects_cache = None
+        self._system_names_cache = {}
         self._fleets_cache = None
         self._player_fleets_cache = {}
         self._pop_groups_cache = None
@@ -220,11 +223,9 @@ class SaveExtractorBase:
         self._building_types = {}
 
         # Use Rust bridge for parsing (session mode required)
-        sections = extract_sections(self.gamestate_path, ["buildings"])
-        buildings = sections.get("buildings", {})
         self._building_types = {
             bid: data.get("type")
-            for bid, data in buildings.items()
+            for bid, data in self._iter_section_if_session("buildings", ["type"])
             if isinstance(data, dict) and "type" in data
         }
         return self._building_types
@@ -753,7 +754,7 @@ class SaveExtractorBase:
     def _get_war_opponent_ids(self, player_id: str) -> set[int]:
         """Return the countries on the other side of the player's active wars."""
         opponents: set[int] = set()
-        for _, war in self._iter_section_if_session("war"):
+        for _, war in self._iter_section_if_session("war", ["attackers", "defenders"]):
             if not isinstance(war, dict):
                 continue
             sides = [

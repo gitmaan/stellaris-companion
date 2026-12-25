@@ -32,6 +32,8 @@ test('donating saves from Settings: choice, multiplayer warning, consent and rec
         store: { get: (key, fallback) => values.get(key) ?? fallback, set: (key, value) => values.set(key, value) },
         getSecret: key => secrets.get(key), setSecret: (key, value) => value ? secrets.set(key, value) : secrets.delete(key),
         listCandidates: async () => ({ campaign: 'synthetic_1', saves: [save('2251.01.01.sav', false), save('2250.07.01.sav', true)] }),
+        // The invitation has a button with the same name as the one in Settings.
+        suppressPrompt: true,
         prepare: async ({ destination }) => {
           const bytes = Buffer.from('PK\x03\x04prepared synthetic copy')
           await fs.writeFile(destination, bytes)
@@ -54,6 +56,7 @@ test('donating saves from Settings: choice, multiplayer warning, consent and rec
       registerSaveDonationIpc({ ipcMain, validateSender: () => {}, service })
     })
     await page.getByRole('tab', { name: en.app.tabs.settings }).or(page.getByRole('button', { name: en.app.tabs.settings })).first().click()
+    await page.locator('summary', { hasText: en.settings.moreSettings.title }).click()
     await page.getByRole('button', { name: en.donate.open, exact: true }).click()
     const dialog = page.getByRole('dialog')
     await expect(dialog.getByRole('heading', { name: en.donate.title })).toBeVisible()

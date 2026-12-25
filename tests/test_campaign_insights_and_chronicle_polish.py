@@ -83,13 +83,14 @@ def test_schema_v14_to_v15_upgrade_preserves_existing_snapshots_and_is_idempoten
             full_briefing_json=None,
             event_state_json=None,
         )
-        assert db.get_schema_version() == 15
+        assert db.get_schema_version() == 16
     finally:
         db.close()
 
     # Downgrade schema version back to 14 and drop the v15 columns to simulate an existing v14 DB.
     conn = sqlite3.connect(str(db_path))
     try:
+        conn.execute("DROP INDEX idx_snapshots_timeline;")
         for col in ("tech_power", "economy_power", "total_pops", "research_total", "trade_net"):
             conn.execute(f"ALTER TABLE snapshots DROP COLUMN {col};")
         # Also test idempotency by re-adding one column before migration runs.
@@ -103,7 +104,7 @@ def test_schema_v14_to_v15_upgrade_preserves_existing_snapshots_and_is_idempoten
 
     upgraded = GameDatabase(db_path)
     try:
-        assert upgraded.get_schema_version() == 15
+        assert upgraded.get_schema_version() == 16
         cols = {row["name"] for row in upgraded.execute("PRAGMA table_info(snapshots);").fetchall()}
         assert {"tech_power", "economy_power", "total_pops", "research_total", "trade_net"} <= cols
         assert "events_pending" in cols
@@ -116,6 +117,101 @@ def test_schema_v14_to_v15_upgrade_preserves_existing_snapshots_and_is_idempoten
         assert row["military_power"] == 500
         assert row["tech_power"] is None
         assert row["total_pops"] is None
+    finally:
+        upgraded.close()
+
+
+@pytest.mark.parametrize("analyzed", [False, True])
+@pytest.mark.parametrize("read", ["get_campaign_timeline", "get_campaign_catchup"])
+def test_campaign_insights_read_snapshots_from_covering_index_only(
+    tmp_path: Path, read: str, analyzed: bool
+):
+    db = GameDatabase(tmp_path / "covering.db")
+    try:
+        for campaign in range(3):
+            for _ in range(4):
+                sid = db.create_session(save_id=f"save-{campaign}", empire_name="Empire")
+                for i in range(10):
+                    db.insert_snapshot(
+                        session_id=sid,
+                        game_date=f"22{i:02d}.01.01",
+                        save_hash=f"{sid}-{i}",
+                        military_power=i,
+                        colony_count=1,
+                        wars_count=0,
+                        energy_net=1.0,
+                        alloys_net=1.0,
+                        full_briefing_json=None,
+                        event_state_json=json.dumps({"filler": "x" * 5000}),
+                    )
+        if analyzed:
+            db.execute("ANALYZE;")
+
+        # Explain the statements the method really runs, so a new column in either
+        # query fails here until the index carries it too.
+        statements: list[str] = []
+        db._conn.set_trace_callback(statements.append)
+        getattr(db, read)(save_id="save-1")
+        db._conn.set_trace_callback(None)
+        history_reads = [sql for sql in statements if "sn.military_power" in sql]
+        assert len(history_reads) == 1
+        plan = [
+            row["detail"] for row in db.execute(f"EXPLAIN QUERY PLAN {history_reads[0]}").fetchall()
+        ]
+        assert any(
+            "SEARCH sn USING COVERING INDEX idx_snapshots_timeline" in step for step in plan
+        ), plan
+    finally:
+        db.close()
+
+
+def test_schema_v15_to_v16_adds_timeline_index_without_changing_insights(tmp_path: Path):
+    db_path = tmp_path / "upgrade_v15.db"
+    db = GameDatabase(db_path)
+    try:
+        # Mixed history: a row from before the telemetry columns, a rewind to an
+        # earlier date and an undated row.
+        sid = db.create_session(save_id="save-mixed", empire_name="Mixed Empire")
+        for i, (date, tech_power) in enumerate(
+            [
+                ("2200.01.01", None),
+                ("2210.01.01", 100),
+                ("2220.01.01", 200),
+                ("2205.01.01", 50),
+                ("2206.01.01", 60),
+                (None, 70),
+            ]
+        ):
+            db.insert_snapshot(
+                session_id=sid,
+                game_date=date,
+                save_hash=f"hash-{i}",
+                military_power=i,
+                colony_count=1,
+                wars_count=0,
+                energy_net=1.5,
+                alloys_net=None,
+                full_briefing_json=None,
+                event_state_json="{}",
+                tech_power=tech_power,
+            )
+        db.execute("DROP INDEX idx_snapshots_timeline;")
+        db._set_schema_version(15)
+        timeline = db.get_campaign_timeline(save_id="save-mixed")
+        catchup = db.get_campaign_catchup(save_id="save-mixed")
+    finally:
+        db.close()
+
+    assert [p["tech_power"] for p in timeline["points"]] == [None, 50, 60]
+
+    upgraded = GameDatabase(db_path)
+    try:
+        assert upgraded.get_schema_version() == 16
+        assert upgraded.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_snapshots_timeline';"
+        ).fetchone()
+        assert upgraded.get_campaign_timeline(save_id="save-mixed") == timeline
+        assert upgraded.get_campaign_catchup(save_id="save-mixed") == catchup
     finally:
         upgraded.close()
 
