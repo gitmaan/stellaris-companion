@@ -18,6 +18,7 @@ from backend.core.snapshot_reader import (
     get_ascension_perk_set,
     get_border_neighbors,
     get_crisis,
+    get_diplomacy,
     get_diplomacy_sets,
     get_discovered_homeworlds,
     get_edicts,
@@ -36,6 +37,7 @@ from backend.core.snapshot_reader import (
     get_policies,
     get_precursors,
     get_ruler_info,
+    get_signal,
     get_subject_details,
     get_subject_sets,
     get_system_count,
@@ -46,6 +48,7 @@ from backend.core.snapshot_reader import (
     get_war_details_by_id,
     get_wars_by_id,
 )
+from stellaris_companion.game_names import game_name
 from stellaris_companion.technology_names import technology_label
 
 
@@ -257,16 +260,37 @@ _NOTABLE_ASCENSION_PERKS = {
 }
 
 
+def _readable_id(identifier: str, prefix: str = "") -> str:
+    """A save ID as words, for one the installed game has no name for."""
+    return identifier.removeprefix(prefix).replace("_", " ").strip().title()
+
+
 def _format_perk_name(perk_id: str) -> str:
     """Format ascension perk ID for display."""
-    name = perk_id.replace("ap_", "").replace("_", " ").title()
-    return name
+    return game_name(perk_id) or _readable_id(perk_id, "ap_")
 
 
 def _format_tradition_tree_name(tree_id: str) -> str:
     """Format tradition tree ID for display."""
-    name = tree_id.replace("tr_", "")
-    return name.title()
+    tree = tree_id.removeprefix("tr_")
+    return game_name(f"tradition_{tree}") or _readable_id(tree)
+
+
+def _format_policy_name(policy_id: str) -> str:
+    return game_name(f"policy_{policy_id}") or _readable_id(policy_id)
+
+
+def _format_policy_option(option_id: str) -> str:
+    return game_name(option_id) or _readable_id(option_id)
+
+
+def _format_edict_name(edict_id: str) -> str:
+    return game_name(edict_id, f"edict_{edict_id}") or _readable_id(edict_id, "edict_")
+
+
+def _format_subject_type(preset: str) -> str:
+    """``preset_vassal`` as "vassal"."""
+    return game_name(preset) or _readable_id(preset, "preset_").lower()
 
 
 def _get_precursor_name(precursor_key: str, briefing: dict[str, Any]) -> str:
@@ -397,6 +421,11 @@ def carry_met_empires(prev: dict[str, Any], curr: dict[str, Any]) -> dict[str, A
     return {**curr, "history": {**history, "diplomacy": diplomacy}}
 
 
+def _is_same_empire(prev: dict[str, Any], curr: dict[str, Any]) -> bool:
+    before, now = (get_diplomacy(snapshot).get("player_id") for snapshot in (prev, curr))
+    return before is None or now is None or before == now
+
+
 def compute_events(
     *,
     prev: dict[str, Any],
@@ -406,6 +435,20 @@ def compute_events(
 ) -> list[DetectedEvent]:
     """Compute a list of derived events between two briefings."""
     events: list[DetectedEvent] = []
+    same_empire = _is_same_empire(prev, curr)
+
+    def comparable(signal: str) -> bool:
+        """Whether the two snapshots recorded this signal for the same empire.
+
+        A snapshot from an older app version may lack it, and then everything the
+        empire already had looks new. Two different empires differ in nearly
+        everything, and none of it happened.
+        """
+        return same_empire and bool(get_signal(prev, signal))
+
+    def listed(items: list[Any], signal: str, unreliable_limit: int) -> list[Any]:
+        """Every change to a signal, or only a few when the comparison is unreliable."""
+        return items if comparable(signal) else items[:unreliable_limit]
 
     # Military power change
     prev_mil = safe_int(prev.get("military", {}).get("military_power"))
@@ -666,7 +709,7 @@ def compute_events(
     started_ids = sorted(set(curr_wars) - set(prev_wars), key=lambda wid: (curr_wars[wid], wid))
     ended_ids = sorted(set(prev_wars) - set(curr_wars), key=lambda wid: (prev_wars[wid], wid))
     curr_war_details = get_war_details_by_id(curr)
-    for war_id in started_ids[:5]:
+    for war_id in listed(started_ids, "wars", 5):
         name = curr_wars[war_id]
         detail = curr_war_details.get(war_id, {})
         started_data: dict[str, Any] = {
@@ -686,7 +729,7 @@ def compute_events(
         )
     prev_battle_locs = get_war_battle_locations(prev)
     prev_war_details = get_war_details_by_id(prev)
-    for war_id in ended_ids[:5]:
+    for war_id in listed(ended_ids, "wars", 5):
         name = prev_wars[war_id]
         detail = prev_war_details.get(war_id, {})
         # Enrich with preserved war evidence from previous snapshot (where war still existed)
@@ -740,7 +783,7 @@ def compute_events(
     if len(prev_border) >= _MAX_LISTED_BORDER_NEIGHBORS:
         # The list was cut short, so an empire missing from it may not be new.
         new_neighbors = []
-    for neighbor in sorted(new_neighbors, key=lambda n: n["empire_name"])[:3]:
+    for neighbor in listed(sorted(new_neighbors, key=lambda n: n["empire_name"]), "geography", 3):
         name = neighbor["empire_name"]
         direction = neighbor.get("direction", "")
         dir_text = f" to the {direction}" if direction else ""
@@ -771,8 +814,8 @@ def compute_events(
     prev_ids = set(prev_leaders.keys())
     curr_ids = set(curr_leaders.keys())
 
-    hired = sorted(curr_ids - prev_ids)[:5]
-    removed = sorted(prev_ids - curr_ids)[:5]
+    hired = listed(sorted(curr_ids - prev_ids), "leaders", 5)
+    removed = listed(sorted(prev_ids - curr_ids), "leaders", 5)
 
     for lid in hired:
         l = curr_leaders.get(lid, {})
@@ -904,7 +947,7 @@ def compute_events(
     empire_names = get_empire_names(prev)
     empire_names.update(get_empire_names(curr))
 
-    for cid in sorted(curr_allies - prev_allies)[:5]:
+    for cid in listed(sorted(curr_allies - prev_allies), "diplomacy", 5):
         empire_name = _get_empire_name(cid, empire_names)
         events.append(
             DetectedEvent(
@@ -918,7 +961,7 @@ def compute_events(
                 },
             )
         )
-    for cid in sorted(prev_allies - curr_allies)[:5]:
+    for cid in listed(sorted(prev_allies - curr_allies), "diplomacy", 5):
         empire_name = _get_empire_name(cid, empire_names)
         events.append(
             DetectedEvent(
@@ -932,7 +975,7 @@ def compute_events(
                 },
             )
         )
-    for cid in sorted(curr_rivals - prev_rivals)[:5]:
+    for cid in listed(sorted(curr_rivals - prev_rivals), "diplomacy", 5):
         empire_name = _get_empire_name(cid, empire_names)
         events.append(
             DetectedEvent(
@@ -946,7 +989,7 @@ def compute_events(
                 },
             )
         )
-    for cid in sorted(prev_rivals - curr_rivals)[:5]:
+    for cid in listed(sorted(prev_rivals - curr_rivals), "diplomacy", 5):
         empire_name = _get_empire_name(cid, empire_names)
         events.append(
             DetectedEvent(
@@ -962,14 +1005,15 @@ def compute_events(
         )
 
     for treaty in sorted(set(prev_treaties) | set(curr_treaties)):
+        treaty_name = treaty.replace("_", " ")
         prev_set = prev_treaties.get(treaty, set())
         curr_set = curr_treaties.get(treaty, set())
-        for cid in sorted(curr_set - prev_set)[:5]:
+        for cid in listed(sorted(curr_set - prev_set), "diplomacy", 5):
             empire_name = _get_empire_name(cid, empire_names)
             events.append(
                 DetectedEvent(
                     event_type="treaty_signed",
-                    summary=f"Treaty signed ({treaty}) with {empire_name}",
+                    summary=f"Treaty signed ({treaty_name}) with {empire_name}",
                     data={
                         "treaty": treaty,
                         "country_id": cid,
@@ -979,12 +1023,12 @@ def compute_events(
                     },
                 )
             )
-        for cid in sorted(prev_set - curr_set)[:5]:
+        for cid in listed(sorted(prev_set - curr_set), "diplomacy", 5):
             empire_name = _get_empire_name(cid, empire_names)
             events.append(
                 DetectedEvent(
                     event_type="treaty_ended",
-                    summary=f"Treaty ended ({treaty}) with {empire_name}",
+                    summary=f"Treaty ended ({treaty_name}) with {empire_name}",
                     data={
                         "treaty": treaty,
                         "country_id": cid,
@@ -996,7 +1040,7 @@ def compute_events(
             )
 
     # First contact detection - using snapshot_reader
-    new_contacts = sorted(curr_known - prev_known)[:5]
+    new_contacts = listed(sorted(curr_known - prev_known), "diplomacy", 5)
     for cid in new_contacts:
         empire_name = _get_empire_name(cid, empire_names)
         events.append(
@@ -1020,14 +1064,14 @@ def compute_events(
     subject_detail_map = get_subject_details(prev)
     subject_detail_map.update(get_subject_details(curr))
 
-    for cid in sorted(curr_our_subjects - prev_our_subjects)[:5]:
+    for cid in listed(sorted(curr_our_subjects - prev_our_subjects), "subjects", 5):
         empire_name = _get_empire_name(cid, empire_names)
         detail = subject_detail_map.get(cid, {})
-        preset = detail.get("preset", "subject")
+        preset = detail.get("preset") or "subject"
         events.append(
             DetectedEvent(
                 event_type="subject_gained",
-                summary=f"New {preset}: {empire_name}",
+                summary=f"New {_format_subject_type(preset)}: {empire_name}",
                 data={
                     "country_id": cid,
                     "empire_name": empire_name,
@@ -1037,14 +1081,14 @@ def compute_events(
                 },
             )
         )
-    for cid in sorted(prev_our_subjects - curr_our_subjects)[:5]:
+    for cid in listed(sorted(prev_our_subjects - curr_our_subjects), "subjects", 5):
         empire_name = _get_empire_name(cid, empire_names)
         detail = subject_detail_map.get(cid, {})
-        preset = detail.get("preset", "subject")
+        preset = detail.get("preset") or "subject"
         events.append(
             DetectedEvent(
                 event_type="subject_lost",
-                summary=f"Lost {preset}: {empire_name}",
+                summary=f"Lost {_format_subject_type(preset)}: {empire_name}",
                 data={
                     "country_id": cid,
                     "empire_name": empire_name,
@@ -1054,14 +1098,14 @@ def compute_events(
                 },
             )
         )
-    for cid in sorted(curr_our_overlords - prev_our_overlords)[:5]:
+    for cid in listed(sorted(curr_our_overlords - prev_our_overlords), "subjects", 5):
         empire_name = _get_empire_name(cid, empire_names)
         detail = subject_detail_map.get(cid, {})
-        preset = detail.get("preset", "overlord")
+        preset = detail.get("preset") or "subject"
         events.append(
             DetectedEvent(
                 event_type="became_subject",
-                summary=f"Became {preset} of {empire_name}",
+                summary=f"Became {_format_subject_type(preset)} of {empire_name}",
                 data={
                     "country_id": cid,
                     "empire_name": empire_name,
@@ -1071,10 +1115,10 @@ def compute_events(
                 },
             )
         )
-    for cid in sorted(prev_our_overlords - curr_our_overlords)[:5]:
+    for cid in listed(sorted(prev_our_overlords - curr_our_overlords), "subjects", 5):
         empire_name = _get_empire_name(cid, empire_names)
         detail = subject_detail_map.get(cid, {})
-        preset = detail.get("preset", "overlord")
+        preset = detail.get("preset") or "subject"
         events.append(
             DetectedEvent(
                 event_type="freed_from_subject",
@@ -1135,7 +1179,9 @@ def compute_events(
     # Technology researched (individual techs)
     prev_techs = get_tech_list(prev)
     curr_techs = get_tech_list(curr)
-    new_techs = sorted(curr_techs - prev_techs)[:10]
+    new_techs = sorted(curr_techs - prev_techs)
+    # Every empire starts with technologies, so an empty list is one that was not read.
+    new_techs = listed(new_techs, "technology", 10) if prev_techs else new_techs[:10]
     for tech in new_techs:
         display_name = technology_label(tech)
         events.append(
@@ -1193,7 +1239,10 @@ def compute_events(
             events.append(
                 DetectedEvent(
                     event_type="policy_changed",
-                    summary=f"Policy changed: {policy} ({old_val} → {new_val})",
+                    summary=(
+                        f"Policy changed: {_format_policy_name(policy)} "
+                        f"({_format_policy_option(old_val)} → {_format_policy_option(new_val)})"
+                    ),
                     data={
                         "policy": policy,
                         "before": old_val,
@@ -1207,10 +1256,10 @@ def compute_events(
     # Edict changes
     prev_edicts = get_edicts(prev)
     curr_edicts = get_edicts(curr)
-    activated = sorted(curr_edicts - prev_edicts)[:5]
-    expired = sorted(prev_edicts - curr_edicts)[:5]
+    activated = listed(sorted(curr_edicts - prev_edicts), "edicts", 5)
+    expired = listed(sorted(prev_edicts - curr_edicts), "edicts", 5)
     for edict in activated:
-        display_name = edict.replace("edict_", "").replace("_", " ").title()
+        display_name = _format_edict_name(edict)
         events.append(
             DetectedEvent(
                 event_type="edict_activated",
@@ -1223,7 +1272,7 @@ def compute_events(
             )
         )
     for edict in expired:
-        display_name = edict.replace("edict_", "").replace("_", " ").title()
+        display_name = _format_edict_name(edict)
         events.append(
             DetectedEvent(
                 event_type="edict_expired",
@@ -1239,7 +1288,7 @@ def compute_events(
     # Ascension perk selection
     prev_perks = get_ascension_perk_set(prev)
     curr_perks = get_ascension_perk_set(curr)
-    new_perks = sorted(curr_perks - prev_perks)[:5]
+    new_perks = listed(sorted(curr_perks - prev_perks), "ascension_perks", 5)
     for perk in new_perks:
         perk_name = _format_perk_name(perk)
         is_notable = perk in _NOTABLE_ASCENSION_PERKS
@@ -1260,6 +1309,7 @@ def compute_events(
     # Megastructure progress
     prev_megas = get_megastructures_by_id(prev)
     curr_megas = get_megastructures_by_id(curr)
+    gained_megas: dict[str, list[int]] = {}
     for mega_id, curr_mega in curr_megas.items():
         prev_mega = prev_megas.get(mega_id)
         mega_type = curr_mega.get("type", "megastructure")
@@ -1283,6 +1333,8 @@ def compute_events(
                         },
                     )
                 )
+            elif curr_status in {"complete", "restored"} and comparable("megastructures"):
+                gained_megas.setdefault(display_type, []).append(mega_id)
         else:
             prev_stage = _get_megastructure_stage(prev_mega)
             prev_status = _normalize_megastructure_status(prev_mega)
@@ -1354,6 +1406,26 @@ def compute_events(
                         },
                     )
                 )
+
+    # Finished structures seen for the first time: built since the last save, or taken
+    # over with their system. The save does not say which. A structure that disappears
+    # is not reported, because the game also removes the site of some finished ones.
+    for display_type, mega_ids in gained_megas.items():
+        count = len(mega_ids)
+        events.append(
+            DetectedEvent(
+                event_type="megastructure_gained",
+                summary=f"Megastructure gained: {display_type}{f' ×{count}' if count > 1 else ''}",
+                data={
+                    "mega_ids": mega_ids,
+                    "type": curr_megas[mega_ids[0]].get("type", "megastructure"),
+                    "display_type": display_type,
+                    "count": count,
+                    "from_snapshot_id": from_snapshot_id,
+                    "to_snapshot_id": to_snapshot_id,
+                },
+            )
+        )
 
     # Crisis events
     # With every crisis enabled, one can begin or end while another is in progress.
@@ -1501,7 +1573,12 @@ def compute_events(
         )
 
     prev_khan_status = prev_khan.get("khan_status")
-    if prev_khan_status == "active" and curr_khan_status == "defeated":
+    # One gap can hold both the rise and the fall.
+    if (
+        prev_khan_status != "defeated"
+        and curr_khan_status == "defeated"
+        and (prev_khan_status == "active" or comparable("great_khan"))
+    ):
         events.append(
             DetectedEvent(
                 event_type="great_khan_died",
@@ -1559,10 +1636,23 @@ def compute_events(
             )
         )
 
+    # Leaving the community also ends a council seat, and is its own event.
+    if prev_council and not curr_council and curr_member:
+        events.append(
+            DetectedEvent(
+                event_type="galactic_community_council_left",
+                summary="Lost the seat on the Galactic Council",
+                data={
+                    "from_snapshot_id": from_snapshot_id,
+                    "to_snapshot_id": to_snapshot_id,
+                },
+            )
+        )
+
     # Tradition tree completion detection
     prev_finished_trees = get_finished_traditions(prev)
     curr_finished_trees = get_finished_traditions(curr)
-    new_finished_trees = sorted(curr_finished_trees - prev_finished_trees)[:5]
+    new_finished_trees = listed(sorted(curr_finished_trees - prev_finished_trees), "traditions", 5)
     for tree in new_finished_trees:
         tree_name = _format_tradition_tree_name(tree)
         events.append(
@@ -1581,7 +1671,7 @@ def compute_events(
     # Precursor homeworld discovered detection
     prev_homeworlds = get_discovered_homeworlds(prev)
     curr_homeworlds = get_discovered_homeworlds(curr)
-    new_homeworlds = sorted(curr_homeworlds - prev_homeworlds)[:3]
+    new_homeworlds = listed(sorted(curr_homeworlds - prev_homeworlds), "precursors", 3)
     for precursor_key in new_homeworlds:
         precursor_name = _get_precursor_name(precursor_key, curr)
         events.append(

@@ -196,6 +196,7 @@ NOTABLE_EVENT_TYPES = {
     "lgate_opened",
     "crisis_level_increased",
     "megastructure_construction_completed",
+    "megastructure_gained",
     "megastructure_restored",
     "megastructure_ruined",
     "ruler_changed",
@@ -205,6 +206,7 @@ NOTABLE_EVENT_TYPES = {
     "galactic_community_joined",
     "galactic_community_left",
     "galactic_community_council_joined",
+    "galactic_community_council_left",
     "tradition_tree_completed",
     "precursor_homeworld_discovered",
     # Subjects / Vassals

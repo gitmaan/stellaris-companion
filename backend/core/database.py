@@ -30,6 +30,7 @@ from backend.core.chronicle_store import (
     load_chapters_data,
     source_events,
 )
+from backend.core.event_display import event_display
 from backend.core.events import carry_met_empires, carry_unread_history, compute_events
 from backend.core.json_utils import json_dumps
 from backend.core.language import normalize_language
@@ -86,9 +87,11 @@ _TIMELINE_MILESTONE_TIERS: dict[str, int] = {
     "precursor_homeworld_discovered": 2,
     # Tier 3: megastructures, ascension & galactic council
     "megastructure_construction_completed": 3,
+    "megastructure_gained": 3,
     "megastructure_restored": 3,
     "ascension_perk_selected": 3,
     "galactic_community_council_joined": 3,
+    "galactic_community_council_left": 3,
 }
 
 _TIMELINE_MILESTONE_EVENT_TYPES = frozenset(_TIMELINE_MILESTONE_TIERS.keys())
@@ -3439,6 +3442,7 @@ class GameDatabase:
                                 "game_date": ev.get("game_date"),
                                 "event_type": ev.get("event_type"),
                                 "summary": str(ev.get("summary") or "")[:240],
+                                "display": event_display(ev),
                             },
                         )
                     )
@@ -3821,6 +3825,7 @@ class GameDatabase:
                             "game_date": ev.get("game_date"),
                             "event_type": ev.get("event_type"),
                             "summary": str(ev.get("summary") or "")[:240],
+                            "display": event_display(ev),
                         }
                     )
                 recent_events = deduped_events[-12:]
@@ -3843,6 +3848,24 @@ class GameDatabase:
             "latest_chapter": latest_chapter,
             "current_era_excerpt": current_era_excerpt,
         }
+
+    def _get_events_by_id(
+        self, *, save_id: str, events: list[dict[str, Any]]
+    ) -> dict[int, dict[str, Any]]:
+        ids = [event["id"] for event in events if isinstance(event.get("id"), int)]
+        if not ids:
+            return {}
+        with self._lock:
+            rows = self._conn.execute(
+                f"""
+                SELECT e.id, e.game_date, e.event_type, e.summary, e.data_json
+                FROM events e
+                JOIN sessions s ON s.id = e.session_id
+                WHERE s.save_id = ? AND e.id IN ({",".join("?" for _ in ids)});
+                """,
+                (save_id, *ids),
+            ).fetchall()
+        return {int(row["id"]): dict(row) for row in rows}
 
     def get_chapter_source_events(
         self,
@@ -3889,6 +3912,7 @@ class GameDatabase:
             raw_bundle_events = [item for item in bundle["events"] if isinstance(item, dict)]
             capped = raw_bundle_events[:_CHAPTER_SOURCE_EVENTS_MAX]
             normalized = source_events(capped)
+            stored = self._get_events_by_id(save_id=save_id, events=normalized)
             source = "recorded_bundle"
             raw_total = bundle.get("source_event_count")
             if (
@@ -3919,7 +3943,16 @@ class GameDatabase:
                 dated_events, max_items=_CHAPTER_SOURCE_EVENTS_MAX
             )
             normalized = source_events(selected_events)
+            stored = {event["id"]: event for event in selected_events}
             source = "history_range"
+
+        for event in normalized:
+            row = stored.get(event["id"])
+            # A bundle keeps its own copy of the summary; only the same event may speak for it.
+            same = row is not None and all(
+                row[key] == event[key] for key in ("game_date", "event_type", "summary")
+            )
+            event["display"] = event_display(row) if same else None
 
         return {
             "save_id": save_id,
