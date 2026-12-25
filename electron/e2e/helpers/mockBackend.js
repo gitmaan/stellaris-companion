@@ -534,7 +534,7 @@ function createMockChronicleBackend(options = {}) {
             research_total: 195.0,
             trade_net: 47.0,
           },
-          recent_events: [],
+          recent_events: options.recentEvents ?? [],
           latest_chapter: null,
           current_era_excerpt: null,
         })
@@ -671,6 +671,7 @@ function createMockChronicleBackend(options = {}) {
         refresh_mode: body.refresh_mode || 'balanced',
       })
       if (chronicleError) {
+        chronicleError.beforeFailure?.()
         sendJson(res, chronicleError.status ?? 502, {
           detail: {
             error: chronicleError.error ?? 'Provider request failed',

@@ -196,6 +196,7 @@ NOTABLE_EVENT_TYPES = {
     "lgate_opened",
     "crisis_level_increased",
     "megastructure_construction_completed",
+    "megastructure_gained",
     "megastructure_restored",
     "megastructure_ruined",
     "ruler_changed",
@@ -205,6 +206,7 @@ NOTABLE_EVENT_TYPES = {
     "galactic_community_joined",
     "galactic_community_left",
     "galactic_community_council_joined",
+    "galactic_community_council_left",
     "tradition_tree_completed",
     "precursor_homeworld_discovered",
     # Subjects / Vassals
@@ -618,6 +620,46 @@ class ChronicleGenerator:
                 )
             return cached_briefing
 
+        saved = cached
+        after_reset = bool(chapters_data.get("reset_tombstone"))
+        event_count: int | None = None
+
+        def _save(era: Any, *, new_prose: bool = True) -> dict[str, Any]:
+            """Commit the archive as written so far and build on the new revision."""
+            nonlocal event_count, expected_revision
+            # Coverage advances only when prose was written from a frozen source, never
+            # because a cache was viewed or background scheduling metadata was updated.
+            if new_prose:
+                dates = [ch.get("coverage_date") for ch in chapters_data.get("chapters", [])]
+                if isinstance(era, dict):
+                    dates.append(era.get("coverage_date"))
+                known_dates = [date for date in dates if isinstance(date, str) and date]
+                chapters_data["coverage_date"] = max(known_dates, default=None)
+                chapters_data["content_generated_at"] = datetime.now(timezone.utc).isoformat()
+                chapters_data["story_revision"] = story["revision"]
+                chapters_data["story_linked"] = bool(story["parts"])
+            elif cached:
+                chapters_data.setdefault("content_generated_at", cached.get("generated_at"))
+            chapters_data.pop("auto_chapter_sync", None)
+            if event_count is None:
+                all_events = self.db.get_events_in_snapshot_range(
+                    save_id=save_id,
+                    to_snapshot_id=current_snapshot_id,
+                )
+                event_count = len(all_events)
+            committed = self.db.commit_chronicle(
+                save_id=save_id,
+                session_id=session_id,
+                language=output_language,
+                expected_revision=expected_revision,
+                chapters_data=chapters_data,
+                event_count=event_count,
+                snapshot_count=snapshot_range.get("snapshot_count", 0),
+                expected_story_revision=story["revision"],
+            )
+            expected_revision = chronicle_revision(self._load_chapters_data(committed))
+            return committed
+
         # Check if we need to finalize any chapters
         chapters_finalized = 0
         pending_chapters = 0
@@ -662,6 +704,11 @@ class ChronicleGenerator:
                 if not finalized:
                     break
                 chapters_finalized += 1
+                # A later provider failure must not discard this paid-for chapter. The
+                # previous era text stays until its replacement has been written.
+                # After a reset, saving any text would end the undo, so wait for all of it.
+                if not after_reset:
+                    saved = _save(prior_era)
 
             # Count remaining pending chapters
             pending_chapters = self._count_pending_chapters(
@@ -798,44 +845,15 @@ class ChronicleGenerator:
                         era_start_snapshot_id,
                     )
 
-        # Coverage advances only when prose was written from a frozen source, never
-        # because a cache was viewed or background scheduling metadata was updated.
-        if chapters_finalized or (current_era and not used_cached_current_era):
-            dates = [ch.get("coverage_date") for ch in chapters_data.get("chapters", [])]
-            if current_era:
-                dates.append(current_era.get("coverage_date"))
-            known_dates = [date for date in dates if isinstance(date, str) and date]
-            chapters_data["coverage_date"] = max(known_dates, default=None)
-            chapters_data["content_generated_at"] = datetime.now(timezone.utc).isoformat()
-        elif cached:
-            chapters_data.setdefault("content_generated_at", cached.get("generated_at"))
-
-        content_changed = bool(chapters_finalized or (current_era and not used_cached_current_era))
-        if content_changed:
-            chapters_data["story_revision"] = story["revision"]
-            chapters_data["story_linked"] = bool(story["parts"])
+        era_written = bool(current_era and not used_cached_current_era)
+        content_changed = bool(chapters_finalized or era_written)
         removed_era = bool(current_era_cache and "current_era_cache" not in chapters_data)
-        if not content_changed and not removed_era and (cached or chapter_only):
-            # Viewing existing prose or running a no-op chapter_only check keeps
-            # revision, coverage, and writing date untouched (sync cooldown lives
-            # in chronicle_sync_state, never rotating revision_id).
-            saved = cached
-        else:
-            all_events = self.db.get_events_in_snapshot_range(
-                save_id=save_id,
-                to_snapshot_id=current_snapshot_id,
-            )
-            event_count = len(all_events)
-            saved = self.db.commit_chronicle(
-                save_id=save_id,
-                session_id=session_id,
-                language=output_language,
-                expected_revision=expected_revision,
-                chapters_data=chapters_data,
-                event_count=event_count,
-                snapshot_count=snapshot_range.get("snapshot_count", 0),
-                expected_story_revision=story["revision"],
-            )
+        # Finalized chapters are otherwise already saved. Viewing existing prose or running a
+        # no-op chapter_only check keeps revision, coverage, and writing date untouched
+        # (sync cooldown lives in chronicle_sync_state, never rotating revision_id).
+        chapters_unsaved = after_reset and chapters_finalized
+        if era_written or removed_era or chapters_unsaved or not (saved or chapter_only):
+            saved = _save(current_era, new_prose=content_changed)
         response = cached_chronicle_response(saved)
         response.update(
             cached=bool(cached) and not content_changed and not removed_era,
