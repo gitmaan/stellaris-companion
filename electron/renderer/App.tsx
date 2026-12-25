@@ -231,6 +231,18 @@ function App() {
 
   const [askRequested, setAskRequested] = useState<'open' | 'focus' | null>(null)
   const quietReveal = useRef(false)
+
+  useEffect(() => {
+    const update = () => document.documentElement.toggleAttribute('data-window-blurred', !document.hasFocus())
+    update()
+    window.addEventListener('focus', update)
+    window.addEventListener('blur', update)
+    return () => {
+      window.removeEventListener('focus', update)
+      window.removeEventListener('blur', update)
+    }
+  }, [])
+
   useEffect(() => window.electronAPI?.compact.onCommand(event => {
     if (event.type === 'open') setPendingAdvisorPrompt(null)
   }), [])

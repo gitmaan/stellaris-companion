@@ -76,6 +76,15 @@ test('does not offer updates to Macs older than the packaged app supports', () =
   assert.equal(darwin, macos + 9)
 })
 
+test('uploads both renamed macOS blockmaps with the update feeds', () => {
+  const root = path.join(__dirname, '..', '..')
+  const workflow = fs.readFileSync(path.join(root, '.github/workflows/electron-release.yml'), 'utf8')
+  const upload = workflow.match(/gh release upload "\$TAG" \/tmp\/update-feed\/\*\.yml[\s\S]*?--clobber/)[0]
+  for (const suffix of ['arm64-mac', 'mac']) {
+    assert.ok(upload.includes(`"/tmp/update-feed/Stellaris-Companion-\${VERSION}-${suffix}.zip.blockmap"`))
+  }
+})
+
 test('supports beta asset names and refuses a partial macOS manifest', async (t) => {
   const assetsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'stellaris-mac-update-'))
   t.after(() => fs.rmSync(assetsDir, { recursive: true, force: true }))

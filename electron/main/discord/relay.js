@@ -27,6 +27,9 @@ const DEFAULT_ASK_TIMEOUT_MS = 185_000
 const MAX_ASK_TIMEOUT_MS = 360_000
 const DEADLINE_DELIVERY_BUFFER_MS = 5_000
 const MIN_REMAINING_ASK_MS = 1_000
+const HEARTBEAT_INTERVAL_MS = 25_000
+// Generous enough for DNS, TCP, TLS and the request itself on a link with several seconds of latency.
+const CONNECT_TIMEOUT_MS = 30_000
 const RELAY_CLIENT_CAPABILITIES = ['public_ask', 'relative_timeout']
 
 function knownErrorCode(error) {
@@ -136,6 +139,7 @@ function createDiscordRelay({
   let discordRelayRetryCount = 0
   let discordRelayRetryDelay = RECONNECT_CONFIG.initialDelayMs
   let discordRelayReconnectTimer = null
+  let discordRelayHeartbeatTimer = null
   let discordRelayConnectionState = 'disconnected' // 'disconnected' | 'connecting' | 'connected' | 'reconnecting' | 'error'
   let discordRelayUserId = null
   let discordRelayLastConnectedAt = null // DISC-016: Track last successful connection time
@@ -197,6 +201,7 @@ function createDiscordRelay({
           Authorization: `Bearer ${discordAccessToken}`,
           'Content-Type': 'application/json',
         },
+        signal: AbortSignal.timeout(CONNECT_TIMEOUT_MS),
       })
 
       if (!response.ok) {
@@ -360,6 +365,41 @@ function createDiscordRelay({
     discordRelayReconnectTimer.unref?.()
   }
 
+  function stopHeartbeat() {
+    clearInterval(discordRelayHeartbeatTimer)
+    discordRelayHeartbeatTimer = null
+  }
+
+  /**
+   * Detect a connection that died without a close, and terminate it so its close event reconnects.
+   * Cloudflare answers protocol pings itself, so this does not wake a hibernating Durable Object.
+   */
+  function startHeartbeat(socket) {
+    stopHeartbeat()
+    let alive = true
+    let lastTickAt = now()
+    const markAlive = () => { alive = true }
+    socket.on('message', markAlive)
+    socket.on('ping', markAlive)
+    socket.on('pong', markAlive)
+
+    discordRelayHeartbeatTimer = setInterval(() => {
+      const tickAt = now()
+      // After sleep or a stall this can run before a waiting pong is read, so ping again first.
+      const late = tickAt - lastTickAt > HEARTBEAT_INTERVAL_MS * 1.5
+      lastTickAt = tickAt
+      if (!alive && !late) {
+        console.log('Discord relay: no reply to ping, dropping the connection')
+        stopHeartbeat()
+        socket.terminate()
+        return
+      }
+      alive = false
+      socket.ping()
+    }, HEARTBEAT_INTERVAL_MS)
+    discordRelayHeartbeatTimer.unref?.()
+  }
+
   async function connectToDiscordRelay(relayToken, userId, generation = ++connectGeneration) {
     if (isAttemptCancelled(generation)) {
       return false
@@ -368,6 +408,7 @@ function createDiscordRelay({
     // Detach any existing socket BEFORE closing it so its asynchronous close event is ignored
     const previousSocket = discordRelaySocket
     discordRelaySocket = null
+    stopHeartbeat()
     if (previousSocket) {
       try {
         previousSocket.close(1000, 'Reconnecting')
@@ -389,6 +430,7 @@ function createDiscordRelay({
         headers: {
           Authorization: `Bearer ${relayToken}`,
         },
+        handshakeTimeout: CONNECT_TIMEOUT_MS,
       })
       discordRelaySocket = socket
 
@@ -399,6 +441,7 @@ function createDiscordRelay({
         discordRelayRetryDelay = RECONNECT_CONFIG.initialDelayMs
         discordRelayLastConnectedAt = now()
         updateDiscordRelayConnectionState('connected')
+        startHeartbeat(socket)
 
         socket.send(JSON.stringify({
           type: 'auth',
@@ -561,6 +604,7 @@ function createDiscordRelay({
           console.error('Discord relay auth error:', message.reason)
           if (discordRelaySocket === socket) {
             discordRelaySocket = null
+            stopHeartbeat()
           }
           try { socket.close(1000, 'Auth error') } catch { /* ignore */ }
           requireDiscordReauth(message.reason || 'Auth failed')
@@ -577,6 +621,7 @@ function createDiscordRelay({
           }
           if (discordRelaySocket === socket) {
             discordRelaySocket = null
+            stopHeartbeat()
           }
           try { socket.close(1000, 'Replaced') } catch { /* ignore */ }
           updateDiscordRelayConnectionState('disconnected')
@@ -644,6 +689,7 @@ function createDiscordRelay({
 
   function handleDiscordRelayClose(code, reason, relayToken, userId, generation) {
     discordRelaySocket = null
+    stopHeartbeat()
 
     if (intentionalDisconnect || generation !== connectGeneration) {
       return
@@ -682,6 +728,7 @@ function createDiscordRelay({
 
     const socket = discordRelaySocket
     discordRelaySocket = null
+    stopHeartbeat()
     if (socket) {
       try {
         if (socket.readyState === WebSocketImpl.OPEN) {
