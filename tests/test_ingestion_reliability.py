@@ -18,10 +18,12 @@ from fastapi.testclient import TestClient
 
 import backend.api.server as server
 import backend.core.ingestion as ingestion_module
+import backend.core.ingestion_worker as ingestion_worker
 import stellaris_save_extractor.base as extractor_module
 from backend.core.companion import Companion
 from backend.core.database import GameDatabase
 from backend.core.ingestion import IngestionManager
+from backend.core.ingestion_worker import file_identity
 from stellaris_companion.save_loader import open_save
 
 
@@ -426,16 +428,42 @@ def run_new_save(campaign_state, tmp_path, monkeypatch):
     return run
 
 
-def test_a_save_that_changes_while_it_is_read_is_read_again(run_new_save):
+def test_a_save_that_changes_while_it_is_loaded_is_read_again(run_new_save):
     def changes(save, result):
         _write_save(save, "2201.01.01")
         os.utime(save, (time.time() + 1,) * 2)
-        return result("2200.01.01")
+        read = result("2200.01.01")
+        read["payload"]["loaded_identity"] = file_identity(save.stat())
+        return read
 
     health, waits = run_new_save(changes, lambda _save, result: result("2201.01.01"))
     assert health["ingestion"]["t2_game_date"] == "2201.01.01"
     assert health["snapshot_count"] == 1
     assert waits[0] == 0 < waits[1]
+
+
+def test_a_read_is_kept_when_the_game_overwrites_the_save_after_it_was_loaded(run_new_save):
+    def overwritten_later(save, result):
+        read = result("2200.01.01")
+        read["payload"]["loaded_identity"] = file_identity(save.stat())
+        save.write_bytes(b"the next save, half written")
+        return read
+
+    health, _ = run_new_save(overwritten_later)
+    assert health["ingestion"]["t2_game_date"] == "2200.01.01"
+    assert health["snapshot_count"] == 1
+
+
+def test_the_worker_reports_which_version_of_the_save_it_loaded(tmp_path):
+    save = tmp_path / "new.sav"
+    _write_save(save)
+    results = queue.Queue()
+    ingestion_worker._process_main(
+        {"tier": "t2", "save_path": str(save), "requested_at": 0.0}, results
+    )
+    result = results.get_nowait()
+    assert result["ok"], result
+    assert result["payload"]["loaded_identity"] == file_identity(save.stat())
 
 
 def test_an_early_read_that_fails_is_repeated_after_the_full_wait(run_new_save):

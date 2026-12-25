@@ -3,7 +3,6 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
-import os
 import threading
 import time
 import zipfile
@@ -14,7 +13,7 @@ from typing import Any, Literal
 from backend.core.chronicle_store import game_date_key
 from backend.core.database import DEFAULT_KEEP_FULL_BRIEFINGS_RECENT
 from backend.core.history import compute_save_id, record_snapshot_from_briefing
-from backend.core.ingestion_worker import WorkerJob, run_worker_job
+from backend.core.ingestion_worker import WorkerJob, file_identity, run_worker_job
 from stellaris_companion.campaign_evidence import resolve_empire_identity
 from stellaris_companion.save_loader import open_save
 from stellaris_save_extractor import SaveExtractor
@@ -37,10 +36,6 @@ IngestionStage = Literal[
 _IN_PROGRESS_STAGES = frozenset(
     {"waiting_for_stable_save", "parsing_t0", "precomputing_t2", "persisting"}
 )
-
-
-def _file_identity(stat: os.stat_result) -> tuple[int, int]:
-    return (stat.st_mtime_ns, stat.st_size)
 
 
 def _is_same_campaign_forward_update(
@@ -442,14 +437,14 @@ class IngestionManager:
                 time.sleep(0.2)
                 continue
 
-            current_identity = _file_identity(stat)
+            current_identity = file_identity(stat)
             settled = time.time() - stat.st_mtime >= _SETTLED_SAVE_AGE_SECONDS
             # Look once per change.
             if may_read_early and not settled and current_identity != checked_identity:
                 with contextlib.suppress(OSError):
                     complete = self._is_complete_save(save_path)
                     checked_identity = current_identity
-                    if complete and _file_identity(save_path.stat()) == current_identity:
+                    if complete and file_identity(save_path.stat()) == current_identity:
                         self._early_request_id = request_id
                         return True
             if last_identity is None:
@@ -616,10 +611,10 @@ class IngestionManager:
             t2 = self._run_worker_tier("t2", save_path=save_path, request_id=request_id)
             if t2 is None:
                 continue
-            changed = False
-            with contextlib.suppress(OSError):
-                changed = _file_identity(save_path.stat()) != _file_identity(read_stat)
-            if changed:
+            # A change after the save was loaded does not affect this result, and the game's
+            # next write is read by itself.
+            loaded_identity = t2.get("loaded_identity")
+            if loaded_identity is not None and loaded_identity != file_identity(read_stat):
                 with self._lock:
                     if request_id == self._request_id:
                         self._retry_settled_locked(request_id)

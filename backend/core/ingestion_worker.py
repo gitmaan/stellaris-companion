@@ -27,6 +27,10 @@ class WorkerResult(TypedDict, total=False):
     worker_pid: int
 
 
+def file_identity(stat: os.stat_result) -> tuple[int, int]:
+    return (stat.st_mtime_ns, stat.st_size)
+
+
 def _process_main(job: WorkerJob, out_q: mp.Queue[dict[str, Any]]) -> None:
     # Configure logging for subprocess (parent's config doesn't propagate)
     logging.basicConfig(level=logging.DEBUG, format="%(levelname)s %(message)s")
@@ -50,7 +54,7 @@ def _process_main(job: WorkerJob, out_q: mp.Queue[dict[str, Any]]) -> None:
 
         t0 = time.time()
         ctx = rust_session(save_path)
-        ctx.__enter__()
+        parser = ctx.__enter__()
         timings["rust_session_start"] = time.time() - t0
         log_timing("Rust session started", timings["rust_session_start"])
 
@@ -59,6 +63,11 @@ def _process_main(job: WorkerJob, out_q: mp.Queue[dict[str, Any]]) -> None:
             extractor = SaveExtractor(str(save_path))
             timings["extractor_init"] = time.time() - t0
             log_timing("SaveExtractor init", timings["extractor_init"])
+
+            # Any answer means that the parser has the whole save in memory. Taken after
+            # that, this tells whether the save changed while it was being loaded.
+            parser.extract_sections(["version"])
+            loaded_identity = file_identity(os.stat(save_path))
 
             if tier == "t2":
                 t0 = time.time()
@@ -133,6 +142,7 @@ def _process_main(job: WorkerJob, out_q: mp.Queue[dict[str, Any]]) -> None:
                     else None
                 ),
                 "game_date": worker_meta.get("date"),
+                "loaded_identity": loaded_identity,
                 "duration_ms": (time.time() - started) * 1000,
                 "timings": timings,
             }
