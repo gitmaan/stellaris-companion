@@ -1105,9 +1105,10 @@ class GeminiAdvisorGenerator:
                 and getattr(exc, "code", None) in (400, 404)
                 and not _is_context_limit_error(str(exc))
             ):
-                # The call was refused, not billed. Use the plain call from now on.
+                # The call was refused, not billed. Use the plain call from now on if it works.
+                response = models.generate_content(model=model, contents=contents, config=config)
                 self.supports_live_text = False
-                return models.generate_content(model=model, contents=contents, config=config)
+                return response
             raise
         blocked = getattr(final.prompt_feedback, "block_reason", None)
         if final.candidates is None and not blocked:
@@ -1775,9 +1776,11 @@ class OpenAICompatibleAdvisorGenerator:
                 response, provider=self.config.provider
             ):
                 return response
-            # The call was refused, not billed. Streaming may be the reason, so make the
-            # plain call from now on and let its answer decide what happens next.
-            self.supports_live_text = False
+            # The call was refused, not billed. Streaming is the reason only if the same
+            # call works without it; the schema or prompt size can be refused as well.
+            plain = self.client.post(url, headers=headers, json=body)
+            self.supports_live_text = not plain.is_success
+            return plain
         return self.client.post(url, headers=headers, json=body)
 
     def generate_stream(
@@ -3082,8 +3085,14 @@ def _read_completion_stream(response: httpx.Response, on_text: LiveText) -> http
     if "error" in payload:
         # Without streaming, the server would have answered with this error's status.
         error = payload["error"]
-        code = str(error.get("code") if isinstance(error, dict) else "")
-        status = int(code) if re.fullmatch(r"[45]\d\d", code) else 502
+        details = error if isinstance(error, dict) else {}
+        code = str(details.get("code") or "")
+        if re.fullmatch(r"[45]\d\d", code):
+            status = int(code)
+        elif code in {"rate_limit_exceeded", "insufficient_quota"}:
+            status = 429
+        else:
+            status = 400 if details.get("type") == "invalid_request_error" else 502
         return httpx.Response(status, json={"error": error})
     if finish is None and not done:
         raise httpx.RemoteProtocolError("Stream ended before the response was complete")

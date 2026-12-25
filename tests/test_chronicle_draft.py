@@ -240,6 +240,64 @@ def test_server_that_refuses_streaming_is_asked_once_and_remembered():
     assert [piece for piece in pieces if piece] == []
 
 
+@pytest.mark.parametrize("refused", ["schema", "one request"])
+def test_a_refusal_for_another_reason_does_not_end_live_text(refused):
+    calls = []
+
+    def handle(request):
+        body = json.loads(request.content)
+        calls.append(body)
+        if "response_format" in body and (
+            refused == "schema" or "refuse me" in body["messages"][1]["content"]
+        ):
+            return httpx.Response(400, json={"error": {"message": "Invalid response_format"}})
+        return completion(body.get("stream", False))
+
+    generator = compatible(handle)
+    if refused == "one request":
+        generator.generate(
+            system_prompt="S",
+            user_prompt="refuse me",
+            purpose="chronicle",
+            response_schema=ChapterOutput,
+            on_text=lambda _piece: None,
+        )
+    pieces = []
+    assert outcome(generator, pieces.append).text == json.dumps(STORY)
+    assert "".join(filter(None, pieces)) == json.dumps(STORY)
+    assert calls[-1]["stream"] is True
+
+
+@pytest.mark.parametrize(
+    ("error", "status"),
+    [
+        ({"code": "rate_limit_exceeded"}, 429),
+        ({"code": "insufficient_quota"}, 429),
+        ({"code": None, "type": "invalid_request_error"}, 400),
+    ],
+)
+def test_a_named_error_inside_the_stream_is_judged_like_a_plain_one(error, status):
+    payload = {"error": {"message": "Refused", **error}}
+
+    def run(on_text):
+        calls = []
+
+        def handle(_request):
+            calls.append(1)
+            if on_text is None:
+                return httpx.Response(status, json=payload)
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/event-stream"},
+                stream=Chunks(f"data: {json.dumps(payload)}\n\n".encode()),
+            )
+
+        code, http_status, message, _ = outcome(compatible(handle), on_text)
+        return code, http_status, message, len(calls)
+
+    assert run(lambda _piece: None) == run(None)
+
+
 def test_server_that_ignores_streaming_needs_no_second_call():
     calls = []
 
