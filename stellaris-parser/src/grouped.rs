@@ -26,7 +26,7 @@ pub fn parse_document(data: &[u8]) -> Result<HashMap<String, Value>, jomini::Err
 
 /// UTF-8, falling back to Windows-1252 for a string that is not valid UTF-8.
 #[derive(Clone, Copy)]
-struct SaveEncoding;
+pub struct SaveEncoding;
 
 impl Encoding for SaveEncoding {
     fn decode<'a>(&self, data: &'a [u8]) -> Cow<'a, str> {

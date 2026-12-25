@@ -20,7 +20,6 @@ import os
 from datetime import datetime, timezone
 from typing import Any, Literal
 
-from google import genai
 from pydantic import BaseModel, Field
 
 from backend.core.advisor_providers import (
@@ -29,8 +28,8 @@ from backend.core.advisor_providers import (
     AdvisorGenerator,
     AdvisorProviderConfig,
     AdvisorProviderError,
+    LazyGeminiClient,
     create_advisor_generator,
-    gemini_http_options,
 )
 from backend.core.chronicle_store import (
     ChronicleConflict,
@@ -449,7 +448,7 @@ class ChronicleGenerator:
             or getattr(provider_generator, "config", None)
             or AdvisorProviderConfig.from_environment(google_api_key=self.api_key)
         )
-        self._client: genai.Client | None = None
+        self._client: LazyGeminiClient | None = None
         self._provider_generator = provider_generator
         self._owns_provider_generator = provider_generator is None
         self._last_trigger_event: dict[str, Any] | None = None
@@ -459,7 +458,7 @@ class ChronicleGenerator:
         self._model_route_events: list[dict[str, Any]] = []
 
     @property
-    def client(self) -> genai.Client:
+    def client(self) -> LazyGeminiClient:
         if self._client is None:
             if (
                 self.provider_config.provider != ADVISOR_PROVIDER_GEMINI
@@ -470,9 +469,8 @@ class ChronicleGenerator:
                     code="CHRONICLE_PROVIDER_NOT_CONFIGURED",
                     status_code=400,
                 )
-            self._client = genai.Client(
-                api_key=self.provider_config.api_key,
-                http_options=gemini_http_options(self.provider_config.timeout_seconds),
+            self._client = LazyGeminiClient(
+                self.provider_config.api_key, self.provider_config.timeout_seconds
             )
         return self._client
 
@@ -2508,15 +2506,22 @@ Do NOT give advice. Write as a historian, not an advisor.
             if authority:
                 parts.append(authority.replace("auth_", ""))
 
-            # Opinion
+            # Opinion. Older briefings hold only the player's own opinion, unlabelled.
             opinion = rel.get("opinion")
-            if opinion is not None:
+            their_opinion = rel.get("opinion_of_player")
+            if their_opinion is not None:
+                parts.append(f"their opinion of us {their_opinion:+d}")
+                if opinion is not None:
+                    parts.append(f"our opinion of them {opinion:+d}")
+            elif opinion is not None:
                 parts.append(f"opinion {opinion:+d}")
 
             # Key diplomatic statuses
             statuses = []
             if rel.get("rival"):
                 statuses.append("rival")
+            if rel.get("rivals_player"):
+                statuses.append("declared us a rival")
             if rel.get("alliance"):
                 statuses.append("ally")
             if rel.get("defensive_pact"):
@@ -2529,6 +2534,8 @@ Do NOT give advice. Write as a historian, not an advisor.
                 statuses.append("research agreement")
             if rel.get("closed_borders"):
                 statuses.append("closed borders")
+            if rel.get("closed_borders_to_player"):
+                statuses.append("closed their borders to us")
             if rel.get("has_truce"):
                 statuses.append("truce")
             if statuses:

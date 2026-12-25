@@ -147,14 +147,10 @@ def _get_player_override() -> tuple[int | None, str | None]:
 
 _BASE_NAVAL_CAP = 50.0
 
+# What the player gets. The bonuses from Captain upwards go to AI empires only.
 _NAVAL_CAP_DIFFICULTY_MULTS = {
     "civilian": 1.0,
     "cadet": 0.5,
-    "ensign": 0.0,
-    "captain": 0.25,
-    "commodore": 0.5,
-    "admiral": 0.75,
-    "grand_admiral": 1.0,
 }
 
 _NAVAL_CAP_TECH_ADDS = {

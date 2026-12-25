@@ -779,7 +779,7 @@ class ExtractionValidator:
         neutral = summary.get("neutral", 0)
         total_contacts = summary.get("total_contacts", 0)
 
-        if positive + negative + neutral != total_contacts:
+        if positive + negative + neutral + summary.get("unknown", 0) != total_contacts:
             result.add_warning(
                 "summary_inconsistency",
                 f"Summary counts don't add up: {positive}+{negative}+{neutral} != {total_contacts}",

@@ -28,19 +28,6 @@ PROJECT_ROOT = Path(__file__).parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-try:
-    from google import genai
-except ModuleNotFoundError as exc:
-    if (
-        "No module named" in str(exc)
-        and exc.name
-        and (exc.name == "google" or exc.name.startswith("google.genai"))
-    ):
-        raise ImportError(
-            "google-genai package not installed. Run: pip install google-genai"
-        ) from exc
-    raise
-
 from backend.core.advisor_memory import sanitize_advisor_memory
 from backend.core.advisor_providers import (
     ADVISOR_PROVIDER_GEMINI,
@@ -49,8 +36,8 @@ from backend.core.advisor_providers import (
     AdvisorProviderConfig,
     AdvisorProviderError,
     AdvisorRequestCancelledError,
+    LazyGeminiClient,
     create_advisor_generator,
-    gemini_http_options,
     stream_from_generator,
 )
 from backend.core.conversation import (
@@ -159,9 +146,8 @@ class Companion:
         )
         self.client = None
         if self.advisor_provider_config.provider == ADVISOR_PROVIDER_GEMINI and self.api_key:
-            self.client = genai.Client(
-                api_key=self.api_key,
-                http_options=gemini_http_options(self.advisor_provider_config.timeout_seconds),
+            self.client = LazyGeminiClient(
+                self.api_key, self.advisor_provider_config.timeout_seconds
             )
         self._advisor_generator = advisor_generator or create_advisor_generator(
             config=self.advisor_provider_config,

@@ -53,9 +53,9 @@ class SpySession(SyntheticSession):
         self.extract_sections_calls.append(list(sections))
         return super().extract_sections(sections)
 
-    def iter_section(self, section: str, batch_size: int = 100, *, timeout: float | None = None):
+    def iter_section(self, section: str, batch_size: int = 100, **options):
         self.iter_calls.append(section)
-        yield from super().iter_section(section, batch_size=batch_size, timeout=timeout)
+        yield from super().iter_section(section, batch_size=batch_size, **options)
 
     def get_entries(
         self, section: str, keys: list[str], fields: list[str] | None = None
@@ -368,7 +368,7 @@ def test_projects_baol_days_left_zero_and_active_key(tmp_path):
 
     assert "baol" in projects["precursor_progress"]
     assert "inetian" in projects["precursor_progress"]
-    assert projects["soonest_completion"] == 0
+    assert projects["soonest_expiry_days"] == 0
     assert projects["active_projects"][0]["key"] == "SPECIAL_PROJECT_ALPHA"
 
 
@@ -744,6 +744,71 @@ def _border_sections(*, contacted: bool) -> dict:
         },
         "agreements": {},
     }
+
+
+def _contact_sections(relation: dict | None = None, wars: dict | None = None) -> dict:
+    """Three empires with contact tracking; none has recorded communications."""
+    relations = [{"owner": "0", "country": cid} for cid in ("1", "2", "3")]
+    relations[0].update(relation or {})
+    return {
+        "player": [{"name": "Tester", "country": "0"}],
+        "country": {
+            "0": country(
+                "United Earth", visited_objects=[], relations_manager={"relation": relations}
+            ),
+            "1": country("Known Empire"),
+            "2": country("Second Empire"),
+            "3": country("Secret Empire"),
+        },
+        "war": wars or {},
+    }
+
+
+def _model_view(tmp_path, sections: dict) -> dict:
+    from backend.core.model_briefing import build_model_briefing
+
+    with _with_session(tmp_path, sections) as (ext, _, _):
+        return build_model_briefing({"diplomacy": ext.get_diplomacy()})["diplomacy"]
+
+
+@pytest.mark.parametrize("player_side", ["attackers", "defenders"])
+def test_a_war_opponent_counts_as_met_without_communications(tmp_path, player_side):
+    other_side = "defenders" if player_side == "attackers" else "attackers"
+    wars = {
+        "1": {
+            player_side: [{"country": "0"}, {"country": "2"}],
+            other_side: [{"country": "1"}],
+        },
+        # A war between others, and an ended war, say nothing about contact.
+        "2": {"attackers": [{"country": "2"}], "defenders": [{"country": "3"}]},
+        "3": "none",
+    }
+
+    diplomacy = _model_view(tmp_path, _contact_sections(wars=wars))
+
+    [met] = diplomacy["relations"]
+    assert (met["empire_name"], met["has_contact"]) == ("Known Empire", True)
+    assert diplomacy["empire_count"] == 1
+    assert "Secret Empire" not in json.dumps(diplomacy)
+
+
+@pytest.mark.parametrize(
+    ("relation", "met"),
+    [
+        ({"is_rival": "yes"}, True),
+        ({"non_aggression_pact": "yes"}, True),
+        ({"migration_access": "yes"}, True),
+        ({"truce": "7"}, True),
+        ({"truce": "4294967295"}, False),
+        ({"closed_borders": "yes"}, False),
+        ({"is_rival": "no"}, False),
+        ({}, False),
+    ],
+)
+def test_a_diplomatic_tie_counts_as_met_without_communications(tmp_path, relation, met):
+    relations = _model_view(tmp_path, _contact_sections(relation))["relations"]
+
+    assert [r["empire_name"] for r in relations] == (["Known Empire"] if met else [])
 
 
 def test_uncontacted_border_neighbor_is_listed_without_its_identity(tmp_path):

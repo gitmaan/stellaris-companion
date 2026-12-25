@@ -97,9 +97,6 @@ class TechnologyMixin:
             entry = {
                 "tech": current.get("technology"),
                 "progress": progress,
-                "cost": None,  # Would need tech definitions to get actual cost
-                "percent_complete": None,  # Can't calculate without cost
-                "leader_id": None,
             }
             if not entry["tech"] and "special_project" in current:
                 entry["special_project"] = True
@@ -118,7 +115,12 @@ class TechnologyMixin:
             for category in ["physics", "society", "engineering"]:
                 alt_list = alternatives.get(category, [])
                 if isinstance(alt_list, list):
-                    result["available_techs"][category] = sorted(alt_list)
+                    # The save keeps the technology being researched among the options.
+                    current = result["in_progress"][category] or {}
+                    taken = [current.get("tech"), *current.get("queued_techs", [])]
+                    result["available_techs"][category] = sorted(
+                        tech for tech in alt_list if tech not in taken
+                    )
 
         # Extract research speed from budget
         budget = player_data.get("budget", {})

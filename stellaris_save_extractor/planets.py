@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import re
 
 # Rust bridge for Clausewitz parsing (required for session mode)
 from stellaris_companion.rust_bridge import ParserError, _get_active_session
@@ -86,6 +87,10 @@ class PlanetsMixin:
 
         resolution = self._get_player_colony_resolution()
         planets_found = []
+        districts_have_levels = resolution.schema == "colony_carrier"
+        if not districts_have_levels:
+            version = re.search(r"(\d+)\.\d+", str(self.get_metadata().get("version") or ""))
+            districts_have_levels = version is not None and int(version.group(1)) >= 4
 
         def colony_value(colony: dict, carrier: dict, key: str, default=None):
             value = colony.get(key)
@@ -247,7 +252,10 @@ class PlanetsMixin:
             # Extract districts count
             raw_districts = colony_value(colony, carrier, "districts", [])
             if isinstance(raw_districts, (list, dict)):
-                planet_info["district_count"] = len(list_values(raw_districts))
+                # From 4.0 the list has one entry per kind of district, whose level is
+                # stored elsewhere, so its length is not the number of districts built.
+                key = "district_kinds" if districts_have_levels else "district_count"
+                planet_info[key] = len(list_values(raw_districts))
 
             # Extract last building/district changed for context
             last_building = colony_value(colony, carrier, "last_building_changed")
