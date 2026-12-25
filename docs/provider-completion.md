@@ -2,7 +2,7 @@
 
 Advisor responses include a `completion` object in the local chat API and saved turn metadata. It records the provider finish reason, available token usage, requested output allowance, attempt count, returned text length, and whether recovery succeeded. Missing finish reasons remain `unknown`; punctuation and answer length are not used to guess whether an answer is complete. Old history without this object remains readable.
 
-Native Gemini and OpenAI-compatible Chat Completions adapters own one shared allowance of **two generation calls**. A schema-parameter fallback, schema repair, empty-response repair, quota fallback, or truncation recovery consumes that same allowance. Chronicle does not add another retry around these adapters. Authentication, billing, context-window, blocked-content, and ordinary network failures do not cause speculative retries. Logs record the attempt metadata without prompts, responses, or credentials.
+Native Gemini and OpenAI-compatible Chat Completions adapters own one shared allowance of **two generation calls**. A schema-parameter fallback, schema repair, empty-response repair, quota fallback, replacement of a retired automatic model, or truncation recovery consumes that same allowance. Chronicle does not add another retry around these adapters. Authentication, billing, context-window, blocked-content, and ordinary network failures do not cause speculative retries. Logs record the attempt metadata without prompts, responses, or credentials.
 
 On explicit `MAX_TOKENS` / `length`, the second attempt asks for a concise, complete answer. Application budgets are deliberately below many providers' full limits:
 
