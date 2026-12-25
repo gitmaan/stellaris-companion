@@ -109,8 +109,6 @@ a = Analysis(
         # Watchdog for save file monitoring
         'watchdog.observers',
         'watchdog.events',
-        # Performance: orjson for ~3x faster JSON serialization
-        'orjson',
         # Standard library modules that may be missed
         'sqlite3',
         'json',
