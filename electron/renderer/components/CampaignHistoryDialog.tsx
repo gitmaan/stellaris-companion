@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { type Playthrough, useBackend } from '../hooks/useBackend'
 import type { ChroniclePublicationSummary } from '../global'
 import { useToast } from './Toast'
+import { publishingErrorText } from '../lib/publishingErrors'
 import { isCompositionKey } from '../lib/compositionKey'
 
 type HistoryAction = 'label' | 'trash' | 'restore' | 'reset' | 'undo-reset' | 'delete'
@@ -161,6 +162,7 @@ function CampaignHistoryDialog({
     }
   }
 
+  const [bulkMoving, setBulkMoving] = useState(false)
   const resetRevisionRef = useRef<string>()
   const handleReset = async (playthrough: Playthrough) => {
     if (confirmResetId !== playthrough.save_id) {
@@ -168,6 +170,11 @@ function CampaignHistoryDialog({
       const cached = await backend.cachedChronicle(playthrough.save_id)
       setWorkingId(null)
       if (cached.error) { reportError(cached.error); return }
+      // The list counts a Chronicle in any language, but a reset covers only this one.
+      if (cached.data && !cached.data.chapters.length && !cached.data.current_era && !cached.data.chronicle.trim()) {
+        showToast({ type: 'info', message: t('chronicle.history.nothingToReset') })
+        return
+      }
       resetRevisionRef.current = cached.data?.chronicle_revision
       setConfirmResetId(playthrough.save_id)
       return
@@ -218,19 +225,25 @@ function CampaignHistoryDialog({
   }
 
   const handleBulkTrash = async () => {
+    if (bulkMoving) return
+    setBulkMoving(true)
     const targets = playthroughs.filter(playthrough => selected.has(playthrough.save_id))
     let moved = 0
-    for (const playthrough of targets) {
-      const result = await backend.trashPlaythrough(playthrough.save_id)
-      if (result.error) {
-        reportError(result.error)
-        continue
+    try {
+      for (const playthrough of targets) {
+        const result = await backend.trashPlaythrough(playthrough.save_id)
+        if (result.error) {
+          reportError(result.error)
+          continue
+        }
+        await onChanged(playthrough.save_id, 'trash')
+        moved += 1
       }
-      await onChanged(playthrough.save_id, 'trash')
-      moved += 1
+    } finally {
+      setBulkMoving(false)
     }
     setSelected(new Set())
-    showToast({
+    if (moved > 0) showToast({
       type: 'success',
       message: t('chronicle.history.bulkMoved', { count: moved }),
     })
@@ -244,7 +257,7 @@ function CampaignHistoryDialog({
     setConfirmRemovePublicationId(null)
     const result = await window.electronAPI?.chroniclePublishing.delete(publication.saveId)
     if (!result?.ok) {
-      reportError(result?.error.message || null)
+      reportError(result?.error ? publishingErrorText(result.error, t) : null)
       return
     }
     setPublications(previous => previous.filter(item => item.saveId !== publication.saveId))
@@ -252,7 +265,7 @@ function CampaignHistoryDialog({
   }
 
   return (
-    <Modal open={isOpen} onClose={workingId ? undefined : onClose} labelledBy="campaign-history-title" className="flex w-full max-w-5xl flex-col overflow-hidden">
+    <Modal open={isOpen} onClose={workingId || bulkMoving ? undefined : onClose} labelledBy="campaign-history-title" className="flex w-full max-w-5xl flex-col overflow-hidden">
             <header className="flex items-start gap-4 border-b border-border p-5">
               <div className="flex-1">
                 <p className="mb-1 text-[10px] uppercase tracking-[0.25em] text-accent-teal">
@@ -322,7 +335,8 @@ function CampaignHistoryDialog({
                   <button
                     type="button"
                     onClick={() => void handleBulkTrash()}
-                    className="rounded border border-accent-yellow/40 bg-accent-yellow/5 px-3 py-1.5 text-xs text-accent-yellow hover:bg-accent-yellow/10"
+                    disabled={bulkMoving}
+                    className="disabled:cursor-not-allowed disabled:opacity-40 rounded border border-accent-yellow/40 bg-accent-yellow/5 px-3 py-1.5 text-xs text-accent-yellow hover:bg-accent-yellow/10"
                   >
                     {t('chronicle.history.trashSelected', { count: selected.size })}
                   </button>

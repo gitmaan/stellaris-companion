@@ -112,7 +112,8 @@
       "advisorInternal": "Beim Berater ist ein unerwarteter interner Fehler aufgetreten. Bitte erneut versuchen. Falls es wieder passiert, diese Nachricht melden, damit wir sie nachverfolgen können.",
       "reference": "Referenz: {{reference}}",
       "messageTooLong": "Deine Nachricht ist zu lang. Kürze sie auf höchstens {{max}} Zeichen und versuche es erneut.",
-      "invalidRequest": "Der Berater konnte diese Anfrage nicht annehmen. Bitte versuche es erneut."
+      "invalidRequest": "Der Berater konnte diese Anfrage nicht annehmen. Bitte versuche es erneut.",
+      "providerInvalidUrl": "Diese Serveradresse kann nicht verwendet werden. Gib eine vollständige Adresse ein, die mit https:// beginnt. Adressen mit http:// funktionieren nur auf deinem Computer oder im lokalen Netzwerk."
     },
     "newChat": "Neuer Chat",
     "welcome": {
@@ -311,7 +312,12 @@
       "audienceUnlisted": "Alle mit dem Link können diese Geschichte lesen. Sie bleibt vom Archiv und von Suchergebnissen ausgeschlossen.",
       "tooLarge": "Diese Geschichte ist zu lang. Versuche, die laufende Ära wegzulassen.",
       "chapterLimit": "Kürze „{{field}}“ auf höchstens {{limit}} Zeichen, um Kapitel {{number}} zu teilen.",
-      "invalid": "Die Geschichte konnte nicht vorbereitet werden. Prüfe Titel und Kapiteltext."
+      "invalid": "Die Geschichte konnte nicht vorbereitet werden. Prüfe Titel und Kapiteltext.",
+      "errors": {
+        "offline": "Der Chronik-Dienst ist nicht erreichbar. Prüfe deine Verbindung und versuche es erneut.",
+        "conflict": "Diese Geschichte wurde seit dem letzten Laden geändert. Prüfe die Vorschau und versuche es erneut.",
+        "secureStorage": "Der Schlüssel zum Veröffentlichen konnte nicht aus dem sicheren Speicher dieses Geräts gelesen werden."
+      }
     },
     "content": {
       "title": "Die Chroniken von {{empireName}}",
@@ -361,7 +367,8 @@
         "propaganda": "Propagandasendung staatlicher Medien",
         "pr": "Uebertrieben begeisterte imperiale PR-Abteilung",
         "earnings": "Trockener Quartalsbericht, aber fuer galaktische Eroberung"
-      }
+      },
+      "loadError": "Deine gespeicherten Anweisungen konnten nicht geladen werden. Versuche es erneut, bevor du sie änderst."
     },
     "providerSetup": {
       "title": "AI-PROVIDER-VERBINDUNG ERFORDERLICH",
@@ -436,7 +443,8 @@
       "deleted": "Lokaler Kampagnenverlauf endgültig gelöscht.",
       "bulkMoved": "{{count}}-Kampagnen in den Papierkorb verschoben.",
       "undo": "Rückgängig machen",
-      "unknownError": "Der Kampagnenverlauf konnte nicht aktualisiert werden."
+      "unknownError": "Der Kampagnenverlauf konnte nicht aktualisiert werden.",
+      "nothingToReset": "In der aktuellen Sprache gibt es keine Chronik zum Zurücksetzen."
     },
     "exportHtml": {
       "title": "Chronik von {empire}",
@@ -1441,7 +1449,8 @@
       "metricPending": "Dieser Wert wird ab deinem nächsten Speicherstand aufgezeichnet.",
       "milestones": "Meilensteine der Kampagne",
       "milestonesTruncated": "Zeigt {{shown}} wichtige Meilensteine von {{total}}"
-    }
+    },
+    "perMonth": "/M."
   },
   "window": {
     "pinAria": "Fenster im Vordergrund anheften",

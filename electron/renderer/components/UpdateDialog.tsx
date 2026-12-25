@@ -15,6 +15,7 @@ interface UpdateState {
   installing: boolean
   progress: number
   error?: string
+  dismissed?: { version?: string; downloaded: boolean }
 }
 
 interface UpdateInfoPayload {
@@ -93,6 +94,10 @@ function extractReleaseHighlights(releaseNotes?: string, maxHighlights = 5): str
     .slice(0, Math.min(maxHighlights, 3))
 }
 
+function isSameDownload(state: UpdateState, info?: UpdateInfoPayload): boolean {
+  return state.downloaded && state.version === info?.version
+}
+
 export default function UpdateDialog() {
   const { t } = useTranslation()
   const reducedMotion = useReducedMotion()
@@ -157,13 +162,14 @@ export default function UpdateDialog() {
       const releaseNotes = normalizeReleaseNotes(info?.releaseNotes)
       setUpdate(prev => ({
         ...prev,
-        available: true,
-        downloaded: false,
+        // Checks repeat every hour. Ask again only about a version the player has not dismissed.
+        available: prev.available || prev.dismissed?.version !== info?.version,
+        downloaded: isSameDownload(prev, info),
         version: info?.version ?? prev.version,
         releaseName: info?.releaseName ?? prev.releaseName,
         releaseNotes: releaseNotes ?? prev.releaseNotes,
-        downloading: true,
-        progress: 0,
+        downloading: !isSameDownload(prev, info),
+        progress: isSameDownload(prev, info) ? 100 : 0,
         error: undefined,
       }))
     })
@@ -171,7 +177,7 @@ export default function UpdateDialog() {
     const unlistenDownloadProgress = api.onUpdateDownloadProgress?.((progress: number) => {
       setUpdate(prev => ({
         ...prev,
-        available: true,
+        available: prev.available || !prev.dismissed,
         downloading: !prev.downloaded,
         progress: prev.downloaded ? 100 : progress,
         error: undefined,
@@ -182,7 +188,8 @@ export default function UpdateDialog() {
       const releaseNotes = normalizeReleaseNotes(info?.releaseNotes)
       setUpdate(prev => ({
         ...prev,
-        available: true,
+        // "Later" during a download still allows one reminder when it is ready.
+        available: prev.available || prev.dismissed?.version !== info?.version || !prev.dismissed?.downloaded,
         downloaded: true,
         version: info?.version ?? prev.version,
         releaseName: info?.releaseName ?? prev.releaseName,
@@ -204,7 +211,8 @@ export default function UpdateDialog() {
     })
 
     const unlistenUpdateError = api.onUpdateError?.((error: string) => {
-      setUpdate(prev => ({
+      // A failed background check does not affect an update that is ready to install.
+      setUpdate(prev => prev.downloaded && !prev.installing ? prev : ({
         ...prev,
         installing: false,
         downloading: false,
@@ -256,6 +264,7 @@ export default function UpdateDialog() {
     setUpdate(prev => ({
       ...prev,
       available: false,
+      dismissed: { version: prev.version, downloaded: prev.downloaded },
       error: undefined,
     }))
   }
@@ -383,7 +392,7 @@ export default function UpdateDialog() {
                 {update.error ? t('common.close') : t('common.later')}
               </button>
 
-              {!update.error && (
+              {(!update.error || update.downloaded) && (
                 <button
                   onClick={handleInstall}
                   disabled={update.installing || (!update.downloaded && update.downloading && update.progress < 100)}

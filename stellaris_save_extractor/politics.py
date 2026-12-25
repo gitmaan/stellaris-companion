@@ -99,6 +99,12 @@ class PoliticsMixin:
                 }
             )
 
+        # The save writes support as a share of 1. The shares of one empire's factions
+        # cannot add up to more than the whole, which tells them from percentages.
+        if sum(f["support_percent"] for f in factions) <= 1.01:
+            for faction in factions:
+                faction["support_percent"] = round(faction["support_percent"] * 100, 2)
+
         # Sort by support percent descending
         factions.sort(key=lambda f: f.get("support_percent", 0.0), reverse=True)
 

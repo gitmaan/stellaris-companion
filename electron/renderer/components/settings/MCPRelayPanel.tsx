@@ -68,6 +68,18 @@ export function MCPRelayPanel({ onChooseCampaign, active = true }: {
     if (active) void refresh()
   }, [active, refresh, i18n.resolvedLanguage])
 
+  // A new save folder loads in the background, after the first check has finished.
+  useEffect(() => {
+    if (!active) return
+    let last: string | null = null
+    return window.electronAPI?.onBackendStatus(status => {
+      const campaign = `${status?.connected}:${status?.save_loaded}:${status?.save_id ?? ''}:${status?.game_date ?? ''}`
+      const changed = last !== null && last !== campaign
+      last = campaign
+      if (changed) void refresh()
+    })
+  }, [active, refresh])
+
   const connect = async (disconnect = false) => {
     if (!api || busy) return
     setBusy(true)
@@ -144,7 +156,7 @@ export function MCPRelayPanel({ onChooseCampaign, active = true }: {
             {onChooseCampaign && <HUDButton type="button" variant="secondary" onClick={async () => { await onChooseCampaign(); if (mounted.current) void refresh() }}>
               {t(ready ? 'settings.mcpRelay.changeCampaign' : 'settings.mcpRelay.chooseSave')}
             </HUDButton>}
-            <HUDButton type="button" variant="ghost" disabled={checking || busy} onClick={() => void refresh()}>
+            <HUDButton type="button" variant="ghost" disabled={checking || busy} onClick={() => { setSetupError(null); void refresh() }}>
               {t('settings.mcpRelay.checkAgain')}
             </HUDButton>
           </div>

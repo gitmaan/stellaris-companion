@@ -46,9 +46,9 @@ class ProjectsMixin:
 
         Returns:
             Dict with:
-              - active_projects: List of active special projects with days_left
+              - active_projects: List of active special projects with days_until_expiry
               - active_count: Number of pending projects
-              - soonest_completion: Days until next project completes
+              - soonest_expiry_days: Days until the next project with a time limit expires
               - completed_chains: List of completed event chain names
               - notable_completed: Human-readable notable completions
               - precursor_progress: Dict of precursor chain status
@@ -60,7 +60,7 @@ class ProjectsMixin:
         result = {
             "active_projects": [],
             "active_count": 0,
-            "soonest_completion": None,
+            "soonest_expiry_days": None,
             "completed_chains": [],
             "notable_completed": [],
             "precursor_progress": {},
@@ -95,9 +95,11 @@ class ProjectsMixin:
         result["active_count"] = len(active_projects)
 
         if active_projects:
-            days_list = [p["days_left"] for p in active_projects if p.get("days_left") is not None]
+            days_list = [
+                p["days_until_expiry"] for p in active_projects if "days_until_expiry" in p
+            ]
             if days_list:
-                result["soonest_completion"] = min(days_list)
+                result["soonest_expiry_days"] = min(days_list)
 
         # Extract precursor progress from flags (Rust handles this well)
         # Pass completed chains to check for completed precursor homeworlds
@@ -148,7 +150,7 @@ class ProjectsMixin:
             "found": False,
             "stage": "not_started",
             "homeworld_found": False,
-            "artifacts": 0,
+            "sites_found": 0,
         }
 
         if not isinstance(flags, dict):
@@ -167,6 +169,9 @@ class ProjectsMixin:
             (f"{precursor}_system", "system_located"),
         ]
 
+        if precursor == "first_league":
+            stage_keys.append(("league_world_found", "homeworld_found"))
+
         for flag_key, stage in stage_keys:
             if flag_key in flags:
                 result["found"] = True
@@ -174,18 +179,19 @@ class ProjectsMixin:
                 if "homeworld" in stage or "world" in stage:
                     result["homeworld_found"] = True
 
-        # Count artifact-related entries (numbered stages like yuht_2, yuht_6)
-        artifact_count = 0
+        # Numbered flags (yuht_2, yuht_6) mark sites found. An artifact comes later, from
+        # the site's own project, so this is not the number of artifacts held.
+        site_count = 0
         for flag_key in flags:
             if not isinstance(flag_key, str):
                 continue
             # Match pattern: precursor_N where N is a digit
             if flag_key.startswith(f"{precursor}_") and flag_key[len(precursor) + 1 :].isdigit():
-                artifact_count += 1
+                site_count += 1
 
-        if artifact_count > 0:
+        if site_count > 0:
             result["found"] = True
-            result["artifacts"] = artifact_count
+            result["sites_found"] = site_count
             if result["stage"] == "not_started":
                 result["stage"] = "collecting_artifacts"
 
@@ -208,7 +214,7 @@ class ProjectsMixin:
             events: Parsed events dict from country entry
 
         Returns:
-            List of active project dicts with id, days_left, debris_id
+            List of active project dicts with id, days_until_expiry, debris_id
         """
         projects = []
 
@@ -240,11 +246,13 @@ class ProjectsMixin:
                 except (ValueError, TypeError):
                     pass
 
-            # Extract days left (float-safe, preserving 0)
+            # days_left counts down the project's time limit, not the work left on it.
+            # A project with no limit has -1.
             days_left = sp.get("days_left")
             if days_left is not None:
                 try:
-                    project["days_left"] = int(float(days_left))
+                    if float(days_left) >= 0:
+                        project["days_until_expiry"] = int(float(days_left))
                 except (ValueError, TypeError):
                     pass
 

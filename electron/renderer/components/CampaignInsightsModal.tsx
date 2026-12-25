@@ -231,7 +231,7 @@ export default function CampaignInsightsModal({
 
       {/* Body */}
       <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 custom-scrollbar">
-        {loading && !catchup && !timeline ? (
+        {loading && !(activeTab === 'catchup' ? catchup : timeline) ? (
           <div className="flex flex-col items-center justify-center gap-3 py-14 text-text-secondary">
             <div className="h-8 w-8 animate-spin-loader rounded-full border-2 border-accent-cyan border-t-transparent" />
             <p className="text-xs uppercase tracking-wider">{t('common.loading')}</p>
@@ -358,7 +358,7 @@ function CatchupView({
                     decimals: cfg.decimals,
                     compact: !cfg.perMonth,
                   })}
-                  {cfg.perMonth && <span className="ml-0.5 text-[10px] text-text-muted">/m</span>}
+                  {cfg.perMonth && <span className="ml-0.5 text-[10px] text-text-muted">{t('insights.perMonth')}</span>}
                 </div>
                 {deltaVal !== null && deltaVal !== undefined ? (
                   <div className={`mt-0.5 font-mono text-xs ${deltaColor}`}>
@@ -641,7 +641,7 @@ function TelemetryView({
                 signed: metricConfig.signed,
                 decimals: metricConfig.decimals,
               })}
-              {metricConfig.perMonth && <span className="ml-0.5 text-[11px] text-text-muted">/m</span>}
+              {metricConfig.perMonth && <span className="ml-0.5 text-[11px] text-text-muted">{t('insights.perMonth')}</span>}
             </span>
             {inspectedDelta !== null && (
               <span

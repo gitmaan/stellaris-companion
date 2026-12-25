@@ -138,21 +138,23 @@ class SpeciesMixin:
         countries = self._get_countries_cached()
         country_names = self._get_country_names_map()
 
-        # Map: species_id -> empire_name (for labeling)
-        needed_species: dict[str, str] = {}
+        # Map: species_id -> names of the empires it founded. Vassals and breakaway
+        # empires often share a founder species with the empire they came from.
+        needed_species: dict[str, list[str]] = {}
         if player_species_id:
-            needed_species[player_species_id] = country_names.get(player_id, "Player Empire")
+            needed_species[player_species_id] = []
 
         if contacted_country_ids:
-            for cid in contacted_country_ids:
+            for cid in sorted(set(contacted_country_ids) - {player_id}):
                 country = countries.get(str(cid))
                 if not country or not isinstance(country, dict):
                     continue
                 founder_ref = country.get("founder_species_ref")
                 if founder_ref is not None:
                     sid = str(founder_ref)
-                    if sid not in needed_species:
-                        needed_species[sid] = country_names.get(cid, f"Empire {cid}")
+                    needed_species.setdefault(sid, []).append(
+                        country_names.get(cid, f"Empire {cid}")
+                    )
 
         # 3. Targeted lookup of only player + contacted founder species (no galaxy-wide
         #    species counts or uncontacted species spoilers).
@@ -181,7 +183,7 @@ class SpeciesMixin:
                         "id": sid_str,
                         "name": display_name,
                         "class": species_class,
-                        "empire": needed_species[sid_str],
+                        "empires": needed_species[sid_str],
                         "is_player_species": sid_str == player_species_id,
                         "traits": _trait_ids(species_data),
                     }
@@ -192,16 +194,13 @@ class SpeciesMixin:
         known_empire_species = []
         for sp in species_data_list:
             # Strip internal fields for cleaner output
-            entry = {
-                "name": sp["name"],
-                "class": sp["class"],
-                "traits": sp["traits"],
-                "empire": sp["empire"],
-            }
+            entry = {"name": sp["name"], "class": sp["class"], "traits": sp["traits"]}
             if sp["is_player_species"]:
-                player_species = entry
-            else:
-                known_empire_species.append(entry)
+                player_species = {
+                    **entry,
+                    "empire": country_names.get(player_id, "Player Empire"),
+                }
+            known_empire_species.extend({**entry, "empire": name} for name in sp["empires"])
 
         contacted_count = len(known_empire_species)
         return {

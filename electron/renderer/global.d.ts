@@ -147,6 +147,7 @@ export interface ChroniclePublicationStatus {
   state: 'unpublished' | 'published'
   receipt?: ChroniclePublicationReceipt
   syncWarning?: string
+  syncWarningCode?: string
 }
 
 export interface ChroniclePublicationError {
@@ -315,7 +316,7 @@ declare global {
         selectAccount: (id: string) => Promise<ChatGPTResult>
         selectModel: (model: string) => Promise<ChatGPTResult>
         disconnect: () => Promise<ChatGPTResult>
-        check: () => Promise<ChatGPTResult>
+        check: (options?: { activate?: boolean }) => Promise<ChatGPTResult>
         models: () => Promise<ChatGPTResult>
         acknowledgeWelcome: () => Promise<ChatGPTResult>
         onChanged: (callback: (status: ChatGPTStatus) => void) => () => void
@@ -489,6 +490,7 @@ declare global {
       // Discord OAuth (DISC-015)
       discord: {
         connect: () => Promise<DiscordConnectResult>
+        cancelConnect: () => Promise<{ success: boolean }>
         disconnect: () => Promise<{ success: boolean }>
         status: () => Promise<DiscordStatus>
         relayConnect: () => Promise<{ success: boolean; error?: string }>
@@ -510,6 +512,7 @@ declare global {
       windowControls: {
         getAlwaysOnTop: () => Promise<boolean>
         setAlwaysOnTop: (enabled: boolean) => Promise<{ ok: boolean; enabled: boolean }>
+        onUiScaleChanged: (callback: (scale: number) => void) => () => void
         onAlwaysOnTopChanged: (callback: (enabled: boolean) => void) => () => void
         onAskAdvisor: (callback: (deferFocus: boolean) => void) => () => void
         getHotkeyStatus: (action?: 'toggle' | 'ask') => Promise<{

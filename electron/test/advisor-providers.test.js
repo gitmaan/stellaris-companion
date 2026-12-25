@@ -1286,3 +1286,13 @@ test('OpenRouter discovery keeps known token prices for null optional fees', asy
   assert.deepEqual(result.models[3].pricing, { inputPerMillion: 0, outputPerMillion: 0 })
   assert.equal(result.models[4].pricing, undefined)
 })
+
+test('unusable server addresses and an unreachable Gemini report what went wrong', async () => {
+  const unreachable = async () => { throw new TypeError('fetch failed') }
+  for (const baseUrl of ['provider.example/v1', 'http://provider.example/v1']) {
+    const target = { provider: 'custom', baseUrl, model: 'model', fetchImpl: unreachable }
+    assert.equal((await discoverAdvisorModels(target)).errorCode, 'PROVIDER_INVALID_URL')
+    assert.equal((await testAdvisorModel(target)).errorCode, 'PROVIDER_INVALID_URL')
+  }
+  assert.equal((await discoverAdvisorModels({ provider: 'gemini', apiKey: 'key', fetchImpl: unreachable })).errorCode, 'PROVIDER_UNAVAILABLE')
+})

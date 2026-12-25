@@ -112,7 +112,8 @@
       "advisorInternal": "Le Conseiller a rencontré une erreur interne inattendue. Réessayez. Si cela se reproduit, signalez ce message afin que nous puissions le retracer.",
       "reference": "Référence : {{reference}}",
       "messageTooLong": "Votre message est trop long. Réduisez-le à {{max}} caractères maximum et réessayez.",
-      "invalidRequest": "Le conseiller n’a pas pu accepter cette demande. Veuillez réessayer."
+      "invalidRequest": "Le conseiller n’a pas pu accepter cette demande. Veuillez réessayer.",
+      "providerInvalidUrl": "Cette adresse de serveur ne peut pas être utilisée. Saisissez une adresse complète commençant par https://. Les adresses en http:// ne fonctionnent que sur votre ordinateur ou votre réseau local."
     },
     "newChat": "Nouveau chat",
     "welcome": {
@@ -312,7 +313,12 @@
       "audienceUnlisted": "Toute personne ayant le lien peut lire ce récit. Il reste exclu des archives et des résultats de recherche.",
       "tooLarge": "Ce récit est trop long pour être publié. Essayez de retirer l’ère en cours.",
       "chapterLimit": "Pour partager le chapitre {{number}}, limitez « {{field}} » à {{limit}} caractères.",
-      "invalid": "Impossible de préparer le récit. Vérifiez le titre et le texte des chapitres."
+      "invalid": "Impossible de préparer le récit. Vérifiez le titre et le texte des chapitres.",
+      "errors": {
+        "offline": "Impossible de joindre le service de chroniques. Vérifiez votre connexion et réessayez.",
+        "conflict": "Ce récit a été modifié depuis son dernier chargement. Vérifiez l’aperçu, puis réessayez.",
+        "secureStorage": "La clé de publication n’a pas pu être lue dans le stockage sécurisé de cet appareil."
+      }
     },
     "content": {
       "title": "Les chroniques de {{empireName}}",
@@ -363,7 +369,8 @@
         "propaganda": "Emission de propagande des medias d'Etat",
         "pr": "Service RP imperial beaucoup trop enthousiaste",
         "earnings": "Resultats trimestriels tres secs, mais pour la conquete galactique"
-      }
+      },
+      "loadError": "Impossible de charger vos instructions enregistrées. Réessayez avant de les modifier."
     },
     "providerSetup": {
       "title": "CONNEXION DU FOURNISSEUR D'IA REQUISE",
@@ -442,7 +449,8 @@
       "sessions_many": "{{count}} sessions",
       "snapshots_many": "{{count}} instantanés",
       "events_many": "{{count}} événements",
-      "chapters_many": "{{count}} chapitres"
+      "chapters_many": "{{count}} chapitres",
+      "nothingToReset": "Il n’y a aucune chronique à réinitialiser dans la langue actuelle."
     },
     "exportHtml": {
       "title": "Chroniques de {empire}",
@@ -1453,7 +1461,8 @@
       "metricPending": "Cette métrique commencera à être suivie dès votre prochaine sauvegarde.",
       "milestones": "Jalons de la campagne",
       "milestonesTruncated": "Affichage de {{shown}} jalons clés sur {{total}}"
-    }
+    },
+    "perMonth": "/mois"
   },
   "window": {
     "pinAria": "Épingler la fenêtre au premier plan",

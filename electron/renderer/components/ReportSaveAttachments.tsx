@@ -16,7 +16,7 @@ interface Props {
 }
 
 export default function ReportSaveAttachments({ selected, onSelect, consent, onConsent, busy, submitted, refresh, onBusy, onStatus }: Props) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const [receipts, setReceipts] = useState<ReportSaveReceipt[]>([])
   const [revision, setRevision] = useState(0)
   const [progress, setProgress] = useState<number | null>(null)
@@ -62,7 +62,7 @@ export default function ReportSaveAttachments({ selected, onSelect, consent, onC
       <p className="text-xs text-text-secondary">{t('report.saves.history')}</p>
       {receipts.map(receipt => <div key={receipt.id} className="space-y-2 border-t border-white/10 pt-2">
         <p className="text-xs text-text-primary break-all">{receipt.filename} · {t(`report.saves.${receipt.status}`)}</p>
-        <p className="text-xs text-text-secondary break-all">{t('report.saves.receipt', { id: receipt.id, date: new Date(receipt.expiresAt).toLocaleDateString() })}</p>
+        <p className="text-xs text-text-secondary break-all">{t('report.saves.receipt', { id: receipt.id, date: new Date(receipt.expiresAt).toLocaleDateString(i18n.language) })}</p>
         {receipt.issueUrl && <a className="text-xs underline text-accent-cyan" href={receipt.issueUrl} onClick={event => { event.preventDefault(); void window.electronAPI?.openExternal(receipt.issueUrl!) }}>{t('report.saves.issue')}</a>}
         <div className="flex gap-2">
           {receipt.status === 'pending' && <HUDButton variant="secondary" disabled={busy} onClick={() => void act(async () => {
