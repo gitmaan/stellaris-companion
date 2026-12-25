@@ -26,7 +26,11 @@ NAME_KEY_PREFIXES: dict[tuple[str, str], tuple[str, ...]] = {
     ("defense", "defense_modules"): ("sm_",),
     ("diplomacy", "ethics"): ("ethic_",),
     ("situation", "war_goal"): ("war_goal_",),
+    ("situation", "our_war_goal"): ("war_goal_",),
+    ("situation", "their_war_goal"): ("war_goal_",),
     ("military", "war_goal"): ("war_goal_",),
+    ("military", "our_war_goal"): ("war_goal_",),
+    ("military", "their_war_goal"): ("war_goal_",),
     ("species", "class"): ("",),
 }
 

@@ -60,9 +60,7 @@ class _FailingGenerator:
 
 
 def _companion(monkeypatch, generator):
-    monkeypatch.setattr(
-        "backend.core.companion.genai.Client", lambda **kwargs: SimpleNamespace(models=None)
-    )
+    monkeypatch.setattr("google.genai.Client", lambda **kwargs: SimpleNamespace(models=None))
     companion = Companion(
         auto_precompute=False,
         api_key="test-key",

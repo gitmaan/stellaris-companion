@@ -1,6 +1,8 @@
 """Campaign and persistence regressions using real state and SQLite, without an LLM."""
 
 import json
+import os
+import time
 import zipfile
 from unittest.mock import patch
 
@@ -290,3 +292,29 @@ def test_trash_delete_and_unscoped_chat_guard_loading_campaigns(campaign_state):
         )
     assert chat_res.status_code == 503
     assert chat_res.json()["detail"]["code"] == "BRIEFING_NOT_READY"
+
+
+def test_a_settled_save_loads_without_the_stability_wait(tmp_path, monkeypatch):
+    waits = []
+    monkeypatch.setattr(ingestion_module.time, "sleep", waits.append)
+    manager = IngestionManager(companion=None, db=None)
+    save = tmp_path / "old.sav"
+    with zipfile.ZipFile(save, "w") as archive:
+        archive.writestr("meta", 'name="Empire"\ndate="2200.01.01"')
+
+    # Just written: wait until it stops changing.
+    assert manager._wait_for_stable_save(save, request_id=0) is True
+    assert sum(waits) >= manager._stable_window_seconds
+
+    waits.clear()
+    os.utime(save, (time.time() - 3600,) * 2)
+    assert manager._wait_for_stable_save(save, request_id=0) is True
+    assert waits == []
+
+    # A copy that is still arriving can already carry the original's old time.
+    save.write_bytes(save.read_bytes()[:-10])
+    os.utime(save, (time.time() - 3600,) * 2)
+    manager._stable_max_wait_seconds = 0.01
+    waits.clear()
+    assert manager._wait_for_stable_save(save, request_id=0) == "timeout"
+    assert waits

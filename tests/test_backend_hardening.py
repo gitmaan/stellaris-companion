@@ -6,6 +6,8 @@ import asyncio
 import hashlib
 import json
 import sqlite3
+import subprocess
+import sys
 import threading
 import time
 import zipfile
@@ -22,6 +24,7 @@ from fastapi.security import HTTPAuthorizationCredentials
 from fastapi.testclient import TestClient
 
 from backend.api import server as api_server
+from backend.api.ready_server import ReadyAnnouncingServer
 from backend.core import advisor_providers, model_routing
 from backend.core import chronicle as chronicle_mod
 from backend.core.advisor_providers import (
@@ -63,7 +66,6 @@ from backend.core.signals import (
     build_snapshot_signals,
 )
 from backend.core.utils import compute_save_hash_from_briefing
-from backend.electron_main import _ReadyAnnouncingServer
 from backend.mcp.context import FOCUS_SECTIONS, StellarisMcpContext
 from backend.mcp.server import SERVER_INSTRUCTIONS, build_tool_definitions
 
@@ -908,9 +910,7 @@ def test_companion_memoization_multilingual_naval_intent_and_backtick_escape(mon
         return real_builder(b)
 
     monkeypatch.setattr("backend.core.companion.build_model_briefing", _counting_builder)
-    monkeypatch.setattr(
-        "backend.core.companion.genai.Client", lambda **_k: SimpleNamespace(models=None)
-    )
+    monkeypatch.setattr("google.genai.Client", lambda **_k: SimpleNamespace(models=None))
 
     class _FakeGen:
         def generate(self, **_kwargs):
@@ -2310,7 +2310,7 @@ def test_ready_announcing_server_emits_only_after_startup_succeeds(monkeypatch, 
 
     monkeypatch.setattr(uvicorn.Server, "startup", _ok_startup)
     app = api_server.create_app()
-    server_ok = _ReadyAnnouncingServer(
+    server_ok = ReadyAnnouncingServer(
         uvicorn.Config(app, host="127.0.0.1", port=0),
         ready_payload={"host": "127.0.0.1", "port": 12345, "pid": 1, "instance_nonce": "n1"},
     )
@@ -2327,7 +2327,7 @@ def test_ready_announcing_server_emits_only_after_startup_succeeds(monkeypatch, 
         raise RuntimeError("startup boom")
 
     monkeypatch.setattr(uvicorn.Server, "startup", _fail_startup)
-    server_fail = _ReadyAnnouncingServer(
+    server_fail = ReadyAnnouncingServer(
         uvicorn.Config(app, host="127.0.0.1", port=0),
         ready_payload={"host": "127.0.0.1", "port": 12345, "pid": 1, "instance_nonce": "n2"},
     )
@@ -2340,7 +2340,7 @@ def test_ready_announcing_server_emits_only_after_startup_succeeds(monkeypatch, 
         self.should_exit = True
 
     monkeypatch.setattr(uvicorn.Server, "startup", _aborted_startup)
-    server_exit = _ReadyAnnouncingServer(
+    server_exit = ReadyAnnouncingServer(
         uvicorn.Config(app, host="127.0.0.1", port=0),
         ready_payload={"host": "127.0.0.1", "port": 12345, "pid": 1, "instance_nonce": "n3"},
     )
@@ -2467,6 +2467,49 @@ def test_reading_embassies_from_relation_flags_does_not_sign_treaties_on_upgrade
     curr = {"meta": {"date": "2509.07.01"}, "history": {"diplomacy": curr_dip}}
     events = compute_events(prev=prev, curr=curr, from_snapshot_id=1, to_snapshot_id=2)
     assert not [e for e in events if e.event_type in {"treaty_signed", "treaty_ended"}]
+
+
+def test_empires_only_a_newer_reader_sees_are_not_new_contacts_on_upgrade():
+    """Contact read from ties and wars is a new reading, not a first contact."""
+
+    def snapshot(reading: int, *, allies: list, rivals: list, known: list) -> dict:
+        diplomacy = {
+            "player_id": 0,
+            "allies": allies,
+            "rivals": rivals,
+            "treaties": {},
+            "treaty_reading": reading,
+            "empire_names": {str(cid): f"Empire {cid}" for cid in known},
+            "known_empire_ids": known,
+        }
+        return {"meta": {"date": "2300.01.01"}, "history": {"diplomacy": diplomacy}}
+
+    def changes(prev_reading: int) -> list[tuple[str, int]]:
+        events = compute_events(
+            prev=snapshot(prev_reading, allies=[1], rivals=[2], known=[1, 2, 3]),
+            # 3 was already known; 4, 5 and 6 are visible for the first time.
+            curr=snapshot(
+                TREATY_READING_VERSION, allies=[4], rivals=[3, 5], known=[1, 2, 3, 4, 5, 6]
+            ),
+            from_snapshot_id=1,
+            to_snapshot_id=2,
+        )
+        return [(e.event_type, e.data["country_id"]) for e in events]
+
+    # Changes with empires both readers know are still recorded.
+    known_changes = [("alliance_ended", 1), ("rivalry_declared", 3), ("rivalry_ended", 2)]
+    assert changes(TREATY_READING_VERSION - 1) == known_changes
+    # Snapshots from the same reader are compared in full.
+    assert sorted(changes(TREATY_READING_VERSION)) == sorted(
+        [
+            *known_changes,
+            ("alliance_formed", 4),
+            ("rivalry_declared", 5),
+            ("first_contact", 4),
+            ("first_contact", 5),
+            ("first_contact", 6),
+        ]
+    )
 
 
 def test_uncontacted_border_empires_stay_in_geography_signals_and_events():
@@ -2741,3 +2784,34 @@ def test_legacy_v113_snapshot_fingerprint_deduplicates_unchanged_save_on_upgrade
         event_state_json="{}",
     )
     assert inserted2 is False
+
+
+def test_backend_starts_without_loading_the_gemini_sdk():
+    """google-genai takes most of a second to import, so only its first use loads it."""
+    script = (
+        "import sys\n"
+        "import backend.api.server, backend.core.chronicle, backend.core.ingestion\n"
+        "from backend.core.companion import Companion\n"
+        "companion = Companion(api_key='test-key', advisor_provider='gemini',"
+        " auto_precompute=False)\n"
+        "assert 'google.genai' not in sys.modules\n"
+        "companion.client.close()\n"
+        "assert 'google.genai' not in sys.modules\n"
+        "assert callable(companion.client.models.generate_content)\n"
+        "assert 'google.genai' in sys.modules\n"
+    )
+    root = Path(__file__).resolve().parents[1]
+    result = subprocess.run(
+        [sys.executable, "-c", script], cwd=root, capture_output=True, text=True, timeout=60
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_save_workers_start_without_loading_the_web_server():
+    """A spawned worker imports electron_main again, so its imports delay every save."""
+    script = "import sys, backend.electron_main; assert 'uvicorn' not in sys.modules"
+    root = Path(__file__).resolve().parents[1]
+    result = subprocess.run(
+        [sys.executable, "-c", script], cwd=root, capture_output=True, text=True, timeout=60
+    )
+    assert result.returncode == 0, result.stderr
