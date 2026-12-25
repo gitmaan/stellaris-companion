@@ -35,8 +35,9 @@ MID_GAME_CRISES = frozenset({"gray_tempest", "voidworm_plague"})
 
 # Global flags the crisis events set: (arrived, still running, defeated). The game
 # removes the "still running" flag when the crisis ends; the Unbidden have none.
-# The Gray Tempest has only that flag. `active_gray_goo` is no substitute: the game
-# sets it when it picks what the L-Cluster holds, long before an L-Gate opens.
+# The Gray Tempest has only that flag, and can end without it being removed, so its
+# faction must still have fleets too. `active_gray_goo` is no substitute: the game sets
+# it when it picks what the L-Cluster holds, long before an L-Gate opens.
 CRISIS_FLAGS: dict[str, tuple[str | None, str | None, str | None]] = {
     "prethoryn": (
         "prethoryn_invasion_happened",

@@ -63,6 +63,7 @@ class EndgameMixin:
         flags = self._get_global_flags()
         crisis_countries = []
         active = set()
+        with_fleets = set()
         for country_id, country_data in self._get_countries_cached().items():
             crisis_name = CRISIS_COUNTRY_TYPES.get(
                 text(country_data.get("country_type")) or text(country_data.get("type"))
@@ -70,10 +71,17 @@ class EndgameMixin:
             if crisis_name:
                 crisis_countries.append({"country_id": int(country_id), "type": crisis_name})
                 active.add(crisis_name)
+                fleets = block(country_data.get("fleets_manager")).get("owned_fleets")
+                if repeated(fleets):
+                    with_fleets.add(crisis_name)
 
         defeated = []
         for crisis_name, (arrived, running, beaten) in CRISIS_FLAGS.items():
-            if beaten and beaten in flags:
+            if beaten is None:
+                # Nothing records the end: it runs while its flag is set and it has fleets.
+                if not (running in flags and crisis_name in with_fleets):
+                    active.discard(crisis_name)
+            elif beaten in flags:
                 defeated.append(crisis_name)
                 # Leftover fleets of a beaten crisis are not a crisis in progress.
                 active.discard(crisis_name)
