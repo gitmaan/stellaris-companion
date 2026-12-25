@@ -173,7 +173,7 @@ def mark_model_failure(model_id: str, failure: ModelFailure) -> None:
 
 
 def clear_model_state() -> None:
-    """Clear process-local routing state. Intended for tests."""
+    """Clear process-local routing state."""
     with _MODEL_STATE_LOCK:
         _MODEL_STATE.clear()
 
