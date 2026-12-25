@@ -332,6 +332,12 @@ test('a rewritten chapter appears while it is written and the old text returns a
     await expect(oldText).toHaveCount(0)
     await expect(first.locator('button')).toHaveCount(0)
     await expect(page.locator('[data-chronicle-draft]')).toHaveCount(1)
+    // The reading position still belongs to this chapter.
+    await scroller.evaluate(node => { node.scrollTop += 20 })
+    await expect.poll(() => page.evaluate(() => {
+      const key = Object.keys(localStorage).find(name => name.startsWith('chronicle-reading:'))
+      return key && JSON.parse(localStorage.getItem(key))
+    })).toMatchObject({ id: 'first', anchor: 'chapter-1' })
     live.archive = archive
     live.release({ status: 502, body: { detail: { error: 'Provider request failed', code: 'PROVIDER_UNAVAILABLE' } } })
     await expect(oldText).toBeAttached()

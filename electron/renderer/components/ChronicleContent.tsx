@@ -231,7 +231,8 @@ function ChapterBlock({
     if (rewriting && followRewrite.current) document.getElementById(`chapter-${chapter.number}`)?.scrollIntoView({ block: 'start' })
   }, [rewriting, chapter.number])
 
-  if (rewriting && rewrite) return <div id={`chapter-${chapter.number}`}><DraftBlock draft={rewrite} writing /></div>
+  // Without a version, a reading position saved now opens at the start of this chapter.
+  if (rewriting && rewrite) return <div id={`chapter-${chapter.number}`} data-reading-id={chapter.id || chapter.start_date}><DraftBlock draft={rewrite} writing /></div>
 
   return (
     <div id={`chapter-${chapter.number}`} data-reading-id={chapter.id || chapter.start_date} data-reading-version={readingVersion(chapter.narrative)} className={`chronicle-chapter stellaris-panel rounded-lg p-4 lg:p-8 relative mb-8 ${wasJustRegenerated ? 'animate-highlight-flash' : ''}`}>
