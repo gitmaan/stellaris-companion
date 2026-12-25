@@ -383,7 +383,7 @@ def test_endgame_menace_relics_float_safe_and_defense_buildings(tmp_path):
                 used_naval_capacity="45.2",
                 fleet_size="120.0",
                 starbase_capacity="12.0",
-                used_starbase_capacity="9.0",
+                starbase_capacity_used="9.0",
                 ascension_perks=["ap_cosmogenesis"],
                 menace="4200.75",
                 crisis_level="3.0",
@@ -447,6 +447,28 @@ def test_endgame_menace_relics_float_safe_and_defense_buildings(tmp_path):
     assert "target_uplink_computer" in starbases["starbases"][0]["defense_buildings"]
     assert armies["count"] == 1
     assert leaders["leaders"][0]["name"] == "Vance"
+
+
+def test_crisis_level_and_progress_come_from_the_path_the_player_chose(tmp_path):
+    sections = {
+        "player": [{"name": "Tester", "country": "0"}],
+        "country": {
+            "0": country(
+                "United Earth",
+                ascension_perks=["ap_cosmogenesis"],
+                modules={"standard_economy_module": {"resources": {"advanced_logic": "4321"}}},
+                crisis_progression={
+                    "path": "cosmogenesis_path",
+                    "level": ["crisis_cosmogenesis_level_1", "crisis_cosmogenesis_level_2"],
+                },
+            ),
+        },
+    }
+    with _with_session(tmp_path, sections) as (ext, _, _):
+        menace = ext.get_menace()
+
+    assert menace["crisis_level"] == 2
+    assert (menace["crisis_currency"], menace["menace_level"]) == ("advanced_logic", 4321)
 
 
 def test_player_country_cache_is_keyed_by_player_id(tmp_path):
@@ -796,7 +818,7 @@ def test_a_war_opponent_counts_as_met_without_communications(tmp_path, player_si
     ("relation", "met"),
     [
         ({"is_rival": "yes"}, True),
-        ({"non_aggression_pact": "yes"}, True),
+        ({"non_aggression_pledge": "yes"}, True),
         ({"migration_access": "yes"}, True),
         ({"truce": "7"}, True),
         ({"truce": "4294967295"}, False),

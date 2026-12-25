@@ -138,6 +138,7 @@ _SEARCH_STOP_WORDS = frozenset(
         "best",
         "better",
         "change",
+        "fast",
         "gain",
         "go",
         "happen",
