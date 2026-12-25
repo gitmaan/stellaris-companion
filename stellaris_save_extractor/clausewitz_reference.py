@@ -110,9 +110,6 @@ def differences(expected: Any, actual: Any, path: str = "", limit: int = 50) -> 
                 else:
                     walk(item, got[key], f"{where}/{key}")
         elif isinstance(want, list):
-            if isinstance(got, list) and len(got) != len(want):
-                # The parser drops empty blocks from a list: `{ { } { } }` reads as [].
-                want = [item for item in want if item not in ([], {})]
             if not want and got in ({}, [], None):
                 return
             if not isinstance(got, list) or len(got) != len(want):

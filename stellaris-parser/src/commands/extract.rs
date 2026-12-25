@@ -1,3 +1,4 @@
+use crate::document::Loaded;
 use crate::error::{exit_with_error, ErrorKind, SCHEMA_VERSION, TOOL_VERSION};
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Map, Value};
@@ -108,9 +109,9 @@ fn extract_sections(gamestate: &[u8], meta: Option<&[u8]>, sections: &[&str]) ->
     result.insert("tool_version".to_string(), json!(TOOL_VERSION));
     result.insert("game".to_string(), json!("stellaris"));
 
-    // Parse the full gamestate once, keeping repeated keys (see crate::grouped)
-    let parsed =
-        crate::grouped::parse_document(gamestate).with_context(|| "Failed to parse gamestate")?;
+    // Read the same way as a session (see crate::document)
+    let loaded = Loaded::new(gamestate).with_context(|| "Failed to parse gamestate")?;
+    let document = loaded.document();
 
     // Extract requested sections from gamestate
     for section in sections {
@@ -120,8 +121,8 @@ fn extract_sections(gamestate: &[u8], meta: Option<&[u8]>, sections: &[&str]) ->
                     .with_context(|| "Failed to parse meta file")?;
                 result.insert("meta".to_string(), json!(meta_parsed));
             }
-        } else if let Some(value) = parsed.get(*section) {
-            result.insert(section.to_string(), value.clone());
+        } else if let Some(value) = document.get(section) {
+            result.insert(section.to_string(), value.to_value());
         }
     }
 

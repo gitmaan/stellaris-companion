@@ -6,7 +6,8 @@
 //! is not certain where a section ends, the save is parsed from there on when it is
 //! loaded, or as a whole, and read from its tape. All give the same result as
 //! [`crate::grouped::parse_document`]: repeated keys become a list in save order and
-//! keys are sorted.
+//! keys are sorted. The one difference is that plain syntax keeps the empty blocks at
+//! the start of a list, which the full parser skips (see [`scan::value_tokens`]).
 
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -187,6 +188,14 @@ impl<'t> Node<'t> {
     }
 }
 
+fn serialize_entries<S: Serializer>(entries: &Entries, serializer: S) -> Result<S::Ok, S::Error> {
+    let mut map = serializer.serialize_map(Some(entries.len()))?;
+    for (key, value) in entries {
+        map.serialize_entry(key, value)?;
+    }
+    map.end()
+}
+
 impl Serialize for Node<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self {
@@ -201,8 +210,15 @@ impl Serialize for Node<'_> {
                         .unwrap_or(value);
                     return serializer.serialize_str(&SaveEncoding.decode(text));
                 }
+                if field.plain {
+                    return Node::Token(&scan::value_tokens(field), 0).serialize(serializer);
+                }
+                // Only the unusual entries of a block need the full parser.
+                if let Some(entries) = field.inside().and_then(text_fields) {
+                    return serialize_entries(&entries, serializer);
+                }
                 let tape = TextTape::from_slice(field.text).map_err(S::Error::custom)?;
-                if !field.plain && !is_plain(tape.tokens()) {
+                if !is_plain(tape.tokens()) {
                     let value = parse_field(field).map_err(S::Error::custom)?;
                     return value.serialize(serializer);
                 }
@@ -212,12 +228,7 @@ impl Serialize for Node<'_> {
             Node::Repeated(values) => values.serialize(serializer),
             Node::Token(tokens, index) => match &tokens[*index] {
                 TextToken::Object { end, .. } => {
-                    let entries = group(token_fields(tokens, index + 1, *end));
-                    let mut map = serializer.serialize_map(Some(entries.len()))?;
-                    for (key, value) in &entries {
-                        map.serialize_entry(key, value)?;
-                    }
-                    map.end()
+                    serialize_entries(&group(token_fields(tokens, index + 1, *end)), serializer)
                 }
                 TextToken::Array { end, .. } => {
                     let mut list = serializer.serialize_seq(None)?;
@@ -358,6 +369,7 @@ pub fn find<'e, 't>(entries: &'e [(Cow<'t, str>, Node<'t>)], key: &str) -> Optio
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     /// Every value read from the tape matches the full parse, byte for byte.
     fn assert_matches_full_parse(data: &[u8]) {
@@ -415,6 +427,51 @@ flag=1 flag=2 flag={ a=1 }
         assert_matches_full_parse(b"a={ city=\"M\xfcnchen\" b\xe9=\"\x80\" c=\"\x15Btext\x15!\" }");
         assert_matches_full_parse("a={ name=\"Fédération 星海共同体\" }".as_bytes());
         assert_matches_full_parse(b"");
+    }
+
+    fn read(data: &[u8]) -> Value {
+        let loaded = Loaded::new(data).unwrap();
+        let document = loaded.document();
+        document
+            .sections()
+            .map(|(key, node)| (key.to_owned(), node.to_value()))
+            .collect::<Map<_, _>>()
+            .into()
+    }
+
+    #[test]
+    fn empty_blocks_keep_their_place_in_a_list() {
+        for (data, expected) in [
+            (
+                &b"a={ { } { } { b=1 } { } }"[..],
+                json!([[], [], {"b": "1"}, []]),
+            ),
+            (b"a={ {} {} }", json!([[], []])),
+            (b"a={ {} 1 \"x y\" }", json!([[], "1", "x y"])),
+            (b"a={ { {} } { {} 2 } }", json!([[[]], [[], "2"]])),
+            (
+                b"a={ b={ {} { c={ {} 1 } } } }",
+                json!({"b": [[], {"c": [[], "1"]}]}),
+            ),
+            (b"a={ p={} p={ {} 1 } }", json!({"p": [[], [[], "1"]]})),
+            (b"a={ }", json!([])),
+            // An empty block before the first key belongs to no list.
+            (b"a={ {} b=1 }", json!({"b": "1"})),
+        ] {
+            let text = String::from_utf8_lossy(data);
+            assert_eq!(read(data)["a"], expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn unusual_syntax_does_not_change_the_lists_beside_it() {
+        assert_eq!(
+            read(b"a={ 1={ flags={ =5 } list={ {} { b=1 } } } 2={ list={ {} 1 } } }")["a"],
+            json!({
+                "1": {"flags": ["=", "5"], "list": [[], {"b": "1"}]},
+                "2": {"list": [[], "1"]},
+            })
+        );
     }
 
     #[test]

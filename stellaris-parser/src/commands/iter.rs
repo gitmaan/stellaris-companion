@@ -1,3 +1,4 @@
+use crate::document::{Loaded, Node};
 use crate::error::{exit_with_error, ErrorKind, SCHEMA_VERSION, TOOL_VERSION};
 use anyhow::{Context, Result};
 use serde_json::{json, Value};
@@ -32,12 +33,11 @@ pub fn run_save(path: &str, section: &str, schema_version: &str, format: &str) -
         content
     };
 
-    // Parse the full gamestate, keeping repeated keys (see crate::grouped)
-    let parsed = crate::grouped::parse_document(&gamestate_content)
-        .with_context(|| "Failed to parse gamestate")?;
+    // Read the same way as a session (see crate::document)
+    let loaded = Loaded::new(&gamestate_content).with_context(|| "Failed to parse gamestate")?;
 
     // Get the requested section
-    if let Some(section_value) = parsed.get(section) {
+    if let Some(section_value) = loaded.document().get(section).map(Node::to_value) {
         // First line includes full metadata
         let mut is_first = true;
 
