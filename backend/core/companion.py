@@ -37,6 +37,7 @@ from backend.core.advisor_providers import (
     AdvisorProviderError,
     AdvisorRequestCancelledError,
     LazyGeminiClient,
+    OpenAICompatibleAdvisorGenerator,
     create_advisor_generator,
     stream_from_generator,
 )
@@ -45,6 +46,7 @@ from backend.core.conversation import (
     SYSTEM_QUESTION_CONTEXT_BEGIN,
     SYSTEM_QUESTION_CONTEXT_END,
     ConversationManager,
+    empire_state_length,
 )
 from backend.core.error_reference import error_reference, local_failure_cause
 from backend.core.json_utils import json_dumps
@@ -1424,6 +1426,11 @@ class Companion:
         ask_system_prompt += "\n" + NAVAL_CAPACITY_RULES + "\n\n"
         ask_system_prompt += static_game_knowledge
 
+        # A one-off question has no follow-up to repay the price of storing its briefing.
+        generation_options: dict[str, Any] = {}
+        if isinstance(generator, OpenAICompatibleAdvisorGenerator) and not stateless:
+            generation_options["shared_prefix_chars"] = empire_state_length(user_prompt)
+
         return {
             "start_time": start_time,
             "output_language": output_language,
@@ -1438,6 +1445,7 @@ class Companion:
             "data_note": data_note,
             "save_id": save_id,
             "generator": generator,
+            "generation_options": generation_options,
             "provider_config": provider_config,
             "save_memory_summary": save_memory_summary,
             "user_prompt": user_prompt,
@@ -1601,6 +1609,7 @@ class Companion:
                 model_routing_mode=ctx["effective_routing_mode"],
                 thinking_level=self._thinking_level,
                 temperature=1.0,
+                **ctx["generation_options"],
             )
             return self._finalize_precomputed_reply(ctx=ctx, generation=generation)
         except Exception as exc:
@@ -1657,6 +1666,7 @@ class Companion:
                 model_routing_mode=ctx["effective_routing_mode"],
                 thinking_level=self._thinking_level,
                 temperature=1.0,
+                **ctx["generation_options"],
             ):
                 if cancel_event is not None and cancel_event.is_set():
                     raise AdvisorRequestCancelledError()

@@ -1224,7 +1224,7 @@ class MilitaryMixin:
         result["starbases"] = starbases_found
         result["count"] = len(starbases_found)
         result["by_level"] = level_counts
-        result["starbase_ids"] = list(player_starbase_ids)
+        result["starbase_ids"] = list(starbase_to_system)
         result["total_defense_score"] = total_defense_score
 
         return result
