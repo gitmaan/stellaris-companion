@@ -4,6 +4,7 @@ const path = require('path')
 
 const { test, expect, _electron: electron } = require('@playwright/test')
 
+const { openChapterNavigation } = require('./helpers/chronicleNavigation')
 const { createMockChronicleBackend } = require('./helpers/mockBackend')
 const { firstLoadedWindow, getElectronLaunchArgs } = require('./helpers/electronLaunch')
 
@@ -154,7 +155,7 @@ test('chronicle auto-refreshes with a visible full refresh after live progress a
     const chronicleRequests = backend.getChronicleRequests()
     expect(chronicleRequests.length).toBeGreaterThanOrEqual(2)
     expect(chronicleRequests.at(-1).chapter_only).toBe(false)
-    expect(chronicleRequests.at(-1).refresh_mode).toBe('balanced')
+    expect(chronicleRequests.at(-1).refresh_mode).toBe('passive')
   } finally {
     await app.close()
     await backend.stop()
@@ -291,4 +292,154 @@ test('enhanced mode refreshes current era sooner while Chronicle is open', async
     await backend.stop()
     await fs.rm(userDataDir, { recursive: true, force: true })
   }
+})
+
+test.describe('current era waiting for its next passive rewrite', () => {
+  const WAIT_MS = 10 * 60 * 1000
+  let backend
+  let userDataDir
+  let app
+  let page
+
+  const eraRequests = () => backend.getChronicleRequests().filter(request => !request.chapter_only)
+  const modes = () => eraRequests().map(request => request.refresh_mode)
+  const chronicleTab = () => page.locator('button[aria-controls="page-chronicle"]')
+
+  test.beforeEach(async () => {
+    backend = createMockChronicleBackend({
+      campaigns: [
+        { saveId: 'save-1', empireName: 'United Nations of Earth', current: true, hasChronicle: true, snapshotCount: 3 },
+        { saveId: 'save-2', empireName: 'Tzynn Empire', hasChronicle: true, snapshotCount: 3, narrative: 'Another empire.' },
+      ],
+    })
+    const backendPort = await backend.start()
+    userDataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'stellaris-companion-e2e-'))
+    app = await launchApp(backendPort, userDataDir)
+    page = await firstLoadedWindow(app)
+    await installVisibilityShim(page)
+    await page.clock.install()
+  })
+
+  test.afterEach(async () => {
+    await app.close()
+    await backend.stop()
+    await fs.rm(userDataDir, { recursive: true, force: true })
+  })
+
+  async function openReader() {
+    await chronicleTab().click()
+    await expect(page.getByText('Old teaser.')).toBeVisible()
+    await expect.poll(modes).toEqual(['balanced'])
+  }
+
+  // Leaves the new save's events waiting, and returns the modes requested since then.
+  async function holdEra() {
+    await openReader()
+    backend.setEraWait(WAIT_MS)
+    backend.advanceCampaign()
+    await expect.poll(modes).toContain('passive')
+    // One save can announce itself more than once; let those requests finish.
+    await page.clock.fastForward(5_000)
+    await page.waitForTimeout(1_000)
+    await expect(page.getByText('Old teaser.')).toBeVisible()
+    expect(modes().filter(mode => mode === 'balanced')).toHaveLength(1)
+    backend.setEraWait(0)
+    const seen = eraRequests().length
+    return () => modes().slice(seen)
+  }
+
+  async function skipTime(ms) {
+    await page.clock.fastForward(ms)
+    await page.waitForTimeout(500)
+  }
+
+  async function chooseCampaign(name) {
+    const sidebar = await openChapterNavigation(page)
+    await sidebar.getByRole('button', { name: 'Choose a campaign' }).click()
+    await sidebar.getByRole('option', { name }).click()
+  }
+
+  test('catches up exactly once after the wait without another save', async () => {
+    const requested = await holdEra()
+    await skipTime(WAIT_MS - 60_000)
+    expect(requested()).toEqual([])
+
+    await page.clock.fastForward(60_000)
+    await expect(page.getByText('Updated after visible refresh.')).toBeVisible()
+    await skipTime(WAIT_MS * 2)
+    expect(requested()).toEqual(['passive'])
+  })
+
+  test('refreshes in full when the player returns to the tab, but not while away', async () => {
+    const requested = await holdEra()
+    await page.getByRole('button', { name: /Config/i }).click()
+    await skipTime(WAIT_MS * 2)
+    expect(requested()).toEqual([])
+
+    await chronicleTab().click()
+    await expect(page.getByText('Updated after visible refresh.')).toBeVisible()
+    expect(requested()[0]).toBe('balanced')
+  })
+
+  test('refreshes in full when the window returns, but not while hidden', async () => {
+    const requested = await holdEra()
+    await setVisibilityState(page, 'hidden')
+    await skipTime(WAIT_MS * 2)
+    expect(requested()).toEqual([])
+
+    await setVisibilityState(page, 'visible')
+    await expect(page.getByText('Updated after visible refresh.')).toBeVisible()
+    expect(requested()[0]).toBe('balanced')
+  })
+
+  test('drops the catch-up when another campaign is selected', async () => {
+    const requested = await holdEra()
+    await chooseCampaign(/Tzynn Empire/)
+    await expect(page.getByText('Another empire.')).toBeVisible()
+    await skipTime(WAIT_MS * 2)
+    expect(requested()).toEqual([])
+
+    await chooseCampaign(/United Nations of Earth/)
+    await expect(page.getByText('Updated after visible refresh.')).toBeVisible()
+    expect(requested()[0]).toBe('balanced')
+  })
+
+  test('waits for the connection before catching up', async () => {
+    const requested = await holdEra()
+    await page.context().setOffline(true)
+    expect(await page.evaluate(() => navigator.onLine)).toBe(false)
+    await skipTime(WAIT_MS)
+    expect(requested()).toEqual([])
+
+    await page.context().setOffline(false)
+    await page.clock.fastForward(60_000)
+    await expect(page.getByText('Updated after visible refresh.')).toBeVisible()
+    expect(requested()).toEqual(['passive'])
+  })
+
+  test('a busy backend does not turn an opening refresh into a passive one', async () => {
+    backend.setChronicleError({ status: 409, code: 'CHRONICLE_IN_PROGRESS', retryAfterMs: 60_000 })
+    await chronicleTab().click()
+    await expect.poll(modes).toEqual(['balanced'])
+    // A save arrives during the retry delay and replaces the pending retry.
+    backend.setEraWait(WAIT_MS)
+    backend.advanceCampaign()
+    await expect.poll(modes).toEqual(['balanced', 'balanced'])
+
+    backend.setChronicleError(null)
+    await page.clock.fastForward(60_000)
+    await expect(page.getByText('Updated after visible refresh.')).toBeVisible()
+    expect(modes()).toEqual(['balanced', 'balanced', 'balanced'])
+  })
+
+  test('a busy backend keeps a passive refresh passive on retry', async () => {
+    await openReader()
+    backend.setChronicleError({ status: 409, code: 'CHRONICLE_IN_PROGRESS', retryAfterMs: 60_000 })
+    backend.advanceCampaign()
+    await expect.poll(modes).toEqual(['balanced', 'passive'])
+    backend.setChronicleError(null)
+    await page.clock.fastForward(60_000)
+    await expect(page.getByText('Updated after visible refresh.')).toBeVisible()
+    expect(modes()).toEqual(['balanced', 'passive', 'passive'])
+  })
 })

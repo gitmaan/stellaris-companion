@@ -311,6 +311,19 @@ function ChroniclePage({
   const hiddenChapterFinalizeInFlightRef = useRef(false)
   const lastHiddenChapterFinalizeAtRef = useRef(0)
   const visibleCatchupInFlightRef = useRef(false)
+  // Opening or returning to the reader refreshes in full. Saves that arrive while
+  // it then stays open are passive, and the backend spaces out their era rewrites.
+  const readerCaughtUpRef = useRef(false)
+  const eraRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const backendConnectedRef = useRef(true)
+  const clearEraRefreshTimer = () => {
+    if (eraRefreshTimerRef.current) clearTimeout(eraRefreshTimerRef.current)
+    eraRefreshTimerRef.current = null
+  }
+  const scheduleEraRefresh = (delayMs: number) => {
+    clearEraRefreshTimer()
+    eraRefreshTimerRef.current = setTimeout(() => refreshWaitingEraRef.current(), delayMs)
+  }
 
   // A locale or automatically selected campaign can change without the picker.
   // Invalidate responses from the previous reader scope just as picker changes do.
@@ -335,6 +348,11 @@ function ChroniclePage({
     setRegeneratingChapter(null)
     regeneratingChapterRef.current = null
   }, [readerScope])
+
+  useEffect(() => {
+    readerCaughtUpRef.current = false
+    return clearEraRefreshTimer
+  }, [isActive, readerScope])
 
   // Load save-scoped campaign summaries. This is metadata-only and never generates
   // or rewrites Chronicle content.
@@ -426,6 +444,7 @@ function ChroniclePage({
     }
 
     if (!chapterOnly) lastChronicleLoadStartedAtRef.current = Date.now()
+    clearEraRefreshTimer()
     chronicleInFlightRef.current = true
     const token = ++chronicleRequestTokenRef.current
 
@@ -466,11 +485,12 @@ function ChroniclePage({
 
       if (autoRefreshPaused || (!forceRefresh && refreshMode === 'manual')) return
 
+      const passive = refreshMode === 'balanced' && !forceRefresh && !chapterOnly && readerCaughtUpRef.current
       const chronicleResult = await backend.chronicle(
         session.id,
         forceRefresh,
         chapterOnly,
-        refreshMode,
+        passive ? 'passive' : refreshMode,
         modelRoutingMode,
       )
 
@@ -502,6 +522,10 @@ function ChroniclePage({
           if (kept?.cached && kept.chapters.length > 0) setChronicle(kept)
         }
       } else if (chronicleResult.data) {
+        if (!passive && !chapterOnly) readerCaughtUpRef.current = true
+        const waitMs = chronicleResult.data.era_refresh_after_ms
+        // The player may have come back to the reader while this request was running.
+        if (waitMs) scheduleEraRefresh(readerCaughtUpRef.current ? waitMs : 0)
         setChronicle(chronicleResult.data)
         if (chronicleResult.data.chapters.length === 0) {
           didInitChapterSelectionRef.current = false
@@ -556,6 +580,21 @@ function ChroniclePage({
     t,
   ])
 
+  // Catch up once after the wait, even when no further autosave arrives. A hidden
+  // or inactive reader needs nothing here, because returning to it refreshes in full.
+  const refreshWaitingEra = () => {
+    eraRefreshTimerRef.current = null
+    if (!isMountedRef.current || !isActive || !isDocumentVisible()) return
+    if (latestCommittedSaveIdRef.current && latestCommittedSaveIdRef.current !== selectedSaveId) return
+    if (!navigator.onLine || !backendConnectedRef.current || regeneratingChapterRef.current !== null) {
+      scheduleEraRefresh(60_000)
+      return
+    }
+    void loadChronicle(false, false)
+  }
+  const refreshWaitingEraRef = useRef(refreshWaitingEra)
+  refreshWaitingEraRef.current = refreshWaitingEra
+
   const finalizePendingChaptersHidden = useCallback(async () => {
     if (isDocumentVisible()) return
     if (chronicleConfigured === false) return
@@ -600,7 +639,7 @@ function ChroniclePage({
     if (!isMountedRef.current) return
 
     const catchupStartedAt = Date.now()
-    if (catchupStartedAt - lastChronicleLoadStartedAtRef.current < 2000) return
+    if (!eraRefreshTimerRef.current && catchupStartedAt - lastChronicleLoadStartedAtRef.current < 2000) return
     const requestTokenAtStart = chronicleRequestTokenRef.current
     visibleCatchupInFlightRef.current = true
 
@@ -663,6 +702,7 @@ function ChroniclePage({
 
     const cleanup = window.electronAPI.onBackendStatus((status) => {
       if (!isMountedRef.current) return
+      backendConnectedRef.current = Boolean(status?.connected)
       if (!status?.connected) return
       if (status.save_loaded && status.save_id && status.game_date) {
         const saveId = status.save_id, date = status.game_date
@@ -829,6 +869,7 @@ function ChroniclePage({
   // can advance and external Chronicle edits saved through MCP are picked up.
   useEffect(() => {
     const handleVisible = () => {
+      readerCaughtUpRef.current = false
       const hadPendingRefresh = pendingVisibleChronicleRefreshRef.current
       processPendingVisibleChronicleRefresh()
       if (hadPendingRefresh) return

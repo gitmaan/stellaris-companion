@@ -462,6 +462,8 @@ export interface ChronicleResponse {
   chapters: ChronicleChapter[]
   current_era: CurrentEra | null
   pending_chapters: number
+  /** New events are waiting: a passive refresh rewrites the current era after this delay. */
+  era_refresh_after_ms?: number
   message: string | null
   // Backward compatible
   chronicle: string
@@ -929,7 +931,7 @@ export function useBackend() {
     sessionId: string,
     forceRefresh?: boolean,
     chapterOnly?: boolean,
-    refreshMode?: ChronicleRefreshMode,
+    refreshMode?: ChronicleRefreshMode | 'passive',
     modelRoutingMode?: ModelRoutingMode,
   ): Promise<UseBackendResult<ChronicleResponse>> => {
     return callApi<ChronicleResponse>(() =>
