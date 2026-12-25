@@ -41,7 +41,8 @@ A save records things by internal ID, and the name on screen is often nothing li
    text files the way the game loads them. That gives the names for the installed
    version, in the language the player plays in, including their mods. Parsed name maps
    are cached in the local OS user cache directory (invalidated automatically when
-   localisation file timestamps, sizes, language, version, or enabled mods change; set
+   localisation file timestamps, sizes, language, version, enabled mods, or the app itself
+   change, or the cache file is damaged; set
    `STELLARIS_GAME_NAMES_CACHE_DIR=""` to disable disk caching). Changes to the installed
    version, language, or enabled mods are rechecked within a minute, and localisation
    file fingerprints are verified whenever a name map is loaded.
