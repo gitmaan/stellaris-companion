@@ -1,0 +1,117 @@
+"""A question finds the same game rules in every app language."""
+
+import json
+import re
+from functools import lru_cache
+from pathlib import Path
+
+import pytest
+
+from stellaris_companion.game_knowledge import (
+    _select_relevant_sections,
+    build_game_knowledge_prompt,
+    load_game_knowledge,
+    split_game_knowledge_prompt,
+)
+from stellaris_companion.knowledge_terms import GAME_TERMS, LANGUAGES, to_english_game_terms
+
+QUESTIONS = json.loads(
+    (Path(__file__).parent / "fixtures" / "multilingual_questions.json").read_text(encoding="utf-8")
+)
+
+
+@lru_cache
+def _rules(version: str) -> str:
+    return load_game_knowledge(version).content or ""
+
+
+def _sections(version: str, question: str) -> list[str]:
+    selected = _select_relevant_sections(_rules(version), to_english_game_terms(question), limit=3)
+    return re.findall(r"(?m)^#{2,3} (.+)$", selected)
+
+
+@pytest.mark.parametrize("version", ["Pegasus v4.4.6", "Corona Borealis v4.6.2"])
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_translated_questions_find_the_same_sections_as_english(version, language):
+    different = [
+        row[language]
+        for row in QUESTIONS
+        if language in row and _sections(version, row[language]) != _sections(version, row["en"])
+    ]
+    assert different == []
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Soll ich eine Ideologie gründen?",
+        "Dois-je fonder une idéologie ?",
+        "¿Debo fundar una ideología?",
+        "Devo fundar uma ideologia?",
+        "イデオロギーを創設すべき？",
+        "我应该创立意识形态吗？",
+    ],
+)
+def test_prompts_translate_the_question(question):
+    prompt = build_game_knowledge_prompt("4.6.2", purpose="advisor", topics=question)
+    assert "**Founding an Ideology:**" in prompt
+    _, topic_block = split_game_knowledge_prompt("4.6.2", purpose="advisor", topics=question)
+    assert "**Founding an Ideology:**" in topic_block
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Danke, das war sehr hilfreich!",
+        "Das ist der Grund, warum ich frage.",
+        "Merci, c'était très utile !",
+        "Tu as un conseil ?",
+        "¿Tienes algún consejo?",
+        "Muito obrigado pela ajuda!",
+        "どうもありがとう！",
+        "你有什么建议吗？",
+    ],
+)
+def test_small_talk_finds_no_rules(question):
+    for version in ("4.4.6", "4.6.2"):
+        assert _sections(version, question) == _sections(version, "")
+
+
+def test_english_questions_are_left_alone():
+    for row in QUESTIONS:
+        assert to_english_game_terms(row["en"]) == row["en"]
+    assert to_english_game_terms("What do Galactic Halls do?") == "What do Galactic Halls do?"
+
+
+def test_english_names_survive_in_other_languages():
+    assert "zanaam" in to_english_game_terms("Was bringt mir der Handel mit Zanaam?")
+
+
+@pytest.mark.parametrize(
+    ("question", "expected"),
+    [
+        ("Wie krieg ich mehr Pops?", "pop"),
+        ("poblacion", "population"),
+        ("Flottenstärke", "military power"),
+        ("POPの幸福度", "pop happiness"),
+        ("メガストラクチャー", "megastructure"),
+    ],
+)
+def test_wording_matches(question, expected):
+    assert to_english_game_terms(question) == expected
+
+
+def test_term_table_is_complete():
+    """Rows need all languages, and no wording may match everything."""
+    for term, columns in GAME_TERMS.items():
+        assert len(columns) == len(LANGUAGES), term
+        assert any(columns), term
+        for column in filter(None, columns):
+            assert all(wording.strip("* ") for wording in column.split("|")), term
+
+
+def test_rule_names_keep_their_words_when_typed_alone():
+    """A bare English rule name has no grammar to show its language."""
+    for version in ("4.4.6", "4.6.2"):
+        for label in re.findall(r"(?m)^[*-]\s+\*\*([^\n*]+):\*\*", _rules(version)):
+            assert _sections(version, label), label
