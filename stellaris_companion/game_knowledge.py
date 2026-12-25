@@ -127,6 +127,8 @@ _SEARCH_STOP_WORDS = frozenset(
         "advice",
         "explain",
         "tell",
+        # Part of many unrelated names: Community, Market, Administration, Halls.
+        "galactic",
     ]
 )
 _SEARCH_ALIASES: dict[str, tuple[str, ...]] = {
@@ -504,7 +506,8 @@ def _apply_applicability(
 
 
 def _search_terms(text: str, *, expand_aliases: bool = True) -> set[str]:
-    lowered = text.lower()
+    # Cultural Envoys are ships, not the envoys sent on diplomatic missions.
+    lowered = text.lower().replace("cultural envoy", "culturalenvoy")
     terms = {
         term
         for term in re.findall(r"[^\W_]+", lowered)

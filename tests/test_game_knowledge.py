@@ -4,6 +4,7 @@ import pytest
 
 from stellaris_companion.game_knowledge import (
     _find_default_patches_dir,
+    _partition_relevant_sections,
     build_game_knowledge_prompt,
     load_game_knowledge,
 )
@@ -625,3 +626,28 @@ def test_nomad_identity_brings_reserves_rules_to_generic_questions():
     assert sections({"is_nomadic": True})
     assert not sections({"is_nomadic": False})
     assert not sections({})
+
+
+_ENVOY_SECTIONS = """### Diplomacy and Subjects
+* **Relations:** An empire can improve relations with another.
+
+### Halls and Ideologies
+* **Galactic Halls:** A Galactic Hall is built above a colony.
+
+### Ambition
+* **Cultural Envoys:** Cultural Envoys convert foreign colonies.
+"""
+
+
+@pytest.mark.parametrize(
+    ("question", "excluded", "included"),
+    [
+        ("How do I send an envoy to the galactic community?", ["Halls", "Ambition"], []),
+        ("Where do I build Galactic Halls?", ["Ambition"], ["Halls"]),
+        ("What do Cultural Envoys do?", ["Halls"], ["Ambition"]),
+    ],
+)
+def test_shared_words_do_not_select_unrelated_rules(question, excluded, included):
+    _, selected = _partition_relevant_sections(_ENVOY_SECTIONS, question, limit=3)
+    assert not [title for title in excluded if f"### {title}" in selected]
+    assert all(f"### {title}" in selected for title in included)
