@@ -619,6 +619,7 @@ class ChronicleGenerator:
             return cached_briefing
 
         saved = cached
+        after_reset = bool(chapters_data.get("reset_tombstone"))
         event_count: int | None = None
 
         def _save(era: Any, *, new_prose: bool = True) -> dict[str, Any]:
@@ -703,7 +704,9 @@ class ChronicleGenerator:
                 chapters_finalized += 1
                 # A later provider failure must not discard this paid-for chapter. The
                 # previous era text stays until its replacement has been written.
-                saved = _save(prior_era)
+                # After a reset, saving any text would end the undo, so wait for all of it.
+                if not after_reset:
+                    saved = _save(prior_era)
 
             # Count remaining pending chapters
             pending_chapters = self._count_pending_chapters(
@@ -843,10 +846,11 @@ class ChronicleGenerator:
         era_written = bool(current_era and not used_cached_current_era)
         content_changed = bool(chapters_finalized or era_written)
         removed_era = bool(current_era_cache and "current_era_cache" not in chapters_data)
-        # Finalized chapters are already saved. Viewing existing prose or running a
+        # Finalized chapters are otherwise already saved. Viewing existing prose or running a
         # no-op chapter_only check keeps revision, coverage, and writing date untouched
         # (sync cooldown lives in chronicle_sync_state, never rotating revision_id).
-        if era_written or removed_era or not (saved or chapter_only):
+        chapters_unsaved = after_reset and chapters_finalized
+        if era_written or removed_era or chapters_unsaved or not (saved or chapter_only):
             saved = _save(current_era, new_prose=content_changed)
         response = cached_chronicle_response(saved)
         response.update(

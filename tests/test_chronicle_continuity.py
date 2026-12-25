@@ -601,6 +601,40 @@ def test_provider_failure_keeps_finished_chapters_and_retry_continues(campaign, 
     untouched.close()
 
 
+@pytest.mark.parametrize("chapter_only", [False, True])
+def test_failure_after_a_reset_keeps_the_undo(campaign, chapter_only):
+    db, session, _, _ = campaign
+    add_two_due_chapters(db, session)
+    ChronicleGenerator(db, provider_generator=ScriptedProvider()).generate_chronicle(session)
+    before = stored_archive(db)
+
+    def reset():
+        db.reset_chronicle(SAVE)
+        db.set_chronicle_sync_state(
+            save_id=SAVE,
+            pending_chapters=0,
+            interval_seconds=60,
+            updated_at="2000-01-01T00:00:00+00:00",
+            next_allowed_at="2000-01-01T00:01:00+00:00",
+        )
+
+    reset()
+    with pytest.raises(AdvisorProviderError):
+        ChronicleGenerator(db, provider_generator=ScriptedProvider(fail_on(2))).generate_chronicle(
+            session, chapter_only=chapter_only
+        )
+    assert db.undo_chronicle_reset(SAVE)
+    assert stored_archive(db) == before
+
+    # Chapters are still stored when nothing fails, also without a new current era.
+    reset()
+    result = ChronicleGenerator(db, provider_generator=ScriptedProvider()).generate_chronicle(
+        session, chapter_only=chapter_only
+    )
+    assert [chapter["number"] for chapter in result["chapters"]] == [1, 2]
+    assert stored_archive(db)[0]["chapters"] == before[0]["chapters"]
+
+
 def test_dropped_connection_in_background_run_keeps_finished_chapter_and_old_era(campaign):
     db, session, _, _ = campaign
     era = ChronicleGenerator(db, provider_generator=ScriptedProvider()).generate_chronicle(session)

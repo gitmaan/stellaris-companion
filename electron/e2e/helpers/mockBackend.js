@@ -671,6 +671,7 @@ function createMockChronicleBackend(options = {}) {
         refresh_mode: body.refresh_mode || 'balanced',
       })
       if (chronicleError) {
+        chronicleError.beforeFailure?.()
         sendJson(res, chronicleError.status ?? 502, {
           detail: {
             error: chronicleError.error ?? 'Provider request failed',
