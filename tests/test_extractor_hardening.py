@@ -1283,14 +1283,15 @@ def test_hardening_game_names_regex_quotes_and_disk_cache(tmp_path, monkeypatch)
     names2 = GameNames.from_install(install)
     assert names2.name("tricky") == 'Say "#1" now'
 
-    # Corrupt non-string entry in cache file is rejected cleanly
-    payload = json.loads(cache_files[0].read_text(encoding="utf-8"))
-    payload["entries"]["tricky"] = 12345
-    cache_files[0].write_text(json.dumps(payload), encoding="utf-8")
+    # A changed entry in the cache file is rejected cleanly
+    stored = cache_files[0].read_bytes()
+    assert b'"EndQuote"' in stored
+    cache_files[0].write_bytes(stored.replace(b'"EndQuote"', b"1234567890"))
     monkeypatch.undo()
     monkeypatch.setenv("STELLARIS_GAME_NAMES_CACHE_DIR", str(cache_dir))
     names_rebuilt = GameNames.from_install(install)
     assert names_rebuilt.name("tricky") == 'Say "#1" now'
+    assert names_rebuilt.name("trailing_quote_comment") == "EndQuote"
 
     # Modifying the yml invalidates the cache
     yml.write_text('l_english:\n tricky:0 "Updated #2 Name"\n', encoding="utf-8-sig")

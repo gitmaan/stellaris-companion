@@ -22,6 +22,7 @@ import sys
 import tempfile
 import threading
 import time
+import zlib
 from contextlib import suppress
 from pathlib import Path
 
@@ -33,12 +34,12 @@ logger = logging.getLogger(__name__)
 MAX_NAME_LENGTH = 80
 # The game can be patched, or its language or mods changed, while the app is open.
 RECHECK_SECONDS = 60.0
-_CACHE_SCHEMA_VERSION = 1
+_CACHE_ENTRIES_PER_ROW = 32
 _CACHE_DIR_ENV = "STELLARIS_GAME_NAMES_CACHE_DIR"
 
 _HEADER = re.compile(r"^l_(\w+):[ \t]*(?:#.*)?$", re.M)
 _ENTRY_PREFIX = re.compile(r'^[ \t]*([^\s:#"]+):\d*[ \t]*"(.*)$')
-_TRAILING_COMMENT = re.compile(r"^[ \t]*(?:#.*)?$")
+_TRAILING_COMMENT = re.compile(r"[ \t]*(?:#.*)?$")
 _ENTRY = re.compile(
     r'^[ \t]*([^\s:#"]+):\d*[ \t]*"([^\r\n]*)"[ \t]*(?:#[^"\r\n]*)?\r?$',
     re.M,
@@ -57,20 +58,20 @@ def _iter_localisation_entries(body: str):
         if not match:
             continue
         key, rest = match.groups()
-        backslashes = 0
         chosen: int | None = None
-        for idx, ch in enumerate(rest):
-            if ch == "\\":
-                backslashes += 1
-                continue
-            if ch == '"' and backslashes % 2 == 0 and _TRAILING_COMMENT.match(rest[idx + 1 :]):
-                chosen = idx
-                break
-            backslashes = 0
+        idx = rest.find('"')
+        while idx >= 0:
+            if _TRAILING_COMMENT.match(rest, idx + 1):
+                before = rest[:idx]
+                backslashes = idx - len(before.rstrip("\\"))
+                if backslashes % 2 == 0:
+                    chosen = idx
+                    break
+            idx = rest.find('"', idx + 1)
         if chosen is None:
             # Fallback for Paradox strings ending with a literal backslash before the closing quote.
             for idx in range(len(rest) - 1, -1, -1):
-                if rest[idx] == '"' and _TRAILING_COMMENT.match(rest[idx + 1 :]):
+                if rest[idx] == '"' and _TRAILING_COMMENT.match(rest, idx + 1):
                     chosen = idx
                     break
         if chosen is not None:
@@ -96,11 +97,19 @@ def _iter_localisation_files(content_dir: Path, language: str) -> list[Path]:
         return []
     suffix = f"l_{language.lower()}"
 
-    def load_order(path: Path) -> tuple[bool, str, str]:
-        return ("replace" in path.relative_to(root).parts[:-1], path.name.lower(), str(path))
+    def raise_unless_denied(error: OSError) -> None:
+        if not isinstance(error, PermissionError):
+            raise error
 
-    files = (path for path in root.rglob("*.yml") if path.stem.lower().endswith(suffix))
-    return sorted(files, key=load_order)
+    found: list[tuple[bool, str, str]] = []
+    # Unlike rglob, os.walk makes no Path for the files of the other languages.
+    for folder, _, names in os.walk(root, onerror=raise_unless_denied):
+        in_replace = "replace" in folder[len(str(root)) :].split(os.sep)
+        for name in names:
+            # Only Windows ignores the case of the file type.
+            if name[:-4].lower().endswith(suffix) and os.path.normcase(name).endswith(".yml"):
+                found.append((in_replace, name.lower(), os.path.join(folder, name)))
+    return [Path(path) for _, _, path in sorted(found)]
 
 
 def _read_localisation_into(
@@ -200,28 +209,60 @@ def _localisation_fingerprint(install: GameInstall) -> list[list[object]]:
     return fingerprint
 
 
+class _StoredEntries:
+    """The entries of a cache file; a row of them is decoded when one of its keys is asked for."""
+
+    def __init__(self, body: bytes) -> None:
+        self._body = body
+        self._line_ends = [match.start() for match in re.finditer(b"\n", body)]
+        self._count = int(body[: self._line_ends[0]])
+        self._rows: dict[int, dict[str, str]] = {}
+
+    def __len__(self) -> int:
+        return self._count
+
+    def get(self, key: str) -> str | None:
+        if not isinstance(key, str):
+            return None
+        index = _row_index(key, len(self._line_ends) - 1)
+        row = self._rows.get(index)
+        if row is None:
+            line = self._body[self._line_ends[index] : self._line_ends[index + 1]]
+            row = self._rows[index] = json.loads(line)
+        return row.get(key)
+
+
+def _row_index(key: str, row_count: int) -> int:
+    return zlib.crc32(key.encode("utf-8", "surrogatepass")) % row_count
+
+
+def _cache_header(fingerprint: list[list[object]], max_length: int) -> bytes:
+    """What a cache file's first line must be: the app build and the game text it was made from."""
+    packaged = getattr(sys, "frozen", False)
+    # The packaged app's stamp holds its version and build time.
+    build = Path(sys.executable).with_name("build-info.json") if packaged else Path(__file__)
+    digest = hashlib.sha256(build.read_bytes()).hexdigest()
+    return json.dumps([digest, max_length, fingerprint]).encode("ascii") + b"\n"
+
+
 def _load_disk_cache(
     cache_path: Path | None,
     fingerprint: list[list[object]],
     max_length: int,
-) -> dict[str, str] | None:
+) -> _StoredEntries | None:
     if cache_path is None:
         return None
     try:
-        payload = json.loads(cache_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        header = _cache_header(fingerprint, max_length)
+        with cache_path.open("rb") as handle:
+            if handle.readline() != header:
+                return None
+            body = handle.read()
+    except OSError:
         return None
-    raw_entries = payload.get("entries") if isinstance(payload, dict) else None
-    if (
-        isinstance(payload, dict)
-        and payload.get("schema_version") == _CACHE_SCHEMA_VERSION
-        and payload.get("max_length") == max_length
-        and payload.get("fingerprint") == fingerprint
-        and isinstance(raw_entries, dict)
-        and all(isinstance(k, str) and isinstance(v, str) for k, v in raw_entries.items())
-    ):
-        return raw_entries
-    return None
+    if body[-8:] != b"%08x" % zlib.crc32(memoryview(body)[:-8]):
+        return None
+    return _StoredEntries(body)
 
 
 def _save_disk_cache(
@@ -230,25 +271,26 @@ def _save_disk_cache(
     max_length: int,
     entries: dict[str, str],
 ) -> None:
+    """Write the header, the entry count, rows of entries as JSON, then a checksum of those."""
     if cache_path is None:
         return
     tmp_path: Path | None = None
     try:
+        header = _cache_header(fingerprint, max_length)
         cache_path.parent.mkdir(parents=True, exist_ok=True)
-        payload = json.dumps(
-            {
-                "schema_version": _CACHE_SCHEMA_VERSION,
-                "max_length": max_length,
-                "fingerprint": fingerprint,
-                "entries": entries,
-            },
-            ensure_ascii=False,
-            separators=(",", ":"),
-        )
+        rows: list[dict[str, str]] = [{} for _ in range(len(entries) // _CACHE_ENTRIES_PER_ROW + 1)]
+        for key, text in entries.items():
+            rows[_row_index(key, len(rows))][key] = text
         fd, tmp_name = tempfile.mkstemp(dir=str(cache_path.parent), prefix=".names-", suffix=".tmp")
         tmp_path = Path(tmp_name)
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(payload)
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(header)
+            checksum = 0
+            for part in [len(entries), *rows]:
+                line = json.dumps(part, ensure_ascii=False, separators=(",", ":")).encode() + b"\n"
+                handle.write(line)
+                checksum = zlib.crc32(line, checksum)
+            handle.write(b"%08x" % checksum)
         os.replace(tmp_path, cache_path)
     except (OSError, TypeError, ValueError):
         if tmp_path is not None:
@@ -270,7 +312,7 @@ class GameNames:
 
     def __init__(
         self,
-        entries: dict[str, str],
+        entries: dict[str, str] | _StoredEntries,
         *,
         language: str = DEFAULT_LANGUAGE,
         version: str | None = None,
@@ -279,6 +321,7 @@ class GameNames:
         self.version = version
         self._entries = entries
         self._names: dict[str, str | None] = {}
+        self._stored_names: dict[str, str | None] = {}
 
     @classmethod
     def from_install(cls, install: GameInstall) -> GameNames:

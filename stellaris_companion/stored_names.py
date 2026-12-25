@@ -48,6 +48,15 @@ def stored_name(value: Any, names: GameNames | None = None) -> str | None:
     if names is None:
         return None
     block = {"key": value} if isinstance(value, str) else value
+    # A save repeats the same few hundred blocks thousands of times.
+    built = names._stored_names
+    identity = repr(block)
+    if identity not in built:
+        built[identity] = _build_name(block, names)
+    return built[identity]
+
+
+def _build_name(block: Any, names: GameNames) -> str | None:
     text = _Renderer(names).render(block, 0)
     if text is None:
         return None
