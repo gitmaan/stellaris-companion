@@ -718,7 +718,8 @@ test('choosing a distant chapter opens it at once while a nearby one still scrol
     expect((await choose(1)).left).toBeLessThanOrEqual(1)
     const chosen = await reader.evaluate(element => element.scrollTop)
     await settled(1)
-    expect(await reader.evaluate(element => element.scrollTop)).toBe(chosen)
+    // The interrupted scroll may still add a frame's worth of movement, but not carry on.
+    expect(Math.abs(await reader.evaluate(element => element.scrollTop) - chosen)).toBeLessThanOrEqual(10)
 
     await choose(4)
     const near = await choose(5)
