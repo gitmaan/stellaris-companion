@@ -16,6 +16,7 @@ from backend.core.database import DEFAULT_KEEP_FULL_BRIEFINGS_RECENT
 from backend.core.history import compute_save_id, record_snapshot_from_briefing
 from backend.core.ingestion_worker import WorkerJob, run_worker_job
 from stellaris_companion.campaign_evidence import resolve_empire_identity
+from stellaris_companion.save_loader import open_save
 from stellaris_save_extractor import SaveExtractor
 
 logger = logging.getLogger(__name__)
@@ -388,7 +389,7 @@ class IngestionManager:
         Raises OSError when the file cannot be read now, such as while it is locked.
         """
         try:
-            with zipfile.ZipFile(save_path) as archive:
+            with open_save(save_path) as save_file, zipfile.ZipFile(save_file) as archive:
                 entries = sorted(archive.infolist(), key=lambda entry: entry.header_offset)
                 ends = [entry.header_offset for entry in entries[1:]] + [archive.start_dir]
                 for entry, end in zip(entries, ends, strict=True):
@@ -416,10 +417,10 @@ class IngestionManager:
         last_identity: tuple[int, int] | None = None
         checked_identity: tuple[int, int] | None = None
         may_read_early = request_id != self._settle_request_id
-        started = time.monotonic()
+        deadline = time.monotonic() + self._stable_max_wait_seconds
         missing_count = 0
 
-        while (time.monotonic() - started) < self._stable_max_wait_seconds:
+        while time.monotonic() < deadline:
             if self._stop_event.is_set():
                 return "stopped"
             with self._lock:
@@ -443,7 +444,7 @@ class IngestionManager:
 
             current_identity = _file_identity(stat)
             settled = time.time() - stat.st_mtime >= _SETTLED_SAVE_AGE_SECONDS
-            # Look once per change: on Windows an open file can block the game.
+            # Look once per change.
             if may_read_early and not settled and current_identity != checked_identity:
                 with contextlib.suppress(OSError):
                     complete = self._is_complete_save(save_path)
@@ -457,6 +458,7 @@ class IngestionManager:
                 # readable, which fails for an incomplete copy with an old time.
                 if settled:
                     stable_for = self._stable_window_seconds
+                    deadline -= self._stable_window_seconds
                 else:
                     stable_for = 0.0
                     time.sleep(0.2)

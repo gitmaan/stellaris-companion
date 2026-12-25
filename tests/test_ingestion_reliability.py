@@ -1,9 +1,16 @@
 """Campaign and persistence regressions using real state and SQLite, without an LLM."""
 
+import io
 import json
 import os
+import queue
+import subprocess
+import sys
+import threading
 import time
+import urllib.request
 import zipfile
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -11,9 +18,11 @@ from fastapi.testclient import TestClient
 
 import backend.api.server as server
 import backend.core.ingestion as ingestion_module
+import stellaris_save_extractor.base as extractor_module
 from backend.core.companion import Companion
 from backend.core.database import GameDatabase
 from backend.core.ingestion import IngestionManager
+from stellaris_companion.save_loader import open_save
 
 
 @pytest.fixture
@@ -320,6 +329,20 @@ def test_a_settled_save_loads_without_the_stability_wait(tmp_path, monkeypatch):
     assert waits
 
 
+def test_an_incomplete_settled_save_is_reported_without_the_quiet_time(tmp_path, monkeypatch):
+    clock = [0.0]
+    monkeypatch.setattr(ingestion_module.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(
+        ingestion_module.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s)
+    )
+    manager = IngestionManager(companion=None, db=None)
+    save = tmp_path / "old.sav"
+    save.write_bytes(b"PK")
+    os.utime(save, (time.time() - 3600,) * 2)
+    assert manager._wait_for_stable_save(save, request_id=0) == "timeout"
+    assert 9 < clock[0] < 10
+
+
 def _write_save(path, date="2200.01.01"):
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("meta", f'name="Empire"\ndate="{date}"')
@@ -428,3 +451,193 @@ def test_an_early_read_that_fails_is_repeated_after_the_full_wait(run_new_save):
     health, _ = run_new_save(fails, fails)
     assert health["ingestion"]["stage"] == "error"
     assert health["ingestion"]["last_error"] == "t2 failed: Bad CRC-32"
+
+
+def test_an_early_header_read_that_fails_is_repeated(run_new_save, campaign_state):
+    manager = campaign_state[2]
+    read = manager._read_meta_only
+    results = [PermissionError("in use")]
+
+    def fails_once(path):
+        if results:
+            raise results.pop()
+        return read(path)
+
+    with patch.object(manager, "_read_meta_only", side_effect=fails_once):
+        health, _ = run_new_save(lambda _save, result: result("2200.01.01"))
+    assert health["ingestion"]["stage"] == "ready"
+    assert health["ingestion"]["last_error"] is None
+
+
+def _zip_layout(layout):
+    """A complete save, written the way different zip writers do it."""
+
+    class Pipe(io.BytesIO):
+        """Cannot seek, so sizes follow the data in a descriptor."""
+
+        def seekable(self):
+            return False
+
+        def tell(self):
+            raise OSError
+
+        def seek(self, *_args):
+            raise OSError
+
+    out = Pipe() if layout == "data descriptors" else io.BytesIO()
+    names = ["meta", "gamestate"]
+    if layout == "gamestate first":
+        names.reverse()
+    if layout == "more entries":
+        names = ["folder/", "empty", *names, "last"]
+    method = zipfile.ZIP_STORED if layout == "stored" else zipfile.ZIP_DEFLATED
+    limit = 100 if layout == "zip64 index" else zipfile.ZIP64_LIMIT
+    with (
+        patch.object(zipfile, "ZIP64_LIMIT", limit),
+        zipfile.ZipFile(out, "w", method) as archive,
+    ):
+        for name in names:
+            info = zipfile.ZipInfo(name, (2026, 1, 1, 0, 0, 0))
+            info.compress_type = method
+            if layout == "extra fields":
+                info.extra = b"\x99\x99\x08\x00" + b"PK\x01\x02PK\x05\x06"
+            data = (
+                b"".join(b"%d=%d\n" % (i, i * i) for i in range(99))
+                if name in "meta gamestate"
+                else b""
+            )
+            with archive.open(info, "w", force_zip64=layout.startswith("zip64")) as entry:
+                entry.write(data)
+    return out.getvalue()
+
+
+@pytest.mark.parametrize(
+    "layout",
+    [
+        "stored",
+        "deflated",
+        "gamestate first",
+        "data descriptors",
+        "zip64 sizes",
+        "zip64 index",
+        "extra fields",
+        "more entries",
+    ],
+)
+def test_every_zip_layout_is_read_early_only_when_complete(tmp_path, layout):
+    save = tmp_path / "new.sav"
+    whole = _zip_layout(layout)
+    assert (b"PK\x06\x06" in whole) == (layout == "zip64 index")
+    save.write_bytes(whole)
+    assert IngestionManager._is_complete_save(save)
+    # The last bytes of a zip64 index repeat what comes before them.
+    end = len(whole) - (22 if layout == "zip64 index" else 0)
+    for cut in [*range(0, end, 23), *range(end - 100, end)]:
+        for partial in (whole[:cut], whole[:cut] + bytes(len(whole) - cut)):
+            save.write_bytes(partial)
+            assert partial == whole or not IngestionManager._is_complete_save(save), cut
+
+
+def test_the_game_can_change_a_save_while_it_is_open(tmp_path):
+    save = tmp_path / "pr\u00f3ba.sav"
+    moved = tmp_path / "moved.sav"
+    save.write_bytes(b"a\r\n\x1ab")
+    with open_save(save) as held:
+        os.replace(save, moved)
+        assert held.read() == b"a\r\n\x1ab"
+        moved.write_bytes(b"new")
+        os.remove(moved)
+    assert not moved.exists()
+    with pytest.raises(FileNotFoundError):
+        open_save(save)
+
+
+def test_every_early_read_lets_the_game_move_the_save(tmp_path, monkeypatch):
+    save = tmp_path / "new.sav"
+    _write_save(save)
+    opened = []
+
+    class MovedWhileOpen(zipfile.ZipFile):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            os.replace(save, tmp_path / "moved.sav")
+            os.replace(tmp_path / "moved.sav", save)
+            opened.append(self)
+
+    monkeypatch.setattr(ingestion_module.zipfile, "ZipFile", MovedWhileOpen)
+    manager = IngestionManager(companion=None, db=None)
+    assert manager._wait_for_stable_save(save, request_id=0) is True
+    assert len(opened) == 1
+    assert manager._read_meta_only(save)["date"] == "2200.01.01"
+    assert len(opened) == 2
+    assert "value=1" in extractor_module.SaveExtractorBase(str(save)).gamestate
+    assert len(opened) == 4
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows locks files for other readers")
+def test_a_save_locked_by_another_program_is_read_once_it_is_free(tmp_path, monkeypatch):
+    import _winapi
+
+    save = tmp_path / "new.sav"
+    _write_save(save)
+    lock = _winapi.CreateFile(str(save), _winapi.GENERIC_READ, 0, 0, _winapi.OPEN_EXISTING, 0, 0)
+    waits = []
+
+    def sleep(seconds):
+        waits.append(seconds)
+        if len(waits) == 3:
+            _winapi.CloseHandle(lock)
+
+    with pytest.raises(PermissionError):
+        open_save(save)
+    monkeypatch.setattr(ingestion_module.time, "sleep", sleep)
+    manager = IngestionManager(companion=None, db=None)
+    assert manager._wait_for_stable_save(save, request_id=0) is True
+    assert len(waits) == 3
+
+
+def test_the_backend_tells_the_desktop_app_about_a_new_save(tmp_path):
+    saves = tmp_path / "saves"
+    saves.mkdir()
+    env = {
+        **os.environ,
+        "STELLARIS_API_TOKEN": "test-token",
+        "STELLARIS_DB_PATH": str(tmp_path / "history.db"),
+        "STELLARIS_SAVE_DIR": str(saves),
+        "STELLARIS_LOG_DIR": str(tmp_path / "logs"),
+    }
+    env.pop("STELLARIS_SAVE_PATH", None)
+    env.pop("STELLARIS_LAST_SAVE_PATH", None)
+    backend = subprocess.Popen(
+        [sys.executable, "-m", "backend.electron_main", "--port", "0"],
+        cwd=Path(__file__).parent.parent,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+    )
+    lines = queue.Queue()
+    reader = threading.Thread(target=lambda: [lines.put(line) for line in backend.stdout])
+    reader.start()
+
+    def wait_for(prefix):
+        while True:
+            line = lines.get(timeout=60)
+            if line.startswith(prefix):
+                return line[len(prefix) :]
+
+    try:
+        port = json.loads(wait_for("STELLARIS_BACKEND_READY "))["port"]
+        _write_save(saves / "new.sav")
+        wait_for("STELLARIS_SAVE_DETECTED")
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/health", headers={"Authorization": "Bearer test-token"}
+        )
+        with urllib.request.urlopen(request, timeout=30) as response:
+            # The save is known by the time the app asks.
+            assert json.load(response)["ingestion"]["stage"] != "idle"
+    finally:
+        backend.kill()
+        backend.wait()
+        reader.join()
+        backend.stdout.close()

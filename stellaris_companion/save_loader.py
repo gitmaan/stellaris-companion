@@ -8,9 +8,11 @@ Supports both local project saves and standard Stellaris save locations.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
+from typing import BinaryIO
 
 from .game_folders import save_dirs
 from .paths import get_repo_root
@@ -30,6 +32,35 @@ _SKIP_SCAN_DIRS = frozenset(
         "build",
     }
 )
+
+
+def _open_shared(path: str, _flags: int) -> int:
+    """Open a file on Windows so that others can still write, rename or delete it."""
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    create_file = ctypes.WinDLL("kernel32", use_last_error=True).CreateFileW
+    create_file.argtypes = [
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.LPVOID,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.HANDLE,
+    ]
+    create_file.restype = wintypes.HANDLE
+    generic_read, share_read_write_delete, open_existing = 0x80000000, 0x1 | 0x2 | 0x4, 3
+    handle = create_file(path, generic_read, share_read_write_delete, None, open_existing, 0, None)
+    if handle == wintypes.HANDLE(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    return msvcrt.open_osfhandle(handle, os.O_RDONLY)
+
+
+def open_save(path: Path) -> BinaryIO:
+    """Open a save for reading without getting in the way of the game."""
+    return open(str(path), "rb", opener=_open_shared if os.name == "nt" else None)
 
 
 def get_platform_save_paths() -> list[Path]:
