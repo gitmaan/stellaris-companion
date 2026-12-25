@@ -465,6 +465,13 @@ def _provider_health_fields(companion: Any | None) -> dict[str, Any]:
     return fields
 
 
+class AdvisorModelRequest(BaseModel):
+    """Request body for POST /api/advisor-model."""
+
+    model: str
+    model_routing_mode: str
+
+
 def _companion_ui_telemetry(companion: Any | None) -> dict[str, Any]:
     if companion is None:
         return {}
@@ -634,6 +641,23 @@ def create_app() -> FastAPI:
         if instance_nonce:
             result["instance_nonce"] = instance_nonce
         return result
+
+    @app.post("/api/advisor-model", dependencies=[Depends(verify_token)])
+    def apply_advisor_model(request: Request, body: AdvisorModelRequest) -> dict[str, Any]:
+        """Switch the model of the current provider without re-reading the save."""
+        companion = getattr(request.app.state, "companion", None)
+        ingestion = getattr(request.app.state, "ingestion", None)
+        if companion is None or ingestion is None:
+            raise HTTPException(status_code=503, detail={"error": "Backend is not ready"})
+        # A restart also looks for a save again, which helps when none could be read.
+        if ingestion.get_status().get("stage") in ("idle", "error"):
+            raise HTTPException(status_code=409, detail={"error": "No save is loaded"})
+        companion.apply_model_settings(model=body.model, model_routing_mode=body.model_routing_mode)
+        # Chronicle requests read these, and its pool caches a model catalog.
+        os.environ["STELLARIS_ADVISOR_MODEL"] = body.model
+        os.environ["STELLARIS_MODEL_ROUTING_MODE"] = body.model_routing_mode
+        request.app.state.chronicle_provider_pool = SharedProviderPool()
+        return {"ok": True}
 
     @app.get("/api/ingestion-status", dependencies=[Depends(verify_token)])
     def ingestion_status(request: Request) -> dict[str, Any]:

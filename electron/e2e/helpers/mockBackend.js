@@ -78,6 +78,7 @@ function createMockChronicleBackend(options = {}) {
   let healthUpdatedAt = 1_000
   let publication = null
   let chronicleError = options.chronicleError ?? null
+  let eraWaitMs = 0
   let healthOverrides = {}
   let advisorCustomInstructions = ''
   const chronicleCustomInstructionsBySave = new Map(Object.entries(options.chronicleCustomInstructions ?? {}))
@@ -221,6 +222,12 @@ function createMockChronicleBackend(options = {}) {
     }
 
     if (body.refresh_mode === 'manual' && !body.force_refresh) return buildChronicleResponse({ narrative: initialNarrative, eventsCovered: initialEventsCovered, cached: true, chapters, revision: `mock-${revision}`, language })
+    if (body.refresh_mode === 'passive' && eraWaitMs) {
+      return {
+        ...buildChronicleResponse({ narrative: initialNarrative, eventsCovered: initialEventsCovered, cached: true, chapters, revision: `mock-${revision}`, language }),
+        era_refresh_after_ms: eraWaitMs,
+      }
+    }
     const refreshMode = body.refresh_mode === 'enhanced' ? 'enhanced' : 'balanced'
     const eventGrowth = Math.max(0, advancedEventsCovered - initialEventsCovered)
     const threshold = refreshMode === 'enhanced' ? enhancedThreshold : balancedThreshold
@@ -535,7 +542,7 @@ function createMockChronicleBackend(options = {}) {
             research_total: 195.0,
             trade_net: 47.0,
           },
-          recent_events: [],
+          recent_events: options.recentEvents ?? [],
           latest_chapter: null,
           current_era_excerpt: null,
         })
@@ -692,6 +699,7 @@ function createMockChronicleBackend(options = {}) {
           detail: {
             error: chronicleError.error ?? 'Provider request failed',
             code: chronicleError.code ?? 'PROVIDER_REQUEST_FAILED',
+            ...(chronicleError.retryAfterMs ? { retry_after_ms: chronicleError.retryAfterMs } : {}),
           },
         })
         return
@@ -831,6 +839,7 @@ function createMockChronicleBackend(options = {}) {
     setChatError: error => { options.chatError = error },
     setChronicleError,
     setLiveChronicle: live => { liveChronicle = live },
+    setEraWait: ms => { eraWaitMs = ms },
     setHistoryUnavailable: value => { options.historyUnavailable = value },
     waitForChronicleRequest,
     waitForPublicationRequest,

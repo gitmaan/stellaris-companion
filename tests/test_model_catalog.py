@@ -32,6 +32,12 @@ def test_stable_selection_shared_with_electron(case):
     assert [model["id"] for model in models] == case["expected"]
 
 
+def refreshed(cache, old, loader):
+    """Wait for a running refresh, then return what later questions use."""
+    cache.newer_than(old, loader)
+    return cache.get(loader)
+
+
 def test_cache_refreshes_hourly_and_retries_outages_without_inventing_a_model():
     now = [0]
     cache = ModelCatalogCache(clock=lambda: now[0])
@@ -46,6 +52,9 @@ def test_cache_refreshes_hourly_and_retries_outages_without_inventing_a_model():
     entries[0] = {"id": "anthropic/claude-sonnet-5.5"}
     assert cache.get(load)[0]["id"].endswith("-5")
     now[0] = 3601
+    old = cache.get(load)
+    assert old[0]["id"].endswith("-5")
+    assert refreshed(cache, old, load)[0]["id"].endswith("-5.5")
     assert cache.get(load)[0]["id"].endswith("-5.5")
     assert len(calls) == 2
     now[0] = 7202
@@ -53,11 +62,15 @@ def test_cache_refreshes_hourly_and_retries_outages_without_inventing_a_model():
     def unavailable():
         raise ValueError("Catalog unavailable")
 
-    assert cache.get(unavailable)[0]["id"].endswith("-5.5")
+    old = cache.get(unavailable)
+    assert old[0]["id"].endswith("-5.5")
+    assert refreshed(cache, old, unavailable) is old
     assert cache.get(load)[0]["id"].endswith("-5.5")
     assert len(calls) == 2
     now[0] += 61
-    assert cache.get(lambda: []) == []
+    assert cache.get(lambda: []) is old
+    assert refreshed(cache, old, load) == []
+    assert cache.get(load) == []
 
 
 def test_native_gemini_valid_catalog_without_stable_models_fails_closed():
@@ -112,12 +125,18 @@ def test_generation_resolves_family_once_per_catalog_refresh_and_preserves_reque
     first = generator.generate(system_prompt="System", user_prompt="User")
     target[0] = "anthropic/claude-sonnet-6"
     second = generator.generate(system_prompt="System", user_prompt="User")
+    old = generator._catalog.get(generator._load_catalog)
     now[0] = 3601
+    stale = generator.generate(system_prompt="System", user_prompt="User")
+    assert stale.model == "anthropic/claude-sonnet-5.5"
+    refreshed(generator._catalog, old, generator._load_catalog)
     third = generator.generate(system_prompt="System", user_prompt="User")
     assert first.model == second.model == "anthropic/claude-sonnet-5.5"
     assert third.model == target[0]
     assert first.requested_model == third.requested_model == selection
-    assert [r.method for r in requests] == ["GET", "POST", "POST", "GET", "POST"]
+    methods = [r.method for r in requests]
+    assert methods[:3] == ["GET", "POST", "POST"]
+    assert sorted(methods[3:]) == ["GET", "POST", "POST"]
     pinned = generator.generate(
         system_prompt="System", user_prompt="User", model="anthropic/claude-sonnet-5"
     )
