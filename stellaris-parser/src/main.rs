@@ -6,6 +6,7 @@ mod edge_cases;
 mod error;
 mod grouped;
 mod output;
+mod scan;
 
 #[derive(Parser)]
 #[command(name = "stellaris-parser")]

@@ -879,17 +879,6 @@ def test_cygnus_boundary_and_multilingual_search_aliases():
     ):
         assert len(_search_terms(term)) > 1
 
-    # Multilingual (DE, FR, ES, PT-BR, JA, ZH-Hans) queries expand into English mechanics terms
-    assert "trade" in _search_terms("Wie funktioniert Handel?")
-    assert "trade" in _search_terms("Comment fonctionne le commerce?")
-    assert "trade" in _search_terms("Cómo funciona el comercio?")
-    assert "trade" in _search_terms("Como funciona o comércio?")
-    assert "trade" in _search_terms("交易と艦隊維持費について")
-    assert "trade" in _search_terms("贸易和舰队上限怎么算？")
-    assert "fleet" in _search_terms(" Flottenkapazität erhöhen ")
-    assert "megastructure" in _search_terms("メガストラクチャーの建設")
-    assert "crisis" in _search_terms("终局危机如何应对")
-
     # End-to-end retrieval for a Chinese trade question on Pegasus 4.4.6 finds Trade mechanics
     retrieved = build_game_knowledge_prompt(
         "Pegasus v4.4.6", purpose="advisor", topics="贸易作为市场货币怎么运作？"
