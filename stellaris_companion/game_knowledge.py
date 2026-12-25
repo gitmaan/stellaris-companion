@@ -760,7 +760,7 @@ def build_game_knowledge_prompt(
             lines.extend(
                 [
                     "",
-                    f"Only the listed mechanics changes are verified through {knowledge.loaded_through}.",
+                    f"Only the listed mechanics are verified through {knowledge.loaded_through}.",
                     f"The campaign reports {version}; other mechanics remain unverified for this version.",
                     "Do not carry forward older-version rules without campaign evidence.",
                     "Use the following only when it agrees with supplied campaign evidence:",
@@ -903,7 +903,7 @@ def split_game_knowledge_prompt(
             static_lines.extend(
                 [
                     "",
-                    f"Only the listed mechanics changes are verified through {knowledge.loaded_through}.",
+                    f"Only the listed mechanics are verified through {knowledge.loaded_through}.",
                     f"The campaign reports {version}; other mechanics remain unverified for this version.",
                     "Do not carry forward older-version rules without campaign evidence.",
                     "Use any listed or supplemental mechanics below only when they agree with supplied campaign evidence.",
@@ -915,7 +915,7 @@ def split_game_knowledge_prompt(
                 dynamic_lines.extend(
                     [
                         "GAME MECHANICS SUPPLEMENT:",
-                        f"Only the listed mechanics changes are verified through {knowledge.loaded_through}.",
+                        f"Only the listed mechanics are verified through {knowledge.loaded_through}.",
                         f"The campaign reports {version}; other mechanics remain unverified for this version.",
                         "Do not carry forward older-version rules without campaign evidence.",
                         "Use the following only when it agrees with supplied campaign evidence:",
