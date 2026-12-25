@@ -496,6 +496,10 @@ function ChroniclePage({
           }))
           setErrorNeedsSettings(isProviderError(chronicleResult.errorCode))
           setUsageLimited(chronicleResult.errorCode === 'CHATGPT_LIMIT')
+          // Chapters finished before the failure are saved under a new revision.
+          const kept = (await backend.cachedChronicle(selectedSaveId)).data
+          if (!isMountedRef.current || token !== chronicleRequestTokenRef.current) return
+          if (kept?.cached && kept.chapters.length > 0) setChronicle(kept)
         }
       } else if (chronicleResult.data) {
         setChronicle(chronicleResult.data)
@@ -1407,10 +1411,10 @@ function ChroniclePage({
                 onLoadChapterEvents={handleLoadChapterEvents}
                 onRefreshEra={selectedPlaythrough?.is_current && chronicleConfigured && !chronicle.story_reset_required
                   ? handleRefresh : undefined}
-                onAskEvent={selectedPlaythrough?.is_current && onPrepareEvent ? event => onPrepareEvent({
+                onAskEvent={selectedPlaythrough?.is_current && onPrepareEvent ? (event, line) => onPrepareEvent({
                   empire: empireName,
                   event: { ...event, language: chronicleLanguage },
-                  text: t('chronicle.content.eventPrompt', { date: event.game_date, event: event.summary }),
+                  text: t('chronicle.content.eventPrompt', { date: event.game_date, event: line }),
                 }) : undefined}
                 empireName={empireName}
                 chapters={chronicle.chapters}

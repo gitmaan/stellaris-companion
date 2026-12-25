@@ -30,6 +30,7 @@ from backend.core.chronicle_store import (
     load_chapters_data,
     source_events,
 )
+from backend.core.event_display import event_display
 from backend.core.events import carry_met_empires, carry_unread_history, compute_events
 from backend.core.json_utils import json_dumps
 from backend.core.language import normalize_language
@@ -86,9 +87,11 @@ _TIMELINE_MILESTONE_TIERS: dict[str, int] = {
     "precursor_homeworld_discovered": 2,
     # Tier 3: megastructures, ascension & galactic council
     "megastructure_construction_completed": 3,
+    "megastructure_gained": 3,
     "megastructure_restored": 3,
     "ascension_perk_selected": 3,
     "galactic_community_council_joined": 3,
+    "galactic_community_council_left": 3,
 }
 
 _TIMELINE_MILESTONE_EVENT_TYPES = frozenset(_TIMELINE_MILESTONE_TIERS.keys())
@@ -115,6 +118,7 @@ _CATCHUP_NOTABLE_EVENT_TYPES = _TIMELINE_MILESTONE_EVENT_TYPES | frozenset(
 )
 
 _CATCHUP_SESSION_GAP_SECONDS = 30 * 60
+_CATCHUP_EVENTS_MAX = 12
 _CHAPTER_SOURCE_EVENTS_MAX = 250
 
 
@@ -145,6 +149,17 @@ def _select_ranked_milestones(
             break
     selected.sort(key=lambda pair: pair[0])
     return [item for _, item in selected], True
+
+
+def _select_catchup_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Keep the most important events, the latest first among equals, in their given order."""
+
+    def rank(index: int) -> tuple[int, int]:
+        tier = _TIMELINE_MILESTONE_TIERS.get(str(events[index].get("event_type") or ""), 4)
+        return tier, -index
+
+    chosen = sorted(range(len(events)), key=rank)[:_CATCHUP_EVENTS_MAX]
+    return [events[index] for index in sorted(chosen)]
 
 
 def _select_chapter_events_prioritized(
@@ -717,6 +732,18 @@ class GameDatabase:
                 "ALTER TABLE snapshots ADD COLUMN research_total REAL;",
                 "ALTER TABLE snapshots ADD COLUMN trade_net REAL;",
                 "ALTER TABLE sessions ADD COLUMN previous_session_snapshot_id INTEGER;",
+            ],
+            16: [
+                # Covering index for Campaign Insights. The telemetry columns are stored
+                # after the large JSON columns, so reading them from the table loads every
+                # snapshot's JSON.
+                """
+                CREATE INDEX IF NOT EXISTS idx_snapshots_timeline ON snapshots(
+                    session_id, id, captured_at, game_date, save_hash,
+                    military_power, colony_count, wars_count, energy_net, alloys_net,
+                    tech_power, economy_power, total_pops, research_total, trade_net
+                );
+                """,
             ],
         }
 
@@ -3439,6 +3466,7 @@ class GameDatabase:
                                 "game_date": ev.get("game_date"),
                                 "event_type": ev.get("event_type"),
                                 "summary": str(ev.get("summary") or "")[:240],
+                                "display": event_display(ev),
                             },
                         )
                     )
@@ -3821,9 +3849,10 @@ class GameDatabase:
                             "game_date": ev.get("game_date"),
                             "event_type": ev.get("event_type"),
                             "summary": str(ev.get("summary") or "")[:240],
+                            "display": event_display(ev),
                         }
                     )
-                recent_events = deduped_events[-12:]
+                recent_events = _select_catchup_events(deduped_events)
 
         return {
             "save_id": save_id,
@@ -3843,6 +3872,24 @@ class GameDatabase:
             "latest_chapter": latest_chapter,
             "current_era_excerpt": current_era_excerpt,
         }
+
+    def _get_events_by_id(
+        self, *, save_id: str, events: list[dict[str, Any]]
+    ) -> dict[int, dict[str, Any]]:
+        ids = [event["id"] for event in events if isinstance(event.get("id"), int)]
+        if not ids:
+            return {}
+        with self._lock:
+            rows = self._conn.execute(
+                f"""
+                SELECT e.id, e.game_date, e.event_type, e.summary, e.data_json
+                FROM events e
+                JOIN sessions s ON s.id = e.session_id
+                WHERE s.save_id = ? AND e.id IN ({",".join("?" for _ in ids)});
+                """,
+                (save_id, *ids),
+            ).fetchall()
+        return {int(row["id"]): dict(row) for row in rows}
 
     def get_chapter_source_events(
         self,
@@ -3889,6 +3936,7 @@ class GameDatabase:
             raw_bundle_events = [item for item in bundle["events"] if isinstance(item, dict)]
             capped = raw_bundle_events[:_CHAPTER_SOURCE_EVENTS_MAX]
             normalized = source_events(capped)
+            stored = self._get_events_by_id(save_id=save_id, events=normalized)
             source = "recorded_bundle"
             raw_total = bundle.get("source_event_count")
             if (
@@ -3919,7 +3967,16 @@ class GameDatabase:
                 dated_events, max_items=_CHAPTER_SOURCE_EVENTS_MAX
             )
             normalized = source_events(selected_events)
+            stored = {event["id"]: event for event in selected_events}
             source = "history_range"
+
+        for event in normalized:
+            row = stored.get(event["id"])
+            # A bundle keeps its own copy of the summary; only the same event may speak for it.
+            same = row is not None and all(
+                row[key] == event[key] for key in ("game_date", "event_type", "summary")
+            )
+            event["display"] = event_display(row) if same else None
 
         return {
             "save_id": save_id,
