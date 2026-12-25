@@ -223,7 +223,19 @@ def get(path="/", scheme="http", host=HOST, **options):
         (b"HTTP/1.1 100 Continue\r\n\r\n" + OK, b"ok"),
         (b"HTTP/1.1 204 No Content\r\n\r\n", b""),
     ],
-    ids=str,
+    ids=[
+        "plain",
+        "chunked",
+        "gzip",
+        "chunked gzip",
+        "brotli",
+        "damaged gzip",
+        "large",
+        "not found",
+        "unavailable",
+        "continue",
+        "no content",
+    ],
 )
 def test_responses(compare, response, body):
     seen = compare(get(), {"/": response})
