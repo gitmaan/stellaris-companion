@@ -59,7 +59,7 @@ function ChronicleContent({
     <article className="max-w-[800px] mx-auto">
       {/* Empire header */}
       <header className="chronicle-header text-center mb-5 lg:mb-8 relative">
-        <ChronicleHeading empireName={empireName} coverageDate={drafts[drafts.length - 1]?.end_date || coverageDate} />
+        <ChronicleHeading empireName={empireName} coverageDate={drafts.filter(draft => !draft.rewrite).pop()?.end_date || coverageDate} />
         <div className="energy-line mt-4 max-w-[200px] mx-auto" />
       </header>
 
@@ -92,10 +92,11 @@ function ChronicleContent({
           onCancelRegen={onCancelRegen}
           regeneratingChapter={regeneratingChapter}
           justRegenerated={justRegenerated}
+          rewrite={drafts.find(draft => draft.rewrite && draft.number === chapter.number)}
         />
       ))}
 
-      {drafts.map((draft, index) => (
+      {drafts.filter(draft => !draft.rewrite).map((draft, index) => (
         <DraftBlock key={draft.number ?? 'era'} draft={draft} writing={index === drafts.length - 1} />
       ))}
 
@@ -134,7 +135,9 @@ function ChapterBlock({
   onCancelRegen,
   regeneratingChapter,
   justRegenerated,
+  rewrite,
 }: {
+  rewrite?: ChronicleDraft
   chapter: ChronicleChapter
   saveId?: string | null
   revision?: string
@@ -214,6 +217,19 @@ function ChapterBlock({
     },
     [chapter.narrative, chapter.sections, chapter.epigraph]
   )
+
+  const rewriting = isRegenerating && Boolean(rewrite)
+  const rewriteShown = useRef(false)
+  const followRewrite = useRef(false)
+  if (rewriting && !rewriteShown.current) followRewrite.current = isInView(chapter.number)
+  rewriteShown.current = rewriting
+  // The button sits below the old text, so show the start of the new text, unless the
+  // reader has moved on to another chapter.
+  useEffect(() => {
+    if (rewriting && followRewrite.current) document.getElementById(`chapter-${chapter.number}`)?.scrollIntoView({ block: 'start' })
+  }, [rewriting, chapter.number])
+
+  if (rewriting && rewrite) return <div id={`chapter-${chapter.number}`}><DraftBlock draft={rewrite} writing /></div>
 
   return (
     <div id={`chapter-${chapter.number}`} data-reading-id={chapter.id || chapter.start_date} data-reading-version={readingVersion(chapter.narrative)} className={`chronicle-chapter stellaris-panel rounded-lg p-4 lg:p-8 relative mb-8 ${wasJustRegenerated ? 'animate-highlight-flash' : ''}`}>
@@ -429,6 +445,13 @@ function ChapterBlock({
       )}
     </div>
   )
+}
+
+function isInView(chapterNumber: number): boolean {
+  const chapter = document.getElementById(`chapter-${chapterNumber}`)
+  const reader = chapter?.closest('[data-chronicle-scroll]')?.getBoundingClientRect()
+  const box = chapter?.getBoundingClientRect()
+  return Boolean(reader && box && box.top < reader.bottom && box.bottom > reader.top)
 }
 
 /**

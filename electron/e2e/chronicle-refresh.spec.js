@@ -147,6 +147,7 @@ function writtenStory() {
     eraText,
     read: () => { live.reads += 1; return live.archive },
     write: () => new Promise(resolve => { finish = resolve }),
+    release: answer => finish(answer),
     draftChapter: sections => { live.archive = { ...archive, drafts: [{ ...about, sections: sections.map(prose) }] } },
     saveChapter: (drafts = []) => {
       live.archive = { ...archive, cached: true, chronicle_revision: 'saved-1', coverage_date: '2203.01.01', chronicle: 'x', chapters: [chapter], drafts }
@@ -285,6 +286,73 @@ test('unfinished text is not read while hidden and never follows a campaign swit
     await page.waitForTimeout(1000)
     await expect(page.locator('#chapter-1')).toHaveCount(0)
     await expect(draft).toHaveCount(0)
+  } finally {
+    await app.close()
+    await backend.stop()
+    await fs.rm(userDataDir, { recursive: true, force: true })
+  }
+})
+
+test('a rewritten chapter appears while it is written and the old text returns after a failure', async () => {
+  const live = writtenStory()
+  live.saveChapter()
+  const saved = live.archive
+  const other = { ...saved.chapters[0], id: 'second', number: 2, title: 'Second light', start_date: '2203.01.01', end_date: '2205.01.01' }
+  const era = { start_date: '2205.01.01', coverage_date: '2206.01.01', narrative: live.eraText, sections: [], events_covered: 1 }
+  const archive = { ...saved, chapters: [saved.chapters[0], other], current_era: era }
+  const rewriting = text => ({
+    ...archive,
+    drafts: [{ number: 1, rewrite: true, start_date: '2200.01.01', end_date: '2203.01.01', title: 'New light', epigraph: '', sections: [{ type: 'prose', text, attribution: '' }] }],
+  })
+  live.archive = archive
+  const backend = createMockChronicleBackend({ liveChronicle: live })
+  const backendPort = await backend.start()
+  const userDataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'stellaris-companion-e2e-'))
+  const app = await launchApp(backendPort, userDataDir)
+  try {
+    const page = await firstLoadedWindow(app)
+    await page.getByRole('button', { name: /Chronicle/i }).click()
+    await backend.waitForChronicleRequest(() => true)
+    const { drafts, ...opened } = archive
+    live.release({ body: opened })
+    const first = page.locator('#chapter-1')
+    const scroller = page.locator('[data-chronicle-scroll]')
+    const oldText = first.getByText('beta259')
+    const regenerate = async () => {
+      await first.getByText('Chapter actions').click()
+      await first.getByRole('button', { name: 'Regenerate Chapter' }).click()
+      await first.getByRole('button', { name: 'Confirm Regenerate', exact: true }).click()
+      await expect(first.getByText('Rewriting history')).toBeVisible()
+    }
+
+    await regenerate()
+    live.archive = rewriting('delta0 delta1')
+    await expect(first.locator('[data-chronicle-draft]')).toBeInViewport()
+    await expect(first.getByText('delta0 delta1')).toBeInViewport()
+    await expect(oldText).toHaveCount(0)
+    await expect(first.locator('button')).toHaveCount(0)
+    await expect(page.locator('[data-chronicle-draft]')).toHaveCount(1)
+    live.archive = archive
+    live.release({ status: 502, body: { detail: { error: 'Provider request failed', code: 'PROVIDER_UNAVAILABLE' } } })
+    await expect(oldText).toBeAttached()
+    await expect(page.locator('[data-chronicle-draft]')).toHaveCount(0)
+
+    // A reader who has moved on to another chapter is not pulled back.
+    await regenerate()
+    const reading = page.locator('#current-era')
+    await scroller.evaluate(node => { node.scrollTop = node.scrollHeight })
+    await expect(first).not.toBeInViewport()
+    const before = await reading.boundingBox()
+    live.archive = rewriting('delta0 delta1 delta2')
+    await expect(first.getByText('delta0 delta1 delta2')).toBeAttached()
+    await page.waitForTimeout(300)
+    await expect(first).not.toBeInViewport()
+    expect(Math.abs((await reading.boundingBox()).y - before.y)).toBeLessThanOrEqual(2)
+
+    live.archive = { ...archive, chronicle_revision: 'saved-2', chapters: [{ ...saved.chapters[0], title: 'New light', narrative: 'delta all', sections: [] }, other] }
+    live.release({ body: { chapter: live.archive.chapters[0], stale_chapters: [2], regenerated: true } })
+    await expect(first.getByText('delta all')).toBeAttached()
+    await expect(page.locator('[data-chronicle-draft]')).toHaveCount(0)
   } finally {
     await app.close()
     await backend.stop()

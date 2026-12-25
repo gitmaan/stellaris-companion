@@ -1091,6 +1091,10 @@ class ChronicleGenerator:
         previous_chapters = chapters[: chapter_number - 1]
 
         # Regenerate the chapter
+        if self._draft:
+            self._draft.begin(
+                chapter_number, chapter["start_date"], chapter["end_date"], rewrite=True
+            )
         new_content = self._generate_chapter_content(
             chapter_number=chapter_number,
             events=events,

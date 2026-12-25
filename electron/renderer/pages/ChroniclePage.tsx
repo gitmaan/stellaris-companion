@@ -342,11 +342,13 @@ function ChroniclePage({
   const drafts = useChronicleDrafts({
     scope: readerScope,
     saveId: selectedSaveId,
-    writing: loading && (!chronicle || (chronicle.chapters.length > 0 && !chronicle.current_era)),
+    writing: regeneratingChapter !== null
+      || (loading && (!chronicle || (chronicle.chapters.length > 0 && !chronicle.current_era))),
     isVisible: () => isActive && isDocumentVisible(),
     read: backend.cachedChronicle,
     onRead: archive => {
       // Chapters are saved one by one, so a finished draft moves into the story here.
+      // A rewritten chapter replaces the old one only when the whole request succeeds.
       if (!chronicleInFlightRef.current || !archive.cached || !archive.chapters.length) return
       setChronicle(previous => (previous?.chronicle_revision === archive.chronicle_revision ? previous : archive))
       if (!didInitChapterSelectionRef.current) {
