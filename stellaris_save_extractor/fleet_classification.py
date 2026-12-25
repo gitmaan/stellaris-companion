@@ -12,8 +12,10 @@ from __future__ import annotations
 
 from .save_values import is_yes, one, text
 
-MILITARY_SHIP_CLASS = "shipclass_military"
-STARBASE_SHIP_CLASS = "shipclass_starbase"
+# A Colossus or Star Eater is "military_special"; its power can be 0.
+MILITARY_SHIP_CLASSES = frozenset({"shipclass_military", "shipclass_military_special"})
+# Defense platforms are "military_station": they cannot leave their starbase.
+STARBASE_SHIP_CLASSES = frozenset({"shipclass_starbase", "shipclass_military_station"})
 
 # Non-combat owned fleets in 4.x saves (science/construction/orbital stations).
 CIVILIAN_SHIP_CLASSES = frozenset(
@@ -39,9 +41,9 @@ def classify_owned_fleet(fleet_data: dict, *, military_power_threshold: float = 
             tiny space-fauna fleets).
     """
     ship_class = text(fleet_data.get("ship_class"))
-    if ship_class == STARBASE_SHIP_CLASS:
+    if ship_class in STARBASE_SHIP_CLASSES:
         return "starbase"
-    if ship_class == MILITARY_SHIP_CLASS:
+    if ship_class in MILITARY_SHIP_CLASSES:
         return "military"
     if ship_class in CIVILIAN_SHIP_CLASSES:
         return "civilian"

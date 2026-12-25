@@ -230,17 +230,19 @@ class GeographyMixin:
             return precontact_names.get(empire_id, UNKNOWN_EMPIRE_NAME)
 
         # Border neighbors: non-player empires sharing a hyperlane border
-        border_counts: dict[int, int] = {}  # empire_id -> shared border systems
-
+        # empire_id -> set of player system IDs bordering that empire
+        border_entry_points: dict[int, set[str]] = {}
         for sys_id in player_systems:
             for neighbor_id in adjacency.get(sys_id, []):
                 neighbor_owner = owner_map.get(neighbor_id)
                 if neighbor_owner is None or neighbor_owner == player_id:
                     continue
-                border_counts[neighbor_owner] = border_counts.get(neighbor_owner, 0) + 1
+                border_entry_points.setdefault(neighbor_owner, set()).add(sys_id)
 
         border_neighbors: list[dict[str, Any]] = []
-        for empire_id, shared_count in sorted(border_counts.items(), key=lambda x: -x[1]):
+        for empire_id, entry_systems in sorted(
+            border_entry_points.items(), key=lambda x: -len(x[1])
+        ):
             empire_name = display_name(empire_id)
             direction = ""
             if centroid_x is not None:
@@ -253,7 +255,7 @@ class GeographyMixin:
                     "empire_name": empire_name,
                     "empire_id": empire_id,
                     "direction": direction,
-                    "shared_border_systems": shared_count,
+                    "shared_border_systems": len(entry_systems),
                     "is_friendly": relationship == "friendly",
                     "has_contact": is_contacted(empire_id),
                     "relationship": relationship,
@@ -267,15 +269,6 @@ class GeographyMixin:
         # neutral neighbors are never labeled as enemies, while hostile and
         # uncontacted borders remain surfaced in `enemy_neighbors`.
         player_set = set(player_systems)
-
-        # empire_id -> set of player system IDs bordering that empire
-        border_entry_points: dict[int, set[str]] = {}
-        for sys_id in player_systems:
-            for neighbor_id in adjacency.get(sys_id, []):
-                neighbor_owner = owner_map.get(neighbor_id)
-                if neighbor_owner is None or neighbor_owner == player_id:
-                    continue
-                border_entry_points.setdefault(neighbor_owner, set()).add(sys_id)
 
         chokepoint_enemies: dict[str, list[str]] = {}
         chokepoint_hostiles: dict[str, list[str]] = {}

@@ -7,7 +7,8 @@ import logging
 from stellaris_companion.rust_bridge import ParserError, _get_active_session
 
 from .game_vocabulary import WAR_IN_HEAVEN_FLAG
-from .save_values import ethics_of, is_yes, one, repeated, text
+from .geography import UNKNOWN_EMPIRE_NAME
+from .save_values import block, ethics_of, is_yes, one, repeated, text
 
 logger = logging.getLogger(__name__)
 
@@ -105,6 +106,24 @@ def _format_resolution_name(type_key: str) -> str:
     return key.replace("_", " ").title()
 
 
+def opinion_summary(relations: list[dict]) -> dict[str, int]:
+    """Count relations by how the other side sees the player.
+
+    Falls back to the player's own opinion of them when theirs is not recorded.
+    Relations with neither are counted as ``unknown``, which is present only then.
+    """
+    counts = {"positive": 0, "negative": 0, "neutral": 0}
+    for relation in relations:
+        opinion = relation.get("opinion_of_player", relation.get("opinion"))
+        if not isinstance(opinion, (int, float)) or isinstance(opinion, bool):
+            counts["unknown"] = counts.get("unknown", 0) + 1
+        elif opinion:
+            counts["positive" if opinion > 0 else "negative"] += 1
+        else:
+            counts["neutral"] += 1
+    return {**counts, "total_contacts": len(relations)}
+
+
 class DiplomacyMixin:
     """Domain methods extracted from the original SaveExtractor."""
 
@@ -125,6 +144,15 @@ class DiplomacyMixin:
             ParserError: If no Rust session is active
         """
         return self._get_diplomacy_rust(include_uncontacted=include_uncontacted)
+
+    @staticmethod
+    def _relation_toward(country: object, country_id: int) -> dict:
+        """A country's relation entry for another one; ``{}`` when it has none."""
+        manager = block(country.get("relations_manager")) if isinstance(country, dict) else {}
+        for relation in repeated(manager.get("relation")):
+            if isinstance(relation, dict) and str(relation.get("country")) == str(country_id):
+                return relation
+        return {}
 
     def _get_diplomacy_rust(self, *, include_uncontacted: bool = False) -> dict:
         """Get the player's relations and treaties from the parsed country entry."""
@@ -219,6 +247,16 @@ class DiplomacyMixin:
             with contextlib.suppress(KeyError, TypeError, ValueError):
                 relation_info["opinion"] = int(float(relation["relation_current"]))
 
+            # The other empire's own entry for the player: its opinion of the player and
+            # the stances it took, which the player's entry does not hold.
+            theirs = self._relation_toward(target_country, player_id)
+            with contextlib.suppress(KeyError, TypeError, ValueError):
+                relation_info["opinion_of_player"] = int(float(theirs["relation_current"]))
+            if is_yes(theirs.get("is_rival")):
+                relation_info["rivals_player"] = True
+            if is_yes(theirs.get("closed_borders")):
+                relation_info["closed_borders_to_player"] = True
+
             partner = {"id": target_country_id, "name": empire_name}
             # `alliance` marks an ally (a fellow federation member); it is not a
             # defensive pact, which has its own key.
@@ -275,16 +313,7 @@ class DiplomacyMixin:
         result["federation"] = federation_id
 
         # Summarize by opinion
-        positive_relations = len([r for r in relations_found if r.get("opinion", 0) > 0])
-        negative_relations = len([r for r in relations_found if r.get("opinion", 0) < 0])
-        neutral_relations = len([r for r in relations_found if r.get("opinion", 0) == 0])
-
-        result["summary"] = {
-            "positive": positive_relations,
-            "negative": negative_relations,
-            "neutral": neutral_relations,
-            "total_contacts": len(relations_found),
-        }
+        result["summary"] = opinion_summary(relations_found)
 
         return result
 
@@ -434,7 +463,7 @@ class DiplomacyMixin:
     def get_galactic_community(
         self,
         limit_members: int = 50,
-        limit_resolutions: int = 25,
+        limit_resolutions: int = 100,
         limit_council: int = 10,
     ) -> dict:
         """Get a compact summary of the Galactic Community and Council.
@@ -449,7 +478,7 @@ class DiplomacyMixin:
     def _get_galactic_community_rust(
         self,
         limit_members: int = 50,
-        limit_resolutions: int = 25,
+        limit_resolutions: int = 100,
         limit_council: int = 10,
     ) -> dict:
         """Rust-optimized version using extract_sections.
@@ -526,6 +555,16 @@ class DiplomacyMixin:
 
         player_id = self.get_player_empire_id()
         result["player_is_member"] = player_id in members
+        result["player_on_council"] = player_id in council
+        if council:
+            country_names = self._get_country_names_map()
+            contacted = self._get_contacted_country_ids()
+            result["council_member_names"] = [
+                country_names.get(cid, f"Empire {cid}")
+                if cid == player_id or contacted is None or cid in contacted
+                else UNKNOWN_EMPIRE_NAME
+                for cid in result["council_members"]
+            ]
 
         result["proposed_count"] = len(proposed)
         result["passed_count"] = len(passed)
@@ -537,6 +576,7 @@ class DiplomacyMixin:
         if voting_raw is not None:
             with contextlib.suppress(ValueError, TypeError):
                 all_ids.add(int(voting_raw))
+        all_ids.discard(4294967295)
         resolution_names = self._resolve_resolution_names(session, all_ids)
 
         def _named_resolutions(id_list: list[int], limit: int) -> list[dict]:
@@ -560,15 +600,17 @@ class DiplomacyMixin:
         if voting is not None:
             with contextlib.suppress(ValueError, TypeError):
                 vid = int(voting)
-                result["voting_resolution_id"] = vid
-                vname = resolution_names.get(vid)
-                if vname:
-                    result["voting_resolution_name"] = vname
+                if vid != 4294967295:
+                    result["voting_resolution_id"] = vid
+                    vname = resolution_names.get(vid)
+                    if vname:
+                        result["voting_resolution_name"] = vname
 
         last = gc.get("last")
         if last is not None:
             with contextlib.suppress(ValueError, TypeError):
-                result["last_resolution_id"] = int(last)
+                if int(last) != 4294967295:
+                    result["last_resolution_id"] = int(last)
 
         days = gc.get("days")
         if days is not None:
@@ -987,14 +1029,11 @@ class DiplomacyMixin:
                     )
 
             # Extract opinion of player from relations_manager
-            rm = country.get("relations_manager")
-            if isinstance(rm, dict):
-                for rel in repeated(rm.get("relation")):
-                    if isinstance(rel, dict) and str(rel.get("country")) == str(player_id):
-                        # The save leaves the score out of some relation entries.
-                        with contextlib.suppress(KeyError, ValueError, TypeError):
-                            empire_info["opinion_of_player"] = int(float(rel["relation_current"]))
-                        break
+            # The save leaves the score out of some relation entries.
+            with contextlib.suppress(KeyError, ValueError, TypeError):
+                empire_info["opinion_of_player"] = int(
+                    float(self._relation_toward(country, player_id)["relation_current"])
+                )
 
             result["fallen_empires"].append(empire_info)
 
@@ -1284,6 +1323,15 @@ class DiplomacyMixin:
                 # Is this player claiming someone else's system?
                 if claim_owner_id == player_id:
                     claim_info["current_owner"] = system_owner
+                    if system_owner is not None:
+                        contacted = self._get_contacted_country_ids()
+                        claim_info["current_owner_name"] = (
+                            country_names.get(system_owner, f"Empire {system_owner}")
+                            if system_owner == player_id
+                            or contacted is None
+                            or system_owner in contacted
+                            else UNKNOWN_EMPIRE_NAME
+                        )
                     player_claims.append(claim_info)
                 # Is this someone claiming a player-owned system?
                 elif system_owner == player_id:
