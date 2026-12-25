@@ -88,6 +88,7 @@ function createMockChronicleBackend(options = {}) {
   const chapterUndo = new Map()
   const chronicleRequests = []
   const chatRequests = []
+  let chatPrepareCount = 0
   const publicationRequests = []
   const publishedStoryId = options.publishedStoryId ?? '84b66f39-ccab-4d60-8d50-82b34537cb5d'
   const initialEventsCovered = options.initialEventsCovered ?? 2
@@ -599,6 +600,12 @@ function createMockChronicleBackend(options = {}) {
       }
     }
 
+    if (req.method === 'POST' && url.pathname === '/api/chat/prepare') {
+      chatPrepareCount += 1
+      sendJson(res, 200, { ok: true })
+      return
+    }
+
     if (req.method === 'POST' && (url.pathname === '/api/chat' || url.pathname === '/api/chat/stream')) {
       const isStream = url.pathname === '/api/chat/stream'
       const body = await readJsonBody(req)
@@ -817,6 +824,7 @@ function createMockChronicleBackend(options = {}) {
     waitForChronicleRequest,
     waitForPublicationRequest,
     getChatRequests: () => [...chatRequests],
+    getChatPrepareCount: () => chatPrepareCount,
     getChronicleRequests: () => [...chronicleRequests],
     getPublicationRequests: () => [...publicationRequests],
     getRetryIngestionCount: () => retryIngestionRequests,

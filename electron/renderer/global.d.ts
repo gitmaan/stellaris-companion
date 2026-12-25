@@ -237,6 +237,7 @@ declare global {
       backend: {
         health: () => Promise<BackendIpcResponse<HealthResponse>>
         diagnostics: () => Promise<BackendIpcResponse<DiagnosticsResponse>>
+        prepareChat?: () => Promise<BackendIpcResponse<{ ok: boolean }>>
         chat: (
           message: string,
           sessionKey?: string,

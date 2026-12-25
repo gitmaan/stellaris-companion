@@ -130,6 +130,10 @@ function registerBackendIpcHandlers({
     })
   })
 
+  safeHandle('backend:chat-prepare', async () => {
+    return await callBackendApiEnvelope('/api/chat/prepare', { method: 'POST' })
+  })
+
   safeHandle('backend:chat', async ({ message, session_key, model, model_routing_mode, conversation_id, save_id, request_id, chronicle_event } = {}) => {
     return await callBackendApiEnvelope('/api/chat', {
       method: 'POST',

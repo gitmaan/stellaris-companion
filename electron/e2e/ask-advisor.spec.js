@@ -97,6 +97,18 @@ test('Ask shortcut is optional, survives conflict and waits for renderer and nat
   })
 })
 
+test('Typing a question prepares the Advisor once, and launch does not', async () => {
+  await withAdvisor(async ({ input, backend }) => {
+    expect(backend.getChatPrepareCount()).toBe(0)
+    await input.pressSequentially('Check')
+    await expect.poll(() => backend.getChatPrepareCount()).toBe(1)
+    await input.pressSequentially(' income')
+    await input.press('Enter')
+    await expect.poll(() => backend.getChatRequests().length).toBe(1)
+    expect(backend.getChatPrepareCount()).toBe(1)
+  })
+})
+
 test('Ask during analysis allows navigation and never steals focus after recovery', async () => {
   await withAdvisor(async ({ page, input, backend, ask, tab }) => {
     backend.setHealth({ precompute_ready: false, ingestion: { stage: 'extracting' } })

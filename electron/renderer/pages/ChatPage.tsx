@@ -867,6 +867,12 @@ function ChatPage({
     disabled: !readyToAsk || historyLoading || viewingEarlier,
   })
 
+  // Load the model list while the player types, so the question need not wait for it.
+  const composing = readyToAsk && Boolean(composer.message.trim())
+  useEffect(() => {
+    if (composing) void window.electronAPI?.backend?.prepareChat?.()
+  }, [composing])
+
   const handleNewChat = useCallback(async () => {
     if (isLoading || historyLoading) return
     const generation = chatGenerationRef.current

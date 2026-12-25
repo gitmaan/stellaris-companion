@@ -327,6 +327,12 @@ class Companion:
         if callable(close):
             close()
 
+    def prewarm_model_catalog(self) -> None:
+        """Load the provider's model list early if the next question needs it."""
+        prewarm = getattr(self._advisor_generator, "prewarm_catalog", None)
+        if callable(prewarm):
+            prewarm()
+
     def _build_game_context(self) -> dict | None:
         """Return reported evidence without converting absent fields into negative facts."""
         metadata = self.metadata if isinstance(self.metadata, dict) else {}

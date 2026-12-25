@@ -801,23 +801,56 @@ class GeminiAdvisorGenerator:
         self.client = client
         self._catalog = catalog if catalog is not None else ModelCatalogCache()
 
-    def _default_models(self, mode: str | None, purpose: str) -> list[str]:
-        fallback = route_models_for(mode=mode, purpose=purpose)
+    def _load_catalog(self) -> list[dict[str, Any]]:
+        return [
+            model.model_dump(exclude_none=True)
+            for model in self.client.models.list(
+                config={"page_size": 1000, "http_options": {"timeout": 10000}}
+            )
+        ]
 
-        def load() -> list[dict[str, Any]]:
-            return [
-                model.model_dump(exclude_none=True)
-                for model in self.client.models.list(
-                    config={"page_size": 1000, "http_options": {"timeout": 10000}}
-                )
-            ]
+    def prewarm_catalog(self) -> None:
+        """Start loading the model list that automatic routing needs."""
+        self._catalog.prewarm(self._load_catalog)
 
+    def _default_route(
+        self, mode: str | None, purpose: str
+    ) -> tuple[list[str], list[dict[str, Any]] | None]:
+        """Return the automatic route and the catalog it came from, if any."""
         try:
-            entries = self._catalog.get(load)
+            entries = self._catalog.get(self._load_catalog, has_default=True)
         except Exception:
             # Catalog outages must not break the existing built-in route. These
             # shipped stable IDs are a fallback, never a preview/latest alias.
-            return fallback
+            return route_models_for(mode=mode, purpose=purpose), None
+        try:
+            return self._catalog_route(entries, mode, purpose), entries
+        except AdvisorProviderError:
+            newer = self._catalog.newer_than(entries, self._load_catalog)
+            if newer is None:
+                raise
+            return self._catalog_route(newer, mode, purpose), newer
+
+    def _route_without(
+        self,
+        model: str,
+        entries: list[dict[str, Any]] | None,
+        mode: str | None,
+        purpose: str,
+    ) -> list[str] | None:
+        """Return a newer automatic route after its provider no longer had this model."""
+        newer = self._catalog.newer_than(entries, self._load_catalog)
+        if newer is None:
+            return None
+        try:
+            route = self._catalog_route(newer, mode, purpose)
+        except AdvisorProviderError:
+            return None
+        return None if model in route else route
+
+    @staticmethod
+    def _catalog_route(entries: list[dict[str, Any]], mode: str | None, purpose: str) -> list[str]:
+        fallback = route_models_for(mode=mode, purpose=purpose)
         lite = [
             entry["id"] for entry in stable_family_models(entries, "gemini", "gemini-flash-lite")
         ][:2]
@@ -873,8 +906,8 @@ class GeminiAdvisorGenerator:
                 response_mime_type="application/json", response_schema=response_schema
             )
         explicit = str(model or "").strip()
-        candidate_models = (
-            [explicit] if explicit else self._default_models(model_routing_mode, purpose)
+        candidate_models, catalog_entries = (
+            ([explicit], None) if explicit else self._default_route(model_routing_mode, purpose)
         )
         requested_model = candidate_models[0]
         route_event = None
@@ -974,6 +1007,20 @@ class GeminiAdvisorGenerator:
                 logger.info("Gemini generation: %s", json.dumps(call))
                 if can_fallback:
                     continue
+                if (
+                    not explicit
+                    and code == "PROVIDER_MODEL_NOT_FOUND"
+                    and len(diagnostics) < GENERATION_MAX_ATTEMPTS
+                ):
+                    newer_route = self._route_without(
+                        candidate_model, catalog_entries, model_routing_mode, purpose
+                    )
+                    if newer_route:
+                        candidate_models = newer_route
+                        requested_model = newer_route[0]
+                        candidate_index = 0
+                        route_event = None
+                        continue
                 break
 
             candidates = getattr(response, "candidates", None)
@@ -1110,8 +1157,8 @@ class GeminiAdvisorGenerator:
             "http_options": {"retry_options": {"attempts": 1}},
         }
         explicit = str(model or "").strip()
-        candidate_models = (
-            [explicit] if explicit else self._default_models(model_routing_mode, purpose)
+        candidate_models, catalog_entries = (
+            ([explicit], None) if explicit else self._default_route(model_routing_mode, purpose)
         )
         requested_model = candidate_models[0]
         route_event = None
@@ -1268,6 +1315,20 @@ class GeminiAdvisorGenerator:
                 logger.info("Gemini stream generation: %s", json.dumps(call))
                 if can_fallback:
                     continue
+                if (
+                    not explicit
+                    and code == "PROVIDER_MODEL_NOT_FOUND"
+                    and len(diagnostics) < GENERATION_MAX_ATTEMPTS
+                ):
+                    newer_route = self._route_without(
+                        candidate_model, catalog_entries, model_routing_mode, purpose
+                    )
+                    if newer_route:
+                        candidate_models = newer_route
+                        requested_model = newer_route[0]
+                        candidate_index = 0
+                        route_event = None
+                        continue
                 break
             finally:
                 close_stream = getattr(stream_iter, "close", None)
@@ -1371,7 +1432,21 @@ class OpenAICompatibleAdvisorGenerator:
         self._client_lock = threading.Lock()
         self._catalog = catalog if catalog is not None else ModelCatalogCache()
 
-    def _resolve_model(self, requested_model: str) -> str:
+    def _load_catalog(self) -> list[dict[str, Any]]:
+        headers = {"Authorization": f"Bearer {self.config.api_key}"} if self.config.api_key else {}
+        response = self.client.get(f"{self.config.base_url}/models", headers=headers, timeout=10.0)
+        if not response.is_success:
+            raise _compatible_http_error(response, self.config)
+        return response.json().get("data")
+
+    def prewarm_catalog(self) -> None:
+        """Start loading the model list if a latest-stable selection needs it."""
+        with contextlib.suppress(ValueError):
+            if selection_family(self.config.model, self.config.provider) is not None:
+                self._catalog.prewarm(self._load_catalog)
+
+    def _resolve_model(self, requested_model: str) -> tuple[str, list[dict[str, Any]] | None]:
+        """Return the concrete model and the catalog it came from, if any."""
         try:
             family = selection_family(requested_model, self.config.provider)
         except ValueError as exc:
@@ -1379,23 +1454,10 @@ class OpenAICompatibleAdvisorGenerator:
                 str(exc), code="PROVIDER_MODEL_NOT_FOUND", status_code=400
             ) from exc
         if family is None:
-            return requested_model
-
-        def load() -> list[dict[str, Any]]:
-            headers = (
-                {"Authorization": f"Bearer {self.config.api_key}"} if self.config.api_key else {}
-            )
-            response = self.client.get(
-                f"{self.config.base_url}/models",
-                headers=headers,
-                timeout=10.0,
-            )
-            if not response.is_success:
-                raise _compatible_http_error(response, self.config)
-            return response.json().get("data")
+            return requested_model, None
 
         try:
-            entries = self._catalog.get(load)
+            entries = self._catalog.get(self._load_catalog)
         except AdvisorProviderError:
             raise
         except Exception as exc:
@@ -1405,11 +1467,38 @@ class OpenAICompatibleAdvisorGenerator:
             ) from exc
         candidates = stable_family_models(entries, self.config.provider, family)
         if not candidates:
+            newer = self._catalog.newer_than(entries, self._load_catalog)
+            if newer is not None:
+                entries = newer
+                candidates = stable_family_models(entries, self.config.provider, family)
+        if not candidates:
             raise AdvisorProviderError(
                 "No stable model is available in the selected family. Choose a different model.",
                 code="PROVIDER_MODEL_NOT_FOUND",
                 status_code=400,
             )
+        return candidates[0]["id"], entries
+
+    def _replacement_model(
+        self,
+        requested_model: str,
+        failed_model: str,
+        entries: list[dict[str, Any]] | None,
+        error: AdvisorProviderError,
+    ) -> str | None:
+        """Return a newer latest-stable model if the provider no longer has this one."""
+        # OpenRouter answers 400, not 404, for an ID it has removed.
+        if entries is None or not (
+            error.code == "PROVIDER_MODEL_NOT_FOUND" or "not a valid model" in str(error).lower()
+        ):
+            return None
+        newer = self._catalog.newer_than(entries, self._load_catalog)
+        if newer is None:
+            return None
+        family = selection_family(requested_model, self.config.provider)
+        candidates = stable_family_models(newer, self.config.provider, family or "")
+        if not candidates or candidates[0]["id"] == failed_model:
+            return None
         return candidates[0]["id"]
 
     @property
@@ -1454,7 +1543,7 @@ class OpenAICompatibleAdvisorGenerator:
             )
 
         requested_model = str(model or self.config.model).strip()
-        resolved_model = self._resolve_model(requested_model)
+        resolved_model, catalog_entries = self._resolve_model(requested_model)
         reasoning_effort = _openai_reasoning_effort(self.config, resolved_model, purpose)
         is_official_deepseek = _is_official_deepseek(self.config)
         deepseek_effort = _deepseek_reasoning_effort(self.config, resolved_model, purpose)
@@ -1529,6 +1618,13 @@ class OpenAICompatibleAdvisorGenerator:
                 if not response.is_success:
                     last_error = _compatible_http_error(response, self.config)
                     call["error_code"] = last_error.code
+                    if attempt + 1 < GENERATION_MAX_ATTEMPTS and (
+                        replacement := self._replacement_model(
+                            requested_model, resolved_model, catalog_entries, last_error
+                        )
+                    ):
+                        resolved_model = request_body["model"] = replacement
+                        continue
                     if (
                         attempt + 1 < GENERATION_MAX_ATTEMPTS
                         and "response_format" in request_body
@@ -1751,7 +1847,7 @@ class OpenAICompatibleAdvisorGenerator:
             )
 
         requested_model = str(model or self.config.model).strip()
-        resolved_model = self._resolve_model(requested_model)
+        resolved_model, catalog_entries = self._resolve_model(requested_model)
         reasoning_effort = _openai_reasoning_effort(self.config, resolved_model, purpose)
         deepseek_effort = _deepseek_reasoning_effort(self.config, resolved_model, purpose)
         token_limit_key = "max_completion_tokens" if reasoning_effort else "max_tokens"
@@ -1843,6 +1939,16 @@ class OpenAICompatibleAdvisorGenerator:
                                     response.read()
                                     last_error = _compatible_http_error(response, self.config)
                                     call["error_code"] = last_error.code
+                                    if attempt + 1 < GENERATION_MAX_ATTEMPTS and (
+                                        replacement := self._replacement_model(
+                                            requested_model,
+                                            resolved_model,
+                                            catalog_entries,
+                                            last_error,
+                                        )
+                                    ):
+                                        resolved_model = request_body["model"] = replacement
+                                        continue
                                     err_lower = (response.text or "").lower()
                                     if (
                                         attempt + 1 < GENERATION_MAX_ATTEMPTS
