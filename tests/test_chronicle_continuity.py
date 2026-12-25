@@ -71,14 +71,16 @@ def snapshot(
     return ident
 
 
-def event(db, session, snapshot_id, date, summary="A recorded development"):
+def event(
+    db, session, snapshot_id, date, summary="A recorded development", event_type="tech_completed"
+):
     db.insert_events(
         session_id=session,
         captured_at=float(snapshot_id),
         game_date=date,
         events=[
             {
-                "event_type": "tech_completed",
+                "event_type": event_type,
                 "summary": summary,
                 "data": {"to_snapshot_id": snapshot_id},
             }
@@ -1312,6 +1314,18 @@ def test_open_reader_rewrites_the_current_era_once_per_interval(reader):
     assert calls == 1
     assert "era_refresh_after_ms" not in written
     assert written["current_era"]["coverage_date"] == "2204.03.01"
+
+
+@pytest.mark.parametrize("major", ["crisis_started", "war_ended", "fallen_empire_awakened"])
+def test_a_major_event_does_not_wait_while_the_reader_is_open(reader, major):
+    reader.save()
+    assert reader.request(after=60)[1] == 0
+    ident = snapshot(reader.db, reader.session, "2204.04.01")
+    event(reader.db, reader.session, ident, "2204.04.01", "Something big", event_type=major)
+    written, calls = reader.request(after=1)
+    assert calls == 1
+    assert "era_refresh_after_ms" not in written
+    assert written["current_era"]["coverage_date"] == "2204.04.01"
 
 
 def test_open_reader_without_new_events_has_nothing_to_wait_for(reader):

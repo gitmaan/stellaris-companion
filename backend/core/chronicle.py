@@ -244,6 +244,7 @@ AUTO_CHAPTER_PENDING_INTERVAL_SECONDS = 30
 CURRENT_ERA_REGEN_MIN_NEW_EVENTS = 3
 ENHANCED_CURRENT_ERA_REGEN_MIN_NEW_EVENTS = 1
 # While the reader only stays open, autosaves arrive far faster than the teaser is read.
+# Major events do not wait.
 PASSIVE_CURRENT_ERA_REWRITE_INTERVAL_SECONDS = 10 * 60
 CHRONICLE_REFRESH_MODE_BALANCED = "balanced"
 CHRONICLE_REFRESH_MODE_ENHANCED = "enhanced"
@@ -756,15 +757,24 @@ class ChronicleGenerator:
                     chapters_data.pop("current_era_cache", None)
         else:
             if cache_matches_era and not force_refresh:
+                growth = {
+                    "save_id": save_id,
+                    "era_start_snapshot_id": era_start_snapshot_id,
+                    "cached_current_era": cached_current_era,
+                    "refresh_mode": refresh_mode,
+                    "current_snapshot_id": current_snapshot_id,
+                    "current_date": current_date,
+                }
                 regenerate_for_event_growth = self._should_regenerate_current_era_for_event_growth(
-                    save_id=save_id,
-                    era_start_snapshot_id=era_start_snapshot_id,
-                    cached_current_era=cached_current_era,
-                    refresh_mode=refresh_mode,
-                    current_snapshot_id=current_snapshot_id,
-                    current_date=current_date,
+                    **growth
                 )
-                if regenerate_for_event_growth and refresh_mode == CHRONICLE_REFRESH_MODE_PASSIVE:
+                if (
+                    regenerate_for_event_growth
+                    and refresh_mode == CHRONICLE_REFRESH_MODE_PASSIVE
+                    and not self._should_regenerate_current_era_for_event_growth(
+                        **growth, major_events_only=True
+                    )
+                ):
                     era_refresh_after_ms = _passive_rewrite_wait_ms(current_era_cache)
                     regenerate_for_event_growth = era_refresh_after_ms == 0
                 if not regenerate_for_event_growth:
@@ -881,6 +891,7 @@ class ChronicleGenerator:
         refresh_mode: str = DEFAULT_CHRONICLE_REFRESH_MODE,
         current_snapshot_id: int | None = None,
         current_date: str | None = None,
+        major_events_only: bool = False,
     ) -> bool:
         """Refresh current era when enough new events accumulated for this era."""
         if era_start_snapshot_id is None:
@@ -912,6 +923,8 @@ class ChronicleGenerator:
             for event in recent_events
         ):
             return True
+        if major_events_only:
+            return False
 
         return new_events >= get_current_era_regen_min_new_events(refresh_mode)
 
