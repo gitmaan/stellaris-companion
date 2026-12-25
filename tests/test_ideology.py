@@ -13,7 +13,7 @@ import pytest
 
 from backend.core.database import GameDatabase
 from backend.core.model_briefing import build_model_briefing
-from backend.mcp.context import FOCUS_SECTIONS, StellarisMcpContext
+from backend.mcp.context import StellarisMcpContext
 from tests.report_regressions._synthetic import (
     advisor_request,
     country,
@@ -363,20 +363,13 @@ def test_the_advisor_receives_the_ideology_and_how_to_read_it(monkeypatch, tmp_p
     assert "Unmet Empire" not in json.dumps(snapshot["ideology"])
 
 
-@pytest.mark.parametrize(
-    "question,focus",
-    [
-        ("How do I use my Academy Ships?", "ideology"),
-        ("Which tenet should we take next?", "ideology"),
-        ("How close is Force of Will?", "ideology"),
-        ("Are our warships strong enough?", "military"),
-        ("Have we lost momentum in the war?", "military"),
-    ],
-)
-def test_mcp_questions_about_willpower_get_the_ideology_section(
-    monkeypatch, tmp_path, question, focus
-):
-    payload = ingest_synthetic_save(monkeypatch, tmp_path, willpower_sections(), meta=META)
+@pytest.fixture
+def relay(monkeypatch, tmp_path):
+    """The MCP relay for the synthetic campaign, with full intel on the rival's Ideology."""
+    sections = willpower_sections()
+    module = sections["country"]["0"]["modules"]["standard_ideology_module"]
+    module["intel"]["1"]["intel"] = "100"
+    payload = ingest_synthetic_save(monkeypatch, tmp_path, sections, meta=META)
     db = GameDatabase(tmp_path / "mcp.db")
     try:
         session = db.get_or_create_active_session(
@@ -402,11 +395,54 @@ def test_mcp_questions_about_willpower_get_the_ideology_section(
             latest_briefing_json=payload["briefing_json"],
             last_game_date="2300.01.01",
         )
-        context = StellarisMcpContext(db=db).get_strategy_context(question=question)
+        yield StellarisMcpContext(db=db)
     finally:
         db.close()
 
+
+@pytest.mark.parametrize(
+    "question,focus",
+    [
+        ("How do I use my Academy Ships?", "ideology"),
+        ("Which tenet should we take next?", "ideology"),
+        ("How close is Force of Will?", "ideology"),
+        ("Are our warships strong enough?", "military"),
+        ("Have we lost momentum in the war?", "military"),
+    ],
+)
+def test_mcp_questions_about_willpower_get_the_ideology_section(relay, question, focus):
+    context = relay.get_strategy_context(question=question)
+
     assert context["focus"] == focus
-    assert "ideology" in FOCUS_SECTIONS["ideology"]
     if focus == "ideology":
         assert context["briefing"]["ideology"]["followed"]["name"] == "Synthetic Reason"
+
+
+def test_no_mcp_answer_cuts_off_tenets_or_an_envoys_target(relay):
+    answers = {
+        "strategy": relay.get_strategy_context(focus="ideology")["briefing"]["ideology"],
+        **{
+            detail: relay.get_empire_briefing(sections=["ideology"], max_detail=detail)["sections"][
+                "ideology"
+            ]
+            for detail in ("compact", "full")
+        },
+    }
+    for detail, ideology in answers.items():
+        tenets = ideology["followed"]["tenets"]
+        assert "Curiosity (tier 1, active)" in tenets, detail
+        assert "Rationality (tier 2, not active)" in tenets, detail
+        assert "Unism (tier 1)" in ideology["other_ideologies"][0]["tenets"], detail
+    for detail in ("strategy", "full"):
+        envoy = answers[detail]["cultural_envoys"]["ships"][0]
+        assert envoy["target"] == "Rivalheim (Contacted Rival)", detail
+    # The compact answer leaves out each ship, but keeps the totals.
+    assert answers["compact"]["cultural_envoys"]["without_official"] == 1
+
+
+def test_a_question_about_an_ideology_war_keeps_the_military_sections(relay, monkeypatch):
+    monkeypatch.setattr("backend.mcp.context.MAX_ADVISOR_BRIEFING_CHARS", 1)
+    context = relay.get_strategy_context(question="Should I declare an ideology war?")
+
+    assert (context["focus"], context["briefing_mode"]) == ("ideology", "focused_fallback")
+    assert {"ideology", "military", "defense"} <= set(context["briefing"])

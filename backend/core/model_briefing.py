@@ -510,7 +510,8 @@ def _ideology_rules() -> dict[str, str]:
         "followed": (
             "ideology.followed is the Ideology the player's empire follows; null means it "
             "follows none. player_is_authority says whether the player leads it. A tenet with "
-            "active false is chosen but not in effect for the player yet."
+            "active false, or marked not active, is chosen but not in effect for the player "
+            "yet."
         ),
         "strength": (
             "strength.current is the player's own Ideological Strength, from 0 to 1,000. "

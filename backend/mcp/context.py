@@ -107,7 +107,16 @@ FOCUS_SECTIONS = {
     "chronicle": ["situation", "identity", "diplomacy", "military", "territory", "endgame"],
     "crisis": ["endgame", "military", "diplomacy", "fallen_empires", "defense"],
     "nomad": ["nomad", "economy", "military", "situation", "territory"],
-    "ideology": ["ideology", "progression", "diplomacy", "situation", "leadership"],
+    # "Should I declare an ideology war?" is about fleets too.
+    "ideology": [
+        "ideology",
+        "military",
+        "defense",
+        "progression",
+        "diplomacy",
+        "situation",
+        "leadership",
+    ],
     "general": [
         "situation",
         "economy",
@@ -193,6 +202,7 @@ DISPLAY_ID_PREFIXES = (
     "auth_",
     "origin_",
     "tradition_",
+    "tenet_",
     "tr_",
     "ap_",
     "trait_",
@@ -2214,7 +2224,39 @@ def _compact_briefing_section(section: str, value: Any, **limits: Any) -> Any:
         return _player_facing_model_context(value)
     if section in {"meta", "identity"}:
         return deepcopy(value)
+    if section == "ideology":
+        value = _flat_ideology(value)
     return _compact_value(value, section=section, **limits)
+
+
+def _flat_ideology(value: Any) -> Any:
+    """Write Tenets and Envoy targets as text: as dicts they sit below the depth limit."""
+    if not isinstance(value, dict):
+        return value
+    ideology = deepcopy(value)
+    others = ideology.get("other_ideologies")
+    for entry in [ideology.get("followed"), *(others if isinstance(others, list) else [])]:
+        if isinstance(entry, dict) and isinstance(entry.get("tenets"), list):
+            entry["tenets"] = ", ".join(
+                _tenet_text(tenet) for tenet in entry["tenets"] if isinstance(tenet, dict)
+            )
+    envoys = ideology.get("cultural_envoys")
+    ships = envoys.get("ships") if isinstance(envoys, dict) else None
+    for ship in ships if isinstance(ships, list) else []:
+        target = ship.get("target") if isinstance(ship, dict) else None
+        if isinstance(target, dict):
+            colony, empire = target.get("colony"), target.get("empire")
+            ship["target"] = f"{colony} ({empire})" if colony and empire else colony or empire
+    return ideology
+
+
+def _tenet_text(tenet: dict[str, Any]) -> str:
+    """Such as "Curiosity (tier 1, active)". A foreign Tenet does not say whether it is active."""
+    details = [f"tier {tenet['tier']}"] if tenet.get("tier") is not None else []
+    if "active" in tenet:
+        details.append("active" if tenet["active"] else "not active")
+    name = _display_identifier(str(tenet.get("type") or ""), "ideology", "tenets")
+    return f"{name} ({', '.join(details)})" if details else name
 
 
 def _player_facing_model_context(value: Any) -> Any:
