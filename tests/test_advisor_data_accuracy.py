@@ -38,6 +38,17 @@ def _sections() -> dict:
                     "special_project": [
                         {"id": "1", "days_left": "-1"},
                         {"id": "2", "days_left": "509"},
+                        {
+                            "id": "3",
+                            "special_project": "CRYSTALS_PROJECT",
+                            "status": "in_progress",
+                        },
+                        {
+                            "id": "4",
+                            "special_project": "CYBREX_ARCHEOLOGY_8",
+                            "status": "completed",
+                            "days_left": "100",
+                        },
                     ]
                 },
                 flags={"first_league_intro": "1", "league_world_found": "2"},
@@ -179,9 +190,18 @@ def test_defense_platforms_are_not_military_fleets():
 
 def test_a_projects_time_limit_is_not_its_completion_date(briefing):
     projects = briefing["projects"]
-    assert projects["active_projects"] == [{"id": 1}, {"id": 2, "days_until_expiry": 509}]
+    assert projects["active_projects"][:2] == [
+        {"id": 1, "started": False},
+        {"id": 2, "started": False, "days_until_expiry": 509},
+    ]
     assert projects["soonest_expiry_days"] == 509
     assert projects["precursor_progress"]["first_league"]["homeworld_found"] is True
+
+
+def test_a_finished_project_is_not_active(briefing):
+    projects = briefing["projects"]
+    assert projects["active_count"] == 3
+    assert projects["active_projects"][2] == {"id": 3, "key": "CRYSTALS_PROJECT", "started": True}
 
 
 def test_research_options_leave_out_what_is_already_queued(briefing):
