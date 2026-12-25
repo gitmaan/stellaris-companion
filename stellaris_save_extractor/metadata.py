@@ -18,6 +18,7 @@ KNOWN_MAJOR_DLCS = {
     "First Contact",
     "The Machine Age",
     "Nomads",
+    "Willpower",
     # Story Packs
     "Leviathans",
     "Synthetic Dawn",
