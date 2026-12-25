@@ -301,3 +301,41 @@ test('returning to a previously viewed history page does not replay message entr
     expect(Math.min(...opacities)).toBe(1)
   }, { backend })
 })
+
+test('always-visible surfaces do not re-blur their backdrop and scrolling pages own a layer', async () => {
+  const turns = Array.from({ length: 30 }, (_, i) => ({
+    id: `turn-${i}`, request_id: `turn-${i}`, question: `Review expedition ${i}.`,
+    answer: `## Expedition ${i}\n\n${'Review the **escort fleet** before departure. '.repeat(12)}`, created_at: 1700000000 + i, language: 'en',
+  }))
+  const backend = createMockChronicleBackend({ conversations: [{ id: 'chat', save_id: 'save-1', title: 'Expeditions', created_at: 1, updated_at: 2, turns }] })
+  await withApp(async page => {
+    const blurred = () => page.evaluate(() => Array.from(document.querySelectorAll('*'))
+      .filter(element => getComputedStyle(element).backdropFilter !== 'none').map(element => element.className))
+    const topmost = locator => locator.evaluate(element => {
+      const { x, y, width, height } = element.getBoundingClientRect()
+      return element.contains(document.elementFromPoint(x + width / 2, y + height / 2))
+    })
+    await expect(page.locator('[data-message-id="turn-29"]')).toBeVisible()
+    for (const [tab, scroller] of [['chat', '[data-chat-scroll]'], ['chronicle', '[data-chronicle-scroll]'], ['settings', '.settings-scroll']]) {
+      await page.locator(`button[aria-controls="page-${tab}"]`).click()
+      await expect(page.locator(scroller)).toHaveCSS('will-change', 'transform')
+      expect(await blurred(), tab).toEqual([])
+    }
+
+    // The scroll layer must stay below the menus and buttons that overlap it.
+    await page.locator('button[aria-controls="page-chat"]').click()
+    await page.locator('[data-chat-scroll]').evaluate(element => { element.scrollTop -= 600 })
+    const latest = page.getByRole('button', { name: en.visualQuality.jumpLatest, exact: true })
+    await expect(latest).toBeVisible()
+    expect(await topmost(latest)).toBe(true)
+    await page.locator('.chat-history-button > button').click()
+    const conversation = page.getByRole('menuitem', { name: /Expeditions/ })
+    await expect(conversation).toBeVisible()
+    expect(await topmost(conversation)).toBe(true)
+    await page.keyboard.press('Escape')
+
+    // A modal covers the app only briefly, so it keeps its blur.
+    await page.getByRole('button', { name: 'Advisor info' }).click()
+    await expect(page.locator('[data-overlay]')).toHaveCSS('backdrop-filter', 'blur(4px)')
+  }, { backend })
+})
