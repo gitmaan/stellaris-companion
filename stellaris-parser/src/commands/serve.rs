@@ -3,11 +3,10 @@
 //! Loads and parses a save file once, then responds to JSON requests via stdin/stdout.
 //! This eliminates re-parsing overhead when making multiple queries against the same save.
 
-use crate::document::{find, is_plain, Document, Node};
+use crate::document::{find, Document, Loaded, Node};
 use crate::error::{ErrorKind, SCHEMA_VERSION, TOOL_VERSION};
 use aho_corasick::AhoCorasick;
 use anyhow::{Context, Result};
-use jomini::TextTape;
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Value;
@@ -159,32 +158,6 @@ impl ErrorResponse {
             schema_version: SCHEMA_VERSION,
             tool_version: TOOL_VERSION,
             game: "stellaris",
-        }
-    }
-}
-
-/// Tokens of one save file entry. They borrow the text, and `ParsedSave` borrows them.
-struct ParsedFile<'t> {
-    tape: TextTape<'t>,
-    /// The whole document, only when its tape cannot be read directly.
-    parsed: Option<HashMap<String, Value>>,
-}
-
-impl<'t> ParsedFile<'t> {
-    fn new(data: &'t [u8]) -> std::result::Result<Self, jomini::Error> {
-        let tape = TextTape::from_slice(data)?;
-        let parsed = if is_plain(tape.tokens()) {
-            None
-        } else {
-            Some(crate::grouped::parse_document(data)?)
-        };
-        Ok(Self { tape, parsed })
-    }
-
-    fn document(&'t self) -> Document<'t> {
-        match &self.parsed {
-            Some(parsed) => Document::from_parsed(parsed),
-            None => Document::from_tape(self.tape.tokens()),
         }
     }
 }
@@ -808,23 +781,16 @@ pub fn run(path: &str) -> Result<()> {
     // Load and parse the save file once
     let (gamestate_bytes, meta_bytes) =
         crate::commands::extract::read_sav_file(path).unwrap_or_else(|e| exit_load_error(e));
-    let parsed_gamestate;
-    let gamestate = match Document::from_text(&gamestate_bytes) {
-        Some(document) => document,
-        None => {
-            parsed_gamestate = ParsedFile::new(&gamestate_bytes)
-                .with_context(|| "Failed to parse gamestate")
-                .unwrap_or_else(|e| exit_load_error(e));
-            parsed_gamestate.document()
-        }
-    };
+    let gamestate = Loaded::new(&gamestate_bytes)
+        .with_context(|| "Failed to parse gamestate")
+        .unwrap_or_else(|e| exit_load_error(e));
     let meta = meta_bytes
         .map(|bytes| crate::grouped::parse_document(&bytes))
         .transpose()
         .with_context(|| "Failed to parse meta file")
         .unwrap_or_else(|e| exit_load_error(e));
     let parsed = ParsedSave {
-        gamestate,
+        gamestate: gamestate.document(),
         gamestate_bytes: &gamestate_bytes,
         meta,
     };
@@ -1271,28 +1237,45 @@ mod tests {
         requests
     }
 
-    /// Check that a save read on demand answers like one parsed as a whole, and return
-    /// whether it is read on demand. A refused save goes to the full parser unchanged.
-    fn answers_like_full_parse(data: &[u8]) -> bool {
-        let Some(on_demand) = Document::from_text(data) else {
-            return false;
-        };
+    /// How a session holds a save after it loads.
+    #[derive(Debug, PartialEq)]
+    enum Load {
+        /// Every section is parsed on demand.
+        OnDemand,
+        /// The save, or its end, was parsed.
+        Parsed,
+        Error,
+    }
+
+    /// Check that a save answers, or fails, like one parsed as a whole.
+    fn load_like_full_parse(data: &[u8]) -> Load {
         let text = String::from_utf8_lossy(data);
-        let full = ParsedFile::new(data)
-            .unwrap_or_else(|error| panic!("accepted a save that fails with {error}: {text}"));
-        assert!(full.parsed.is_none(), "accepted unusual syntax: {text}");
-        let requests = requests_for(&full.document());
+        let (loaded, whole) = match (Loaded::new(data), Loaded::whole(data)) {
+            (Ok(loaded), Ok(whole)) => (loaded, whole),
+            (Err(actual), Err(expected)) => {
+                assert_eq!(actual.to_string(), expected.to_string(), "{text}");
+                return Load::Error;
+            }
+            (loaded, whole) => {
+                panic!("{:?} instead of {:?}: {text}", loaded.err(), whole.err())
+            }
+        };
+        let requests = requests_for(&whole.document());
         let session = |gamestate| ParsedSave {
             gamestate,
             gamestate_bytes: data,
             meta: None,
         };
-        let expected = answers(&session(full.document()), &requests);
-        let actual = answers(&session(on_demand), &requests);
+        let expected = answers(&session(whole.document()), &requests);
+        let actual = answers(&session(loaded.document()), &requests);
         for ((request, expected), actual) in requests.iter().zip(&expected).zip(&actual) {
             assert_eq!(expected, actual, "{request} on {text}");
         }
-        true
+        if loaded.is_on_demand() {
+            Load::OnDemand
+        } else {
+            Load::Parsed
+        }
     }
 
     const REGULAR_SAVES: &[&[u8]] = &[
@@ -1323,90 +1306,162 @@ intel={ { 14 { intel=10 stale={ } } } { 3 { intel=2 } } }
         "a={ name=\"Fédération 星海共同体\" clé=é }".as_bytes(),
         b"a={ b=\"# not a comment = { \" c=\"x\ny\" }",
         b"a={ hidden:trigger=x|y%z a.b=c/d-e 'f'=$g$ }",
+        // Forms known from the game's saves
+        b"nebula={ name=\"N1\" radius=30 } nebula={ name=\"N2\" } a=1 nebula={ name=\"N3\" }",
+        b"flags={ met_country@16777216=62808000 a_b.c-d=62808024 } x={ @y=1 b={ @z 2 } }",
+        b"date=\"-1.01.01\" a={ start=-1.01.01 b=\"-2500.12.30\" n=-9223372036854775808 }",
+        b"\"a b\"={ \"\"=1 \"\"={ \"c\"=2 } } \"\"=x",
+        b"a={ name=\"The \\\"Great\\\" { Empire = \" b=\"C:\\\\\" }",
+        b"a={ b=c?d e=f;g h=i\"j\"k l=\\m }",
     ];
 
-    const IRREGULAR_SAVES: &[&[u8]] = &[
-        // Damaged
-        b"a={ b=1",
-        b"a={ b={ c=1 }",
-        b"a={ b=\"x } c=1",
-        b"a=\"x\\\"",
-        b"a={ b=1 } } c=1",
-        b"a={ b= }",
-        b"a={ b=1 ] c=2",
-        b"a",
-        b"a=",
-        b"=a",
-        b"{ a=1 }",
-        b"a={ b=1 }\0\0\0",
-        // Lists that turn into blocks and the reverse
+    /// Values that only the full parser can read, each in one section.
+    const IRREGULAR_SECTIONS: &[&[u8]] = &[
+        // Lists and blocks with parts of the other
         b"z={ a=1 2 3 }",
-        b"z={ 1 2 a=3 }",
         b"z={ {} a=1 }",
-        b"z={ { b=1 } a=1 }",
-        b"a=1 2 b=3",
+        b"z={ { a=1 } {} 2 b }  y={ 1={ a=1 } 2={ a={ b=2 } 3 } 4={ c={ d=4 5 } } }",
+        // Fields without a key or value, seen in the game's saves
+        b"country={ 0={ flags={ =64218240 } a=1 } 1={ flags={ a=1 =64218240 } } }",
+        b"a={ { key=subject value=c } { key= value=c } }",
+        // Unescaped quotes in a name
+        b"country={ 0={ name=\"\"X\"\" } 1={ name=\"X\" Y\" } 2={ a=\"b\" } }",
         // Headers and empty blocks between fields
-        b"a=rgb { 1 2 3 }",
-        b"a={ b=hsv { 1 2 } }",
-        b"a=b {} c=1",
+        b"a={ b=hsv { 1 2 } 1={ color=rgb { 1 2 3 } c=1 } 2={ rgb { c=1 } } }",
         b"a={ b=1 {} c=2 }",
-        // Operators, comments, variables and other script syntax
-        b"a={ b>1 c<=2 d!=3 e?=4 f==5 }",
-        b"a=!b",
+        b"a={ {} b=1 } a={ 0={ {} {} c=1 } }",
+        // Operators, comments and other script syntax
+        b"a={ b>1 c<=2 e?=4 f==5 }",
+        b"a={ 0={ b<1 } 1={ c=1 } }",
+        b"a={ # }\n b=1 }",
+        b"a={ # \"\n 0={ b=1 # {\r\n c=2 } }",
+        b"a={ b=1; c=2 ;\"d\"=3 ; }",
+    ];
+
+    /// Saves where the end of a section is not certain.
+    const UNCERTAIN_SAVES: &[&[u8]] = &[
+        b"a=1 2 b=3",
+        b"a=rgb { 1 2 3 }",
+        b"a=1 nebula={ b=1 } nebula=rgb { 1 2 3 } c=1",
+        b"a=b {} c=1",
+        b"a={ b=1 } } c=1",
+        b"a={ b=1 }\n;\n",
+        b"a={ b=1 } {} c=2",
+        b"a={ b={ c=1 }",
         b"a==b",
         b"a{ b=1 }",
         b"# comment\na=1",
-        b"a={ # }\n b=1 }",
         b"a=1#}",
         b"@x=1 a=@x b=@[ x + 1 ]",
         b"a={ [[skill] b=1 ] }",
+        b"a={ b=x!yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy }",
+        b"a={ b=x!y c!=1 }",
+        b"a={ b=x\x0by\x0c }",
         b"a=1;b=2;",
-        b"a=b\"c d\"",
-        b"a=b\\c",
+        b"a",
+        b"=a",
+        b"a=!b",
         b"a=b\x0bc=d",
-        // Byte order marks
+        b"a={ b=1 }\0\0\0",
+        b"a=b\"c d\"",
         b"\xef\xbb\xbfa=1",
-        b"a={ \xef\xbb\xbf=1 }",
-        b"a={ \xef\xbb\xbfb=1 }",
+        b"\xef\xbb\xbf=1",
+        b"a={ b=1 } \xef\xbb\xbfc=1",
+        b"a={ \xef\xbb\xbfb=1 c={ \xef\xbb\xbf 2 } }",
+        b"a={ b=1 ] c=2",
+    ];
+
+    /// Saves that the full parser refuses.
+    const DAMAGED_SAVES: &[&[u8]] = &[
+        b"a={ b=1 c={",
+        b"a={ b=\"x } c=1",
+        b"a=\"x\\\"",
+        b"a={ b= }",
+        b"a={ b=1 \"c\" {} d={ e= } }",
+        b"a={ \"b\"=\"c\" { d=1 } }",
+        b"a=",
+        b"{ a=1 }",
+        // A field after other content of a list
+        b"z={ 1 2 a=3 }",
+        b"z={ { b=1 } a=1 }",
+        b"country={ 0={ flags={ a=1 =64218240 b=2 } } }",
+        b"species_db={ 174={ name=x } =175 176={ name=y } }",
+        b"a={ b={ c=1 }= 100000 d=100000 }",
+        b"country={ 0={ name=\"The \"Great\" Empire\" a=1 } }",
+        b"a={ g ?= 5 }",
     ];
 
     #[test]
     fn regular_saves_are_read_on_demand_with_the_same_answers() {
         for data in REGULAR_SAVES {
+            let text = String::from_utf8_lossy(data);
             assert!(
-                answers_like_full_parse(data),
-                "{}",
-                String::from_utf8_lossy(data)
+                crate::scan::fields(data).0.iter().all(|f| f.plain),
+                "{text}"
             );
+            assert_eq!(load_like_full_parse(data), Load::OnDemand, "{text}");
+        }
+    }
+
+    /// The text alone, and before, between and after regular sections.
+    fn places(data: &[u8]) -> [Vec<u8>; 4] {
+        let section = b"\ncountry={ 0={ name=\"x\" } }\n";
+        [
+            data.to_vec(),
+            [data, section].concat(),
+            [section, data].concat(),
+            [section, data, section].concat(),
+        ]
+    }
+
+    #[test]
+    fn irregular_sections_do_not_stop_reading_on_demand() {
+        for data in IRREGULAR_SECTIONS {
+            for data in places(data) {
+                let text = String::from_utf8_lossy(&data);
+                assert!(
+                    crate::scan::fields(&data).0.iter().any(|f| !f.plain),
+                    "{text}"
+                );
+                assert_eq!(load_like_full_parse(&data), Load::OnDemand, "{text}");
+            }
         }
     }
 
     #[test]
-    fn irregular_saves_are_parsed_as_a_whole() {
-        for data in IRREGULAR_SAVES {
-            // Also when the irregular part is in a section that nobody asks for.
-            let last = [b"country={ 0={ name=\"x\" } }\n", *data].concat();
-            for data in [data, last.as_slice()] {
-                assert!(
-                    Document::from_text(data).is_none(),
-                    "{}",
-                    String::from_utf8_lossy(data)
-                );
+    fn saves_with_uncertain_sections_have_the_same_answers_or_error() {
+        for data in UNCERTAIN_SAVES {
+            for data in places(data) {
+                let text = String::from_utf8_lossy(&data);
+                assert_ne!(load_like_full_parse(&data), Load::OnDemand, "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn sections_before_an_uncertain_one_stay_on_demand() {
+        let (sections, rest) = crate::scan::fields(b"a={ 1 } b=2 c=rgb { 3 } d=4");
+        assert_eq!(sections.len(), 2);
+        assert_eq!(rest, b"c=rgb { 3 } d=4");
+    }
+
+    #[test]
+    fn damaged_saves_have_the_same_error() {
+        for data in DAMAGED_SAVES {
+            let after = [b"country={ 0={ name=\"x\" } }\n", *data].concat();
+            for data in [data, after.as_slice()] {
+                let text = String::from_utf8_lossy(data);
+                assert_eq!(load_like_full_parse(data), Load::Error, "{text}");
             }
         }
     }
 
     #[test]
     fn truncated_saves_have_the_same_answers_or_error() {
-        for data in REGULAR_SAVES {
+        for data in [REGULAR_SAVES, IRREGULAR_SECTIONS, UNCERTAIN_SAVES].concat() {
             for end in 0..data.len() {
-                answers_like_full_parse(&data[..end]);
+                load_like_full_parse(&data[..end]);
             }
-        }
-        // Cut inside a section, always the full parser's decision.
-        let save = b"country={ 0={ name=\"x\" } }";
-        for end in 1..save.len() {
-            assert!(!answers_like_full_parse(&save[..end]));
         }
     }
 
@@ -1481,8 +1536,9 @@ intel={ { 14 { intel=10 stale={ } } } { 3 { intel=2 } } }
     fn random_saves_have_the_same_answers_or_error() {
         let mut random = Random(0x5eed_1234_5678_9abc);
         let mut on_demand = 0;
-        let mut full = 0;
-        for _ in 0..500 {
+        let mut parsed = 0;
+        let mut errors = 0;
+        for _ in 0..1000 {
             let mut save = Vec::new();
             for section in [&b"country"[..], b"a", b"country", b"fleet"] {
                 save.extend(section);
@@ -1490,7 +1546,7 @@ intel={ { 14 { intel=10 stale={ } } } { 3 { intel=2 } } }
                 random.value(&mut save, 4);
                 random.space(&mut save);
             }
-            assert!(answers_like_full_parse(&save));
+            assert_eq!(load_like_full_parse(&save), Load::OnDemand);
 
             // Damage it in up to three places.
             for _ in 0..=random.below(3) {
@@ -1517,17 +1573,26 @@ intel={ { 14 { intel=10 stale={ } } } { 3 { intel=2 } } }
                     b"a",
                     b" {} ",
                     b"a=",
+                    b" 1 ",
+                    b" =1 ",
+                    b"#}\n",
+                    b" rgb { 1 } ",
+                    b"\"\"",
+                    b" a=1 2 ",
                 ]);
                 let removed = random.below(3).min(save.len() - at);
                 save.splice(at..at + removed, bytes.iter().copied());
             }
-            if answers_like_full_parse(&save) {
-                on_demand += 1;
-            } else {
-                full += 1;
+            match load_like_full_parse(&save) {
+                Load::OnDemand => on_demand += 1,
+                Load::Parsed => parsed += 1,
+                Load::Error => errors += 1,
             }
         }
-        // Both paths were exercised after the damage.
-        assert!(on_demand > 30 && full > 100, "{on_demand} {full}");
+        // Every path was exercised after the damage.
+        assert!(
+            on_demand > 200 && parsed > 100 && errors > 50,
+            "{on_demand} {parsed} {errors}"
+        );
     }
 }

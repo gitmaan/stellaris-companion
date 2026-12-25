@@ -11,7 +11,7 @@ This document describes the `stellaris-parser` Rust binary interface used by the
 
 The Python backend primarily uses **session mode** to avoid re-parsing overhead.
 
-A session checks the whole save when it loads but parses a section only when a request needs it. A save with syntax that the game does not normally write (operators, comments, headers, damaged text) is parsed as a whole when it loads. The responses and errors are the same either way.
+A session checks the whole save when it loads but parses a section only when a request needs it. A section with syntax that the game does not normally write (operators, comments, headers, mixed lists) is parsed once when the save loads, to find errors, and again on request. If it is not certain where a section ends, the save is parsed from that section on. The responses and errors are the same either way.
 
 ## CLI commands
 

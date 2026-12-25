@@ -110,6 +110,24 @@ fn a_damaged_section_fails_the_load_even_if_it_is_not_requested() {
 }
 
 #[test]
+fn an_irregular_section_loads_with_the_same_answer() {
+    let stored = CompressionMethod::Stored;
+    for (index, irregular) in [
+        &b"country={ 2={ flags={ =64218240 } color=rgb { 1 2 3 } } }"[..],
+        b"war={ 1={ a=1 2 } }",
+        b"war=rgb { 1 2 3 }",
+        b"# comment",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let content = save(&[GAMESTATE, irregular, b"\nend=1"].concat(), stored);
+        let file = SaveFile::new(&format!("irregular_{index}"), &content);
+        assert!(!file.fails_like_full_parse());
+    }
+}
+
+#[test]
 fn truncated_gamestates_load_or_fail_like_the_full_parse() {
     let failures = (0..GAMESTATE.len())
         .step_by(5)
