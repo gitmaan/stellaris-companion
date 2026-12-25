@@ -1072,7 +1072,8 @@ function setUiScaleFromShortcut(scale) {
  * plain electron-store for non-secrets.
  * @returns {Object} Settings with masked secrets
  */
-function getSettings() {
+async function getSettings() {
+  await secretStorage.refresh()
   const googleApiKey = getSecret(SECRET_STORE_KEYS.googleApiKey)
   const openRouterApiKey = getSecret(SECRET_STORE_KEYS.openRouterApiKey)
   const deepSeekApiKey = getSecret(SECRET_STORE_KEYS.deepSeekApiKey)
@@ -1181,17 +1182,12 @@ function getSettings() {
  * Get the actual (unmasked) secrets for internal use.
  * @returns {Object} Settings with actual secret values
  */
-function getSettingsWithSecrets() {
-  const secretStorageStatus = secretStorage.getStatus()
+async function getSettingsWithSecrets() {
+  await secretStorage.refresh()
   const googleApiKey = getSecret(SECRET_STORE_KEYS.googleApiKey) || ''
   const openRouterApiKey = getSecret(SECRET_STORE_KEYS.openRouterApiKey) || ''
   const deepSeekApiKey = getSecret(SECRET_STORE_KEYS.deepSeekApiKey) || ''
   const customProviderApiKey = getSecret(SECRET_STORE_KEYS.customProviderApiKey) || ''
-  if (!secretStorageStatus.persistentEncryptionAvailable) {
-    // Remove a legacy publisher key from unprotected disk storage, retaining it
-    // only for this process. Publishing remains disabled until storage is safe.
-    getSecret(SECRET_STORE_KEYS.chroniclePublisherSecret)
-  }
   const discordToken = getSecret(SECRET_STORE_KEYS.discordToken) || ''
   const saveDir = store.get('saveDir', '')
   const playerName = store.get('playerName', '')
@@ -1264,7 +1260,7 @@ function getSettingsWithSecrets() {
  * @param {Object} settings - Settings to save
  * @returns {Object} Result with success status
  */
-function saveSettings(settings) {
+async function saveSettings(settings) {
   const prevProvider = normalizeAdvisorProvider(
     store.get('advisorProvider', DEFAULT_ADVISOR_PROVIDER),
   )
@@ -1398,6 +1394,7 @@ function saveSettings(settings) {
     })
   }
 
+  await secretStorage.flush()
   return { success: true }
 }
 
@@ -2437,6 +2434,8 @@ app.whenReady().then(async () => {
   // Use existing token from env (dev/external mode) or generate new one (production)
   const allowExternalBackend = IS_DEV || Boolean(process.env.STELLARIS_API_TOKEN)
   authToken = process.env.STELLARIS_API_TOKEN || generateAuthToken()
+  // Everything below reads saved credentials from the decrypted copy.
+  await secretStorage.refresh()
   await chatgptBridge.start()
   phaseStart = logTiming('Auth token configured', phaseStart)
 
@@ -2595,7 +2594,7 @@ app.on('before-quit', (event) => {
 
   // Ensure backend shutdown completes (esp. on Windows) before the app exits.
   Promise.race([
-    stopPythonBackend(),
+    Promise.all([stopPythonBackend(), secretStorage.flush()]),
     new Promise((resolve) => setTimeout(resolve, 3000)),
   ]).finally(() => app.exit(0))
 })
