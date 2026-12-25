@@ -178,7 +178,7 @@ def test_model_briefing_names_technologies_without_touching_the_source() -> None
         "tech_cryostasis_1": ["Seedling Incubation"],
     }
     assert "treat both as the same" in naming["variant_rule"]
-    assert "Cygnus v4.5.3" in naming["names_source"]
+    assert "Corona Borealis v4.6.2" in naming["names_source"]
     assert "catalog_note" not in naming
 
 

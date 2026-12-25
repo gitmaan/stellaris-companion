@@ -6,12 +6,14 @@ import json
 import threading
 from contextlib import closing
 from copy import deepcopy
+from datetime import datetime, timedelta, timezone
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 
 from backend.api import server
+from backend.core import chronicle
 from backend.core.advisor_providers import (
     AdvisorGenerationResult,
     AdvisorProviderConfig,
@@ -69,14 +71,16 @@ def snapshot(
     return ident
 
 
-def event(db, session, snapshot_id, date, summary="A recorded development"):
+def event(
+    db, session, snapshot_id, date, summary="A recorded development", event_type="tech_completed"
+):
     db.insert_events(
         session_id=session,
         captured_at=float(snapshot_id),
         game_date=date,
         events=[
             {
-                "event_type": "tech_completed",
+                "event_type": event_type,
                 "summary": summary,
                 "data": {"to_snapshot_id": snapshot_id},
             }
@@ -522,6 +526,204 @@ def test_truncated_refresh_never_replaces_a_complete_chronicle(campaign):
         generator.generate_chronicle(session, force_refresh=True)
     assert len(requests) == 3  # One successful generation, then two bounded attempts.
     assert db.get_cached_chronicle_for_save(SAVE) == before
+
+
+class ScriptedProvider:
+    """Record each provider call and run an optional hook before answering it."""
+
+    def __init__(self, before=None):
+        self.calls = []
+        self.prompts = []
+        self.before = before or (lambda number: None)
+
+    def generate(self, *, user_prompt, response_schema, **kwargs):
+        self.calls.append(response_schema.__name__)
+        self.prompts.append(user_prompt)
+        self.before(len(self.calls))
+        return fake_structured(contents=user_prompt, response_schema=response_schema)[1]
+
+
+def fail_on(position):
+    def before(number):
+        if number == position:
+            raise AdvisorProviderError("Try later", code="PROVIDER_UNAVAILABLE", status_code=503)
+
+    return before
+
+
+def add_two_due_chapters(db, session):
+    for date in ("2205.01.01", "2220.01.01", "2235.01.01", "2239.01.01"):
+        event(db, session, snapshot(db, session, date), date, f"Development of {date}")
+
+
+def stored_archive(db):
+    """Return the stored archive without values that differ between any two runs."""
+
+    def stable(value):
+        if isinstance(value, dict):
+            volatile = {"revision_id", "generated_at", "content_generated_at"}
+            return {k: stable(v) for k, v in value.items() if k not in volatile}
+        return [stable(v) for v in value] if isinstance(value, list) else value
+
+    row = db.get_cached_chronicle_for_save(SAVE)
+    if not row:
+        return None
+    return stable(json.loads(row["chapters_json"])), row["chronicle_text"], row["event_count"]
+
+
+ALL_CALLS = ["ChapterOutput", "ChapterOutput", "CurrentEraOutput"]
+
+
+@pytest.mark.parametrize("position", [1, 2, 3])
+def test_provider_failure_keeps_finished_chapters_and_retry_continues(campaign, tmp_path, position):
+    db, session, _, _ = campaign
+    add_two_due_chapters(db, session)
+    untouched = GameDatabase(tmp_path / "untouched.db")
+    db._conn.backup(untouched._conn)
+    complete = ScriptedProvider()
+    expected = ChronicleGenerator(untouched, provider_generator=complete).generate_chronicle(
+        session
+    )
+    assert complete.calls == ALL_CALLS
+
+    failing = ScriptedProvider(fail_on(position))
+    with pytest.raises(AdvisorProviderError) as failure:
+        ChronicleGenerator(db, provider_generator=failing).generate_chronicle(session)
+    assert failure.value.status_code == 503
+    kept = cached_chronicle_response(db.get_cached_chronicle_for_save(SAVE))
+    assert [chapter["number"] for chapter in kept["chapters"]] == list(range(1, position))
+    assert kept["current_era"] is None
+    if kept["chapters"]:
+        assert kept["coverage_date"] == kept["chapters"][-1]["end_date"]
+
+    retry = ScriptedProvider()
+    result = ChronicleGenerator(db, provider_generator=retry).generate_chronicle(session)
+    assert retry.prompts == complete.prompts[position - 1 :]
+    assert result.keys() == expected.keys()
+    assert (result["pending_chapters"], result["message"]) == (0, None)
+    assert stored_archive(db) == stored_archive(untouched)
+    untouched.close()
+
+
+@pytest.mark.parametrize("chapter_only", [False, True])
+def test_failure_after_a_reset_keeps_the_undo(campaign, chapter_only):
+    db, session, _, _ = campaign
+    add_two_due_chapters(db, session)
+    ChronicleGenerator(db, provider_generator=ScriptedProvider()).generate_chronicle(session)
+    before = stored_archive(db)
+
+    def reset():
+        db.reset_chronicle(SAVE)
+        db.set_chronicle_sync_state(
+            save_id=SAVE,
+            pending_chapters=0,
+            interval_seconds=60,
+            updated_at="2000-01-01T00:00:00+00:00",
+            next_allowed_at="2000-01-01T00:01:00+00:00",
+        )
+
+    reset()
+    with pytest.raises(AdvisorProviderError):
+        ChronicleGenerator(db, provider_generator=ScriptedProvider(fail_on(2))).generate_chronicle(
+            session, chapter_only=chapter_only
+        )
+    assert db.undo_chronicle_reset(SAVE)
+    assert stored_archive(db) == before
+
+    # Chapters are still stored when nothing fails, also without a new current era.
+    reset()
+    result = ChronicleGenerator(db, provider_generator=ScriptedProvider()).generate_chronicle(
+        session, chapter_only=chapter_only
+    )
+    assert [chapter["number"] for chapter in result["chapters"]] == [1, 2]
+    assert stored_archive(db)[0]["chapters"] == before[0]["chapters"]
+
+
+def test_dropped_connection_in_background_run_keeps_finished_chapter_and_old_era(campaign):
+    db, session, _, _ = campaign
+    era = ChronicleGenerator(db, provider_generator=ScriptedProvider()).generate_chronicle(session)
+    add_two_due_chapters(db, session)
+    db.set_chronicle_sync_state(
+        save_id=SAVE,
+        pending_chapters=0,
+        interval_seconds=60,
+        updated_at="2000-01-01T00:00:00+00:00",
+        next_allowed_at="2000-01-01T00:01:00+00:00",
+    )
+    chapter = json.dumps(
+        {
+            "title": "First",
+            "epigraph": "",
+            "summary": "Recorded.",
+            "sections": [{"type": "prose", "text": "Kept prose."}],
+        }
+    )
+    requests = []
+
+    def handle(request):
+        requests.append(request)
+        if len(requests) > 1:
+            raise httpx.RemoteProtocolError("Server disconnected", request=request)
+        return httpx.Response(
+            200, json={"choices": [{"message": {"content": chapter}, "finish_reason": "stop"}]}
+        )
+
+    provider = OpenAICompatibleAdvisorGenerator(
+        config=AdvisorProviderConfig(
+            provider="custom", model="test", base_url="http://127.0.0.1:1234/v1"
+        ),
+        client=httpx.Client(transport=httpx.MockTransport(handle)),
+    )
+    with pytest.raises(AdvisorProviderError):
+        ChronicleGenerator(db, provider_generator=provider).generate_chronicle(
+            session, chapter_only=True
+        )
+    kept = cached_chronicle_response(db.get_cached_chronicle_for_save(SAVE))
+    assert [item["narrative"] for item in kept["chapters"]] == ["Kept prose."]
+    assert kept["current_era"] == era["current_era"]
+
+    retry = ScriptedProvider()
+    result = ChronicleGenerator(db, provider_generator=retry).generate_chronicle(
+        session, chapter_only=True
+    )
+    assert retry.calls == ["ChapterOutput"]
+    assert [item["number"] for item in result["chapters"]] == [1, 2]
+
+
+@pytest.mark.parametrize("operation", ["edit", "reset", "trash"])
+def test_change_between_chapters_wins_over_the_rest_of_the_request(campaign, operation):
+    db, session, _, _ = campaign
+    add_two_due_chapters(db, session)
+
+    def change(number):
+        if number != 2:
+            return
+        current = cached_chronicle_response(db.get_cached_chronicle_for_save(SAVE))
+        if operation == "edit":
+            db.edit_chronicle_chapter(
+                save_id=SAVE,
+                chapter_number=1,
+                language="en",
+                expected_revision=current["chronicle_revision"],
+                narrative="My wording.",
+            )
+        elif operation == "reset":
+            db.reset_chronicle(SAVE)
+        else:
+            db.trash_playthrough(SAVE)
+
+    provider = ScriptedProvider(change)
+    with pytest.raises(ChronicleConflict):
+        ChronicleGenerator(db, provider_generator=provider).generate_chronicle(session)
+    assert provider.calls == ALL_CALLS[:2]
+    kept = cached_chronicle_response(db.get_cached_chronicle_for_save(SAVE))["chapters"]
+    if operation == "edit":
+        assert [chapter["narrative"] for chapter in kept] == ["My wording."]
+        assert kept[0]["manual_edit_locked"] and kept[0]["can_undo"]
+    elif operation == "reset":
+        assert kept == []
+    else:
+        assert len(kept) == 1
 
 
 def test_generation_captures_exact_source_before_late_ingestion(campaign, monkeypatch):
@@ -1238,3 +1440,144 @@ def test_native_edit_preserves_multiline_text_without_duplicate_epigraph(campaig
         )
     )
     assert undone["chapters"][0]["epigraph"] == "A recorded opening"
+
+
+class PassiveReader:
+    """An open Chronicle page on a controllable clock, one instance per backend process."""
+
+    def __init__(self, campaign, monkeypatch):
+        self.db, self.session, first, latest = campaign
+        self.monkeypatch = monkeypatch
+        self.now = datetime(2026, 1, 1, 12, tzinfo=timezone.utc)
+        self.calls = []
+        self.error = None
+        reader = self
+
+        class Clock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return reader.now.astimezone(tz)
+
+        monkeypatch.setattr(chronicle, "datetime", Clock)
+        seed(self.db, self.session, first, latest)
+        self.start_backend()
+        self.saves = 0
+        self.save()
+        self.request("balanced")
+        assert self.calls == ["CurrentEraOutput"]
+
+    def start_backend(self):
+        self.generator = ChronicleGenerator(self.db)
+        self.monkeypatch.setattr(self.generator, "_generate_structured_content", self.generate)
+
+    def generate(self, **kwargs):
+        if self.error:
+            raise self.error
+        self.calls.append(kwargs["response_schema"].__name__)
+        return fake_structured(**kwargs)
+
+    def save(self, date=None):
+        self.saves += 1
+        date = date or f"2204.{self.saves + 1:02d}.01"
+        ident = snapshot(self.db, self.session, date)
+        for index in range(3):
+            event(self.db, self.session, ident, date, f"Development {self.saves}.{index}")
+
+    def request(self, mode="passive", *, after=0, **options):
+        """Return the response and how many AI calls it made."""
+        self.now += timedelta(seconds=after)
+        before = len(self.calls)
+        response = self.generator.generate_chronicle(self.session, refresh_mode=mode, **options)
+        return response, len(self.calls) - before
+
+
+@pytest.fixture
+def reader(campaign, monkeypatch):
+    return PassiveReader(campaign, monkeypatch)
+
+
+def test_open_reader_rewrites_the_current_era_once_per_interval(reader):
+    reader.save()
+    held, calls = reader.request(after=60)
+    assert calls == 0
+    assert held["era_refresh_after_ms"] == 9 * 60 * 1000
+    assert held["current_era"]["coverage_date"] == "2204.02.01"
+
+    # The wait survives a backend restart, because it follows the stored text.
+    reader.start_backend()
+    held, calls = reader.request(after=539)
+    assert (calls, held["era_refresh_after_ms"]) == (0, 1000)
+
+    written, calls = reader.request(after=1)
+    assert calls == 1
+    assert "era_refresh_after_ms" not in written
+    assert written["current_era"]["coverage_date"] == "2204.03.01"
+
+
+@pytest.mark.parametrize("major", ["crisis_started", "war_ended", "fallen_empire_awakened"])
+def test_a_major_event_does_not_wait_while_the_reader_is_open(reader, major):
+    reader.save()
+    assert reader.request(after=60)[1] == 0
+    ident = snapshot(reader.db, reader.session, "2204.04.01")
+    event(reader.db, reader.session, ident, "2204.04.01", "Something big", event_type=major)
+    written, calls = reader.request(after=1)
+    assert calls == 1
+    assert "era_refresh_after_ms" not in written
+    assert written["current_era"]["coverage_date"] == "2204.04.01"
+
+
+def test_open_reader_without_new_events_has_nothing_to_wait_for(reader):
+    response, calls = reader.request(after=60)
+    assert calls == 0
+    assert "era_refresh_after_ms" not in response
+
+
+@pytest.mark.parametrize(
+    "mode,options", [("balanced", {}), ("enhanced", {}), ("manual", {"force_refresh": True})]
+)
+def test_explicit_and_enhanced_refreshes_do_not_wait(reader, mode, options):
+    reader.save()
+    assert reader.request(after=1)[1] == 0
+    response, calls = reader.request(mode, after=1, **options)
+    assert calls == 1
+    assert "era_refresh_after_ms" not in response
+
+
+def test_clock_that_goes_back_does_not_extend_the_wait(reader):
+    reader.save()
+    assert reader.request(after=-24 * 3600)[1] == 1
+    reader.save()
+    assert reader.request(after=60)[1] == 0
+
+
+def test_failed_era_call_does_not_start_a_wait(reader):
+    reader.save()
+    reader.error = AdvisorProviderError("Unavailable", code="PROVIDER_UNAVAILABLE")
+    with pytest.raises(AdvisorProviderError):
+        reader.request(after=600)
+    reader.error = None
+    response, calls = reader.request(after=1)
+    assert calls == 1
+    assert response["current_era"]["coverage_date"] == "2204.03.01"
+
+
+def test_due_chapter_is_written_during_the_wait(reader):
+    reader.save("2234.01.01")
+    reader.save("2234.09.01")
+    response, calls = reader.request(after=60)
+    assert len(response["chapters"]) == 3
+    assert reader.calls[-calls:] == ["ChapterOutput", "CurrentEraOutput"]
+    assert "era_refresh_after_ms" not in response
+
+
+def test_locked_era_neither_waits_nor_changes(reader):
+    data = json.loads(reader.db.get_cached_chronicle_for_save(SAVE)["chapters_json"])
+    revision = chronicle_revision(load_chapters_data(reader.db.get_cached_chronicle_for_save(SAVE)))
+    data["current_era_cache"]["current_era"].update(manual_edit_locked=True, narrative="Mine.")
+    prepared_commit(reader.db, reader.session, data, revision)
+    reader.save()
+    for after in (60, 600):
+        response, calls = reader.request(after=after)
+        assert calls == 0
+        assert response["current_era"]["narrative"] == "Mine."
+        assert "era_refresh_after_ms" not in response

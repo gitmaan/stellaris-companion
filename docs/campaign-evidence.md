@@ -41,7 +41,8 @@ A save records things by internal ID, and the name on screen is often nothing li
    text files the way the game loads them. That gives the names for the installed
    version, in the language the player plays in, including their mods. Parsed name maps
    are cached in the local OS user cache directory (invalidated automatically when
-   localisation file timestamps, sizes, language, version, or enabled mods change; set
+   localisation file timestamps, sizes, language, version, enabled mods, or the app itself
+   change, or the cache file is damaged; set
    `STELLARIS_GAME_NAMES_CACHE_DIR=""` to disable disk caching). Changes to the installed
    version, language, or enabled mods are rechecked within a minute, and localisation
    file fingerprints are verified whenever a name map is loaded.
@@ -84,7 +85,7 @@ MCP clients get the readable form of each ID as before.
 `stellaris_companion/identity_catalog.json` maps every authority, civic, origin, and
 ethic ID defined in the shipped game files to its English display name. It is generated
 by `scripts/generate_identity_catalog.py --game-dir <Stellaris install>` and records the
-source game version (currently Cygnus 4.5.3). It includes non-playable entries (fallen
+source game version (currently Corona Borealis 4.6.2). It includes non-playable entries (fallen
 empire, enclave, nomadic, pre-FTL) and `swap_type` display variants such as Terravore,
 because names say what an ID is called, not whether a player may pick it. IDs without
 an English name in that version, modded IDs, and IDs added after it (until the
@@ -140,10 +141,15 @@ It excludes extra request and reasoning fees, stores the checked ID, and sets
 Chronicle updates to manual. Failure leaves the previous settings in place.
 Choosing a paid model requires a separate selection and confirmation.
 
-Catalogs are cached per configured generator for one hour. A failed refresh retries
+Catalogs are cached per configured generator for one hour. The first question
+that needs one waits for it. A question that finds an expired catalog uses it and refreshes
+it in the background, so the next question sees new releases. If the provider no longer has
+the chosen model, that question waits up to three seconds for the refresh and uses its
+second generation call on the new choice. A failed refresh retries
 after one minute and can reuse previously observed, still-eligible entries. OpenRouter
 fails with an actionable error if no model in the selected family can be resolved.
-Native Gemini retains its shipped stable fallback IDs during a cold catalog outage.
+Native Gemini retains its shipped stable fallback IDs during a cold catalog outage. After
+the first failure it uses them at once while later attempts run in the background.
 A successful catalog with no eligible models fails instead of guessing a replacement.
 
 Known naming patterns exclude previews, experiments, batch/free variants, expired
