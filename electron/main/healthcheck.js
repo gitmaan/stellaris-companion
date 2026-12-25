@@ -8,8 +8,6 @@ function createHealthCheckManager({
   onStatusPayload,
   updateTrayMenu,
   intervalMs,
-  // Used while the backend answers. A failed check waits the longer interval.
-  connectedIntervalMs = intervalMs,
   // Used while a save is loading, so the new briefing shows as soon as it is ready.
   loadingIntervalMs = intervalMs,
   failThreshold,
@@ -23,6 +21,10 @@ function createHealthCheckManager({
   let timer = null
   // Changes on every start and stop, so a check that outlives its run is dropped.
   let run = 0
+  let checking = false
+  // Set when a check is asked for while one is running, which may have read an older state.
+  let checkAgain = false
+  let perform = null
   let failCount = 0
   let isQuitting = false
   let lastSentPayloadJson = null
@@ -30,6 +32,9 @@ function createHealthCheckManager({
 
   function stop() {
     run++
+    perform = null
+    checking = false
+    checkAgain = false
     if (timer) {
       clearTimeout(timer)
       timer = null
@@ -38,6 +43,16 @@ function createHealthCheckManager({
 
   function setIsQuitting(next) {
     isQuitting = !!next
+  }
+
+  // Check without waiting for the next poll. Does nothing while stopped.
+  function checkNow() {
+    if (checking) {
+      checkAgain = true
+    } else if (perform) {
+      clearTimeout(timer)
+      perform()
+    }
   }
 
   // A direct read can observe a transient state between identical polls.
@@ -72,20 +87,20 @@ function createHealthCheckManager({
       if (currentRun === run) timer = setTimeout(perform, delayMs)
     }
 
-    const perform = async () => {
+    perform = async () => {
       if (isQuitting) {
         // Quitting can be called off, so keep the timer going without a check.
         scheduleNext(intervalMs)
         return
       }
       let nextCheckMs = intervalMs
+      checking = true
       try {
         const health = await checkBackendHealth()
         if (currentRun !== run) return
         failCount = 0
-        nextCheckMs = connectedIntervalMs
         if (LOADING_STAGES.has(health?.ingestion?.stage)) {
-          nextCheckMs = Math.min(connectedIntervalMs, loadingIntervalMs)
+          nextCheckMs = Math.min(intervalMs, loadingIntervalMs)
         }
 
         const payload = {
@@ -109,7 +124,11 @@ function createHealthCheckManager({
           publishStatus(payload)
         }
       } finally {
-        scheduleNext(nextCheckMs)
+        if (currentRun === run) {
+          checking = false
+          scheduleNext(checkAgain ? 0 : nextCheckMs)
+          checkAgain = false
+        }
         updateTrayMenu()
       }
     }
@@ -120,6 +139,7 @@ function createHealthCheckManager({
   return {
     start,
     stop,
+    checkNow,
     setIsQuitting,
     requestStatusReplay,
   }

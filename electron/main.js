@@ -273,7 +273,6 @@ const DEFAULT_BACKEND_PORT = (() => {
 })()
 const HAS_EXPLICIT_BACKEND_PORT = Boolean(process.env.STELLARIS_API_PORT)
 const HEALTH_CHECK_INTERVAL = parsePositiveIntEnv('E2E_HEALTH_CHECK_INTERVAL_MS', 5000)
-const HEALTH_CHECK_CONNECTED_INTERVAL = parsePositiveIntEnv('E2E_HEALTH_CHECK_INTERVAL_MS', 1000)
 const HEALTH_CHECK_LOADING_INTERVAL = 500
 const HEALTH_CHECK_TIMEOUT = parsePositiveIntEnv('E2E_HEALTH_CHECK_TIMEOUT_MS', 30000)
 const HEALTH_CHECK_REQUEST_TIMEOUT = parsePositiveIntEnv('E2E_HEALTH_CHECK_REQUEST_TIMEOUT_MS', 4000)
@@ -527,6 +526,7 @@ function startPythonBackend(settings) {
 
   child.stdout.on('data', (data) => {
     console.log(`[Python] ${data.toString().trim()}`)
+    if (pythonProcess === child && data.includes('STELLARIS_SAVE_DETECTED')) healthCheckManager.checkNow()
   })
 
   child.stderr.on('data', (data) => {
@@ -772,7 +772,6 @@ const healthCheckManager = createHealthCheckManager({
   },
   updateTrayMenu,
   intervalMs: HEALTH_CHECK_INTERVAL,
-  connectedIntervalMs: HEALTH_CHECK_CONNECTED_INTERVAL,
   loadingIntervalMs: HEALTH_CHECK_LOADING_INTERVAL,
   failThreshold: HEALTH_CHECK_FAIL_THRESHOLD,
 })
