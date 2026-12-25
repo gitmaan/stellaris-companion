@@ -1404,10 +1404,10 @@ function ChroniclePage({
                 onLoadChapterEvents={handleLoadChapterEvents}
                 onRefreshEra={selectedPlaythrough?.is_current && chronicleConfigured && !chronicle.story_reset_required
                   ? handleRefresh : undefined}
-                onAskEvent={selectedPlaythrough?.is_current && onPrepareEvent ? event => onPrepareEvent({
+                onAskEvent={selectedPlaythrough?.is_current && onPrepareEvent ? (event, line) => onPrepareEvent({
                   empire: empireName,
                   event: { ...event, language: chronicleLanguage },
-                  text: t('chronicle.content.eventPrompt', { date: event.game_date, event: event.summary }),
+                  text: t('chronicle.content.eventPrompt', { date: event.game_date, event: line }),
                 }) : undefined}
                 empireName={empireName}
                 chapters={chronicle.chapters}
