@@ -263,6 +263,15 @@ def gemini(handle):
     )
 
 
+def gemini_models():
+    names = [GEMINI_FLASH_MODEL, providers.GEMINI_FLASH_LITE_MODEL]
+    models = [
+        {"name": f"models/{name}", "supportedGenerationMethods": ["generateContent"]}
+        for name in names
+    ]
+    return httpx.Response(200, json={"models": models})
+
+
 def gemini_payload(text, finish=None):
     candidate = {"content": {"role": "model", "parts": [{"text": text}]}, "index": 0}
     if finish:
@@ -291,12 +300,7 @@ def test_streamed_gemini_answers_are_judged_like_plain_ones(answers):
 
         def handle(request):
             if request.method == "GET":
-                names = [GEMINI_FLASH_MODEL, providers.GEMINI_FLASH_LITE_MODEL]
-                models = [
-                    {"name": f"models/{name}", "supportedGenerationMethods": ["generateContent"]}
-                    for name in names
-                ]
-                return httpx.Response(200, json={"models": models})
+                return gemini_models()
             streamed = ":streamGenerateContent" in str(request.url)
             assert streamed is (on_text is not None)
             answer = answers[len(bodies)]
@@ -339,9 +343,12 @@ def test_streamed_gemini_answers_are_judged_like_plain_ones(answers):
 
 
 def test_gemini_endpoint_without_streaming_is_remembered():
+    clear_model_state()
     paths = []
 
     def handle(request):
+        if request.method == "GET":
+            return gemini_models()
         paths.append(request.url.path.split(":")[-1])
         if paths[-1] == "streamGenerateContent":
             error = {"code": 404, "message": "Not found", "status": "NOT_FOUND"}
@@ -349,7 +356,6 @@ def test_gemini_endpoint_without_streaming_is_remembered():
         return httpx.Response(200, json=gemini_payload(json.dumps(STORY), "STOP"))
 
     generator = gemini(handle)
-    generator._default_models = lambda *_args: [GEMINI_FLASH_MODEL]
     for _ in range(2):
         assert outcome(generator, lambda _piece: None).text == json.dumps(STORY)
     assert paths == ["streamGenerateContent", "generateContent", "generateContent"]
