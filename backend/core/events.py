@@ -1372,7 +1372,12 @@ def compute_events(
                 },
             )
         )
-    for crisis_type in sorted(prev_crises - curr_crises):
+    ended = prev_crises - curr_crises
+    # A crisis can also begin and be beaten between two snapshots.
+    prev_defeated, curr_defeated = prev_crisis.get("defeated"), curr_crisis.get("defeated")
+    if isinstance(prev_defeated, list) and isinstance(curr_defeated, list):
+        ended |= {str(name) for name in curr_defeated if name not in prev_defeated}
+    for crisis_type in sorted(ended):
         events.append(
             DetectedEvent(
                 event_type="crisis_defeated",

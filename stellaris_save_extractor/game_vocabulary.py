@@ -26,11 +26,18 @@ CRISIS_COUNTRY_TYPES = {
     "awakened_synth_queen": "cetana",
     "synth_queen_storm": "cetana",
     "the_reckoning": "the_reckoning",
+    # These two carry `mid_game_crisis = yes` instead.
+    "gray_goo": "gray_tempest",
+    "voidworms_crisis": "voidworm_plague",
 }
+
+MID_GAME_CRISES = frozenset({"gray_tempest", "voidworm_plague"})
 
 # Global flags the crisis events set: (arrived, still running, defeated). The game
 # removes the "still running" flag when the crisis ends; the Unbidden have none.
-CRISIS_FLAGS: dict[str, tuple[str, str | None, str]] = {
+# The Gray Tempest has only that flag. `active_gray_goo` is no substitute: the game
+# sets it when it picks what the L-Cluster holds, long before an L-Gate opens.
+CRISIS_FLAGS: dict[str, tuple[str | None, str | None, str | None]] = {
     "prethoryn": (
         "prethoryn_invasion_happened",
         "ongoing_prethoryn_invasion",
@@ -43,6 +50,12 @@ CRISIS_FLAGS: dict[str, tuple[str, str | None, str]] = {
     ),
     "contingency": ("ai_invasion_happened", "ai_invasion_ongoing", "ai_invasion_defeated"),
     "cetana": ("synth_queen_happened", "synth_queen_ongoing", "synth_queen_defeated"),
+    "gray_tempest": (None, "gray_goo_crisis_active", None),
+    "voidworm_plague": (
+        "voidworms_plague_crisis_started",
+        None,
+        "voidworms_plague_crisis_ended",
+    ),
 }
 
 # `awakened_marauders` is the Great Khan's horde, and also a placeholder the Heirs
