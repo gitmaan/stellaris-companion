@@ -6,6 +6,7 @@ import {
   verifiedProviderSettings,
   type PausedChronicleMode, type ProviderModel as Model,
 } from '../lib/providerSetup'
+import { getAdvisorProviderName } from '../lib/providerName'
 import { useChatGPT } from '../hooks/useChatGPT'
 import { HUDButton } from './hud/HUDButton'
 import { OnboardingIcon, OnboardingSpinner } from './OnboardingFrame'
@@ -30,6 +31,7 @@ const providerOrigin = (selected: AdvisorProvider): View =>
           : 'local'
 export const providerName = (provider: AdvisorProvider) => ({ chatgpt: 'ChatGPT', gemini: 'Gemini', openrouter: 'OpenRouter', deepseek: 'DeepSeek', ollama: 'Ollama', lm_studio: 'LM Studio', custom: 'Custom' })[provider]
 const errorKeys: Record<string, string> = {
+  PROVIDER_INVALID_URL: 'providerInvalidUrl',
   PROVIDER_AUTH_FAILED: 'providerAuthFailed',
   PROVIDER_MODEL_NOT_FOUND: 'providerModelNotFound',
   PROVIDER_UNAVAILABLE: 'providerUnavailable',
@@ -144,7 +146,7 @@ export function useOnboardingAdvisor(onConnected: (provider: AdvisorProvider, in
   }
   function providerError(selected: AdvisorProvider, result?: { errorCode?: string; error?: string } | null) {
     const key = result?.errorCode ? errorKeys[result.errorCode] : undefined
-    return key ? t(`chat.errors.${key}`, { provider: providerName(selected) }) : result?.error || t('onboarding.slim.connectionHelp')
+    return key ? t(`chat.errors.${key}`, { provider: getAdvisorProviderName(selected, t) }) : result?.error || t('onboarding.slim.connectionHelp')
   }
   async function resolveConnectedInfo(
     selected: AdvisorProvider,

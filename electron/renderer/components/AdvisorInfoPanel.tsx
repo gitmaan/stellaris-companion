@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import PersonIcon from './PersonIcon'
 import Modal from './Modal'
 import { useTranslation } from 'react-i18next'
@@ -42,10 +42,9 @@ export default function AdvisorInfoPanel({
   const [customInstructions, setCustomInstructions] = useState('')
   const [saving, setSaving] = useState(false)
   const [saveResult, setSaveResult] = useState<{ ok: boolean; message: string } | null>(null)
-  const editedSinceOpen = useRef(false)
+  const [loadState, setLoadState] = useState<'loading' | 'ready' | 'failed'>('loading')
 
   const editInstructions = (value: string) => {
-    editedSinceOpen.current = true
     setCustomInstructions(value)
     setSaveResult(null)
   }
@@ -72,28 +71,35 @@ export default function AdvisorInfoPanel({
   useEffect(() => {
     if (!isOpen) return
     setSaveResult(null)
-    editedSinceOpen.current = false
-    let cancelled = false
+    setCustomInstructions('')
+    setLoadState('loading')
+  }, [isOpen])
 
+  // Load once per opening. Later autosaves must not replace text being edited.
+  useEffect(() => {
+    if (!isOpen || !saveLoaded || loadState !== 'loading') return
+    let cancelled = false
     const load = async () => {
-      // Custom instructions (persisted if session exists, otherwise in-memory).
       try {
         const res = await window.electronAPI?.backend?.getSessionAdvisorCustom()
-        // A late load must not replace instructions already being edited.
-        if (cancelled || editedSinceOpen.current) return
-        if (res && typeof res === 'object' && 'ok' in res && res.ok) {
+        if (cancelled) return
+        if (res && typeof res === 'object' && 'ok' in res && res.ok && !res.data.error) {
           setCustomInstructions((res.data.custom_instructions || '') as string)
+          setLoadState('ready')
         } else {
-          setCustomInstructions('')
+          setLoadState('failed')
         }
       } catch {
-        if (!cancelled && !editedSinceOpen.current) setCustomInstructions('')
+        if (!cancelled) setLoadState('failed')
       }
     }
 
     void load()
     return () => { cancelled = true }
-  }, [isOpen])
+  }, [isOpen, saveLoaded, loadState])
+
+  // Saving before the stored instructions arrive would replace them.
+  const canEdit = saveLoaded && loadState === 'ready' && !saving
 
   const handleApply = async () => {
     if (!window.electronAPI?.backend?.setSessionAdvisorCustom) return
@@ -203,11 +209,11 @@ export default function AdvisorInfoPanel({
                     aria-label={t('advisorPanel.personalityInstructions')}
                     maxLength={300}
                     rows={4}
-                    disabled={!saveLoaded || saving}
+                    disabled={!canEdit}
                     className="w-full px-4 py-3 border border-border rounded-md bg-bg-primary/50 text-text-primary text-sm font-sans outline-none transition-all duration-200 focus:border-accent-cyan/50 focus:shadow-glow-sm placeholder:text-text-secondary/60 resize-none disabled:opacity-60 disabled:cursor-not-allowed"
                   />
 
-                  {!customInstructions && (
+                  {!customInstructions && loadState !== 'failed' && (
                     <div className="mt-3">
                       <p className="text-[11px] text-text-secondary uppercase tracking-wider mb-2">{t('advisorPanel.tryStyle')}</p>
                       <div className="flex flex-wrap gap-1.5">
@@ -220,7 +226,7 @@ export default function AdvisorInfoPanel({
                           <button
                             key={example}
                             type="button"
-                            disabled={!saveLoaded || saving}
+                            disabled={!canEdit}
                             onClick={() => editInstructions(example)}
                             className="px-2.5 py-1.5 text-xs text-text-secondary border border-border/60 rounded bg-bg-primary/30 hover:text-accent-cyan hover:border-accent-cyan/40 hover:bg-accent-cyan/5 transition-all duration-150 text-left disabled:opacity-40 disabled:cursor-not-allowed"
                           >
@@ -235,9 +241,9 @@ export default function AdvisorInfoPanel({
                     <button
                       type="button"
                       onClick={handleApply}
-                      disabled={!saveLoaded || saving}
+                      disabled={!canEdit}
                       className={`py-2 px-4 border rounded-md text-xs font-semibold uppercase tracking-wider cursor-pointer transition-all duration-200 ${
-                        saveLoaded && !saving
+                        canEdit
                           ? 'bg-accent-cyan/20 border-accent-cyan/50 text-accent-cyan hover:bg-accent-cyan/30 hover:shadow-glow-sm'
                           : 'bg-bg-tertiary/50 border-border text-text-secondary opacity-50 cursor-not-allowed'
                       }`}
@@ -245,6 +251,13 @@ export default function AdvisorInfoPanel({
                       {saving ? t('advisorPanel.saving') : t('advisorPanel.saveStyle')}
                     </button>
                   </div>
+
+                  {saveLoaded && loadState === 'failed' && (
+                    <div role="alert" className="mt-3 flex flex-wrap items-center gap-3 rounded border border-accent-red/30 bg-accent-red/10 px-3 py-2 text-xs text-accent-red">
+                      <span>{t('chronicle.narrator.loadError')}</span>
+                      <button type="button" className="underline" onClick={() => setLoadState('loading')}>{t('common.retry')}</button>
+                    </div>
+                  )}
 
                   {saveResult && (
                     <div

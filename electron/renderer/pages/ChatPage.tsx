@@ -270,6 +270,7 @@ function getProviderErrorMessage({
   if (code === 'STORY_CHANGED') return { content: String(t('story.changed')) }
   if (code === 'MESSAGE_TOO_LONG') return { content: String(t('chat.errors.messageTooLong', { max: CHAT_MESSAGE_MAX_LENGTH })) }
   if (code === 'INVALID_REQUEST') return { content: String(t('chat.errors.invalidRequest')) }
+  if (code === 'BACKEND_UNAVAILABLE') return { content: String(t('visualQuality.offline')) }
   const providerName = getAdvisorProviderName(provider, t)
   const providerErrorKeys: Record<string, string> = {
     ADVISOR_PROVIDER_NOT_CONFIGURED: 'providerNotConfigured',
@@ -912,7 +913,7 @@ function ChatPage({
       return
     }
 
-    if (advisorConfigured === false || historyError) {
+    if (advisorConfigured === false) {
       lastConsumedPromptIdRef.current = pendingPrompt.id
       onPendingPromptConsumed?.()
       return
@@ -945,7 +946,6 @@ function ChatPage({
     pendingPrompt,
     isActive,
     advisorConfigured,
-    historyError,
     viewingEarlier,
     activeCampaignId,
     conversationId,
@@ -1254,7 +1254,7 @@ function ChatPage({
               <button type="button" aria-haspopup="menu" disabled={isLoading || historyLoading} aria-expanded={historyOpen} onClick={() => setHistoryOpen(open => !open)} className="whitespace-nowrap px-3 py-2 font-display text-[10px] uppercase tracking-[0.12em] text-text-secondary hover:text-accent-cyan disabled:opacity-40">{t('continuity.chats')} ▾</button>
               {historyOpen && <div className="chat-history-menu absolute right-0 top-full z-30 mt-1 w-72 max-h-64 overflow-y-auto rounded border border-border bg-bg-secondary p-1 shadow-xl" role="menu">
                 {conversations.map(item => <button key={item.id} type="button" role="menuitem" disabled={isLoading || historyLoading} title={item.title} onClick={() => activeCampaignId && void restoreConversation(activeCampaignId, item.id)} className={`block w-full truncate rounded px-3 py-2 text-left text-xs hover:bg-white/5 disabled:opacity-40 ${item.id === conversationId ? 'text-accent-cyan' : 'text-text-secondary'}`}>
-                  {item.title || t('chat.newChat')}<span className="block text-[10px] text-text-muted">{item.last_game_date ?? new Date(item.created_at * 1000).toLocaleDateString()}</span>
+                  {item.title || t('chat.newChat')}<span className="block text-[10px] text-text-muted">{item.last_game_date ?? new Date(item.created_at * 1000).toLocaleDateString(i18n.language)}</span>
                 </button>)}
               </div>}
             </div>

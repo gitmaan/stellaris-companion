@@ -7,6 +7,7 @@ import {
   type ChapterSourceEventsResponse,
   type ChronicleEventReference,
 } from '../hooks/useBackend'
+import { chapterSections, parseNarrative } from '../lib/chronicleNarrative'
 import { toRoman } from '../lib/roman'
 import Tooltip from './Tooltip'
 
@@ -149,7 +150,7 @@ function ChapterBlock({
   const [editing, setEditing] = useState(false)
   const [draftTitle, setDraftTitle] = useState('')
   const [draftNarrative, setDraftNarrative] = useState('')
-  const [editRevision, setEditRevision] = useState('')
+  const [editStart, setEditStart] = useState<{ revision: string; id?: string; title: string; narrative: string } | null>(null)
   const [saving, setSaving] = useState(false)
   const [sourcesOpen, setSourcesOpen] = useState(false)
   const [sourcesLoading, setSourcesLoading] = useState(false)
@@ -198,8 +199,9 @@ function ChapterBlock({
 
   const renderedNarrative = useMemo(
     () => {
-      if (chapter.sections?.length) {
-        return renderSections(chapter.sections, chapter.epigraph)
+      const sections = chapterSections(chapter)
+      if (sections) {
+        return renderSections(sections, chapter.epigraph)
       }
       return chapter.narrative ? renderNarrative(chapter.narrative) : []
     },
@@ -250,9 +252,14 @@ function ChapterBlock({
         <p className="text-xs text-text-muted">{t('continuity.editProtection')}</p>
         <div className="flex gap-3">
           <button type="button" disabled={busy || !draftTitle.trim() || !draftNarrative.trim()} className="rounded bg-accent-cyan px-4 py-2 text-sm text-bg-primary disabled:opacity-40" onClick={async () => {
-            if (!onEdit) return
+            if (!onEdit || !editStart) return
+            // The revision covers the whole Chronicle. A new era or another chapter
+            // must not block this save; a change to this chapter still does.
+            const unchanged = chapter.id === editStart.id && chapter.title === editStart.title
+              && chapter.narrative === editStart.narrative
+            const baseRevision = unchanged && revision ? revision : editStart.revision
             setSaving(true)
-            try { if (await onEdit(chapter.number, editRevision, draftTitle.trim(), draftNarrative.trim())) setEditing(false) }
+            try { if (await onEdit(chapter.number, baseRevision, draftTitle.trim(), draftNarrative.trim())) setEditing(false) }
             finally { setSaving(false) }
           }}>{t('continuity.saveChanges')}</button>
           <button type="button" disabled={saving} className="px-3 py-2 text-sm text-text-secondary" onClick={() => setEditing(false)}>{t('chronicle.content.cancel')}</button>
@@ -307,7 +314,7 @@ function ChapterBlock({
               <summary className="inline-flex cursor-pointer list-none items-center gap-2 rounded border border-border bg-bg-tertiary/50 px-4 py-2 text-xs text-text-secondary hover:border-accent-cyan/30 hover:text-accent-cyan">{t('continuity.chapterActions')} ▾</summary>
               <div className="mt-2 flex flex-wrap gap-2">
                 {revision && onEdit && <button type="button" disabled={busy} className="rounded px-3 py-2 text-sm text-text-secondary hover:bg-white/5 disabled:opacity-40" onClick={() => {
-                  setDraftTitle(chapter.title); setDraftNarrative(chapter.narrative); setEditRevision(revision); setEditing(true)
+                  setDraftTitle(chapter.title); setDraftNarrative(chapter.narrative); setEditStart({ revision, id: chapter.id, title: chapter.title, narrative: chapter.narrative }); setEditing(true)
                 }}>{t('continuity.editText')}</button>}
                 {chapter.can_regenerate && <button type="button" disabled={busy} className="rounded px-3 py-2 text-sm text-text-secondary hover:bg-white/5 disabled:opacity-40" onClick={() => onRegenerate(chapter.number)} title={t('chronicle.content.regenerateTitle')}>{t('chronicle.content.regenerateChapter')}</button>}
                 {chapter.can_undo && revision && onUndo && <button type="button" disabled={busy} className="rounded px-3 py-2 text-sm text-text-secondary hover:bg-white/5 disabled:opacity-40" onClick={() => onUndo(chapter.number, revision)}>{t('continuity.undoChapter')}</button>}
@@ -429,8 +436,9 @@ function CurrentEraBlock({ currentEra, onRefresh, busy }: {
   const [dismissed, setDismissed] = useState(false)
   const renderedNarrative = useMemo(
     () => {
-      if (currentEra.sections?.length) {
-        return renderSections(currentEra.sections)
+      const sections = chapterSections(currentEra)
+      if (sections) {
+        return renderSections(sections)
       }
       return currentEra.narrative ? renderNarrative(currentEra.narrative) : []
     },
@@ -525,25 +533,10 @@ function renderSections(sections: NarrativeSection[], epigraph?: string): React.
         break
       }
       case 'quote':
-        elements.push(
-          <blockquote key={key++} className="chronicle-quote border-l-[3px] border-accent-cyan/40 pl-4 my-4 italic text-text-secondary">
-            <p className="mb-2">{renderInlineFormatting(section.text)}</p>
-            {section.attribution && (
-              <footer className="text-sm text-text-secondary/70 not-italic">
-                — {section.attribution}
-              </footer>
-            )}
-          </blockquote>
-        )
+        elements.push(<QuoteBlock key={key++} section={section} />)
         break
       case 'declaration':
-        elements.push(
-          <div key={key++} className="chronicle-declaration text-center my-6 py-4 border-y border-accent-yellow/30">
-            <p className="text-sm uppercase tracking-[0.2em] text-accent-yellow font-semibold">
-              {section.text}
-            </p>
-          </div>
-        )
+        elements.push(<DeclarationBlock key={key++} text={section.text} />)
         break
     }
   })
@@ -552,48 +545,52 @@ function renderSections(sections: NarrativeSection[], epigraph?: string): React.
 }
 
 /**
- * Render narrative text with basic markdown support
+ * Render plain chapter text, including the quotes and declarations kept by an edit
  */
 function renderNarrative(text: string): React.ReactNode[] {
-  if (!text) return []
-
-  const paragraphs = text.split(/\n\n+/)
-  const elements: React.ReactNode[] = []
-
-  for (let i = 0; i < paragraphs.length; i++) {
-    const para = paragraphs[i].trim()
-    if (!para) continue
-
-    // Check for headers (lines starting with # or ##)
-    if (para.startsWith('### ')) {
-      elements.push(
-        <h4 key={i} className="text-base font-semibold text-text-primary mt-6 mb-3 flex items-center gap-2">
-          <span className="text-accent-cyan/40 text-sm">›</span>
-          {para.slice(4)}
-        </h4>
-      )
-    } else if (para.startsWith('## ')) {
-      elements.push(
-        <h3 key={i} className="text-lg font-semibold text-text-primary mt-8 mb-3">{para.slice(3)}</h3>
-      )
-    } else if (para.startsWith('# ')) {
-      elements.push(
-        <h2 key={i} className="text-xl font-semibold text-text-primary mt-8 mb-4">{para.slice(2)}</h2>
-      )
-    } else if (para.startsWith('===') || para.startsWith('---')) {
-      // Divider
-      elements.push(<div key={i} className="energy-line my-8" />)
-    } else {
-      // Regular paragraph with inline formatting
-      elements.push(
-        <p key={i} className="mb-4 first:mt-0">
-          {renderInlineFormatting(para)}
-        </p>
-      )
+  return parseNarrative(text).map((block, i) => {
+    switch (block.type) {
+      case 'heading':
+        if (block.level === 3) return (
+          <h4 key={i} className="text-base font-semibold text-text-primary mt-6 mb-3 flex items-center gap-2">
+            <span className="text-accent-cyan/40 text-sm">›</span>
+            {block.text}
+          </h4>
+        )
+        return block.level === 2
+          ? <h3 key={i} className="text-lg font-semibold text-text-primary mt-8 mb-3">{block.text}</h3>
+          : <h2 key={i} className="text-xl font-semibold text-text-primary mt-8 mb-4">{block.text}</h2>
+      case 'divider':
+        return <div key={i} className="energy-line my-8" />
+      case 'quote':
+        return <QuoteBlock key={i} section={block} />
+      case 'declaration':
+        return <DeclarationBlock key={i} text={block.text} />
+      default:
+        return <p key={i} className="mb-4 first:mt-0">{renderInlineFormatting(block.text)}</p>
     }
-  }
+  })
+}
 
-  return elements
+function QuoteBlock({ section }: { section: NarrativeSection }) {
+  return (
+    <blockquote className="chronicle-quote border-l-[3px] border-accent-cyan/40 pl-4 my-4 italic text-text-secondary">
+      <p className="mb-2">{renderInlineFormatting(section.text)}</p>
+      {section.attribution && (
+        <footer className="text-sm text-text-secondary/70 not-italic">
+          — {section.attribution}
+        </footer>
+      )}
+    </blockquote>
+  )
+}
+
+function DeclarationBlock({ text }: { text: string }) {
+  return (
+    <div className="chronicle-declaration text-center my-6 py-4 border-y border-accent-yellow/30">
+      <p className="text-sm uppercase tracking-[0.2em] text-accent-yellow font-semibold">{text}</p>
+    </div>
+  )
 }
 
 /**

@@ -112,7 +112,8 @@
       "advisorInternal": "O Conselheiro encontrou um erro interno inesperado. Tente novamente. Se continuar acontecendo, relate esta mensagem para que possamos rastreá-la.",
       "reference": "Referência: {{reference}}",
       "messageTooLong": "Sua mensagem é longa demais. Reduza-a para no máximo {{max}} caracteres e tente novamente.",
-      "invalidRequest": "O conselheiro não conseguiu aceitar esta solicitação. Tente novamente."
+      "invalidRequest": "O conselheiro não conseguiu aceitar esta solicitação. Tente novamente.",
+      "providerInvalidUrl": "Este endereço de servidor não pode ser usado. Digite um endereço completo que comece com https://. Endereços com http:// só funcionam no seu computador ou na rede local."
     },
     "newChat": "Novo chat",
     "welcome": {
@@ -312,7 +313,12 @@
       "audienceUnlisted": "Quem tiver o link poderá ler a história. Ela ficará fora do arquivo e dos resultados de busca.",
       "tooLarge": "A história é longa demais. Tente remover a era atual.",
       "chapterLimit": "Para compartilhar o capítulo {{number}}, reduza “{{field}}” para no máximo {{limit}} caracteres.",
-      "invalid": "Não foi possível preparar a história. Confira o título e o texto dos capítulos."
+      "invalid": "Não foi possível preparar a história. Confira o título e o texto dos capítulos.",
+      "errors": {
+        "offline": "Não foi possível acessar o serviço de crônicas. Verifique sua conexão e tente novamente.",
+        "conflict": "Esta história foi alterada desde o último carregamento. Confira a prévia e tente novamente.",
+        "secureStorage": "Não foi possível ler a chave de publicação no armazenamento seguro deste dispositivo."
+      }
     },
     "content": {
       "title": "As cronicas de {{empireName}}",
@@ -363,7 +369,8 @@
         "propaganda": "Transmissao de propaganda da midia estatal",
         "pr": "Departamento imperial de RP entusiasmado demais",
         "earnings": "Resultados trimestrais secos, mas para conquista galactica"
-      }
+      },
+      "loadError": "Não foi possível carregar suas instruções salvas. Tente novamente antes de alterá-las."
     },
     "providerSetup": {
       "title": "É NECESSÁRIA CONEXÃO COM O PROVEDOR DE IA",
@@ -442,7 +449,8 @@
       "sessions_many": "{{count}} sessões",
       "snapshots_many": "{{count}} registros",
       "events_many": "{{count}} eventos",
-      "chapters_many": "{{count}} capítulos"
+      "chapters_many": "{{count}} capítulos",
+      "nothingToReset": "Não há crônica para redefinir no idioma atual."
     },
     "exportHtml": {
       "title": "Crônicas de {empire}",
@@ -1453,7 +1461,8 @@
       "metricPending": "Esta métrica começará a ser acompanhada no seu próximo salvamento.",
       "milestones": "Marcos da campanha",
       "milestonesTruncated": "Mostrando {{shown}} marcos principais de {{total}}"
-    }
+    },
+    "perMonth": "/mês"
   },
   "window": {
     "pinAria": "Fixar janela no topo",

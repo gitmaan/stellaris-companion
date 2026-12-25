@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Modal from './Modal'
 import { useTranslation } from 'react-i18next'
-import type { ChronicleResponse } from '../hooks/useBackend'
+import type { ChronicleResponse, NarrativeSection } from '../hooks/useBackend'
 import { normalizeResolvedLanguage } from '../hooks/useSettings'
+import { chapterSections, narrativeSections } from '../lib/chronicleNarrative'
+import { publishingErrorText } from '../lib/publishingErrors'
 import type {
   ChroniclePublicStory,
   ChroniclePublicationPayload,
@@ -59,6 +61,12 @@ function PublicationPreview({ story }: { story: ChroniclePublicStory }) {
   )
 }
 
+// The public page shows text without sections exactly as written, markup included.
+function withSections<T extends { narrative: string; sections?: NarrativeSection[] | null }>(chapter: T): T {
+  const sections = chapterSections(chapter) ?? narrativeSections(chapter.narrative)
+  return sections ? { ...chapter, sections } : chapter
+}
+
 function PreviewProse({ narrative, sections }: Pick<NonNullable<ChronicleResponse['current_era']>, 'narrative' | 'sections'>) {
   return (
     <div className="space-y-2 whitespace-pre-wrap text-sm text-text-primary">
@@ -92,6 +100,7 @@ function ChroniclePublishDialog({
   const [receipt, setReceipt] = useState<ChroniclePublicationReceipt | null>(null)
   const [loadingStatus, setLoadingStatus] = useState(true)
   const statusSequence = useRef(0)
+  const titleEdited = useRef(false)
   const [statusReady, setStatusReady] = useState(false)
   const [eraSelection, setEraSelection] = useState<boolean | null>(null)
   const [preview, setPreview] = useState<{
@@ -106,6 +115,8 @@ function ChroniclePublishDialog({
   const [error, setError] = useState<string | null>(null)
   const [syncWarning, setSyncWarning] = useState<string | null>(null)
 
+  const errorText = useCallback((error: { code?: string; message: string }) => publishingErrorText(error, t), [t])
+
   const loadStatus = useCallback(async (localOnly = true) => {
     const sequence = ++statusSequence.current
     setStatusReady(false)
@@ -119,18 +130,19 @@ function ChroniclePublishDialog({
       const result = await window.electronAPI.chroniclePublishing.status(saveId, localOnly)
       if (sequence !== statusSequence.current) return
       if (!result.ok) {
-        setError(result.error.message)
+        setError(errorText(result.error))
         return
       }
       setStatusReady(true)
-      setSyncWarning(result.data.syncWarning || null)
+      setSyncWarning(result.data.syncWarning
+        ? errorText({ code: result.data.syncWarningCode, message: result.data.syncWarning }) : null)
       const nextReceipt = result.data.receipt || null
       setReceipt(nextReceipt)
       if (nextReceipt) {
-        setTitle(nextReceipt.title || defaultTitle)
+        if (!titleEdited.current) setTitle(nextReceipt.title || defaultTitle)
         setVisibility(nextReceipt.visibility)
       } else {
-        setTitle(defaultTitle)
+        if (!titleEdited.current) setTitle(defaultTitle)
         setVisibility('discoverable')
       }
     } catch {
@@ -138,10 +150,11 @@ function ChroniclePublishDialog({
     } finally {
       if (sequence === statusSequence.current) setLoadingStatus(false)
     }
-  }, [defaultTitle, saveId, t])
+  }, [defaultTitle, errorText, saveId, t])
 
   useEffect(() => {
     if (!isOpen) return
+    titleEdited.current = false
     setConfirmRemove(false)
     setCopied(false)
     setError(null)
@@ -167,8 +180,8 @@ function ChroniclePublishDialog({
       language: normalizeResolvedLanguage(language || chronicle.language || i18n.resolvedLanguage || i18n.language),
       visibility,
       document: {
-        chapters: chronicle.chapters,
-        ...(includeEra && chronicle.current_era ? { current_era: chronicle.current_era } : {}),
+        chapters: chronicle.chapters.map(withSections),
+        ...(includeEra && chronicle.current_era ? { current_era: withSections(chronicle.current_era) } : {}),
       },
     }
   }, [isOpen, statusReady, saveId, chronicle, title, emptyStory, empireName, language, i18n.resolvedLanguage, i18n.language, visibility, includeEra])
@@ -214,14 +227,17 @@ function ChroniclePublishDialog({
         document: story.document,
       })
       if (!result.ok) {
-        setError(result.error.message)
+        setError(errorText(result.error))
         if (result.error.code === 'revision_conflict') {
+          // Show the newer story as it stands before anything replaces it.
+          titleEdited.current = false
           await loadStatus(false)
-          setError(result.error.message)
+          setError(errorText(result.error))
         }
         return
       }
       setReceipt(result.data)
+      titleEdited.current = false
       setTitle(result.data.title || title)
       setVisibility(result.data.visibility)
       setCopied(false)
@@ -258,10 +274,11 @@ function ChroniclePublishDialog({
     try {
       const result = await window.electronAPI.chroniclePublishing.delete(saveId)
       if (!result.ok) {
-        setError(result.error.message)
+        setError(errorText(result.error))
         return
       }
       setReceipt(null)
+      titleEdited.current = false
       setTitle(defaultTitle)
       setVisibility('discoverable')
       setConfirmRemove(false)
@@ -338,7 +355,7 @@ function ChroniclePublishDialog({
                     <input
                       id="chronicle-publication-title"
                       value={title}
-                      onChange={(event) => setTitle(event.target.value.slice(0, 120))}
+                      onChange={(event) => { titleEdited.current = true; setTitle(event.target.value.slice(0, 120)) }}
                       disabled={submitting || removing}
                       maxLength={120}
                       className="w-full rounded-md border border-border bg-bg-tertiary px-3 py-2.5 text-sm text-text-primary focus:outline-none focus:border-accent-cyan/60"

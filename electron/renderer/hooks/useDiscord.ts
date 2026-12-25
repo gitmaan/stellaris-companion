@@ -20,6 +20,7 @@ export interface UseDiscordResult {
 
   // Actions
   connectDiscord: () => Promise<DiscordConnectResult>
+  cancelDiscordConnect: () => Promise<void>
   disconnectDiscord: () => Promise<void>
   refreshStatus: () => Promise<void>
 }
@@ -145,6 +146,11 @@ export function useDiscord(): UseDiscordResult {
     }
   }, [fetchStatus])
 
+  // Stop waiting for the browser. The pending connect call then reports the cancellation.
+  const cancelDiscordConnect = useCallback(async (): Promise<void> => {
+    await window.electronAPI?.discord?.cancelConnect()
+  }, [])
+
   // Disconnect from Discord
   const disconnectDiscord = useCallback(async (): Promise<void> => {
     if (!window.electronAPI?.discord) {
@@ -168,6 +174,7 @@ export function useDiscord(): UseDiscordResult {
     error,
     relayStatus,
     connectDiscord,
+    cancelDiscordConnect,
     disconnectDiscord,
     refreshStatus: fetchStatus,
   }

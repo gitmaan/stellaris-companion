@@ -137,24 +137,64 @@ test('export-chronicle IPC supports both HTML and Markdown formats and preserves
   }
 })
 
-test('generateChronicleMarkdown escapes literal metadata, block markers, and multi-line quotes cleanly', () => {
+function loadChronicleExport() {
   const ts = require('../renderer/node_modules/typescript')
-  const romanSrc = fs.readFileSync(path.join(__dirname, '../renderer/lib/roman.ts'), 'utf8')
-  const exportSrc = fs.readFileSync(path.join(__dirname, '../renderer/lib/chronicleExport.ts'), 'utf8')
-
-  const loadTsModule = (source, extraRequire = {}) => {
-    const { outputText } = ts.transpileModule(source, {
+  const load = (name, modules = {}) => {
+    const { outputText } = ts.transpileModule(fs.readFileSync(path.join(__dirname, `../renderer/lib/${name}.ts`), 'utf8'), {
       compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
     })
     const mod = { exports: {} }
-    const fn = new Function('require', 'module', 'exports', outputText)
-    fn((id) => extraRequire[id] || require(id), mod, mod.exports)
+    new Function('require', 'module', 'exports', outputText)(id => modules[id], mod, mod.exports)
     return mod.exports
   }
+  const narrative = load('chronicleNarrative')
+  return { ...load('chronicleExport', { './roman': load('roman'), './chronicleNarrative': narrative }), ...narrative }
+}
 
-  const romanMod = loadTsModule(romanSrc)
-  const { generateChronicleMarkdown } = loadTsModule(exportSrc, { './roman': romanMod })
+test('plain chapter text becomes sections for the public page only when it holds markup', () => {
+  const { narrativeSections, chapterSections, generateChronicleMarkdown } = loadChronicleExport()
+  const narrative = '# Dawn\n\nThe fleets\ngathered.\n\n---\n\n=== WAR IS OVER ===\n\n> "We won\'t kneel."\n> \u2014 Admiral Kira'
+  const expected = [
+    { type: 'prose', text: 'Dawn\n\nThe fleets\ngathered.', attribution: '' },
+    { type: 'declaration', text: 'WAR IS OVER', attribution: '' },
+    { type: 'quote', text: "We won't kneel.", attribution: 'Admiral Kira' },
+  ]
+  assert.deepEqual(narrativeSections(narrative), expected)
+  assert.equal(narrativeSections('Quiet years.\n\nMore quiet years.'), null)
+  assert.equal(narrativeSections('---'), null)
+  assert.equal(narrativeSections('=== LAW ===\n\nPeace.\n\n'.repeat(21)), null)
 
+  // An AI app that saves only text stores it as a single prose section.
+  assert.deepEqual(chapterSections({ narrative, sections: [{ type: 'prose', text: narrative }] }), expected)
+  const kept = [{ type: 'prose', text: 'Generated.' }]
+  assert.equal(chapterSections({ narrative, sections: kept }), kept)
+  assert.equal(chapterSections({ narrative, sections: null }), null)
+  const chapter = { number: 1, title: 'One', start_date: '2200.01.01', end_date: '2210.01.01', narrative, summary: '', sections: [{ type: 'prose', text: narrative }] }
+  const markdown = generateChronicleMarkdown('Empire', [chapter], null, { locale: 'en', labels: { chronicle: 'C', chapter: 'Ch', summary: 'S', currentEra: 'E', storyContinues: 'SC', events: '{count}', title: 'T', stardateRange: 'R', exported: 'X' } })
+  assert.ok(!markdown.includes('=== WAR'))
+})
+
+test('quotes and declarations keep blank lines inside them', () => {
+  const { parseNarrative, narrativeSections } = loadChronicleExport()
+  // Outer quotation marks stay when the text has its own.
+  const quote = { type: 'quote', text: '"He said "no".\n\nThen he left."', attribution: 'Kira' }
+  const declaration = { type: 'declaration', text: 'FIRST DECREE\n\nSECOND DECREE', attribution: '' }
+  const prose = { type: 'prose', text: 'Peace.', attribution: '' }
+  const after = '\n\n=== FIRST DECREE\n\nSECOND DECREE ===\n\nPeace.'
+
+  // Earlier versions marked only the first line of a quote.
+  for (const text of ['> "He said "no".\n\nThen he left."\n> \u2014 Kira', '> "He said "no".\n>\n> Then he left."\n> \u2014 Kira']) {
+    assert.deepEqual(narrativeSections(text + after), [quote, declaration, prose])
+    assert.deepEqual(parseNarrative((text + after).replace(/\n/g, '\r\n')).map(block => block.type), ['quote', 'declaration', 'prose'])
+  }
+
+  // A mark that is never closed must not swallow the text after it.
+  assert.deepEqual(parseNarrative('> "Open.\n\nPeace.').map(block => block.type), ['quote', 'prose'])
+  assert.deepEqual(parseNarrative('=== Open\n\nPeace.\n\n=== LAW ===').map(block => block.type), ['prose', 'prose', 'declaration'])
+})
+
+test('generateChronicleMarkdown escapes literal metadata, block markers, and multi-line quotes cleanly', () => {
+  const { generateChronicleMarkdown } = loadChronicleExport()
   const md = generateChronicleMarkdown(
     'Sternenbund & <Nova> *Prime*',
     [
@@ -200,4 +240,34 @@ test('generateChronicleMarkdown escapes literal metadata, block markers, and mul
   assert.doesNotMatch(md, /""Already quoted""/)
   assert.match(md, /> \*\*First decree\*\*\n>\n> \*\*Second decree\*\*/)
   assert.match(md, /\\---/)
+})
+
+test('exports keep the quotes and declarations of a chapter saved as plain text', () => {
+  const { generateChronicleHtml, generateChronicleMarkdown } = loadChronicleExport()
+  const narrative = [
+    '"A proverb."',
+    '=== THE WAR IS OVER ===',
+    '> "We won\'t kneel."\n> — Admiral Kira',
+    '---',
+    '--- not a divider',
+    '=== PEACE ===\nThe fleets went home.',
+    '2208. A quiet year.',
+    '"We won\'t kneel," she said. "Never."',
+  ].join('\n\n')
+  const chapter = { number: 1, title: 'Peace', start_date: '2200.01.01', end_date: '2210.01.01', narrative, summary: '', sections: null }
+  const labels = { title: '{empire}', chapter: 'Chapter {number}', summary: 'Summary', currentEra: 'Now', storyContinues: 'More', present: 'Present', events: '{count}', footer: 'End' }
+
+  const html = generateChronicleHtml('UNE', [chapter], null, { locale: 'en', labels })
+  assert.match(html, /<div class="declaration"><p>THE WAR IS OVER<\/p><\/div>/)
+  assert.match(html, /<blockquote class="chronicle-quote">\s*<p>We won&#039;t kneel\.<\/p>\s*<footer>&mdash; Admiral Kira<\/footer>/)
+  assert.match(html, /<p>--- not a divider<\/p>/)
+  assert.match(html, /<p>PEACE<\/p><\/div>\s*<p>The fleets went home\.<\/p>/)
+  assert.match(html, /<q>We won&#039;t kneel,<\/q> she said\. <q>Never\.<\/q>/)
+  assert.doesNotMatch(html, /===|&gt; /)
+
+  const md = generateChronicleMarkdown('UNE', [chapter], null, { locale: 'en', labels })
+  assert.match(md, /> \*\*THE WAR IS OVER\*\*/)
+  assert.match(md, /> "We won't kneel\."\n> — Admiral Kira/)
+  assert.match(md, /^2208\\\. A quiet year\.$/m)
+  assert.doesNotMatch(md, /===|\\>/)
 })
