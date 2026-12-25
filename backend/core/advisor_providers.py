@@ -95,6 +95,20 @@ def gemini_http_options(
     return types.HttpOptions(**kwargs)
 
 
+def _gemini_client_args() -> dict[str, Any]:
+    """Bound connecting separately: the SDK's one timeout also covers generation."""
+    import certifi
+
+    from backend.core.provider_transport import cap_connect_timeout, direct_client_args
+
+    # The same context that the SDK creates when none is given.
+    context = ssl.create_default_context(
+        cafile=os.environ.get("SSL_CERT_FILE", certifi.where()),
+        capath=os.environ.get("SSL_CERT_DIR"),
+    )
+    return {**direct_client_args(context), "event_hooks": {"request": [cap_connect_timeout]}}
+
+
 class LazyGeminiClient:
     """A ``google.genai.Client`` that is created the first time it is used.
 
@@ -113,10 +127,9 @@ class LazyGeminiClient:
             if self._client is None:
                 from google import genai
 
-                self._client = genai.Client(
-                    api_key=self._api_key,
-                    http_options=gemini_http_options(self._timeout_seconds),
-                )
+                http_options = gemini_http_options(self._timeout_seconds)
+                http_options.client_args = _gemini_client_args()
+                self._client = genai.Client(api_key=self._api_key, http_options=http_options)
             return self._client
 
     def __getattr__(self, name: str) -> Any:
@@ -1416,6 +1429,16 @@ class GeminiAdvisorGenerator:
         yield AdvisorStreamEvent(kind="done", result=preserved)
 
 
+def _compatible_client(timeout_seconds: float) -> httpx.Client:
+    from backend.core.provider_transport import direct_client_args
+
+    return httpx.Client(
+        timeout=httpx.Timeout(timeout_seconds, connect=10.0),
+        follow_redirects=False,
+        **direct_client_args(httpx.create_ssl_context()),
+    )
+
+
 class OpenAICompatibleAdvisorGenerator:
     """OpenAI Chat Completions adapter used by local and hosted presets."""
 
@@ -1503,10 +1526,7 @@ class OpenAICompatibleAdvisorGenerator:
         """Lazily create one connection pool for this generator's lifetime."""
         with self._client_lock:
             if self._client is None:
-                self._client = httpx.Client(
-                    timeout=httpx.Timeout(self.config.timeout_seconds, connect=10.0),
-                    follow_redirects=False,
-                )
+                self._client = _compatible_client(self.config.timeout_seconds)
             return self._client
 
     def close(self) -> None:
@@ -1898,10 +1918,7 @@ class OpenAICompatibleAdvisorGenerator:
         # Use a per-stream client when we own the transport so cancel_event can
         # close the TCP socket immediately even before the first response byte.
         dedicated_client = (
-            httpx.Client(
-                timeout=httpx.Timeout(self.config.timeout_seconds, connect=10.0),
-                follow_redirects=False,
-            )
+            _compatible_client(self.config.timeout_seconds)
             if (cancel_event is not None and self._owns_client)
             else None
         )

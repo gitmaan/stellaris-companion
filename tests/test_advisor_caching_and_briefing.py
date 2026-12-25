@@ -227,11 +227,11 @@ def test_split_game_knowledge_preserves_caveats_and_loads_once(
     )
     assert load_calls == 1
     assert "No topic-specific mechanics section matched" not in static_45
-    assert "Only the listed mechanics changes are verified through" in static_45
+    assert "Only the listed mechanics are verified through" in static_45
     assert "Do not carry forward older-version rules" in static_45
     if dynamic_45:
         assert "GAME MECHANICS SUPPLEMENT:" in dynamic_45
-        assert "Only the listed mechanics changes are verified through" in dynamic_45
+        assert "Only the listed mechanics are verified through" in dynamic_45
         assert "authoritative" not in dynamic_45.lower()
 
     # Static block is byte-identical across unrelated questions on 4.5.2
