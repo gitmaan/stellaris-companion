@@ -1734,3 +1734,28 @@ def test_save_depth3_and_iter_wait_timeout_reaps(tmp_path, monkeypatch):
     entries = list(rust_bridge._spawn_iter_section_entries(nested_sav, "country"))
     assert entries == [("0", {"ok": True})]
     assert hanging.terminated is True
+
+
+def test_newest_save_needs_no_path_lookup_per_file(tmp_path, monkeypatch):
+    for campaign in range(3):
+        folder = tmp_path / f"campaign_{campaign}"
+        folder.mkdir()
+        for month in range(1, 4):
+            save = folder / f"autosave_{month}.SAV"
+            save.write_bytes(b"")
+            os.utime(save, (1000 * campaign + month, 1000 * campaign + month))
+    (tmp_path / "campaign_2" / "folder.sav").mkdir()
+
+    looked_up = []
+    original = Path.stat
+
+    def recording_stat(self, **kwargs):
+        looked_up.append(self)
+        return original(self, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", recording_stat)
+    newest = save_loader.find_most_recent_save_in_directory(tmp_path)
+
+    assert newest == tmp_path / "campaign_2" / "autosave_3.SAV"
+    assert isinstance(newest, Path)
+    assert [path for path in looked_up if path.suffix.lower() == ".sav"] == []
