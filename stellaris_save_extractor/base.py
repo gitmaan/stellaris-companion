@@ -36,7 +36,7 @@ _MAX_GAMESTATE_BYTES = 512 * 1024 * 1024  # 512 MiB guard for raw text fallback
 _DIPLOMATIC_TIE_KEYS = (
     "alliance",
     "defensive_pact",
-    "non_aggression_pact",
+    "non_aggression_pledge",
     "commercial_pact",
     "migration_access",
     "research_agreement",

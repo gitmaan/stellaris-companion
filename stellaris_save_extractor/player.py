@@ -431,6 +431,7 @@ class PlayerMixin:
                 "tech_power",
                 "victory_rank",
                 "fleet_size",
+                "empire_size",
             ]
             for key in metrics:
                 value = player_country.get(key)
@@ -764,7 +765,10 @@ class PlayerMixin:
             with contextlib.suppress(ValueError, TypeError):
                 result["starbase_capacity"] = int(float(one(starbase_cap)))
 
-        used_starbase = player_country.get("used_starbase_capacity")
+        # Before 4.0 the game kept the same count as `num_upgraded_starbase`.
+        used_starbase = player_country.get(
+            "starbase_capacity_used", player_country.get("num_upgraded_starbase")
+        )
         if used_starbase is not None:
             with contextlib.suppress(ValueError, TypeError):
                 result["used_starbase_capacity"] = int(float(one(used_starbase)))
