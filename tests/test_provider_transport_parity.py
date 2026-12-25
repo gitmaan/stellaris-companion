@@ -365,6 +365,8 @@ def unanswered():
         # Windows repeats a refused connect for about 2 s before it reports it.
         yield [refused_port(), refused_port()]
         return
+    if sys.platform == "darwin":
+        pytest.skip("macOS accepts connects beyond a full queue, so none stays unanswered")
     # Others drop further connects while the queue of a listening socket is full.
     held = []
     ports = []
@@ -430,7 +432,7 @@ def test_pool_timeouts(compare):
 
 
 @pytest.mark.parametrize("phase", ["connect", "headers", "body"])
-def test_closing_the_client_from_another_thread(compare, unanswered, phase):
+def test_closing_the_client_from_another_thread(compare, request, phase):
     """This is how the Advisor stops a question."""
 
     def scenario(state):
@@ -464,7 +466,8 @@ def test_closing_the_client_from_another_thread(compare, unanswered, phase):
         finally:
             closer.join()
 
-    seen = compare(scenario, ports=unanswered if phase == "connect" else None)
+    ports = request.getfixturevalue("unanswered") if phase == "connect" else None
+    seen = compare(scenario, ports=ports)
     assert issubclass(seen.result, httpx.TransportError)
 
 

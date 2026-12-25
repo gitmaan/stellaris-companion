@@ -496,6 +496,29 @@ class MilitaryMixin:
                 planets = {}
             self._planets_section_cache = planets
 
+        # A Nomad capital is carried by an Arkship. The ship records where it is and the
+        # controlling empire lists the colony; a planet records both itself.
+        ship_carriers: dict[str, dict] = {}
+        controllers: dict[str, str] = {}
+        ship_ids = {
+            carrier_id
+            for country in countries.values()
+            if isinstance(country, dict)
+            and isinstance(colony := colonies.get(str(country.get("capital"))), dict)
+            and self._is_ship_carrier(colony.get("carrier"))
+            and (carrier_id := self._capital_carrier_id(colony.get("carrier"))) is not None
+        }
+        if ship_ids:
+            for entry in session.get_entries("ships", sorted(ship_ids)):
+                if isinstance(entry.get("_value"), dict):
+                    ship_carriers[str(entry.get("_key"))] = entry["_value"]
+            for country_id, country in countries.items():
+                controlled = (
+                    country.get("controlled_colonies") if isinstance(country, dict) else None
+                )
+                for colony_id in controlled if isinstance(controlled, list) else ():
+                    controllers[str(colony_id)] = str(country_id)
+
         result: dict[str, dict] = {}
         for country_id, country in countries.items():
             if not isinstance(country, dict):
@@ -508,14 +531,20 @@ class MilitaryMixin:
             carrier: dict = {}
             if isinstance(colony, dict):
                 carrier_id = self._capital_carrier_id(colony.get("carrier"))
-                if carrier_id is not None and isinstance(planets.get(carrier_id), dict):
-                    carrier = planets[carrier_id]
+                on_ship = self._is_ship_carrier(colony.get("carrier"))
+                carriers = ship_carriers if on_ship else planets
+                if carrier_id is not None and isinstance(carriers.get(carrier_id), dict):
+                    carrier = carriers[carrier_id]
             else:
                 colony = {}
                 if isinstance(planets.get(capital_id_str), dict):
                     carrier = planets[capital_id_str]
 
-            controller_id = colony.get("controller") or carrier.get("controller")
+            controller_id = (
+                colony.get("controller")
+                or carrier.get("controller")
+                or controllers.get(capital_id_str)
+            )
             coordinate = colony.get("coordinate") or carrier.get("coordinate")
             system_id = (
                 str(coordinate.get("origin"))
@@ -540,8 +569,12 @@ class MilitaryMixin:
         return result
 
     @staticmethod
+    def _is_ship_carrier(carrier: object) -> bool:
+        return isinstance(carrier, dict) and carrier.get("type") == "ship"
+
+    @staticmethod
     def _capital_carrier_id(carrier: object) -> str | None:
-        """Normalize Pegasus colony carrier references to a planet ID."""
+        """Normalize Pegasus colony carrier references to a planet or ship ID."""
         if isinstance(carrier, (str, int)) and not isinstance(carrier, bool):
             return str(carrier)
         if not isinstance(carrier, dict):
@@ -1210,7 +1243,7 @@ class MilitaryMixin:
         result["starbases"] = starbases_found
         result["count"] = len(starbases_found)
         result["by_level"] = level_counts
-        result["starbase_ids"] = list(player_starbase_ids)
+        result["starbase_ids"] = list(starbase_to_system)
         result["total_defense_score"] = total_defense_score
 
         return result
