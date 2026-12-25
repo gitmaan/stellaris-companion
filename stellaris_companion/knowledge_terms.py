@@ -266,7 +266,7 @@ GAME_TERMS: dict[str, tuple[str, str, str, str, str, str]] = {
     ),
     "occupation": ("besetz*|besatzung*", "occup*", "ocupa*", "ocupa*", "占領", "占领"),
     "join": (
-        "beitret*|beitritt*|anschliessen|anschluss*|einzutret*",
+        "beitret*|beitritt*|anschliesse|anschliessen|anschliesst|anschluss*|einzutret*",
         "rejoindre|rejoign*|adher*|integrer|entrer dans|rejoins",
         "unir*|entrar en una|entrar en la|unirme*|ingres*|unirse",
         "entrar em uma|entrar numa|entrar na|juntar*|ingress*|aderir|entro em|entro numa|entro na",
@@ -1472,7 +1472,7 @@ GAME_TERMS: dict[str, tuple[str, str, str, str, str, str]] = {
     "over": (
         "uberschreit*|ubersteig*",
         "depass*",
-        "supero|supera|superar|superado|exced*|sobrepas*",
+        "supero|supera|superas|superamos|superan|supere|superar|superando|superado|exced*|sobrepas*",
         "ultrapass*|exced*|passo da|passar da",
         "超え|超過",
         "超出|超过",
