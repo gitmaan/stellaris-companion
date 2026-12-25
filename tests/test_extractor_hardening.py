@@ -449,6 +449,28 @@ def test_endgame_menace_relics_float_safe_and_defense_buildings(tmp_path):
     assert leaders["leaders"][0]["name"] == "Vance"
 
 
+def test_crisis_level_and_progress_come_from_the_path_the_player_chose(tmp_path):
+    sections = {
+        "player": [{"name": "Tester", "country": "0"}],
+        "country": {
+            "0": country(
+                "United Earth",
+                ascension_perks=["ap_cosmogenesis"],
+                modules={"standard_economy_module": {"resources": {"advanced_logic": "4321"}}},
+                crisis_progression={
+                    "path": "cosmogenesis_path",
+                    "level": ["crisis_cosmogenesis_level_1", "crisis_cosmogenesis_level_2"],
+                },
+            ),
+        },
+    }
+    with _with_session(tmp_path, sections) as (ext, _, _):
+        menace = ext.get_menace()
+
+    assert menace["crisis_level"] == 2
+    assert (menace["crisis_currency"], menace["menace_level"]) == ("advanced_logic", 4321)
+
+
 def test_player_country_cache_is_keyed_by_player_id(tmp_path):
     sections = {
         "player": [{"name": "Tester", "country": "0"}],
