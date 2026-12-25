@@ -30,7 +30,7 @@ patches/
     4.4.6.md compiled current-state Pegasus snapshot
 ```
 
-When Advisor or Chronicle builds a prompt, the shared resolver reads the game version from the save. For a version with a compiled snapshot, it loads an eligible snapshot and applicable hotfix overlays. For 4.5, the Pop Group redesign makes the 4.4.6 snapshot unsafe to carry forward, so the resolver loads only release-note coverage (`4.5.x`, extended by `4.6.x`) through the save's version. It labels this coverage partial until a full current-state snapshot has been checked against shipped game data. Future snapshots do not relax the boundary for earlier saves. Unknown newer release lines receive no older mechanics pack.
+When Advisor or Chronicle builds a prompt, the shared resolver reads the game version from the save. For a version with a compiled snapshot, it loads an eligible snapshot and applicable hotfix overlays. For 4.5, the Pop Group redesign makes the 4.4.6 snapshot unsafe to carry forward, so the resolver loads only the `4.5.x` files, extended by `4.6.x`, through the save's version. They hold release-note changes plus the foundations that could be sourced again for 4.5 to 4.6.2. It labels this coverage partial until a full current-state snapshot has been checked against shipped game data. Future snapshots do not relax the boundary for earlier saves. Unknown newer release lines receive no older mechanics pack.
 
 Advisor selects relevant sections using headings, bold rule labels, and body text; Chronicle receives the full pack. MCP Advisor Briefing returns the same Advisor knowledge with coverage metadata, outside briefing truncation. Explicit `supersedes-rule` comments replace individual older rules before selection; see `patches/README.md` for the authoring contract.
 

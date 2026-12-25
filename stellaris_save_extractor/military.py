@@ -308,6 +308,8 @@ class MilitaryMixin:
             return stats
 
         player_id_str = str(player_id)
+        SENTINEL = 4294967295
+        location_counts: dict[str, dict] = {}  # system_name -> {count, losses}
 
         for battle in battles:
             if not isinstance(battle, dict):
@@ -357,16 +359,7 @@ class MilitaryMixin:
                 stats["our_ship_losses"] += our_losses
                 stats["their_ship_losses"] += their_losses
 
-        # Aggregate battle locations by system
-        SENTINEL = 4294967295
-        location_counts: dict[str, dict] = {}  # system_name -> {count, losses}
-        for battle in battles:
-            if not isinstance(battle, dict):
-                continue
-            battle_attackers = self._battle_participant_ids(battle.get("attackers", []))
-            battle_defenders = self._battle_participant_ids(battle.get("defenders", []))
-            if player_id_str not in battle_attackers and player_id_str not in battle_defenders:
-                continue
+            # Aggregate battle locations by system
             sys_id = battle.get("system")
             if sys_id is None:
                 continue
@@ -382,14 +375,7 @@ class MilitaryMixin:
             if name not in location_counts:
                 location_counts[name] = {"count": 0, "losses": 0}
             location_counts[name]["count"] += 1
-            # Sum all losses for this system
-            a_loss = 0
-            d_loss = 0
-            with contextlib.suppress(ValueError, TypeError):
-                a_loss = int(battle.get("attacker_losses", 0))
-            with contextlib.suppress(ValueError, TypeError):
-                d_loss = int(battle.get("defender_losses", 0))
-            location_counts[name]["losses"] += a_loss + d_loss
+            location_counts[name]["losses"] += attacker_losses + defender_losses
 
         # Top 5 systems by battle count
         sorted_locations = sorted(location_counts.items(), key=lambda x: -x[1]["count"])

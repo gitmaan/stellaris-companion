@@ -15,6 +15,7 @@ from backend.core.advisor_providers import (
     OpenAICompatibleAdvisorGenerator,
 )
 from backend.core.companion import Companion
+from stellaris_companion.model_catalog import ModelCatalogCache
 from stellaris_companion.rust_bridge import session as rust_session
 from stellaris_save_extractor import SaveExtractor
 
@@ -222,6 +223,37 @@ def test_other_failures_are_not_repeated_without_the_marker(reply, stream):
     with pytest.raises(AdvisorProviderError):
         run(make_generator(OPENAI, provider), stream=stream)
     assert len(provider.requests) == 1
+
+
+@both_paths
+def test_retired_model_is_replaced_and_keeps_the_marker(stream):
+    """OpenRouter answers a retired model with the same status as a rejected marker."""
+    listed = ["anthropic/claude-sonnet-5"]
+    chats = []
+
+    def handler(request):
+        if request.url.path.endswith("/models"):
+            return httpx.Response(200, json={"data": [{"id": name} for name in listed]})
+        body = json.loads(request.content)
+        chats.append((body["model"], body["messages"][1]["content"]))
+        if body["model"] not in listed:
+            return rejection(message=f"{body['model']} is not a valid model ID")
+        return answer("Hold the line.", stream=body["stream"])
+
+    now = [0.0]
+    generator = make_generator((*CLAUDE[:2], "stellaris:latest-stable/claude-sonnet"), handler)
+    generator._catalog = ModelCatalogCache(clock=lambda: now[0])
+    run(generator, stream=stream)
+    listed[:] = ["anthropic/claude-sonnet-6"]
+    now[0] = 3601
+    assert run(generator, stream=stream).text == "Hold the line."
+    assert [name for name, _ in chats[1:]] == [
+        "anthropic/claude-sonnet-5",
+        "anthropic/claude-sonnet-6",
+    ]
+    assert chats[1][1][0]["cache_control"] == CLAUDE_MARKER["cache_control"]
+    assert chats[2][1] == chats[1][1]
+    assert not advisor_providers._PROMPT_CACHE_MARKER_REJECTED
 
 
 @both_paths
