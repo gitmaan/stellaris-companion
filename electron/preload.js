@@ -139,7 +139,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
   backend: {
     health: () => ipcRenderer.invoke('backend:health'),
     diagnostics: () => ipcRenderer.invoke('backend:diagnostics'),
-    prepareChat: () => ipcRenderer.invoke('backend:chat-prepare'),
     chat: (message, sessionKey, model, modelRoutingMode, continuity = {}) =>
       ipcRenderer.invoke('backend:chat', {
         ...continuity,

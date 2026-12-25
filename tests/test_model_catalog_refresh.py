@@ -1,15 +1,18 @@
 """Questions must not wait for a model list when a usable choice already exists."""
 
 import json
+import socket
+import subprocess
+import sys
 import threading
+import time
 from types import SimpleNamespace
 
 import httpx
 import pytest
-from fastapi.testclient import TestClient
 from google.genai import types
 
-from backend.api.server import create_app
+from backend.core import advisor_providers
 from backend.core.advisor_providers import (
     AdvisorProviderConfig,
     AdvisorProviderError,
@@ -17,13 +20,11 @@ from backend.core.advisor_providers import (
     OpenAICompatibleAdvisorGenerator,
     SharedProviderPool,
 )
-from backend.core.companion import Companion
 from backend.core.model_routing import GEMINI_FLASH_MODEL, clear_model_state
 from stellaris_companion.model_catalog import ModelCatalogCache
 
 WAIT = 10
 ASK = {"system_prompt": "System", "user_prompt": "User"}
-SELECTION = "stellaris:latest-stable/claude-sonnet"
 
 
 @pytest.fixture(autouse=True)
@@ -40,6 +41,7 @@ class Provider:
         self.names = list(names)
         self.error = None
         self.retired = set()
+        self.exhausted = set()
         self.release = threading.Event()
         self.release.set()
         self.listing = threading.Event()
@@ -58,16 +60,20 @@ class Provider:
             for name in self.names
         ]
 
-    def generate_content(self, *, model, **kwargs):
-        self.asked.append(model)
+    def check(self, model):
+        if model in self.exhausted:
+            raise RuntimeError("429 RESOURCE_EXHAUSTED: quota exceeded")
         if model in self.retired:
             raise RuntimeError("404 NOT_FOUND: model is not found")
+
+    def generate_content(self, *, model, **kwargs):
+        self.asked.append(model)
+        self.check(model)
         return SimpleNamespace(text="Answer", model_version=model)
 
     def generate_content_stream(self, *, model, **kwargs):
         self.asked.append(model)
-        if model in self.retired:
-            raise RuntimeError("404 NOT_FOUND: model is not found")
+        self.check(model)
         yield SimpleNamespace(
             text="Answer", candidates=[SimpleNamespace(finish_reason="STOP")], model_version=model
         )
@@ -118,11 +124,10 @@ def test_concurrent_first_questions_share_one_load():
     provider = Provider("gemini-4-flash")
     provider.release.clear()
     generator = gemini(provider)
-    generator.prewarm_catalog()
-    assert provider.listing.wait(WAIT)
     threads = [threading.Thread(target=generator.generate, kwargs=ASK) for _ in range(2)]
     for thread in threads:
         thread.start()
+    assert provider.listing.wait(WAIT)
     assert provider.asked == []
     provider.release.set()
     for thread in threads:
@@ -194,101 +199,248 @@ def test_expired_list_without_a_usable_model_waits_for_the_new_one():
     assert generator.generate(**ASK).model == "gemini-4-flash"
 
 
-def openrouter(handle, now, model=SELECTION, key="test-key"):
-    return OpenAICompatibleAdvisorGenerator(
-        config=AdvisorProviderConfig(
-            provider="openrouter",
-            model=model,
-            base_url="https://openrouter.ai/api/v1",
-            api_key=key,
-        ),
-        client=httpx.Client(transport=httpx.MockTransport(handle)),
-        catalog=ModelCatalogCache(clock=lambda: now[0]),
-    )
+class OpenRouter:
+    """OpenRouter server whose model list can change or be held back."""
 
+    old = "anthropic/claude-sonnet-5"
+    new = "anthropic/claude-sonnet-6"
+    selection = "stellaris:latest-stable/claude-sonnet"
 
-@pytest.mark.parametrize("stream", [False, True])
-@pytest.mark.parametrize(
-    ("status", "message"), [(404, "No endpoints found"), (400, "x is not a valid model ID")]
-)
-def test_latest_stable_selection_replaces_a_retired_model(stream, status, message):
-    now = [0]
-    listed = ["anthropic/claude-sonnet-5"]
-    retired = set()
-    asked = []
+    def __init__(self, model=selection):
+        self.listed = [self.old]
+        self.release = threading.Event()
+        self.release.set()
+        self.list_calls = 0
+        self.asked = []
+        self.rejection = None
+        self.now = [0]
+        self.generator = OpenAICompatibleAdvisorGenerator(
+            config=AdvisorProviderConfig(
+                provider="openrouter",
+                model=model,
+                base_url="https://openrouter.ai/api/v1",
+                api_key="test-key",
+            ),
+            client=httpx.Client(transport=httpx.MockTransport(self.handle)),
+            catalog=ModelCatalogCache(clock=lambda: self.now[0]),
+        )
 
-    def handle(request):
+    def handle(self, request):
         if request.method == "GET":
-            return httpx.Response(200, json={"data": [{"id": name} for name in listed]})
+            self.list_calls += 1
+            assert self.release.wait(WAIT)
+            return httpx.Response(200, json={"data": [{"id": name} for name in self.listed]})
         model = json.loads(request.content)["model"]
-        asked.append(model)
-        if model in retired:
-            return httpx.Response(status, json={"error": {"message": message}})
+        self.asked.append(model)
+        if self.rejection and model == self.old:
+            return httpx.Response(self.rejection, json={"error": {"message": "Rejected"}})
         choice = {"message": {"content": "Answer"}, "finish_reason": "stop"}
         return httpx.Response(200, json={"model": model, "choices": [choice]})
 
-    generator = openrouter(handle, now)
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("status", [400, 404])
+def test_latest_stable_selection_replaces_a_retired_model(status, stream):
+    provider = OpenRouter()
+    ask(provider.generator, stream)
+    provider.listed = [provider.new]
+    provider.rejection = status
+    provider.now[0] = 3601
+    result = ask(provider.generator, stream)
+    assert provider.asked[1:] == [provider.old, provider.new]
+    assert result.model == provider.new
+    assert result.requested_model == provider.selection
+    assert len(result.diagnostics) == 2
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("status", [400, 404])
+def test_rejected_model_that_is_still_listed_is_not_replaced(status, stream):
+    provider = OpenRouter()
+    ask(provider.generator, stream)
+    provider.listed = [provider.old, provider.new]
+    provider.rejection = status
+    provider.now[0] = 3601
+    with pytest.raises(AdvisorProviderError, match="Rejected"):
+        ask(provider.generator, stream)
+    assert provider.asked[1:] == [provider.old]
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("status", [401, 402, 429])
+def test_other_rejections_never_wait_for_the_list(status, stream):
+    provider = OpenRouter()
+    ask(provider.generator, stream)
+    provider.rejection = status
+    provider.release.clear()
+    provider.now[0] = 3601
+    with pytest.raises(AdvisorProviderError, match="Rejected"):
+        ask(provider.generator, stream)
+    assert provider.asked[1:] == [provider.old]
+    provider.release.set()
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("name", ["gemini", "openrouter"])
+def test_missing_model_error_does_not_wait_for_a_hanging_list(name, stream, monkeypatch):
+    monkeypatch.setattr(advisor_providers, "_REPLACEMENT_WAIT_SECONDS", 0.05)
+    if name == "gemini":
+        now = [0]
+        provider = Provider("gemini-4-flash")
+        generator = gemini(provider, now)
+    else:
+        provider = OpenRouter()
+        now, generator = provider.now, provider.generator
     ask(generator, stream)
-    listed[:] = ["anthropic/claude-sonnet-6"]
-    retired.add("anthropic/claude-sonnet-5")
+    provider.retired = {"gemini-4-flash"}
+    provider.rejection = 404
+    provider.release.clear()
     now[0] = 3601
-    result = ask(generator, stream)
-    assert asked[1:] == ["anthropic/claude-sonnet-5", "anthropic/claude-sonnet-6"]
-    assert result.model == "anthropic/claude-sonnet-6"
-    assert result.requested_model == SELECTION
+    with pytest.raises(AdvisorProviderError) as error:
+        ask(generator, stream)
+    # The list is still held back, so the error did not wait for it.
+    assert generator._catalog._refresh is not None
+    assert error.value.code == "PROVIDER_MODEL_NOT_FOUND"
+    assert len(provider.asked) == 2
+    provider.release.set()
 
 
-def test_failed_early_load_leaves_a_selection_without_default_its_own_attempt():
-    replies = [httpx.Response(503), httpx.Response(200, json={"data": []})]
-    generator = openrouter(lambda request: replies.pop(0), [0])
-    generator.prewarm_catalog()
-    finish_refresh(generator)
-    with pytest.raises(AdvisorProviderError, match="No stable model"):
-        generator.generate(**ASK)
-    assert replies == []
+@pytest.mark.parametrize("stream", [False, True])
+def test_retired_model_after_a_quota_fallback_never_adds_a_third_call(stream):
+    now = [0]
+    provider = Provider("gemini-4-flash", "gemini-4-flash-lite")
+    generator = gemini(provider, now)
+    ask(generator, stream)
+    provider.names = ["gemini-5-flash"]
+    provider.exhausted = {"gemini-4-flash"}
+    provider.retired = {"gemini-4-flash-lite"}
+    now[0] = 3601
+    with pytest.raises(AdvisorProviderError):
+        ask(generator, stream)
+    assert provider.asked[1:] == ["gemini-4-flash", "gemini-4-flash-lite"]
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_replacement_that_is_also_missing_stops_after_two_calls(stream):
+    now = [0]
+    provider = Provider("gemini-4-flash")
+    generator = gemini(provider, now)
+    ask(generator, stream)
+    provider.names = ["gemini-5-flash", "gemini-5-flash-lite"]
+    provider.retired = {"gemini-4-flash", "gemini-5-flash"}
+    now[0] = 3601
+    with pytest.raises(AdvisorProviderError):
+        ask(generator, stream)
+    assert provider.asked[1:] == ["gemini-4-flash", "gemini-5-flash"]
 
 
 def test_pinned_model_never_loads_a_list():
-    generator = openrouter(lambda request: pytest.fail("unexpected request"), [0], "vendor/model")
-    generator.prewarm_catalog()
-    assert generator._catalog._refresh is None
+    provider = OpenRouter(model="vendor/model")
+    provider.generator.generate(**ASK)
+    assert provider.asked == ["vendor/model"]
+    assert provider.list_calls == 0
 
 
-def test_key_change_during_a_refresh_never_uses_the_old_list():
+def test_key_or_provider_change_during_a_refresh_never_uses_the_old_list():
     providers = {"old": Provider("gemini-4-flash"), "new": Provider("gemini-5-flash")}
-    providers["old"].release.clear()
+    now = [0]
     pool = SharedProviderPool()
 
-    def get(key):
-        config = AdvisorProviderConfig(provider="gemini", model="unused", api_key=key)
-        return pool.get(config, gemini_client_factory=providers.__getitem__)
+    def get(key, provider="gemini"):
+        config = AdvisorProviderConfig(
+            provider=provider,
+            model="vendor/model",
+            base_url="https://openrouter.ai/api/v1",
+            api_key=key,
+        )
+        generator = pool.get(config, gemini_client_factory=providers.__getitem__)
+        generator._catalog._clock = lambda: now[0]
+        return generator
 
     old = get("old")
-    old.prewarm_catalog()
-    assert providers["old"].listing.wait(WAIT)
+    old.generate(**ASK)
+    providers["old"].release.clear()
+    now[0] = 3601
+    old.generate(**ASK)
     new = get("new")
     assert new.generate(**ASK).model == "gemini-5-flash"
+    other = get("other", "openrouter")
     providers["old"].release.set()
     finish_refresh(old)
     assert new.generate(**ASK).model == "gemini-5-flash"
+    assert other._catalog._entries is None
     assert providers["new"].list_calls == 1
 
 
-def test_only_preparing_a_question_starts_the_load(monkeypatch):
-    monkeypatch.setenv("STELLARIS_API_TOKEN", "test-token")
+def test_many_questions_at_expiry_start_one_refresh():
+    now = [0]
     provider = Provider("gemini-4-flash")
+    generator = gemini(provider, now)
+    generator.generate(**ASK)
     provider.release.clear()
-    app = create_app()
-    app.state.companion = Companion(advisor_generator=gemini(provider), auto_precompute=False)
-    client = TestClient(app)
-    headers = {"Authorization": "Bearer test-token"}
-    assert client.get("/api/health", headers=headers).status_code == 200
-    assert provider.list_calls == 0
-    assert client.post("/api/chat/prepare").status_code == 401
-    # Answers while the list is still held back.
-    assert client.post("/api/chat/prepare", headers=headers).json() == {"ok": True}
-    assert provider.listing.wait(WAIT)
-    assert client.post("/api/chat/prepare", headers=headers).status_code == 200
+    now[0] = 3601
+    start = threading.Barrier(16)
+
+    def question():
+        start.wait(WAIT)
+        generator.generate(**ASK)
+
+    threads = [threading.Thread(target=question) for _ in range(16)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(WAIT)
+    assert provider.asked == ["gemini-4-flash"] * 17
     provider.release.set()
-    assert provider.list_calls == 1
-    assert provider.asked == []
+    finish_refresh(generator)
+    assert provider.list_calls == 2
+
+
+EXIT_DURING_REFRESH = """
+import sys
+from backend.core.advisor_providers import AdvisorProviderConfig, OpenAICompatibleAdvisorGenerator
+from stellaris_companion.model_catalog import ModelCatalogCache
+
+generator = OpenAICompatibleAdvisorGenerator(
+    config=AdvisorProviderConfig(
+        provider="custom", model="unused", base_url=sys.argv[1], api_key="test"
+    ),
+    catalog=ModelCatalogCache(),
+)
+generator._catalog._entries = [{"id": "known"}]
+assert generator._catalog.get(generator._load_catalog) == [{"id": "known"}]
+sys.stdin.readline()
+if sys.argv[2] == "close":
+    generator.close()
+print("closed", flush=True)
+"""
+
+
+@pytest.mark.parametrize("close", ["close", "leave"])
+def test_app_exits_while_a_refresh_hangs(close):
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        server.settimeout(WAIT * 3)
+        process = subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                EXIT_DURING_REFRESH,
+                f"http://127.0.0.1:{server.getsockname()[1]}/v1",
+                close,
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            connection, _ = server.accept()
+            with connection:
+                assert connection.recv(1024).startswith(b"GET /v1/models")
+                started = time.monotonic()
+                output, _ = process.communicate("\n", timeout=WAIT * 3)
+                # The unanswered request itself would only give up after ten seconds.
+                assert time.monotonic() - started < 8
+        finally:
+            process.kill()
+    assert output.strip() == "closed"
+    assert process.returncode == 0

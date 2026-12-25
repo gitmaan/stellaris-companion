@@ -149,6 +149,8 @@ _LOCAL_TRUNCATION_CHECK_PROVIDERS = frozenset(
 )
 _TRANSIENT_HTTP_STATUS_CODES = frozenset({500, 502, 503, 504})
 _TRANSIENT_RETRY_DELAY_SECONDS = 0.2
+# How long a missing-model error may wait for a newer model list.
+_REPLACEMENT_WAIT_SECONDS = 3.0
 
 _PRIVATE_IPV4_NETWORKS = (
     ipaddress.ip_network("10.0.0.0/8"),
@@ -809,10 +811,6 @@ class GeminiAdvisorGenerator:
             )
         ]
 
-    def prewarm_catalog(self) -> None:
-        """Start loading the model list that automatic routing needs."""
-        self._catalog.prewarm(self._load_catalog)
-
     def _default_route(
         self, mode: str | None, purpose: str
     ) -> tuple[list[str], list[dict[str, Any]] | None]:
@@ -839,7 +837,9 @@ class GeminiAdvisorGenerator:
         purpose: str,
     ) -> list[str] | None:
         """Return a newer automatic route after its provider no longer had this model."""
-        newer = self._catalog.newer_than(entries, self._load_catalog)
+        newer = self._catalog.newer_than(
+            entries, self._load_catalog, timeout=_REPLACEMENT_WAIT_SECONDS
+        )
         if newer is None:
             return None
         try:
@@ -1439,12 +1439,6 @@ class OpenAICompatibleAdvisorGenerator:
             raise _compatible_http_error(response, self.config)
         return response.json().get("data")
 
-    def prewarm_catalog(self) -> None:
-        """Start loading the model list if a latest-stable selection needs it."""
-        with contextlib.suppress(ValueError):
-            if selection_family(self.config.model, self.config.provider) is not None:
-                self._catalog.prewarm(self._load_catalog)
-
     def _resolve_model(self, requested_model: str) -> tuple[str, list[dict[str, Any]] | None]:
         """Return the concrete model and the catalog it came from, if any."""
         try:
@@ -1486,18 +1480,21 @@ class OpenAICompatibleAdvisorGenerator:
         entries: list[dict[str, Any]] | None,
         error: AdvisorProviderError,
     ) -> str | None:
-        """Return a newer latest-stable model if the provider no longer has this one."""
-        # OpenRouter answers 400, not 404, for an ID it has removed.
-        if entries is None or not (
-            error.code == "PROVIDER_MODEL_NOT_FOUND" or "not a valid model" in str(error).lower()
-        ):
+        """Return the latest-stable model if a newer list no longer has the failed one."""
+        # Providers disagree on 400 or 404 for a removed ID, so the list decides.
+        if entries is None or error.code not in {
+            "PROVIDER_MODEL_NOT_FOUND",
+            "PROVIDER_REQUEST_FAILED",
+        }:
             return None
-        newer = self._catalog.newer_than(entries, self._load_catalog)
+        newer = self._catalog.newer_than(
+            entries, self._load_catalog, timeout=_REPLACEMENT_WAIT_SECONDS
+        )
         if newer is None:
             return None
         family = selection_family(requested_model, self.config.provider)
         candidates = stable_family_models(newer, self.config.provider, family or "")
-        if not candidates or candidates[0]["id"] == failed_model:
+        if not candidates or any(entry["id"] == failed_model for entry in candidates):
             return None
         return candidates[0]["id"]
 

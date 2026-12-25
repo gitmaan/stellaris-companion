@@ -96,7 +96,6 @@ class ModelCatalogCache:
         self._expires = 0.0
         self._entries: list[dict[str, Any]] | None = None
         self._refresh: Future[list[dict[str, Any]]] | None = None
-        self._needed = False
         self._failed = False
         self._lock = Lock()
 
@@ -108,8 +107,6 @@ class ModelCatalogCache:
         """
         with self._lock:
             refresh = self._refresh_if_due(loader)
-            if refresh is not None:
-                self._needed = True
             if self._entries is not None:
                 # Eligibility/expiry is checked again by the resolver.
                 return self._entries
@@ -117,17 +114,16 @@ class ModelCatalogCache:
                 raise ValueError("Model catalog is temporarily unavailable.")
         return refresh.result()
 
-    def prewarm(self, loader: CatalogLoader) -> None:
-        """Start a due load without waiting for it."""
-        with self._lock:
-            self._refresh_if_due(loader)
-
     def newer_than(
-        self, entries: list[dict[str, Any]] | None, loader: CatalogLoader
+        self,
+        entries: list[dict[str, Any]] | None,
+        loader: CatalogLoader,
+        *,
+        timeout: float | None = None,
     ) -> list[dict[str, Any]] | None:
         """Replace entries that proved unusable, waiting for a refresh if one is due.
 
-        Returns None when there is nothing newer to try.
+        Returns None when there is nothing newer to try, or not within the timeout.
         """
         with self._lock:
             if self._entries is not entries:
@@ -135,9 +131,8 @@ class ModelCatalogCache:
             refresh = self._refresh_if_due(loader)
             if refresh is None:
                 return None
-            self._needed = True
         try:
-            return refresh.result()
+            return refresh.result(timeout)
         except Exception:
             return None
 
@@ -148,7 +143,6 @@ class ModelCatalogCache:
             Thread(
                 target=self._load, args=(loader, refresh), name="model-catalog", daemon=True
             ).start()
-            self._needed = False
             self._refresh = refresh
         return self._refresh
 
@@ -161,9 +155,7 @@ class ModelCatalogCache:
             with self._lock:
                 self._refresh = None
                 self._failed = True
-                # A prewarm nobody waited for must not cost the question its own attempt.
-                if self._needed or self._entries is not None:
-                    self._expires = self._clock() + 60
+                self._expires = self._clock() + 60
             refresh.set_exception(exc)
             return
         with self._lock:

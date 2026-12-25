@@ -140,10 +140,10 @@ It excludes extra request and reasoning fees, stores the checked ID, and sets
 Chronicle updates to manual. Failure leaves the previous settings in place.
 Choosing a paid model requires a separate selection and confirmation.
 
-Catalogs are cached per configured generator for one hour. The app loads one when the
-player starts typing a question, never at launch. A question that finds an expired catalog
-uses it and refreshes it in the background, so the next question sees new releases. If the
-provider no longer has the chosen model, that question waits for the refresh and uses its
+Catalogs are cached per configured generator for one hour. The first question
+that needs one waits for it. A question that finds an expired catalog uses it and refreshes
+it in the background, so the next question sees new releases. If the provider no longer has
+the chosen model, that question waits up to three seconds for the refresh and uses its
 second generation call on the new choice. A failed refresh retries
 after one minute and can reuse previously observed, still-eligible entries. OpenRouter
 fails with an actionable error if no model in the selected family can be resolved.

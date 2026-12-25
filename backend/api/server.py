@@ -1246,16 +1246,6 @@ def create_app() -> FastAPI:
             "has_more": len(turns) > limit,
         }
 
-    @app.post("/api/chat/prepare", dependencies=[Depends(verify_token)])
-    def prepare_chat(request: Request) -> dict[str, Any]:
-        """Get ready for a question the player has started to type. Sends no campaign data."""
-        prewarm = getattr(
-            getattr(request.app.state, "companion", None), "prewarm_model_catalog", None
-        )
-        if callable(prewarm):
-            prewarm()
-        return {"ok": True}
-
     @app.post("/api/chat", dependencies=[Depends(verify_token)])
     def chat(request: Request, body: ChatRequest) -> dict[str, Any]:
         """Chat endpoint for asking questions about the game state.
