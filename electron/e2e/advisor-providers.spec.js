@@ -684,10 +684,10 @@ test('Config verifies only the selected provider and preserves saved keys across
     app = await launchApp(port, profile)
     await app.evaluate(({ safeStorage }) => {
       // Use the real settings file with a deterministic test-only storage backend.
-      safeStorage.isEncryptionAvailable = () => true
+      safeStorage.isAsyncEncryptionAvailable = async () => true
       safeStorage.getSelectedStorageBackend = () => 'gnome_libsecret'
-      safeStorage.encryptString = value => Buffer.from('fixture:' + value)
-      safeStorage.decryptString = bytes => bytes.toString().slice('fixture:'.length)
+      safeStorage.encryptStringAsync = async value => Buffer.from('fixture:' + value)
+      safeStorage.decryptStringAsync = async bytes => ({ result: bytes.toString().slice('fixture:'.length), shouldReEncrypt: false })
       globalThis.probes = []
       const original = globalThis.fetch
       globalThis.fetch = async (url, options) => {
@@ -836,10 +836,10 @@ test('a verified keyless custom server keeps the previous key isolated and remov
   async function start() {
     app = await launchApp(port, profile)
     await app.evaluate(({ safeStorage }) => {
-      safeStorage.isEncryptionAvailable = () => true
+      safeStorage.isAsyncEncryptionAvailable = async () => true
       safeStorage.getSelectedStorageBackend = () => 'gnome_libsecret'
-      safeStorage.encryptString = value => Buffer.from('fixture:' + value)
-      safeStorage.decryptString = bytes => bytes.toString().slice('fixture:'.length)
+      safeStorage.encryptStringAsync = async value => Buffer.from('fixture:' + value)
+      safeStorage.decryptStringAsync = async bytes => ({ result: bytes.toString().slice('fixture:'.length), shouldReEncrypt: false })
     })
     return app.firstWindow()
   }

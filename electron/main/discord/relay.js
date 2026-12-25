@@ -753,6 +753,8 @@ function createDiscordRelay({
       console.error('Discord relay: failed to get relay token')
       if (tokenResult.transient) {
         scheduleSessionRetry(tokenResult.userId || tokens.userId, generation, tokenResult.retryAfterMs)
+      } else {
+        updateDiscordRelayConnectionState('error', 'The Discord relay refused the connection')
       }
       return
     }
@@ -813,6 +815,8 @@ function createDiscordRelay({
     if (!tokenResult.token) {
       if (tokenResult.transient) {
         scheduleSessionRetry(tokenResult.userId || tokens.userId, generation, tokenResult.retryAfterMs)
+      } else {
+        updateDiscordRelayConnectionState('error', 'The Discord relay refused the connection')
       }
       return { success: false, error: 'Failed to get relay token' }
     }

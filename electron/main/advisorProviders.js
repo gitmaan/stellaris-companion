@@ -375,8 +375,12 @@ async function discoverAdvisorModels({
         suggestedModel: route.candidates[0],
         ...(route.alternateRoutingMode ? { alternateRoutingMode: route.alternateRoutingMode } : {}),
       }
-    } catch {
-      return { ok: false, error: 'Could not connect to Gemini. Check your API key and connection.' }
+    } catch (error) {
+      return {
+        ok: false,
+        errorCode: error?.name === 'AbortError' ? 'PROVIDER_TIMEOUT' : 'PROVIDER_UNAVAILABLE',
+        error: 'Could not connect to Gemini. Check your API key and connection.',
+      }
     } finally { clearTimeout(timer) }
   }
   if (typeof fetchImpl !== 'function') {
@@ -387,7 +391,7 @@ async function discoverAdvisorModels({
   try {
     resolvedBaseUrl = getAdvisorProviderBaseUrl(selected, baseUrl)
   } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : 'Invalid provider URL.' }
+    return { ok: false, errorCode: 'PROVIDER_INVALID_URL', error: error instanceof Error ? error.message : 'Invalid provider URL.' }
   }
   if (!resolvedBaseUrl) {
     return { ok: false, error: 'Enter the provider URL before checking the connection.' }
@@ -624,7 +628,7 @@ async function testAdvisorModel({
   try {
     resolvedBaseUrl = getAdvisorProviderBaseUrl(selected, baseUrl)
   } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : 'Invalid provider URL.' }
+    return { ok: false, errorCode: 'PROVIDER_INVALID_URL', error: error instanceof Error ? error.message : 'Invalid provider URL.' }
   }
   if (!resolvedBaseUrl) {
     return { ok: false, error: 'Enter the provider URL before testing the model.' }

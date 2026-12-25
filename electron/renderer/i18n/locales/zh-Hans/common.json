@@ -112,7 +112,8 @@
       "advisorInternal": "顾问遇到意外的内部错误。请重试。如果问题持续出现，请报告此消息，以便我们追踪原因。",
       "reference": "参考：{{reference}}",
       "messageTooLong": "你的消息太长。请缩短到 {{max}} 个字符以内后重试。",
-      "invalidRequest": "顾问无法接受此请求。请重试。"
+      "invalidRequest": "顾问无法接受此请求。请重试。",
+      "providerInvalidUrl": "无法使用此服务器地址。请输入以 https:// 开头的完整地址。http:// 地址仅适用于本机或本地网络。"
     },
     "newChat": "新聊天",
     "welcome": {
@@ -311,7 +312,12 @@
       "audienceUnlisted": "任何拥有链接的人都可以阅读。故事不会出现在档案馆和搜索结果中。",
       "tooLarge": "故事过长，无法发布。请尝试去掉当前时代。",
       "chapterLimit": "要分享第 {{number}} 章，请将“{{field}}”缩短至 {{limit}} 个字符以内。",
-      "invalid": "无法准备故事。请检查标题和章节正文。"
+      "invalid": "无法准备故事。请检查标题和章节正文。",
+      "errors": {
+        "offline": "无法连接编年史服务。请检查网络连接后重试。",
+        "conflict": "此故事自上次加载后已更改。请查看预览后重试。",
+        "secureStorage": "无法从此设备的安全存储中读取发布密钥。"
+      }
     },
     "content": {
       "title": "{{empireName}}编年史",
@@ -361,7 +367,8 @@
         "propaganda": "来自国营媒体的宣传播报",
         "pr": "过分热情的帝国公关部门",
         "earnings": "像季度财报一样冷静汇报银河征服"
-      }
+      },
+      "loadError": "无法加载已保存的说明。请先重试，再进行修改。"
     },
     "providerSetup": {
       "title": "需要连接人工智能提供商",
@@ -436,7 +443,8 @@
       "deleted": "本地战役历史记录永久删除。",
       "bulkMoved": "已将 {{count}} 场战役移至回收站。",
       "undo": "撤消",
-      "unknownError": "战役历史记录无法更新。"
+      "unknownError": "战役历史记录无法更新。",
+      "nothingToReset": "当前语言没有可重置的编年史。"
     },
     "exportHtml": {
       "title": "{empire}编年史",
@@ -1441,7 +1449,8 @@
       "metricPending": "该指标将从下一次保存开始记录。",
       "milestones": "战役里程碑",
       "milestonesTruncated": "显示 {{total}} 个里程碑中的 {{shown}} 个关键里程碑"
-    }
+    },
+    "perMonth": "/月"
   },
   "window": {
     "pinAria": "置顶窗口",

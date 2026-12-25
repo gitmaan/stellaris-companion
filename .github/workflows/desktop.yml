@@ -160,7 +160,7 @@ jobs:
 
       - name: Run Windows Electron regressions
         working-directory: electron
-        run: npx playwright test '(windows-localization-smoke|feedback-capture|response-completeness|ask-advisor|compact-advisor|steam-trial)\.spec\.js$'
+        run: npx playwright test '(saved-keys|windows-localization-smoke|feedback-capture|response-completeness|ask-advisor|compact-advisor|steam-trial)\.spec\.js$'
         env:
           E2E_SHOW_WINDOWS: '1'
           COMPACT_PROOF: ${{ github.workspace }}/artifacts/compact-windows

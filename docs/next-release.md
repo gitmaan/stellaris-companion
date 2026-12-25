@@ -1,3 +1,23 @@
+# Unreleased: Stellaris 4.6 support
+
+The Advisor and Chronicle receive partial, version-gated rules for Stellaris 4.5.3,
+4.6, 4.6.1 and 4.6.2. Version 1.3.0 gives 4.6 saves no mechanics at all. Sources and
+limits are in the [4.6 audit](../patches/audits/4.6.2.md).
+
+Draft highlight for `electron/release-notes.md`, to add when the release is prepared:
+
+- Get advice based on the Stellaris 4.6 patch notes, up to 4.6.2, including Ideologies,
+  Galactic Halls and the new Surplus policy.
+
+Before the release:
+
+- [ ] Load a real 4.6 save and check the briefing, Advisor and Chronicle. No 4.6 save
+  was available when these rules were written.
+- [ ] Confirm the name a 4.6 save records for the Willpower expansion.
+- [ ] Regenerate `identity_catalog.json` and `technology_catalog.json` from a 4.6.2
+  install. Until then, new civics, origins and technologies can appear by their save IDs
+  where the player's own game files are not available.
+
 # Stable 1.3.0 candidate
 
 This candidate builds on 1.2.0 and includes the unpublished 1.3 beta work.

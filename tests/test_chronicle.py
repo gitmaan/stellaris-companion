@@ -1748,6 +1748,13 @@ class TestSectionsToText:
         assert '> "We shall not yield."' in result
         assert "> \u2014 Emperor Kaal" in result
 
+    def test_quote_with_blank_line_marks_every_line(self):
+        """A blank line inside a quote must not end the quote."""
+        sections = [
+            {"type": "quote", "text": "First.\n\nSecond.", "attribution": "Emperor Kaal"},
+        ]
+        assert _sections_to_text(sections) == '> "First.\n>\n> Second."\n> \u2014 Emperor Kaal'
+
     def test_quote_without_attribution(self):
         """Quote sections without attribution omit the attribution line."""
         sections = [

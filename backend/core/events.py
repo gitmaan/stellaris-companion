@@ -888,6 +888,18 @@ def compute_events(
     prev_allies, prev_rivals, prev_treaties = get_diplomacy_sets(prev)
     curr_allies, curr_rivals, curr_treaties = get_diplomacy_sets(curr)
 
+    prev_known = get_known_empire_ids(prev)
+    curr_known = get_known_empire_ids(curr)
+
+    # Snapshots made by different versions of the treaty reader disagree about
+    # what the save says, not about what happened in the game. An empire only
+    # the newer reader sees was not met, allied or made a rival on that day.
+    if get_treaty_reading(prev) != get_treaty_reading(curr):
+        curr_allies &= prev_known | prev_allies
+        curr_rivals &= prev_known | prev_rivals
+        curr_known = prev_known
+        prev_treaties = curr_treaties = {}
+
     # Merge empire names from both snapshots
     empire_names = get_empire_names(prev)
     empire_names.update(get_empire_names(curr))
@@ -949,10 +961,6 @@ def compute_events(
             )
         )
 
-    # Snapshots made by different versions of the treaty reader disagree about
-    # what the save says, not about what happened in the game.
-    if get_treaty_reading(prev) != get_treaty_reading(curr):
-        prev_treaties = curr_treaties = {}
     for treaty in sorted(set(prev_treaties) | set(curr_treaties)):
         prev_set = prev_treaties.get(treaty, set())
         curr_set = curr_treaties.get(treaty, set())
@@ -988,8 +996,6 @@ def compute_events(
             )
 
     # First contact detection - using snapshot_reader
-    prev_known = get_known_empire_ids(prev)
-    curr_known = get_known_empire_ids(curr)
     new_contacts = sorted(curr_known - prev_known)[:5]
     for cid in new_contacts:
         empire_name = _get_empire_name(cid, empire_names)

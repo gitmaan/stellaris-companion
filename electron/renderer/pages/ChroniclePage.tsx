@@ -1024,6 +1024,8 @@ function ChroniclePage({
 
   // Handle save/game change
   const handleSelectSave = useCallback((saveId: string) => {
+    // Nothing would reload the story if the open campaign were cleared here.
+    if (saveId === selectedSaveIdRef.current) return
     chronicleRequestTokenRef.current += 1
     chronicleInFlightRef.current = false
     queuedForceRefreshRef.current = false
@@ -1097,6 +1099,9 @@ function ChroniclePage({
     regeneratingChapterRef.current = chapterNumber
     setRegeneratingChapter(chapterNumber)
     setJustRegenerated(null)
+    setError(null)
+    setErrorNeedsSettings(false)
+    setUsageLimited(false)
 
     // Use cached sessions instead of fetching again
     const session = selectedSaveId ? latestSessionBySaveId.get(selectedSaveId) : undefined

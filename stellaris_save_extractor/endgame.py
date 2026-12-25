@@ -15,7 +15,7 @@ from .game_vocabulary import (
     LGATE_OPENED_FLAG,
     MARAUDER_COUNTRY_TYPES,
 )
-from .save_values import is_yes, one, repeated, text
+from .save_values import block, is_yes, one, repeated, text
 
 logger = logging.getLogger(__name__)
 
@@ -102,7 +102,7 @@ class EndgameMixin:
               - insights_collected: Number of L-Gate insights (from tech_repeatable_lcluster_clue)
               - insights_required: Usually 7 to open
               - lgate_opened: Whether L-Cluster has been accessed
-              - player_activation_progress: Tech progress toward activation (0-100)
+              - activation_researched: Whether the L-Gate activation technology is researched
         """
         session = _get_active_session()
         if not session:
@@ -113,7 +113,7 @@ class EndgameMixin:
             "insights_collected": 0,
             "insights_required": 7,  # Standard requirement
             "lgate_opened": False,
-            "player_activation_progress": 0,
+            "activation_researched": False,
         }
 
         # Read lgate_enabled directly from cached galaxy section instead of walking the full DOM.
@@ -125,28 +125,14 @@ class EndgameMixin:
             result["lgate_enabled"] = False
             return result  # No point checking further
 
-        # Get player's L-Gate insights from cached player country entry
+        # Get player's L-Gate insights from the researched technologies
         player_id = self.get_player_empire_id()
-        country_data = self._get_player_country_entry(player_id)
 
         # Insights are levels of a repeatable technology, stored with the other
         # researched technologies as technology/level pairs.
-        result["insights_collected"] = self._get_researched_technology_levels(player_id).get(
-            "tech_repeatable_lcluster_clue", 0
-        )
-
-        if isinstance(country_data, dict):
-            tech_status = country_data.get("tech_status", {})
-            if isinstance(tech_status, dict):
-                # Check for activation tech progress in tech_status.potential block
-                potential = tech_status.get("potential", {})
-                if isinstance(potential, dict):
-                    activation_progress = potential.get("tech_lgate_activation")
-                    if activation_progress is not None:
-                        with contextlib.suppress(ValueError, TypeError):
-                            result["player_activation_progress"] = int(
-                                float(one(activation_progress))
-                            )
+        researched = self._get_researched_technology_levels(player_id)
+        result["insights_collected"] = researched.get("tech_repeatable_lcluster_clue", 0)
+        result["activation_researched"] = "tech_lgate_activation" in researched
 
         result["lgate_opened"] = LGATE_OPENED_FLAG in self._get_global_flags()
 
@@ -161,8 +147,8 @@ class EndgameMixin:
             Dict with:
               - has_crisis_perk: Whether player has a player crisis ascension perk
               - crisis_path: Identified crisis path name (if any)
-              - menace_level: Current menace / crisis currency accumulated
-              - crisis_level: Crisis ascension tier (0-5)
+              - menace_level: Current menace accumulated (None when not recorded)
+              - crisis_level: Crisis ascension tier (0-5, None when not recorded)
         """
         session = _get_active_session()
         if not session:
@@ -193,7 +179,12 @@ class EndgameMixin:
 
         # If they have a crisis perk, look for menace / crisis level tracking
         if result["has_crisis_perk"]:
+            # A value the save does not record is unknown, not zero.
+            result["menace_level"] = result["crisis_level"] = None
             menace = country_data.get("menace")
+            if menace is None:
+                economy = block(block(country_data.get("modules")).get("standard_economy_module"))
+                menace = block(economy.get("resources")).get("menace")
             if menace is not None:
                 with contextlib.suppress(ValueError, TypeError):
                     result["menace_level"] = int(float(one(menace)))

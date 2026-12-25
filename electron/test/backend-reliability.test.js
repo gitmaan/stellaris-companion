@@ -90,6 +90,63 @@ test('healthcheck deduplicates unchanged backend-status payloads and resends on 
   manager.stop()
 })
 
+test('healthcheck polls faster while a save is loading, then slows down again', async () => {
+  let checks = 0
+  let stage = 'precomputing_t2'
+  const manager = createHealthCheckManager({
+    checkBackendHealth: async () => {
+      checks++
+      return { status: 'ok', ingestion: { stage } }
+    },
+    getMainWindow: () => null,
+    getBackendConfigured: () => true,
+    onStatusPayload: () => {},
+    updateTrayMenu: () => {},
+    intervalMs: 60_000,
+    loadingIntervalMs: 5,
+    failThreshold: 2,
+  })
+
+  manager.start()
+  while (checks < 4) await new Promise((r) => setTimeout(r, 5))
+  stage = 'ready'
+  await new Promise((r) => setTimeout(r, 30))
+  const settled = checks
+  await new Promise((r) => setTimeout(r, 50))
+  assert.equal(checks, settled)
+  manager.stop()
+})
+
+test('healthcheck drops a check that finishes after stop and resumes when quitting is called off', async () => {
+  const statuses = []
+  let finishCheck
+  let pending = new Promise((resolve) => { finishCheck = resolve })
+  const manager = createHealthCheckManager({
+    checkBackendHealth: () => pending,
+    getMainWindow: () => null,
+    getBackendConfigured: () => true,
+    onStatusPayload: (payload) => statuses.push(payload),
+    updateTrayMenu: () => {},
+    intervalMs: 5,
+    failThreshold: 1,
+  })
+
+  manager.start()
+  manager.stop()
+  finishCheck({ status: 'ok' })
+  await new Promise((r) => setTimeout(r, 20))
+  assert.equal(statuses.length, 0)
+
+  pending = Promise.resolve({ status: 'ok' })
+  manager.setIsQuitting(true)
+  manager.start()
+  await new Promise((r) => setTimeout(r, 20))
+  assert.equal(statuses.length, 0)
+  manager.setIsQuitting(false)
+  while (statuses.length === 0) await new Promise((r) => setTimeout(r, 5))
+  manager.stop()
+})
+
 test('sanitizeWindowBounds keeps visible bounds and resets off-screen or corrupt bounds', () => {
   const displays = [
     { workArea: { x: 0, y: 0, width: 1920, height: 1080 } },

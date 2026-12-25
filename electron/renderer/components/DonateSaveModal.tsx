@@ -62,6 +62,15 @@ export default function DonateSaveModal({ isOpen, onClose }: Props) {
     setSelected(current => checked ? (current.length < max ? [...current, id] : current) : current.filter(value => value !== id))
   }
 
+  // Each attempt uses up the listed selections, so fetch new ones before another.
+  async function reloadCandidates(keep: SaveDonationCandidate[]) {
+    const result = await api?.candidates()
+    if (!result?.ok) { setCandidates(null); setSelected([]); return }
+    setCandidates(result.data)
+    setSelected(result.data.saves.filter(save => keep.some(old => old.filename === save.filename
+      && old.modifiedAt === save.modifiedAt && old.sizeBytes === save.sizeBytes)).map(save => save.selectionId))
+  }
+
   async function donate() {
     if (!api || !candidates) return
     setBusy(true)
@@ -69,11 +78,16 @@ export default function DonateSaveModal({ isOpen, onClose }: Props) {
     setStatus('')
     try {
       const result = await api.donate({ selectionIds: selected, consent: true, consentVersion: candidates.consentVersion, note })
-      if (!result.ok) { setStatus(result.error); return }
+      if (!result.ok) { setStatus(result.error); await reloadCandidates(chosen); return }
       const sent = result.data.filter(outcome => outcome.ok).length
       const failed = result.data.find((outcome): outcome is { ok: false; id?: string; error: string } => !outcome.ok)
       setStatus(failed ? t('donate.partial', { sent, total: result.data.length, error: failed.error }) : t('donate.thanks'))
       if (!failed) { setCandidates(null); setSelected([]) }
+      // Failed uploads have Retry below. Offer only the saves that were never prepared.
+      else await reloadCandidates(chosen.filter(save => {
+        const outcome = result.data[selected.indexOf(save.selectionId)]
+        return outcome && !outcome.ok && !outcome.id
+      }))
     } catch {
       setStatus(t('donate.failed'))
     } finally {
@@ -90,6 +104,8 @@ export default function DonateSaveModal({ isOpen, onClose }: Props) {
     try {
       const result = await api.retry(id)
       setStatus(result.ok ? t('donate.thanks') : result.error)
+    } catch {
+      setStatus(t('donate.failed'))
     } finally { setBusy(false); setRevision(value => value + 1) }
   }
 

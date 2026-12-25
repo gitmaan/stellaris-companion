@@ -101,3 +101,14 @@ test('a fresh health check supersedes cached replay but never a newer event or u
     assert.equal(push, null)
   }
 })
+
+test('typing into a masked key field starts a new key instead of extending the mask', () => {
+  const mask = 'AIza...wxyz'
+  assert.equal(setup.replaceMaskedKey(mask, `${mask}NEWKEY`), 'NEWKEY')
+  assert.equal(setup.replaceMaskedKey(mask, `NEWKEY${mask}`), 'NEWKEY')
+  assert.equal(setup.replaceMaskedKey(mask, 'AIzaNEWKEY'), 'AIzaNEWKEY')
+  assert.equal(setup.replaceMaskedKey(mask, 'AIza...wxy'), '')
+  assert.equal(setup.replaceMaskedKey(mask, mask), mask)
+  assert.equal(setup.replaceMaskedKey('...', '...K'), 'K')
+  assert.equal(setup.replaceMaskedKey('', 'a...b'), 'a...b')
+})

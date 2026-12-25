@@ -259,7 +259,7 @@ test('a revision conflict refreshes the preview once and a late status cannot re
     await title.fill('My draft')
     await readPreview(page, 'My draft')
     await dialog.getByRole('button', { name: 'Update story' }).click()
-    await expect(dialog.getByRole('alert')).toContainText('A newer revision exists.')
+    await expect(dialog.getByRole('alert')).toContainText('This story was changed since it was last loaded.')
     expect((await readPreview(page, 'Newer story')).visibility).toBe('unlisted')
     await dialog.getByText('Manage publication').click()
     await dialog.getByRole('button', { name: 'Check online status' }).click()

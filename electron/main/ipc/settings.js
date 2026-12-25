@@ -54,7 +54,7 @@ function registerSettingsIpcHandlers({
     const fullSettings = await getSettingsWithSecrets()
     await onSettingsSaved(fullSettings, values)
 
-    const saved = getSettings()
+    const saved = await getSettings()
     return { success: true, language: saved.language, resolvedLanguage: saved.resolvedLanguage }
   })
 
