@@ -106,6 +106,7 @@ _EXPENSE_CATEGORIES = frozenset(
         "starbase_buildings",
         "edicts",
         "trade_deals",
+        "monthly_trades",
         "situations",
         "colonies",
         "orbital_ring_modules",
