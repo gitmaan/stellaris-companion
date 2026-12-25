@@ -6,12 +6,14 @@ import json
 import threading
 from contextlib import closing
 from copy import deepcopy
+from datetime import datetime, timedelta, timezone
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 
 from backend.api import server
+from backend.core import chronicle
 from backend.core.advisor_providers import (
     AdvisorGenerationResult,
     AdvisorProviderConfig,
@@ -1238,3 +1240,132 @@ def test_native_edit_preserves_multiline_text_without_duplicate_epigraph(campaig
         )
     )
     assert undone["chapters"][0]["epigraph"] == "A recorded opening"
+
+
+class PassiveReader:
+    """An open Chronicle page on a controllable clock, one instance per backend process."""
+
+    def __init__(self, campaign, monkeypatch):
+        self.db, self.session, first, latest = campaign
+        self.monkeypatch = monkeypatch
+        self.now = datetime(2026, 1, 1, 12, tzinfo=timezone.utc)
+        self.calls = []
+        self.error = None
+        reader = self
+
+        class Clock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return reader.now.astimezone(tz)
+
+        monkeypatch.setattr(chronicle, "datetime", Clock)
+        seed(self.db, self.session, first, latest)
+        self.start_backend()
+        self.saves = 0
+        self.save()
+        self.request("balanced")
+        assert self.calls == ["CurrentEraOutput"]
+
+    def start_backend(self):
+        self.generator = ChronicleGenerator(self.db)
+        self.monkeypatch.setattr(self.generator, "_generate_structured_content", self.generate)
+
+    def generate(self, **kwargs):
+        if self.error:
+            raise self.error
+        self.calls.append(kwargs["response_schema"].__name__)
+        return fake_structured(**kwargs)
+
+    def save(self, date=None):
+        self.saves += 1
+        date = date or f"2204.{self.saves + 1:02d}.01"
+        ident = snapshot(self.db, self.session, date)
+        for index in range(3):
+            event(self.db, self.session, ident, date, f"Development {self.saves}.{index}")
+
+    def request(self, mode="passive", *, after=0, **options):
+        """Return the response and how many AI calls it made."""
+        self.now += timedelta(seconds=after)
+        before = len(self.calls)
+        response = self.generator.generate_chronicle(self.session, refresh_mode=mode, **options)
+        return response, len(self.calls) - before
+
+
+@pytest.fixture
+def reader(campaign, monkeypatch):
+    return PassiveReader(campaign, monkeypatch)
+
+
+def test_open_reader_rewrites_the_current_era_once_per_interval(reader):
+    reader.save()
+    held, calls = reader.request(after=60)
+    assert calls == 0
+    assert held["era_refresh_after_ms"] == 9 * 60 * 1000
+    assert held["current_era"]["coverage_date"] == "2204.02.01"
+
+    # The wait survives a backend restart, because it follows the stored text.
+    reader.start_backend()
+    held, calls = reader.request(after=539)
+    assert (calls, held["era_refresh_after_ms"]) == (0, 1000)
+
+    written, calls = reader.request(after=1)
+    assert calls == 1
+    assert "era_refresh_after_ms" not in written
+    assert written["current_era"]["coverage_date"] == "2204.03.01"
+
+
+def test_open_reader_without_new_events_has_nothing_to_wait_for(reader):
+    response, calls = reader.request(after=60)
+    assert calls == 0
+    assert "era_refresh_after_ms" not in response
+
+
+@pytest.mark.parametrize(
+    "mode,options", [("balanced", {}), ("enhanced", {}), ("manual", {"force_refresh": True})]
+)
+def test_explicit_and_enhanced_refreshes_do_not_wait(reader, mode, options):
+    reader.save()
+    assert reader.request(after=1)[1] == 0
+    response, calls = reader.request(mode, after=1, **options)
+    assert calls == 1
+    assert "era_refresh_after_ms" not in response
+
+
+def test_clock_that_goes_back_does_not_extend_the_wait(reader):
+    reader.save()
+    assert reader.request(after=-24 * 3600)[1] == 1
+    reader.save()
+    assert reader.request(after=60)[1] == 0
+
+
+def test_failed_era_call_does_not_start_a_wait(reader):
+    reader.save()
+    reader.error = AdvisorProviderError("Unavailable", code="PROVIDER_UNAVAILABLE")
+    with pytest.raises(AdvisorProviderError):
+        reader.request(after=600)
+    reader.error = None
+    response, calls = reader.request(after=1)
+    assert calls == 1
+    assert response["current_era"]["coverage_date"] == "2204.03.01"
+
+
+def test_due_chapter_is_written_during_the_wait(reader):
+    reader.save("2234.01.01")
+    reader.save("2234.09.01")
+    response, calls = reader.request(after=60)
+    assert len(response["chapters"]) == 3
+    assert reader.calls[-calls:] == ["ChapterOutput", "CurrentEraOutput"]
+    assert "era_refresh_after_ms" not in response
+
+
+def test_locked_era_neither_waits_nor_changes(reader):
+    data = json.loads(reader.db.get_cached_chronicle_for_save(SAVE)["chapters_json"])
+    revision = chronicle_revision(load_chapters_data(reader.db.get_cached_chronicle_for_save(SAVE)))
+    data["current_era_cache"]["current_era"].update(manual_edit_locked=True, narrative="Mine.")
+    prepared_commit(reader.db, reader.session, data, revision)
+    reader.save()
+    for after in (60, 600):
+        response, calls = reader.request(after=after)
+        assert calls == 0
+        assert response["current_era"]["narrative"] == "Mine."
+        assert "era_refresh_after_ms" not in response
