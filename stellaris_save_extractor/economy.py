@@ -343,7 +343,7 @@ class EconomyMixin:
         result["monthly_expenses"] = expenses_resources
 
         # Calculate net
-        for resource in set(list(income_resources.keys()) + list(expenses_resources.keys())):
+        for resource in dict.fromkeys([*income_resources, *expenses_resources]):
             income = income_resources.get(resource, 0)
             expense = expenses_resources.get(resource, 0)
             result["net_monthly"][resource] = round(income - expense, 2)

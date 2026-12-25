@@ -11,6 +11,7 @@ import {
   type CampaignTimelinePoint,
   type CampaignTimelineResponse,
 } from '../hooks/useBackend'
+import { eventText } from '../lib/eventText'
 
 type InsightsTab = 'catchup' | 'telemetry'
 
@@ -292,7 +293,7 @@ function CatchupView({
   isCurrentCampaign: boolean
   onAskAdvisor?: () => void
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
 
   if (!catchup || !catchup.current) {
     return (
@@ -391,7 +392,7 @@ function CatchupView({
                 <span className="shrink-0 font-mono text-[11px] text-accent-cyan/80">
                   {event.game_date}
                 </span>
-                <span className="text-text-primary">{event.summary}</span>
+                <span className="text-text-primary">{eventText(event, i18n)}</span>
               </li>
             ))}
           </ul>
@@ -454,7 +455,7 @@ function TelemetryView({
   onTogglePinMilestone: (id: number) => void
   locale: string
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const metricConfig = TELEMETRY_METRICS.find(m => m.key === selectedMetric) || TELEMETRY_METRICS[0]
 
   const points = timeline?.points || []
@@ -858,7 +859,7 @@ function TelemetryView({
           {activeMilestone && (
             <div className="mb-2 rounded border border-accent-yellow/40 bg-accent-yellow/10 px-3 py-2 text-xs text-text-primary">
               <span className="mr-2 font-mono text-accent-yellow">{activeMilestone.game_date}</span>
-              <span>{activeMilestone.summary}</span>
+              <span>{eventText(activeMilestone, i18n)}</span>
             </div>
           )}
           <div className="max-h-36 space-y-1 overflow-y-auto rounded-md border border-border bg-bg-primary/35 p-2.5 custom-scrollbar">
@@ -876,7 +877,7 @@ function TelemetryView({
                 }`}
               >
                 <span className="shrink-0 font-mono text-[11px] text-accent-yellow">◆ {m.game_date}</span>
-                <span className="truncate">{m.summary}</span>
+                <span className="truncate">{eventText(m, i18n)}</span>
               </button>
             ))}
           </div>

@@ -1283,14 +1283,15 @@ def test_hardening_game_names_regex_quotes_and_disk_cache(tmp_path, monkeypatch)
     names2 = GameNames.from_install(install)
     assert names2.name("tricky") == 'Say "#1" now'
 
-    # Corrupt non-string entry in cache file is rejected cleanly
-    payload = json.loads(cache_files[0].read_text(encoding="utf-8"))
-    payload["entries"]["tricky"] = 12345
-    cache_files[0].write_text(json.dumps(payload), encoding="utf-8")
+    # A changed entry in the cache file is rejected cleanly
+    stored = cache_files[0].read_bytes()
+    assert b'"EndQuote"' in stored
+    cache_files[0].write_bytes(stored.replace(b'"EndQuote"', b"1234567890"))
     monkeypatch.undo()
     monkeypatch.setenv("STELLARIS_GAME_NAMES_CACHE_DIR", str(cache_dir))
     names_rebuilt = GameNames.from_install(install)
     assert names_rebuilt.name("tricky") == 'Say "#1" now'
+    assert names_rebuilt.name("trailing_quote_comment") == "EndQuote"
 
     # Modifying the yml invalidates the cache
     yml.write_text('l_english:\n tricky:0 "Updated #2 Name"\n', encoding="utf-8-sig")
@@ -1733,3 +1734,28 @@ def test_save_depth3_and_iter_wait_timeout_reaps(tmp_path, monkeypatch):
     entries = list(rust_bridge._spawn_iter_section_entries(nested_sav, "country"))
     assert entries == [("0", {"ok": True})]
     assert hanging.terminated is True
+
+
+def test_newest_save_needs_no_path_lookup_per_file(tmp_path, monkeypatch):
+    for campaign in range(3):
+        folder = tmp_path / f"campaign_{campaign}"
+        folder.mkdir()
+        for month in range(1, 4):
+            save = folder / f"autosave_{month}.SAV"
+            save.write_bytes(b"")
+            os.utime(save, (1000 * campaign + month, 1000 * campaign + month))
+    (tmp_path / "campaign_2" / "folder.sav").mkdir()
+
+    looked_up = []
+    original = Path.stat
+
+    def recording_stat(self, **kwargs):
+        looked_up.append(self)
+        return original(self, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", recording_stat)
+    newest = save_loader.find_most_recent_save_in_directory(tmp_path)
+
+    assert newest == tmp_path / "campaign_2" / "autosave_3.SAV"
+    assert isinstance(newest, Path)
+    assert [path for path in looked_up if path.suffix.lower() == ".sav"] == []

@@ -24,6 +24,8 @@ MAX_CHAT_MESSAGE_CHARS = 32_000
 SYSTEM_QUESTION_CONTEXT_BEGIN = "--- BEGIN SYSTEM-SUPPLIED QUESTION CONTEXT ---"
 SYSTEM_QUESTION_CONTEXT_END = "--- END SYSTEM-SUPPLIED QUESTION CONTEXT ---"
 
+_EMPIRE_STATE_END = "\n```\n"
+
 _RESERVED_CONTEXT_LINE_PATTERN = re.compile(
     r"(?im)^([ \t]*)(?:"
     r"---\s*(?:BEGIN|END)\s+SYSTEM-SUPPLIED\s+QUESTION\s+CONTEXT\s*---|"
@@ -73,6 +75,15 @@ class Session:
     history: list[Turn] = field(default_factory=list)
     last_game_date: str | None = None
     last_active: float = field(default_factory=time.time)
+
+
+def empire_state_length(prompt: str) -> int:
+    """Length of the EMPIRE STATE block that opens a prompt from ``build_prompt``.
+
+    Backtick fences inside the briefing are escaped, so the first one closes it.
+    """
+    end = prompt.find(_EMPIRE_STATE_END)
+    return end + len(_EMPIRE_STATE_END) if end >= 0 else 0
 
 
 class ConversationManager:
