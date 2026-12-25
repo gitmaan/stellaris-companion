@@ -1,3 +1,6 @@
+// Ingestion stages that end on their own, usually within a few seconds.
+const LOADING_STAGES = new Set(['waiting_for_stable_save', 'parsing_t0', 'precomputing_t2', 'persisting'])
+
 function createHealthCheckManager({
   checkBackendHealth,
   getMainWindow,
@@ -5,6 +8,8 @@ function createHealthCheckManager({
   onStatusPayload,
   updateTrayMenu,
   intervalMs,
+  // Used while a save is loading, so the new briefing shows as soon as it is ready.
+  loadingIntervalMs = intervalMs,
   failThreshold,
 }) {
   if (typeof checkBackendHealth !== 'function') throw new Error('createHealthCheckManager: checkBackendHealth() is required')
@@ -14,15 +19,17 @@ function createHealthCheckManager({
   if (typeof updateTrayMenu !== 'function') throw new Error('createHealthCheckManager: updateTrayMenu() is required')
 
   let timer = null
-  let inFlight = false
+  // Changes on every start and stop, so a check that outlives its run is dropped.
+  let run = 0
   let failCount = 0
   let isQuitting = false
   let lastSentPayloadJson = null
   let lastSentWebContents = null
 
   function stop() {
+    run++
     if (timer) {
-      clearInterval(timer)
+      clearTimeout(timer)
       timer = null
     }
   }
@@ -58,12 +65,25 @@ function createHealthCheckManager({
     lastSentPayloadJson = null
     lastSentWebContents = null
 
+    const currentRun = run
+    const scheduleNext = (delayMs) => {
+      if (currentRun === run) timer = setTimeout(perform, delayMs)
+    }
+
     const perform = async () => {
-      if (isQuitting || inFlight) return
-      inFlight = true
+      if (isQuitting) {
+        // Quitting can be called off, so keep the timer going without a check.
+        scheduleNext(intervalMs)
+        return
+      }
+      let nextCheckMs = intervalMs
       try {
         const health = await checkBackendHealth()
+        if (currentRun !== run) return
         failCount = 0
+        if (LOADING_STAGES.has(health?.ingestion?.stage)) {
+          nextCheckMs = Math.min(intervalMs, loadingIntervalMs)
+        }
 
         const payload = {
           connected: true,
@@ -73,6 +93,7 @@ function createHealthCheckManager({
 
         publishStatus(payload)
       } catch (e) {
+        if (currentRun !== run) return
         failCount++
 
         if (failCount >= failThreshold) {
@@ -85,12 +106,11 @@ function createHealthCheckManager({
           publishStatus(payload)
         }
       } finally {
-        inFlight = false
+        scheduleNext(nextCheckMs)
         updateTrayMenu()
       }
     }
 
-    timer = setInterval(perform, intervalMs)
     perform().catch(() => {})
   }
 

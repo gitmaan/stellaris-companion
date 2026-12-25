@@ -28,31 +28,8 @@ Session Mode:
 from __future__ import annotations
 
 import atexit
+import json
 import os
-
-# Use orjson for faster JSON parsing (~80% faster than stdlib json)
-try:
-    import orjson
-
-    _json_loads = orjson.loads
-
-    def _json_dumps(obj) -> bytes:
-        """orjson.dumps returns bytes, which is what we need for stdin."""
-        return orjson.dumps(obj)
-
-    _ORJSON_AVAILABLE = True
-except ImportError:
-    import json
-
-    _json_loads = json.loads
-
-    def _json_dumps(obj) -> bytes:
-        """Fallback to stdlib json, encode to bytes for consistency."""
-        return json.dumps(obj).encode()
-
-    _ORJSON_AVAILABLE = False
-
-import json  # Keep for error parsing fallback
 import platform
 import queue
 import subprocess
@@ -332,12 +309,12 @@ class RustSession:
                 break
 
             try:
-                response = _json_loads(item)
+                response = json.loads(item)
                 if isinstance(response, dict) and response.get("done"):
                     drained = True
                     break
             except (ValueError, TypeError) as exc:
-                # orjson raises ValueError, json raises JSONDecodeError (subclass of ValueError)
+                # JSONDecodeError and UnicodeDecodeError are ValueErrors
                 failure_reason = f"invalid JSON frame: {exc}"
                 break
 
@@ -365,7 +342,7 @@ class RustSession:
         self._drain_stream()
 
         try:
-            data = _json_dumps(request) + b"\n"
+            data = json.dumps(request).encode() + b"\n"
             self._proc.stdin.write(data)
             self._proc.stdin.flush()
         except BrokenPipeError:
@@ -407,7 +384,7 @@ class RustSession:
             self._poison_and_close()
             raise ParserError(f"Session reader error: {item}")
 
-        response = _json_loads(item)
+        response = json.loads(item)
         if not response.get("ok", False):
             raise ParserError(
                 message=response.get("message", "Unknown error"),
@@ -435,6 +412,7 @@ class RustSession:
         section: str,
         batch_size: int = 100,
         *,
+        fields: list[str] | None = None,
         timeout: float | None = None,
     ) -> Iterator[tuple[str, dict]]:
         """Stream entries from a section.
@@ -443,6 +421,8 @@ class RustSession:
             section: Section name (e.g., "country", "fleet")
             batch_size: Number of entries per batch (default: 100).
                        Use 1 for single-entry mode (backward compatible).
+            fields: Optional list of field names. Entries that are blocks then hold
+                    only the fields listed here that they have.
             timeout: Optional per-frame receive timeout override (seconds).
                      Useful for very large entries (e.g., wars with huge battle logs).
 
@@ -456,7 +436,10 @@ class RustSession:
         # Drain any leftover stream from a previous iter_section (prevents nested stream corruption)
         self._drain_stream()
 
-        self._send({"op": "iter_section", "section": section, "batch_size": batch_size})
+        request = {"op": "iter_section", "section": section, "batch_size": batch_size}
+        if fields is not None:
+            request["fields"] = fields
+        self._send(request)
 
         # First frame: stream header
         header = self._recv(timeout=timeout)
@@ -769,7 +752,7 @@ def _parse_error(stderr: bytes, exit_code: int | None = None) -> dict:
         Dict with keys: message, line, col, exit_code
     """
     try:
-        err = _json_loads(stderr)
+        err = json.loads(stderr)
         return {
             "message": err.get("message") or err.get("error", "Unknown error"),
             "line": err.get("line"),
@@ -777,7 +760,7 @@ def _parse_error(stderr: bytes, exit_code: int | None = None) -> dict:
             "exit_code": exit_code,
         }
     except (ValueError, TypeError):
-        # orjson raises ValueError, json raises JSONDecodeError (subclass of ValueError)
+        # JSONDecodeError and UnicodeDecodeError are ValueErrors
         # Fallback for non-JSON error output
         return {
             "message": stderr.decode(errors="replace").strip() or "Unknown error",
@@ -886,7 +869,7 @@ def _spawn_extract_sections(save_path: str | Path, sections: list[str]) -> dict:
         error_info = _parse_error(result.stderr, result.returncode)
         raise ParserError(**error_info)
 
-    return _json_loads(result.stdout)
+    return json.loads(result.stdout)
 
 
 def iter_section_entries(save_path: str | Path, section: str) -> Iterator[tuple[str, dict]]:
@@ -970,7 +953,7 @@ def _spawn_iter_section_entries(save_path: str | Path, section: str) -> Iterator
         if proc.stdout is not None:
             for line in proc.stdout:
                 if line.strip():
-                    entry = _json_loads(line)
+                    entry = json.loads(line)
                     yield entry["key"], entry["value"]
         completed_normally = True
     finally:

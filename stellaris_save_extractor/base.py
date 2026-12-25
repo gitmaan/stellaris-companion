@@ -23,13 +23,65 @@ from .colony_resolver import (
 from .fleet_classification import classify_owned_fleet
 from .name_resolution import ResolvedName
 from .name_resolution import resolve_name as _resolve_name
-from .save_values import block, ethics_of, is_yes, repeated
+from .save_values import block, ethics_of, is_yes, one, repeated
 
 logger = logging.getLogger(__name__)
 
 _UNSET = object()
 _MAX_META_BYTES = 4 * 1024 * 1024  # 4 MiB guard against spoofed/zip-bomb meta entries
 _MAX_GAMESTATE_BYTES = 512 * 1024 * 1024  # 512 MiB guard for raw text fallback
+
+# Ties that only exist between empires that have met. Closed borders are left
+# out: an empire can close them to everyone.
+_DIPLOMATIC_TIE_KEYS = (
+    "alliance",
+    "defensive_pact",
+    "non_aggression_pact",
+    "commercial_pact",
+    "migration_access",
+    "research_agreement",
+    "embassy",
+    "is_rival",
+)
+
+
+def _has_diplomatic_tie(relation: dict) -> bool:
+    """Whether a relation entry records a treaty, embassy, rivalry or truce."""
+    truce = str(one(relation.get("truce")) or "")
+    return any(is_yes(relation.get(key)) for key in _DIPLOMATIC_TIE_KEYS) or (
+        truce.isdigit() and truce != "4294967295"
+    )
+
+
+# The fields kept in the cached copies of sections that hold an entry for every
+# country, system or pop group in the galaxy. The rest of an entry is many times
+# larger and nothing reads it from these caches; the player's own country is read
+# whole with ``_get_player_country_entry``. Add a field here before reading it.
+_COUNTRY_FIELDS = [
+    "capital",
+    "country_type",
+    "ethos",
+    "federation",
+    "fleets_manager",
+    "founder_species_ref",
+    "government",
+    "military_power",
+    "name",
+    "relations_manager",
+    "starting_system",
+    "type",
+]
+_GALACTIC_OBJECT_FIELDS = [
+    "claims",
+    "coordinate",
+    "discovered_by",
+    "hyperlane",
+    "name",
+    "starbases",
+    "surveyed_by",
+    "visited_by",
+]
+_POP_GROUP_FIELDS = ["happiness", "key", "planet", "size"]
 
 
 class SaveExtractorBase:
@@ -566,13 +618,17 @@ class SaveExtractorBase:
             return session.extract_sections(list(sections))
         return extract_sections(self.save_path, list(sections))
 
-    def _iter_section_if_session(self, section: str):
-        """Iterate a section when a session is active, avoiding cross-save contamination."""
+    def _iter_section_if_session(self, section: str, fields: list[str] | None = None):
+        """Iterate a section when a session is active, avoiding cross-save contamination.
+
+        ``fields`` leaves out the rest of each entry. A session for another save
+        ignores it and returns whole entries.
+        """
         session = _get_active_session()
         if not session:
             return iter(())
         if _session_matches_save(session, self.save_path):
-            return session.iter_section(section)
+            return session.iter_section(section, fields=fields)
         return iter_section_entries(self.save_path, section)
 
     def _get_starbase_mgr_cached(self) -> dict[str, dict]:
@@ -631,13 +687,16 @@ class SaveExtractorBase:
         return {fid: cache[fid] for fid in requested if fid in cache}
 
     def _get_contacted_country_ids(self) -> set[int] | None:
-        """Return country IDs with established communications, or None if untracked.
+        """Return country IDs the player has met, or None if untracked.
 
         Real Stellaris saves record ``communications=yes`` on contacted entries
         and include visibility fields (``intel_manager``, ``surveyed``,
         ``visited_objects``, ``first_contact``). Minimal synthetic saves that omit
         all contact-tracking fields return ``None`` so legacy fixtures keep working
         without false negatives.
+
+        A treaty, rivalry or truce with the player, or a war against them, also
+        counts as contact, whether or not the entry records communications.
         """
         cached = getattr(self, "_contacted_country_ids_cache", _UNSET)
         if cached is not _UNSET:
@@ -662,7 +721,7 @@ class SaveExtractorBase:
                     continue
                 if "communications" in rel:
                     has_tracking = True
-                if is_yes(rel.get("communications")):
+                if is_yes(rel.get("communications")) or _has_diplomatic_tie(rel):
                     with contextlib.suppress(KeyError, TypeError, ValueError):
                         contacted.add(int(rel["country"]))
 
@@ -679,14 +738,35 @@ class SaveExtractorBase:
                     continue
                 if "communications" in rel:
                     has_tracking = True
-                if is_yes(rel.get("communications")):
+                if is_yes(rel.get("communications")) or _has_diplomatic_tie(rel):
                     with contextlib.suppress(TypeError, ValueError):
                         contacted.add(int(cid))
                 break
 
+        if has_tracking:
+            contacted |= self._get_war_opponent_ids(player_id_str)
         result = contacted if has_tracking else None
         self._contacted_country_ids_cache = result
         return result
+
+    def _get_war_opponent_ids(self, player_id: str) -> set[int]:
+        """Return the countries on the other side of the player's active wars."""
+        opponents: set[int] = set()
+        for _, war in self._iter_section_if_session("war"):
+            if not isinstance(war, dict):
+                continue
+            sides = [
+                {
+                    str(one(member.get("country")))
+                    for member in repeated(war.get(side))
+                    if isinstance(member, dict)
+                }
+                for side in ("attackers", "defenders")
+            ]
+            for ours, theirs in (sides, reversed(sides)):
+                if player_id in ours:
+                    opponents.update(int(cid) for cid in theirs if cid.isdigit())
+        return opponents
 
     def _get_player_surveyed_planets(self) -> set[str]:
         """Return planet IDs surveyed by the player empire."""
@@ -785,7 +865,7 @@ class SaveExtractorBase:
         ensures we only do the expensive Rust IPC iteration once per extraction.
 
         Returns:
-            Dict mapping country ID (string) to country data dict
+            Dict mapping country ID (string) to its ``_COUNTRY_FIELDS``
         """
         if self._countries_cache is not None:
             return self._countries_cache
@@ -794,7 +874,7 @@ class SaveExtractorBase:
             return {}
 
         self._countries_cache = {}
-        for country_id, country_data in self._iter_section_if_session("country"):
+        for country_id, country_data in self._iter_section_if_session("country", _COUNTRY_FIELDS):
             if isinstance(country_data, dict):
                 self._countries_cache[country_id] = country_data
 
@@ -806,7 +886,7 @@ class SaveExtractorBase:
         Used by diplomacy (claims/systems) and military (starbases).
 
         Returns:
-            Dict mapping system ID (string) to system data dict
+            Dict mapping system ID (string) to its ``_GALACTIC_OBJECT_FIELDS``
         """
         if self._galactic_objects_cache is not None:
             return self._galactic_objects_cache
@@ -815,7 +895,9 @@ class SaveExtractorBase:
             return {}
 
         self._galactic_objects_cache = {}
-        for system_id, system_data in self._iter_section_if_session("galactic_object"):
+        for system_id, system_data in self._iter_section_if_session(
+            "galactic_object", _GALACTIC_OBJECT_FIELDS
+        ):
             if isinstance(system_data, dict):
                 self._galactic_objects_cache[system_id] = system_data
 
@@ -848,7 +930,7 @@ class SaveExtractorBase:
         Used by economy (pop statistics) and planets (species distribution).
 
         Returns:
-            Dict mapping pop_group ID (string) to pop_group data dict
+            Dict mapping pop_group ID (string) to its ``_POP_GROUP_FIELDS``
         """
         if self._pop_groups_cache is not None:
             return self._pop_groups_cache
@@ -857,7 +939,7 @@ class SaveExtractorBase:
             return {}
 
         self._pop_groups_cache = {}
-        for group_id, group_data in self._iter_section_if_session("pop_groups"):
+        for group_id, group_data in self._iter_section_if_session("pop_groups", _POP_GROUP_FIELDS):
             if isinstance(group_data, dict):
                 self._pop_groups_cache[group_id] = group_data
 
