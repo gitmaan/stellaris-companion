@@ -4,6 +4,7 @@ const path = require('path')
 
 const { test, expect, _electron: electron } = require('@playwright/test')
 
+const { openChapterNavigation } = require('./helpers/chronicleNavigation')
 const { createMockChronicleBackend } = require('./helpers/mockBackend')
 const { firstLoadedWindow, getElectronLaunchArgs } = require('./helpers/electronLaunch')
 
@@ -118,6 +119,172 @@ test('chapters finished before a provider failure appear with the error', async 
     backend.advanceCampaign()
     await expect(page.getByRole('status').filter({ hasText: 'Automatic updates are paused' })).toBeVisible()
     await expect(page.getByText('Written before the failure.')).toBeVisible()
+  } finally {
+    await app.close()
+    await backend.stop()
+    await fs.rm(userDataDir, { recursive: true, force: true })
+  }
+})
+
+const words = (count, seed) => Array.from({ length: count }, (_, index) => `${seed}${index}`).join(' ')
+
+// A first chapter that is written piece by piece, saved, and followed by the current era.
+function writtenStory() {
+  const chapterText = [words(260, 'alpha'), words(260, 'beta')]
+  const eraText = words(80, 'gamma')
+  const prose = text => ({ type: 'prose', text, attribution: '' })
+  const chapter = {
+    id: 'first', number: 1, title: 'First light', epigraph: 'So it began.', start_date: '2200.01.01', end_date: '2203.01.01',
+    narrative: chapterText.join('\n\n'), sections: chapterText.map(prose), summary: 'A summary.', is_finalized: true, context_stale: false, can_regenerate: true,
+  }
+  const archive = { chapters: [], language: 'en', current_era: null, pending_chapters: 0, message: null, chronicle: '', cached: false, event_count: 0, generated_at: '', drafts: [] }
+  const about = { number: 1, start_date: '2200.01.01', end_date: '2203.01.01', title: chapter.title, epigraph: chapter.epigraph }
+  let finish
+  const live = {
+    reads: 0,
+    archive,
+    chapterText,
+    eraText,
+    read: () => { live.reads += 1; return live.archive },
+    write: () => new Promise(resolve => { finish = resolve }),
+    draftChapter: sections => { live.archive = { ...archive, drafts: [{ ...about, sections: sections.map(prose) }] } },
+    saveChapter: (drafts = []) => {
+      live.archive = { ...archive, cached: true, chronicle_revision: 'saved-1', coverage_date: '2203.01.01', chronicle: 'x', chapters: [chapter], drafts }
+    },
+    draftEra: text => live.saveChapter([{ number: null, start_date: '2203.01.01', end_date: '2205.01.01', title: '', epigraph: '', sections: [prose(text)] }]),
+    finish: () => {
+      const era = { start_date: '2203.01.01', coverage_date: '2205.01.01', narrative: eraText, sections: [prose(eraText)], events_covered: 3 }
+      live.archive = { ...archive, cached: true, chronicle_revision: 'saved-2', coverage_date: '2205.01.01', chronicle: 'x', chapters: [chapter], current_era: era }
+      const { drafts, ...body } = live.archive
+      finish({ body })
+    },
+    fail: () => {
+      live.saveChapter()
+      finish({ status: 502, body: { detail: { error: 'Provider request failed', code: 'PROVIDER_UNAVAILABLE' } } })
+    },
+  }
+  return live
+}
+
+test('text appears while it is written and stays in place when it is saved', async () => {
+  const live = writtenStory()
+  const backend = createMockChronicleBackend({ liveChronicle: live })
+  const backendPort = await backend.start()
+  const userDataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'stellaris-companion-e2e-'))
+  const app = await launchApp(backendPort, userDataDir)
+  try {
+    const page = await firstLoadedWindow(app)
+    await page.getByRole('button', { name: /Chronicle/i }).click()
+    await backend.waitForChronicleRequest(() => true)
+    const draft = page.locator('[data-chronicle-draft]')
+    const scroller = page.locator('[data-chronicle-scroll]')
+    await expect(page.locator('#page-chronicle').getByText('Retrieving Chronicle...')).toBeVisible()
+
+    live.draftChapter(['alpha0 alpha1'])
+    await expect(draft.getByText('alpha0 alpha1', { exact: true })).toBeVisible()
+    live.draftChapter(live.chapterText)
+    await expect(draft.getByText('beta259')).toBeVisible()
+    await expect(draft.getByRole('heading', { name: 'First light' })).toBeVisible()
+    // Unfinished text offers no actions and is not announced piece by piece.
+    await expect(draft.locator('button, summary, [aria-live], [role="status"]')).toHaveCount(0)
+    expect(await draft.evaluate(node => Boolean(node.closest('[aria-live], [role="status"], [role="log"]')))).toBe(false)
+
+    // Read on, then let the chapter be saved: the same line stays where it is.
+    const line = page.locator('#page-chronicle').getByText('beta259')
+    await scroller.evaluate(node => { node.scrollTop = 260 })
+    const before = await line.boundingBox()
+    live.draftEra('gamma0 gamma1')
+    await expect(page.locator('#chapter-1')).toBeVisible()
+    await expect(draft.getByText('gamma0 gamma1')).toBeAttached()
+    expect((await line.boundingBox()).y).toBeCloseTo(before.y, 0)
+    expect(await scroller.evaluate(node => node.scrollTop)).toBe(260)
+
+    live.finish()
+    await expect(page.locator('#current-era')).toContainText(live.eraText)
+    await expect(draft).toHaveCount(0)
+    await expect(page.locator('#chapter-1')).toContainText(live.chapterText[1])
+    expect((await line.boundingBox()).y).toBeCloseTo(before.y, 0)
+    expect(await scroller.evaluate(node => node.scrollTop)).toBe(260)
+    expect(backend.getChronicleRequests()).toHaveLength(1)
+
+    // Nothing is being written any more, so nothing is read.
+    const reads = live.reads
+    await page.waitForTimeout(1500)
+    expect(live.reads).toBe(reads)
+  } finally {
+    await app.close()
+    await backend.stop()
+    await fs.rm(userDataDir, { recursive: true, force: true })
+  }
+})
+
+test('unfinished text disappears after a failure and saved chapters remain', async () => {
+  const live = writtenStory()
+  const backend = createMockChronicleBackend({ liveChronicle: live })
+  const backendPort = await backend.start()
+  const userDataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'stellaris-companion-e2e-'))
+  const app = await launchApp(backendPort, userDataDir)
+  try {
+    const page = await firstLoadedWindow(app)
+    await page.getByRole('button', { name: /Chronicle/i }).click()
+    await backend.waitForChronicleRequest(() => true)
+    live.draftEra('gamma0 gamma1')
+    await expect(page.getByText('gamma0 gamma1')).toBeAttached()
+
+    live.fail()
+    await expect(page.getByRole('status').filter({ hasText: 'Automatic updates are paused' })).toBeVisible()
+    await expect(page.locator('[data-chronicle-draft]')).toHaveCount(0)
+    await expect(page.getByText('gamma0 gamma1')).toHaveCount(0)
+    await expect(page.locator('#chapter-1')).toContainText(live.chapterText[1])
+  } finally {
+    await app.close()
+    await backend.stop()
+    await fs.rm(userDataDir, { recursive: true, force: true })
+  }
+})
+
+test('unfinished text is not read while hidden and never follows a campaign switch', async () => {
+  const live = writtenStory()
+  const empty = live.archive
+  const read = live.read
+  live.read = saveId => (saveId === 'save-1' ? read() : empty)
+  const campaign = { empireName: 'United Nations', lastGameDate: '2205.01.01', snapshotCount: 4, eventCount: 6 }
+  const backend = createMockChronicleBackend({
+    liveChronicle: live,
+    campaigns: [
+      { ...campaign, saveId: 'save-1', sessionId: 'session-1', displayLabel: 'First realm', current: true, hasChronicle: false },
+      { ...campaign, saveId: 'save-2', sessionId: 'session-2', displayLabel: 'Second realm', current: false, hasChronicle: false },
+    ],
+  })
+  const backendPort = await backend.start()
+  const userDataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'stellaris-companion-e2e-'))
+  const app = await launchApp(backendPort, userDataDir)
+  try {
+    const page = await firstLoadedWindow(app)
+    await installVisibilityShim(page)
+    await page.getByRole('button', { name: /Chronicle/i }).click()
+    await backend.waitForChronicleRequest(() => true)
+    live.draftChapter(['alpha0 alpha1'])
+    const draft = page.locator('[data-chronicle-draft]')
+    await expect(draft).toContainText('alpha0 alpha1')
+
+    await setVisibilityState(page, 'hidden')
+    await page.waitForTimeout(700)
+    const reads = live.reads
+    live.draftChapter(['alpha0 alpha1 alpha2'])
+    await page.waitForTimeout(1500)
+    expect(live.reads).toBe(reads)
+    await setVisibilityState(page, 'visible')
+    await expect(draft).toContainText('alpha0 alpha1 alpha2')
+
+    const sidebar = await openChapterNavigation(page)
+    await sidebar.getByRole('button', { name: 'Choose a campaign' }).click()
+    await sidebar.getByRole('option', { name: /Second realm/ }).click()
+    await expect(draft).toHaveCount(0)
+    live.finish()
+    await page.waitForTimeout(1000)
+    await expect(page.locator('#chapter-1')).toHaveCount(0)
+    await expect(draft).toHaveCount(0)
   } finally {
     await app.close()
     await backend.stop()

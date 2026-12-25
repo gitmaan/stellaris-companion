@@ -439,6 +439,16 @@ export interface CurrentEra {
   model?: string | null
 }
 
+/** A chapter, or the current era when it has no number, that is still being written. */
+export interface ChronicleDraft {
+  number: number | null
+  start_date: string | null
+  end_date: string | null
+  title: string
+  epigraph: string
+  sections: NarrativeSection[]
+}
+
 export interface ChronicleResponse {
   story_reset_required?: boolean
   chronicle_revision?: string
@@ -447,6 +457,7 @@ export interface ChronicleResponse {
   chapters: ChronicleChapter[]
   current_era: CurrentEra | null
   pending_chapters: number
+  drafts?: ChronicleDraft[]
   message: string | null
   // Backward compatible
   chronicle: string

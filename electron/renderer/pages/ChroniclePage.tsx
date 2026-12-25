@@ -3,6 +3,7 @@ import { useReducedMotion } from 'framer-motion'
 import Modal from '../components/Modal'
 import { useMediaQuery } from '../hooks/useMediaQuery'
 import { useReadingAnchor } from '../hooks/useReadingAnchor'
+import { useChronicleDrafts } from '../hooks/useChronicleDrafts'
 import { useTranslation } from 'react-i18next'
 import StoryContinuityPanel from '../components/StoryContinuityPanel'
 import type { TFunction } from 'i18next'
@@ -335,6 +336,25 @@ function ChroniclePage({
     setRegeneratingChapter(null)
     regeneratingChapterRef.current = null
   }, [readerScope])
+
+  // Show unfinished text only where the reader would otherwise wait at an open end.
+  // A story that already has its current era stays as it is until the new one is ready.
+  const drafts = useChronicleDrafts({
+    scope: readerScope,
+    saveId: selectedSaveId,
+    writing: loading && (!chronicle || (chronicle.chapters.length > 0 && !chronicle.current_era)),
+    isVisible: () => isActive && isDocumentVisible(),
+    read: backend.cachedChronicle,
+    onRead: archive => {
+      // Chapters are saved one by one, so a finished draft moves into the story here.
+      if (!chronicleInFlightRef.current || !archive.cached || !archive.chapters.length) return
+      setChronicle(previous => (previous?.chronicle_revision === archive.chronicle_revision ? previous : archive))
+      if (!didInitChapterSelectionRef.current) {
+        didInitChapterSelectionRef.current = true
+        setSelectedChapter(previous => previous ?? 1)
+      }
+    },
+  })
 
   // Load save-scoped campaign summaries. This is metadata-only and never generates
   // or rewrites Chronicle content.
@@ -892,6 +912,11 @@ function ChroniclePage({
 
   const restoredReadingKeyRef = useRef<string | null>(null)
   useEffect(() => { restoredReadingKeyRef.current = null }, [selectedSaveId, i18n.language])
+  const readingDraft = drafts.length > 0
+  useEffect(() => {
+    // The reader is already in the text. Saving it must not jump to an older position.
+    if (readingDraft && selectedSaveId) restoredReadingKeyRef.current = `chronicle-reading:${readerScope}`
+  }, [readerScope, readingDraft, selectedSaveId])
   useEffect(() => {
     if (!isActive || !chronicle || !selectedSaveId) return
     const container = scrollContainerRef.current
@@ -1392,21 +1417,21 @@ function ChroniclePage({
                 <div className="w-10 h-10 border-2 border-accent-cyan border-t-transparent rounded-full animate-spin-loader shadow-glow-sm" />
                 <p className="text-sm uppercase tracking-wider">{t('chronicle.page.loadingArchives')}</p>
               </div>
-            ) : loading && !chronicle ? (
+            ) : loading && !chronicle && !drafts.length ? (
               <div className="flex flex-col items-center justify-center h-[300px] text-text-secondary gap-4">
                 <div className="w-10 h-10 border-2 border-accent-cyan border-t-transparent rounded-full animate-spin-loader shadow-glow-sm" />
                 <p className="text-sm uppercase tracking-wider">{t('chronicle.page.retrieving')}</p>
               </div>
-            ) : chronicle ? (
+            ) : chronicle || drafts.length ? (
               <ChronicleContent
                 saveId={selectedSaveId}
-                revision={chronicle.chronicle_revision}
-                coverageDate={chronicle.coverage_date}
+                revision={chronicle?.chronicle_revision}
+                coverageDate={chronicle?.coverage_date}
                 mutationBusy={mutationBusy || loading}
                 onEdit={(number, revision, title, narrative) => changeChapter(number, revision, { title, narrative })}
                 onUndo={(number, revision) => void changeChapter(number, revision)}
                 onLoadChapterEvents={handleLoadChapterEvents}
-                onRefreshEra={selectedPlaythrough?.is_current && chronicleConfigured && !chronicle.story_reset_required
+                onRefreshEra={selectedPlaythrough?.is_current && chronicleConfigured && !chronicle?.story_reset_required
                   ? handleRefresh : undefined}
                 onAskEvent={selectedPlaythrough?.is_current && onPrepareEvent ? event => onPrepareEvent({
                   empire: empireName,
@@ -1414,9 +1439,10 @@ function ChroniclePage({
                   text: t('chronicle.content.eventPrompt', { date: event.game_date, event: event.summary }),
                 }) : undefined}
                 empireName={empireName}
-                chapters={chronicle.chapters}
-                currentEra={chronicle.current_era}
-                legacyChronicle={chronicle.chronicle}
+                chapters={chronicle?.chapters ?? []}
+                currentEra={chronicle?.current_era ?? null}
+                drafts={drafts}
+                legacyChronicle={chronicle?.chronicle}
                 onRegenerate={handleRegenerateChapter}
                 confirmingRegen={confirmRegen}
                 onCancelRegen={handleCancelRegen}

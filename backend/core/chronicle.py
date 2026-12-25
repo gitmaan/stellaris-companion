@@ -31,6 +31,7 @@ from backend.core.advisor_providers import (
     LazyGeminiClient,
     create_advisor_generator,
 )
+from backend.core.chronicle_draft import ChronicleDraft
 from backend.core.chronicle_store import (
     ChronicleConflict,
     cached_chronicle_response,
@@ -441,8 +442,10 @@ class ChronicleGenerator:
         model_routing_mode: str | None = None,
         provider_config: AdvisorProviderConfig | None = None,
         provider_generator: AdvisorGenerator | None = None,
+        draft: ChronicleDraft | None = None,
     ):
         self.db = db
+        self._draft = draft
         self.api_key = api_key or os.environ.get("GOOGLE_API_KEY")
         self.provider_config = (
             provider_config
@@ -707,6 +710,8 @@ class ChronicleGenerator:
                 # After a reset, saving any text would end the undo, so wait for all of it.
                 if not after_reset:
                     saved = _save(prior_era)
+                    if self._draft:
+                        self._draft.clear()
 
             # Count remaining pending chapters
             pending_chapters = self._count_pending_chapters(
@@ -811,6 +816,8 @@ class ChronicleGenerator:
                 if current_era_cache and not used_cached_current_era:
                     chapters_data.pop("current_era_cache", None)
 
+                if self._draft:
+                    self._draft.begin(None, era_start_date, current_date)
                 current_era = self._generate_current_era(
                     save_id=save_id,
                     chapters_data=chapters_data,
@@ -1216,6 +1223,9 @@ class ChronicleGenerator:
         )
         if game_knowledge_context:
             system_prompt = f"{system_prompt}\n\n{game_knowledge_context}"
+        live: dict[str, Any] = {}
+        if self._draft and getattr(self.provider_generator, "supports_live_text", False) is True:
+            live["on_text"] = self._draft.write
         result = self.provider_generator.generate(
             system_prompt=system_prompt,
             user_prompt=contents,
@@ -1230,6 +1240,7 @@ class ChronicleGenerator:
             ),
             schema_name=purpose_label,
             allow_schema_fallback=bool(config.get("allow_schema_fallback", True)),
+            **live,
         )
         self._record_model_generation(result)
         return result
@@ -1771,6 +1782,8 @@ class ChronicleGenerator:
             ),
         }
         # Generate chapter content
+        if self._draft:
+            self._draft.begin(chapter_number, start_date, end_date)
         content = self._generate_chapter_content(
             chapter_number=chapter_number,
             events=chapter_events,

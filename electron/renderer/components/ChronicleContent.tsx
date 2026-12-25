@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   ChronicleChapter,
+  type ChronicleDraft,
   CurrentEra,
   NarrativeSection,
   type ChapterSourceEventsResponse,
@@ -27,6 +28,7 @@ interface ChronicleContentProps {
   empireName: string
   chapters: ChronicleChapter[]
   currentEra: CurrentEra | null
+  drafts: ChronicleDraft[]
   legacyChronicle?: string
   onRegenerate: (chapterNumber: number, regenerationInstructions?: string) => void
   confirmingRegen: number | null
@@ -44,6 +46,7 @@ function ChronicleContent({
   onRefreshEra, onAskEvent, empireName,
   chapters,
   currentEra,
+  drafts,
   legacyChronicle,
   onRegenerate,
   confirmingRegen,
@@ -56,7 +59,7 @@ function ChronicleContent({
     <article className="max-w-[800px] mx-auto">
       {/* Empire header */}
       <header className="chronicle-header text-center mb-5 lg:mb-8 relative">
-        <ChronicleHeading empireName={empireName} coverageDate={coverageDate} />
+        <ChronicleHeading empireName={empireName} coverageDate={drafts[drafts.length - 1]?.end_date || coverageDate} />
         <div className="energy-line mt-4 max-w-[200px] mx-auto" />
       </header>
 
@@ -66,7 +69,7 @@ function ChronicleContent({
         </section>
       )}
 
-      {chapters.length === 0 && !currentEra && !legacyChronicle?.trim() && (
+      {chapters.length === 0 && !currentEra && !drafts.length && !legacyChronicle?.trim() && (
         <div className="flex flex-col items-center justify-center text-center text-text-secondary text-sm h-[200px] gap-3">
           <h2>{t('chronicle.page.emptyTitle')}</h2>
           <p>{t('chronicle.page.emptyBody')}</p>
@@ -90,6 +93,10 @@ function ChronicleContent({
           regeneratingChapter={regeneratingChapter}
           justRegenerated={justRegenerated}
         />
+      ))}
+
+      {drafts.map((draft, index) => (
+        <DraftBlock key={draft.number ?? 'era'} draft={draft} writing={index === drafts.length - 1} />
       ))}
 
       {currentEra && <CurrentEraBlock
@@ -223,7 +230,7 @@ function ChapterBlock({
         <div className="chapter-heading flex flex-col gap-1 lg:gap-2 min-w-0 flex-1">
           <span className="text-xs font-semibold text-accent-cyan uppercase tracking-wider flex items-center gap-2">
             <span>◇</span>
-            {t('chronicle.content.chapter', { number: /^(ja|zh)/.test(i18n.language) ? chapter.number : toRoman(chapter.number) })}
+            {t('chronicle.content.chapter', { number: chapterNumeral(chapter.number, i18n.language) })}
           </span>
           <h2 className="chapter-title text-xl font-semibold text-text-primary m-0">{cleanTitle(chapter.title)}</h2>
           <span className="chapter-dates text-sm text-text-secondary font-mono">{chapter.start_date} – {chapter.end_date}</span>
@@ -418,6 +425,41 @@ function ChapterBlock({
               )}
             </div>
           )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/**
+ * Unsaved text, laid out like the finished block that will replace it
+ */
+function DraftBlock({ draft, writing }: { draft: ChronicleDraft; writing: boolean }) {
+  const { t, i18n } = useTranslation()
+  const isEra = draft.number === null
+  return (
+    <div data-chronicle-draft aria-busy={writing} className="chronicle-chapter stellaris-panel rounded-lg p-4 lg:p-8 relative mb-8">
+      <div className="chapter-header flex justify-between items-start gap-3 mb-3 pb-3 lg:mb-6 lg:pb-4 border-b border-border">
+        <div className="chapter-heading flex flex-col gap-1 lg:gap-2 min-w-0 flex-1">
+          <span className={`text-xs font-semibold uppercase tracking-wider flex items-center gap-2 ${isEra ? 'text-accent-yellow' : 'text-accent-cyan'}`}>
+            <span>{isEra ? '⏳' : '◇'}</span>
+            {draft.number === null
+              ? t('chronicle.content.currentEra')
+              : t('chronicle.content.chapter', { number: chapterNumeral(draft.number, i18n.language) })}
+          </span>
+          <h2 className="chapter-title text-xl font-semibold text-text-primary m-0">
+            {isEra ? t('chronicle.content.storyContinues') : cleanTitle(draft.title)}
+          </h2>
+          <span className="chapter-dates text-sm text-text-secondary font-mono">{draft.start_date} – {draft.end_date}</span>
+        </div>
+      </div>
+      <div className="chronicle-narrative text-base leading-relaxed text-text-primary">
+        {renderSections(draft.sections, draft.epigraph)}
+      </div>
+      {writing && (
+        <div className="mt-6 pt-4 border-t border-border text-xs text-text-secondary flex items-center gap-2">
+          <span className="h-3 w-3 animate-spin-loader rounded-full border border-accent-cyan border-t-transparent" />
+          <span>{t('chronicle.page.retrieving')}</span>
         </div>
       )}
     </div>
@@ -668,6 +710,10 @@ function renderInlineFormatting(text: string): React.ReactNode {
   }
 
   return parts.length === 1 && typeof parts[0] === 'string' ? parts[0] : <>{parts}</>
+}
+
+function chapterNumeral(number: number, language: string): string | number {
+  return /^(ja|zh)/.test(language) ? number : toRoman(number)
 }
 
 /**
