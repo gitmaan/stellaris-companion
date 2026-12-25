@@ -1,82 +1,46 @@
-"""JSON utilities with orjson optimization.
-
-Provides a drop-in replacement for json.dumps() that uses orjson when available,
-falling back to stdlib json. orjson is ~3x faster for serialization.
-
-Usage:
-    from backend.core.json_utils import json_dumps
-
-    # Drop-in replacement for json.dumps()
-    json_str = json_dumps(data)
-    json_str = json_dumps(data, indent=2)
-    json_str = json_dumps(data, default=str)
-"""
+"""Compact JSON output for storage and prompts."""
 
 from __future__ import annotations
 
+import json
+import math
 from collections.abc import Callable
 from typing import Any
 
-# Use orjson for faster JSON serialization (~3x faster than stdlib json)
-try:
-    import orjson
 
-    _ORJSON_AVAILABLE = True
+def _finite(value: Any) -> Any:
+    """Copy ``value`` with NaN and infinities, which JSON cannot hold, as None."""
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, dict):
+        return {key: _finite(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_finite(item) for item in value]
+    return value
 
-    def json_dumps(
-        obj: Any,
-        *,
-        default: Callable[[Any], Any] | None = None,
-        indent: int | None = None,
-        ensure_ascii: bool = False,  # Ignored - orjson always outputs UTF-8
-        separators: tuple[str, str] | None = None,  # Ignored - orjson uses compact format
-    ) -> str:
-        """Serialize obj to a JSON string using orjson.
 
-        Args:
-            obj: Object to serialize
-            default: Function for objects that can't be serialized (e.g., default=str)
-            indent: If 2, pretty-print with 2-space indent. Other values ignored.
-            ensure_ascii: Ignored (orjson always outputs UTF-8)
-            separators: Ignored (orjson uses compact format by default)
+def json_dumps(
+    obj: Any,
+    *,
+    default: Callable[[Any], Any] | None = None,
+    indent: int | None = None,
+) -> str:
+    """Serialize ``obj`` to JSON, keeping non-ASCII text as written.
 
-        Returns:
-            JSON string
-        """
-        option = 0
-        if indent == 2:
-            option |= orjson.OPT_INDENT_2
+    Output is compact unless ``indent`` is given. NaN and infinities become null.
+    """
 
-        return orjson.dumps(obj, default=default, option=option).decode("utf-8")
-
-except ImportError:
-    import json
-
-    _ORJSON_AVAILABLE = False
-
-    def json_dumps(
-        obj: Any,
-        *,
-        default: Callable[[Any], Any] | None = None,
-        indent: int | None = None,
-        ensure_ascii: bool = False,
-        separators: tuple[str, str] | None = None,
-    ) -> str:
-        """Serialize obj to a JSON string using stdlib json.
-
-        Fallback when orjson is not available.
-        """
-        if separators is None:
-            separators = (",", ":")
+    def dump(value: Any) -> str:
         return json.dumps(
-            obj,
+            value,
             default=default,
             indent=indent,
-            ensure_ascii=ensure_ascii,
-            separators=separators,
+            ensure_ascii=False,
+            separators=(",", ":") if indent is None else None,
+            allow_nan=False,
         )
 
-
-def is_orjson_available() -> bool:
-    """Check if orjson is being used."""
-    return _ORJSON_AVAILABLE
+    try:
+        return dump(obj)
+    except ValueError:
+        return dump(_finite(obj))
