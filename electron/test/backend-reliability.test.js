@@ -117,6 +117,34 @@ test('healthcheck polls faster while a save is loading, then slows down again', 
   manager.stop()
 })
 
+test('healthcheck polls often while the backend answers and waits longer after a failure', async () => {
+  let checks = 0
+  let failing = false
+  const manager = createHealthCheckManager({
+    checkBackendHealth: async () => {
+      checks++
+      if (failing) throw new Error('offline')
+      return { status: 'ok', ingestion: { stage: 'ready' } }
+    },
+    getMainWindow: () => null,
+    getBackendConfigured: () => true,
+    onStatusPayload: () => {},
+    updateTrayMenu: () => {},
+    intervalMs: 60_000,
+    connectedIntervalMs: 5,
+    failThreshold: 2,
+  })
+
+  manager.start()
+  while (checks < 4) await new Promise((r) => setTimeout(r, 5))
+  failing = true
+  await new Promise((r) => setTimeout(r, 30))
+  const settled = checks
+  await new Promise((r) => setTimeout(r, 50))
+  assert.equal(checks, settled)
+  manager.stop()
+})
+
 test('healthcheck drops a check that finishes after stop and resumes when quitting is called off', async () => {
   const statuses = []
   let finishCheck

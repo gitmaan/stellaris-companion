@@ -318,3 +318,113 @@ def test_a_settled_save_loads_without_the_stability_wait(tmp_path, monkeypatch):
     waits.clear()
     assert manager._wait_for_stable_save(save, request_id=0) == "timeout"
     assert waits
+
+
+def _write_save(path, date="2200.01.01"):
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("meta", f'name="Empire"\ndate="{date}"')
+        archive.writestr("gamestate", "".join(f"value={i}\n" for i in range(5000)))
+
+
+def test_a_complete_new_save_is_read_at_once_and_a_partial_one_is_not(tmp_path, monkeypatch):
+    waits = []
+    monkeypatch.setattr(ingestion_module.time, "sleep", waits.append)
+    manager = IngestionManager(companion=None, db=None)
+    save = tmp_path / "new.sav"
+    _write_save(save)
+    assert manager._wait_for_stable_save(save, request_id=0) is True
+    assert waits == []
+
+    whole = save.read_bytes()
+    for cut in [*range(0, len(whole), 97), *range(len(whole) - 80, len(whole))]:
+        save.write_bytes(whole[:cut])
+        assert not manager._is_complete_save(save), cut
+        # A file can also get its full size before its content.
+        padded = whole[:cut] + bytes(len(whole) - cut)
+        save.write_bytes(padded)
+        assert padded == whole or not manager._is_complete_save(save), cut
+    # An older index whose entries no longer start where it says.
+    save.write_bytes(b"PK\x03\x04" + bytes(150) + whole[154:])
+    assert not manager._is_complete_save(save)
+
+
+def test_a_locked_new_save_is_tried_again(tmp_path, monkeypatch):
+    waits = []
+    monkeypatch.setattr(ingestion_module.time, "sleep", waits.append)
+    manager = IngestionManager(companion=None, db=None)
+    save = tmp_path / "new.sav"
+    _write_save(save)
+    archive = zipfile.ZipFile(save)
+    with patch.object(
+        ingestion_module.zipfile, "ZipFile", side_effect=[PermissionError("in use"), archive]
+    ):
+        assert manager._wait_for_stable_save(save, request_id=0) is True
+    assert 0 < sum(waits) < manager._stable_window_seconds
+
+
+@pytest.fixture
+def run_new_save(campaign_state, tmp_path, monkeypatch):
+    """Load a save written just now, with the given worker results."""
+    _, _, manager, _, _ = campaign_state
+    save = tmp_path / "new.sav"
+    _write_save(save)
+    waits = []
+    monkeypatch.setattr(ingestion_module.time, "sleep", waits.append)
+
+    def result(date):
+        meta = {"campaign_id": "A", "player_id": 0, "empire_name": "Empire", "date": date}
+        payload = {
+            "meta": meta,
+            "briefing_json": json.dumps({"meta": meta}),
+            "game_date": date,
+            "save_hash": date,
+        }
+        return {"ok": True, "payload": payload}
+
+    def run(*steps):
+        waits_before_read = []
+
+        def worker(**_kwargs):
+            waits_before_read.append(sum(waits))
+            return steps[len(waits_before_read) - 1](save, result)
+
+        manager.notify_save(save)
+        with (
+            patch.object(ingestion_module, "run_worker_job", side_effect=worker),
+            patch.object(
+                manager._wakeup, "wait", side_effect=[True] * (len(steps) + 2) + [StopIteration]
+            ),
+            pytest.raises(StopIteration),
+        ):
+            manager._run()
+        assert len(waits_before_read) == len(steps)
+        return manager.get_health_payload(), waits_before_read
+
+    return run
+
+
+def test_a_save_that_changes_while_it_is_read_is_read_again(run_new_save):
+    def changes(save, result):
+        _write_save(save, "2201.01.01")
+        os.utime(save, (time.time() + 1,) * 2)
+        return result("2200.01.01")
+
+    health, waits = run_new_save(changes, lambda _save, result: result("2201.01.01"))
+    assert health["ingestion"]["t2_game_date"] == "2201.01.01"
+    assert health["snapshot_count"] == 1
+    assert waits[0] == 0 < waits[1]
+
+
+def test_an_early_read_that_fails_is_repeated_after_the_full_wait(run_new_save):
+    def fails(_save, _result):
+        return {"ok": False, "error": "Bad CRC-32"}
+
+    health, waits = run_new_save(fails, lambda _save, result: result("2200.01.01"))
+    assert health["ingestion"]["stage"] == "ready"
+    assert health["ingestion"]["last_error"] is None
+    assert waits[0] == 0 and waits[1] >= 2.3
+
+    # A save that stays damaged is reported, and not read forever.
+    health, _ = run_new_save(fails, fails)
+    assert health["ingestion"]["stage"] == "error"
+    assert health["ingestion"]["last_error"] == "t2 failed: Bad CRC-32"

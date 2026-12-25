@@ -8,6 +8,8 @@ function createHealthCheckManager({
   onStatusPayload,
   updateTrayMenu,
   intervalMs,
+  // Used while the backend answers. A failed check waits the longer interval.
+  connectedIntervalMs = intervalMs,
   // Used while a save is loading, so the new briefing shows as soon as it is ready.
   loadingIntervalMs = intervalMs,
   failThreshold,
@@ -81,8 +83,9 @@ function createHealthCheckManager({
         const health = await checkBackendHealth()
         if (currentRun !== run) return
         failCount = 0
+        nextCheckMs = connectedIntervalMs
         if (LOADING_STAGES.has(health?.ingestion?.stage)) {
-          nextCheckMs = Math.min(intervalMs, loadingIntervalMs)
+          nextCheckMs = Math.min(connectedIntervalMs, loadingIntervalMs)
         }
 
         const payload = {
