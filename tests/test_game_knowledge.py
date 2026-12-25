@@ -171,7 +171,7 @@ def test_cygnus_uses_partial_release_notes_without_stale_pegasus_mechanics():
         assert "The Stellar Cannon is a Tier 3 technology" in prompt
         assert "Temporary Purge Vassals are special subjects" in prompt
         assert "Eligible Deep Scans can reveal anomalies" in prompt
-        assert "Only the listed mechanics changes are verified" in prompt
+        assert "Only the listed mechanics are verified" in prompt
         assert "other mechanics remain unverified" in prompt
         assert "Do not carry forward older-version rules" in prompt
         assert "A normal Anchorage adds 5 Naval Capacity" not in prompt
@@ -280,7 +280,7 @@ def test_topic_focused_cygnus_prompt_preserves_partial_coverage_and_filters_sect
         topics="population and factions",
     )
 
-    assert "Only the listed mechanics changes are verified through 4.5.1" in prompt
+    assert "Only the listed mechanics are verified through 4.5.1" in prompt
     assert "rather than splitting into separate groups" in prompt
     assert "Do not carry forward older-version rules" in prompt
     assert "A normal Anchorage adds 5 Naval Capacity" not in prompt
@@ -353,7 +353,7 @@ def test_corona_borealis_questions_retrieve_expected_sections(question, expected
     )
 
     assert expected_text in prompt
-    assert "Only the listed mechanics changes are verified through 4.6.1" in prompt
+    assert "Only the listed mechanics are verified through 4.6.1" in prompt
 
 
 @pytest.mark.parametrize(
@@ -467,7 +467,7 @@ def test_452_advice_questions_receive_decision_relevant_rules(question, expected
     prompt = build_game_knowledge_prompt("4.5.2", purpose="advisor", topics=question)
 
     assert expected in prompt
-    assert "Only the listed mechanics changes are verified through 4.5.2" in prompt
+    assert "Only the listed mechanics are verified through 4.5.2" in prompt
 
 
 def test_unmatched_cygnus_question_does_not_imply_complete_coverage():
@@ -475,8 +475,10 @@ def test_unmatched_cygnus_question_does_not_imply_complete_coverage():
         "4.5.2", purpose="advisor", topics="What should I prioritize next?"
     )
 
-    assert "Mechanics coverage is partial, through 4.5.2" in prompt
-    assert "Do not assume unlisted or older-version mechanics are verified" in prompt
+    assert "Only the listed mechanics are verified through 4.5.2" in prompt
+    assert "other mechanics remain unverified" in prompt
+    assert "## Critical 4.x Baseline" in prompt
+    assert "### " not in prompt
     assert "Treat these as the current baseline" not in prompt
 
 
@@ -507,7 +509,7 @@ def test_future_snapshot_cannot_reintroduce_pre_boundary_mechanics(
     assert "verified Cygnus change" in prompt
     assert "obsolete pre-Cygnus rule" not in prompt
     assert "future snapshot" not in prompt
-    assert "Only the listed mechanics changes are verified" in prompt
+    assert "Only the listed mechanics are verified" in prompt
     assert "Treat these as the current baseline" not in prompt
     assert load_game_knowledge("4.4.6", **paths).status == "exact"
 
@@ -527,7 +529,7 @@ def test_unusable_snapshot_does_not_relax_the_boundary(breaking_boundary_pack, s
     assert knowledge.status == "partial"
     assert knowledge.notes_only
     assert "obsolete pre-Cygnus rule" not in prompt
-    assert "Only the listed mechanics changes are verified" in prompt
+    assert "Only the listed mechanics are verified" in prompt
 
 
 def test_eligible_snapshot_covers_only_that_version_and_later(breaking_boundary_pack):
@@ -651,3 +653,33 @@ def test_shared_words_do_not_select_unrelated_rules(question, excluded, included
     _, selected = _partition_relevant_sections(_ENVOY_SECTIONS, question, limit=3)
     assert not [title for title in excluded if f"### {title}" in selected]
     assert all(f"### {title}" in selected for title in included)
+
+
+@pytest.mark.parametrize("version", ["4.5.0", "4.5.3", "4.6.0", "4.6.2"])
+@pytest.mark.parametrize(
+    ("question", "expected_text"),
+    [
+        ("How do I raise my naval capacity?", "Each Anchorage module adds 5 Naval Capacity"),
+        ("How do I reduce empire size?", "Each point above 100 adds 0.2% Technology cost"),
+        ("Which district specialization should I pick?", "requires a Tier II capital building"),
+        ("What should I research?", "grants bonus research options"),
+        ("How do I force peace?", "Status Quo peace after 24 months"),
+    ],
+)
+def test_foundations_answer_basic_questions_from_4_5_on(version, question, expected_text):
+    prompt = build_game_knowledge_prompt(version, purpose="advisor", topics=question)
+
+    assert expected_text in prompt
+    assert "Population is counted in the thousands" in prompt
+    assert "other mechanics remain unverified" in prompt
+
+
+@pytest.mark.parametrize(
+    ("version", "automates"),
+    [("4.5.1", None), ("4.5.2", False), ("4.5.3", True), ("4.6.2", True)],
+)
+def test_virtual_automation_rule_follows_the_save_version(version, automates):
+    content = load_game_knowledge(version).content or ""
+
+    assert ("provide no automation for Virtual empires" in content) is (automates is False)
+    assert ("give job automation to Virtual Synthetic empires" in content) is (automates is True)
