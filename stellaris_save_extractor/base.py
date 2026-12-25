@@ -82,6 +82,7 @@ _GALACTIC_OBJECT_FIELDS = [
     "visited_by",
 ]
 _POP_GROUP_FIELDS = ["happiness", "key", "planet", "size"]
+_LEGACY_POP_FIELDS = ["category", "happiness", "job", "planet", "species"]
 
 
 class SaveExtractorBase:
@@ -928,6 +929,8 @@ class SaveExtractorBase:
         """Iterate pop_groups section once and cache for reuse.
 
         Used by economy (pop statistics) and planets (species distribution).
+        Before 4.0 every pop is an entry of its own in ``pop``; each is returned as
+        a group of one.
 
         Returns:
             Dict mapping pop_group ID (string) to its ``_POP_GROUP_FIELDS``
@@ -942,6 +945,21 @@ class SaveExtractorBase:
         for group_id, group_data in self._iter_section_if_session("pop_groups", _POP_GROUP_FIELDS):
             if isinstance(group_data, dict):
                 self._pop_groups_cache[group_id] = group_data
+
+        if not self._pop_groups_cache:
+            for pop_id, pop in self._iter_section_if_session("pop", _LEGACY_POP_FIELDS):
+                if not isinstance(pop, dict):
+                    continue
+                category = pop.get("category")
+                if category and "job" not in pop:
+                    # 4.x gives the unemployed of each stratum a category of their own.
+                    category = f"{category}_unemployment"
+                self._pop_groups_cache[pop_id] = {
+                    "happiness": pop.get("happiness"),
+                    "key": {"species": pop.get("species"), "category": category},
+                    "planet": pop.get("planet"),
+                    "size": "1",
+                }
 
         return self._pop_groups_cache
 

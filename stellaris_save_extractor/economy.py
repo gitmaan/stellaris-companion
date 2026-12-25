@@ -156,7 +156,8 @@ class EconomyMixin:
                 "by_job_category": {"ruler": 50, "specialist": 400, ...},
                 "by_stratum": {"ruler": 50, "specialist": 400, ...},
                 "happiness_avg": 68.5,
-                "employed_pops": 1050,
+                "employed_pops": 950,
+                "civilian_pops": 100,
                 "unemployed_pops": 200
             }
         """
@@ -171,6 +172,7 @@ class EconomyMixin:
             "by_stratum": {},
             "happiness_avg": None,  # Drones record no happiness
             "employed_pops": 0,
+            "civilian_pops": 0,
             "unemployed_pops": 0,
         }
 
@@ -251,12 +253,15 @@ class EconomyMixin:
         result["by_job_category"] = job_category_counts
         result["by_stratum"] = stratum_counts
 
-        # Employed pops = total minus the unemployed categories
-        # Stellaris 4.x has one unemployed category per stratum.
+        # Employed pops = total minus the unemployed categories and Civilians.
+        # Stellaris 4.x has one unemployed category per stratum. Civilians are the
+        # labor pool: the game marks them apart from both workers and the unemployed.
         unemployed = sum(
             count for category, count in job_category_counts.items() if "unemploy" in str(category)
         )
-        result["employed_pops"] = total_pops - unemployed
+        civilians = job_category_counts.get("civilian", 0)
+        result["employed_pops"] = total_pops - unemployed - civilians
+        result["civilian_pops"] = civilians
         result["unemployed_pops"] = unemployed
 
         # Calculate average happiness
