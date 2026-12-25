@@ -290,7 +290,7 @@ declare global {
           sessionId: string,
           forceRefresh?: boolean,
           chapterOnly?: boolean,
-          refreshMode?: ChronicleRefreshMode,
+          refreshMode?: ChronicleRefreshMode | 'passive',
           modelRoutingMode?: ModelRoutingMode,
         ) => Promise<BackendIpcResponse<ChronicleResponse>>
         regenerateChapter: (

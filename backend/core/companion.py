@@ -19,7 +19,7 @@ import threading
 import time
 import zipfile
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +37,7 @@ from backend.core.advisor_providers import (
     AdvisorProviderError,
     AdvisorRequestCancelledError,
     LazyGeminiClient,
+    OpenAICompatibleAdvisorGenerator,
     create_advisor_generator,
     stream_from_generator,
 )
@@ -45,6 +46,7 @@ from backend.core.conversation import (
     SYSTEM_QUESTION_CONTEXT_BEGIN,
     SYSTEM_QUESTION_CONTEXT_END,
     ConversationManager,
+    empire_state_length,
 )
 from backend.core.error_reference import error_reference, local_failure_cause
 from backend.core.json_utils import json_dumps
@@ -58,6 +60,7 @@ from backend.core.model_briefing import (
 )
 from backend.core.model_routing import (
     GEMINI_FLASH_MODEL,
+    clear_model_state,
     display_model_name,
     normalize_model_routing_mode,
 )
@@ -159,6 +162,8 @@ class Companion:
         self.model_routing_mode = normalize_model_routing_mode(
             model_routing_mode or os.environ.get("STELLARIS_MODEL_ROUTING_MODE")
         )
+        # Held while the model settings above are switched or read together.
+        self._advisor_lock = threading.Lock()
 
         # Initialize save-related attributes
         self.save_path: Path | None = None
@@ -320,6 +325,24 @@ class Companion:
         cleaned = (text or "").strip()
         self.custom_instructions = cleaned or None
         self._build_personality()
+
+    def apply_model_settings(self, *, model: str, model_routing_mode: str) -> None:
+        """Switch the model of the configured provider without a restart.
+
+        The result matches a backend started with these settings: the model catalog
+        and quota cooldowns start fresh. A request in progress keeps the generator
+        it started with, so replaced generators are not closed here.
+        """
+        config = self.advisor_provider_config
+        default_model = GEMINI_FLASH_MODEL if config.provider == ADVISOR_PROVIDER_GEMINI else ""
+        config = replace(config, model=model.strip() or default_model)
+        generator = create_advisor_generator(config=config, gemini_client=self.client)
+        with self._advisor_lock:
+            self.advisor_provider_config = config
+            self._advisor_generator = generator
+            self.advisor_model = config.model
+            self.model_routing_mode = normalize_model_routing_mode(model_routing_mode)
+        clear_model_state()
 
     def close(self) -> None:
         """Release provider connections owned by this companion."""
@@ -1281,7 +1304,13 @@ class Companion:
         output_language = normalize_language(language)
         language_scoped_session_key = f"{session_key}:lang:{output_language}"
         explicit_model = str(model_name).strip() if model_name else None
-        selected_model = explicit_model or self.advisor_model or DEFAULT_ADVISOR_MODEL
+        # Keep the settings used for this call even if they change during generation.
+        with self._advisor_lock:
+            generator = self._advisor_generator
+            provider_config = self.advisor_provider_config
+            advisor_model = self.advisor_model
+            default_routing_mode = self.model_routing_mode
+        selected_model = explicit_model or advisor_model or DEFAULT_ADVISOR_MODEL
 
         cleaned_question = (question or "").strip()
         if len(cleaned_question) > self._max_prompt_question_chars:
@@ -1294,9 +1323,6 @@ class Companion:
             source.data_note,
         )
         save_id = source.save_id
-        # Keep the generator/config used for this call even if Settings changes during generation.
-        generator = self._advisor_generator
-        provider_config = self.advisor_provider_config
         # Explicitly empty, read-only requests must not clear the live session.
         stateless = not record_conversation and restored_turns == []
         if restored_turns is not None and not stateless:
@@ -1424,6 +1450,11 @@ class Companion:
         ask_system_prompt += "\n" + NAVAL_CAPACITY_RULES + "\n\n"
         ask_system_prompt += static_game_knowledge
 
+        # A one-off question has no follow-up to repay the price of storing its briefing.
+        generation_options: dict[str, Any] = {}
+        if isinstance(generator, OpenAICompatibleAdvisorGenerator) and not stateless:
+            generation_options["shared_prefix_chars"] = empire_state_length(user_prompt)
+
         return {
             "start_time": start_time,
             "output_language": output_language,
@@ -1438,11 +1469,12 @@ class Companion:
             "data_note": data_note,
             "save_id": save_id,
             "generator": generator,
+            "generation_options": generation_options,
             "provider_config": provider_config,
             "save_memory_summary": save_memory_summary,
             "user_prompt": user_prompt,
             "ask_system_prompt": ask_system_prompt,
-            "effective_routing_mode": model_routing_mode or self.model_routing_mode,
+            "effective_routing_mode": model_routing_mode or default_routing_mode,
             "persist_memory": persist_memory,
             "record_conversation": record_conversation,
         }
@@ -1601,6 +1633,7 @@ class Companion:
                 model_routing_mode=ctx["effective_routing_mode"],
                 thinking_level=self._thinking_level,
                 temperature=1.0,
+                **ctx["generation_options"],
             )
             return self._finalize_precomputed_reply(ctx=ctx, generation=generation)
         except Exception as exc:
@@ -1657,6 +1690,7 @@ class Companion:
                 model_routing_mode=ctx["effective_routing_mode"],
                 thinking_level=self._thinking_level,
                 temperature=1.0,
+                **ctx["generation_options"],
             ):
                 if cancel_event is not None and cancel_event.is_set():
                     raise AdvisorRequestCancelledError()

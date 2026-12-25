@@ -29,6 +29,7 @@ Thumbs.db
 *.db
 *.db-wal
 *.db-shm
+*.db.briefing-source.json
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm

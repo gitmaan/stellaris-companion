@@ -136,6 +136,9 @@ class PlanetsMixin:
                     }
                 )
 
+            if ref.occupied:
+                planet_info["occupied_by_enemy"] = True
+
             # Extract name
             name_data = carrier.get("name") or colony.get("name")
             if name_data:
@@ -203,8 +206,9 @@ class PlanetsMixin:
             if timed_mods:
                 planet_info["modifiers"] = timed_mods
 
-            # Extract player's own buildings from buildings_cache
-            player_buildings = list_values(colony_value(colony, carrier, "buildings_cache", []))
+            # Extract player's own buildings, which saves before 4.0 list in ``buildings``
+            building_key = "buildings_cache" if districts_have_levels else "buildings"
+            player_buildings = list_values(colony_value(colony, carrier, building_key, []))
             if player_buildings:
                 resolved_player_buildings = []
                 for bid in player_buildings:

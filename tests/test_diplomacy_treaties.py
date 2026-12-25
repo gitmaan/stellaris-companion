@@ -52,7 +52,7 @@ def diplomacy(tmp_path_factory):
                 "communications=yes",
                 opinion=-300,
             ),
-            _relation(4, "non_aggression_pact=yes", "embassy=yes", "communications=yes"),
+            _relation(4, "non_aggression_pledge=yes", "embassy=yes", "communications=yes"),
             _relation(5, "communications=yes"),
             # Uncontacted empire: omitted from spoiler-safe default diplomacy output.
             _relation(6),
