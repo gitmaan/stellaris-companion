@@ -372,6 +372,52 @@ def _openai_reasoning_effort(config: AdvisorProviderConfig, model: str, purpose:
     return efforts.get("chronicle" if purpose == "chronicle" else "advisor")
 
 
+# Claude keeps a marked prefix for five minutes after its last use.
+_CLAUDE_PREFIX_LIFETIME_SECONDS = 300.0
+
+# (base URL, model) pairs that answered only once the prompt cache marker was removed.
+_PROMPT_CACHE_MARKER_REJECTED: set[tuple[str, str]] = set()
+
+
+def _prompt_cache_marker(config: AdvisorProviderConfig, model: str) -> dict[str, Any] | None:
+    """Field that marks a reusable prompt prefix, for models that need one.
+
+    GPT-5.6 and later reuse a prompt only up to a marked point or a message end
+    that an earlier request stored, and Claude stores nothing unless asked. Every
+    model in the OpenAI reasoning table is GPT-5.6 or later.
+    https://developers.openai.com/api/docs/guides/prompt-caching
+    https://openrouter.ai/docs/guides/best-practices/prompt-caching
+    """
+    if (config.base_url, model) in _PROMPT_CACHE_MARKER_REJECTED:
+        return None
+    if _openai_reasoning_effort(config, model, "advisor"):
+        return {"prompt_cache_breakpoint": {"mode": "explicit"}}
+    if config.provider == ADVISOR_PROVIDER_OPENROUTER and model.startswith("anthropic/"):
+        return {"cache_control": {"type": "ephemeral"}}
+    return None
+
+
+def _user_content(
+    prompt: str, shared_prefix_chars: int, marker: dict[str, Any] | None
+) -> str | list[dict[str, Any]]:
+    """The prompt, split after its shared prefix when that prefix is marked."""
+    if not marker:
+        return prompt
+    return [
+        {"type": "text", "text": prompt[:shared_prefix_chars], **marker},
+        {"type": "text", "text": prompt[shared_prefix_chars:]},
+    ]
+
+
+def _may_reject_marker(response: httpx.Response, error: AdvisorProviderError) -> bool:
+    """True for an HTTP 400 that is not about prompt size or blocked content."""
+    return (
+        response.status_code == 400
+        and error.code != "PROVIDER_CONTEXT_LIMIT"
+        and '"invalid_prompt"' not in response.text
+    )
+
+
 def _is_official_deepseek(config: AdvisorProviderConfig) -> bool:
     """True when targeting an official DeepSeek endpoint via the preset or custom URL."""
     return config.provider in {
@@ -1509,6 +1555,7 @@ class OpenAICompatibleAdvisorGenerator:
         self._client = client
         self._owns_client = client is None
         self._client_lock = threading.Lock()
+        self._last_shared_prompt: tuple[tuple[str, str, str], float] | None = None
         self._catalog = catalog if catalog is not None else ModelCatalogCache()
 
     def _load_catalog(self) -> list[dict[str, Any]]:
@@ -1585,6 +1632,25 @@ class OpenAICompatibleAdvisorGenerator:
                 self._client = _compatible_client(self.config.timeout_seconds)
             return self._client
 
+    def _shared_prefix_marker(
+        self, model: str, system_prompt: str, prefix: str
+    ) -> dict[str, Any] | None:
+        """The marker for a prefix that is worth storing.
+
+        Claude charges extra to store it, so only once a follow-up question has come
+        within the time that it is kept. A single question costs no more than before.
+        """
+        marker = _prompt_cache_marker(self.config, model)
+        if marker is None or "cache_control" not in marker:
+            return marker
+        prompt = (model, system_prompt, prefix)
+        now = time.monotonic()
+        with self._client_lock:
+            last_prompt, last_sent = self._last_shared_prompt or (None, 0.0)
+            self._last_shared_prompt = (prompt, now)
+        is_follow_up = last_prompt == prompt and now - last_sent < _CLAUDE_PREFIX_LIFETIME_SECONDS
+        return marker if is_follow_up else None
+
     def close(self) -> None:
         """Close the connection pool when this generator created it."""
         with self._client_lock:
@@ -1607,6 +1673,7 @@ class OpenAICompatibleAdvisorGenerator:
         schema_name: str | None = None,
         allow_schema_fallback: bool = True,
         on_text: LiveText | None = None,
+        shared_prefix_chars: int = 0,
     ) -> AdvisorGenerationResult:
         del model_routing_mode, thinking_level
         if not self.config.is_configured:
@@ -1632,6 +1699,15 @@ class OpenAICompatibleAdvisorGenerator:
                 response_schema=response_schema,
             )
 
+        cache_marker = (
+            self._shared_prefix_marker(
+                resolved_model, system_prompt, effective_user_prompt[:shared_prefix_chars]
+            )
+            if shared_prefix_chars > 0
+            else None
+        )
+        marker_removed = False
+
         headers = {"Content-Type": "application/json"}
         if self.config.api_key:
             headers["Authorization"] = f"Bearer {self.config.api_key}"
@@ -1643,7 +1719,12 @@ class OpenAICompatibleAdvisorGenerator:
             "model": resolved_model,
             "messages": [
                 {"role": "system", "content": system_prompt},
-                {"role": "user", "content": effective_user_prompt},
+                {
+                    "role": "user",
+                    "content": _user_content(
+                        effective_user_prompt, shared_prefix_chars, cache_marker
+                    ),
+                },
             ],
             token_limit_key: output_limit,
             "stream": False,
@@ -1709,6 +1790,15 @@ class OpenAICompatibleAdvisorGenerator:
                     ):
                         resolved_model = request_body["model"] = replacement
                         continue
+                    if (
+                        attempt + 1 < GENERATION_MAX_ATTEMPTS
+                        and cache_marker
+                        and _may_reject_marker(response, last_error)
+                    ):
+                        cache_marker = None
+                        marker_removed = True
+                        request_body["messages"][1]["content"] = effective_user_prompt
+                        continue
                     if attempt + 1 < GENERATION_MAX_ATTEMPTS and drop_schema:
                         request_body.pop("response_format", None)
                         request_body.pop("provider", None)
@@ -1724,6 +1814,8 @@ class OpenAICompatibleAdvisorGenerator:
                         continue
                     break
 
+                if marker_removed:
+                    _PROMPT_CACHE_MARKER_REJECTED.add((self.config.base_url, resolved_model))
                 payload = response.json()
                 choice = payload["choices"][0]
                 if not isinstance(choice, dict) or not isinstance(choice.get("message"), dict):
@@ -1753,7 +1845,7 @@ class OpenAICompatibleAdvisorGenerator:
                     cached_raw = usage.get("prompt_cache_hit_tokens")
                 call["cached_token_count"] = _token_count(cached_raw)
                 prompt_chars = len(system_prompt) + len(
-                    str(request_body["messages"][1].get("content") or "")
+                    _delta_content_to_text(request_body["messages"][1].get("content"))
                 )
                 truncation = _detect_prompt_truncation(
                     provider=self.config.provider,
@@ -1825,9 +1917,11 @@ class OpenAICompatibleAdvisorGenerator:
                     request_body[token_limit_key] = min(
                         request_body[token_limit_key] * 2, retry_ceiling
                     )
-                    request_body["messages"][1]["content"] = (
+                    request_body["messages"][1]["content"] = _user_content(
                         effective_user_prompt
-                        + "\n\nReturn a shorter, complete response within the requested format."
+                        + "\n\nReturn a shorter, complete response within the requested format.",
+                        shared_prefix_chars,
+                        cache_marker,
                     )
                     continue
                 if not response_text.strip():
@@ -1870,9 +1964,11 @@ class OpenAICompatibleAdvisorGenerator:
                 call["error_code"] = last_error.code
                 if last_error.code not in {"PROVIDER_INVALID_RESPONSE", "PROVIDER_EMPTY_RESPONSE"}:
                     break
-                request_body["messages"][1]["content"] = (
+                request_body["messages"][1]["content"] = _user_content(
                     effective_user_prompt
-                    + "\n\nReturn a non-empty, complete response. Return only JSON when a schema is provided."
+                    + "\n\nReturn a non-empty, complete response. Return only JSON when a schema is provided.",
+                    shared_prefix_chars,
+                    cache_marker,
                 )
             finally:
                 logger.info("%s generation: %s", self.config.provider, json.dumps(call))
@@ -1916,6 +2012,7 @@ class OpenAICompatibleAdvisorGenerator:
         response_schema: type[BaseModel] | None = None,
         schema_name: str | None = None,
         allow_schema_fallback: bool = True,
+        shared_prefix_chars: int = 0,
         cancel_event: threading.Event | None = None,
     ) -> Iterator[AdvisorStreamEvent]:
         """Stream SSE deltas from OpenAI-compatible Chat Completions endpoints."""
@@ -1933,6 +2030,7 @@ class OpenAICompatibleAdvisorGenerator:
                 response_schema=response_schema,
                 schema_name=schema_name,
                 allow_schema_fallback=allow_schema_fallback,
+                shared_prefix_chars=shared_prefix_chars,
             )
             _check_cancelled(cancel_event)
             if result.text:
@@ -1957,6 +2055,15 @@ class OpenAICompatibleAdvisorGenerator:
             self.config, resolved_model, purpose, max_output_tokens
         )
 
+        cache_marker = (
+            self._shared_prefix_marker(
+                resolved_model, system_prompt, user_prompt[:shared_prefix_chars]
+            )
+            if shared_prefix_chars > 0
+            else None
+        )
+        marker_removed = False
+
         headers = {"Content-Type": "application/json", "Accept": "text/event-stream"}
         if self.config.api_key:
             headers["Authorization"] = f"Bearer {self.config.api_key}"
@@ -1968,7 +2075,10 @@ class OpenAICompatibleAdvisorGenerator:
             "model": resolved_model,
             "messages": [
                 {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
+                {
+                    "role": "user",
+                    "content": _user_content(user_prompt, shared_prefix_chars, cache_marker),
+                },
             ],
             token_limit_key: output_limit,
             "stream": True,
@@ -2058,6 +2168,15 @@ class OpenAICompatibleAdvisorGenerator:
                                         request_body.pop("stream_options", None)
                                         continue
                                     if (
+                                        attempt + 1 < GENERATION_MAX_ATTEMPTS
+                                        and cache_marker
+                                        and _may_reject_marker(response, last_error)
+                                    ):
+                                        cache_marker = None
+                                        marker_removed = True
+                                        request_body["messages"][1]["content"] = user_prompt
+                                        continue
+                                    if (
                                         response.status_code in (400, 422)
                                         and last_error.code != "PROVIDER_CONTEXT_LIMIT"
                                         and "stream" in err_lower
@@ -2072,6 +2191,9 @@ class OpenAICompatibleAdvisorGenerator:
                                             temperature=temperature,
                                             max_output_tokens=max_output_tokens,
                                             purpose=purpose,
+                                            shared_prefix_chars=(
+                                                shared_prefix_chars if cache_marker else 0
+                                            ),
                                         )
                                         _check_cancelled(cancel_event)
                                         if fallback_result.text:
@@ -2094,6 +2216,10 @@ class OpenAICompatibleAdvisorGenerator:
                                         continue
                                     break
 
+                                if marker_removed:
+                                    _PROMPT_CACHE_MARKER_REJECTED.add(
+                                        (self.config.base_url, resolved_model)
+                                    )
                                 content_type = (response.headers.get("content-type") or "").lower()
                                 chunks_text: list[str] = []
                                 finish: str | None = None
@@ -2341,7 +2467,7 @@ class OpenAICompatibleAdvisorGenerator:
                         details = details if isinstance(details, dict) else {}
                         call["thoughts_token_count"] = _token_count(details.get("reasoning_tokens"))
                         prompt_chars = len(system_prompt) + len(
-                            str(request_body["messages"][1].get("content") or "")
+                            _delta_content_to_text(request_body["messages"][1].get("content"))
                         )
                         truncation = _detect_prompt_truncation(
                             provider=self.config.provider,
@@ -2426,9 +2552,11 @@ class OpenAICompatibleAdvisorGenerator:
                             request_body[token_limit_key] = min(
                                 request_body[token_limit_key] * 2, retry_ceiling
                             )
-                            request_body["messages"][1]["content"] = (
+                            request_body["messages"][1]["content"] = _user_content(
                                 user_prompt
-                                + "\n\nReturn a shorter, complete response within the requested format."
+                                + "\n\nReturn a shorter, complete response within the requested format.",
+                                shared_prefix_chars,
+                                cache_marker,
                             )
                             continue
                         if not response_text.strip():
@@ -2488,8 +2616,10 @@ class OpenAICompatibleAdvisorGenerator:
                             emitted_any_delta or last_error.code != "PROVIDER_INVALID_RESPONSE"
                         ):
                             break
-                        request_body["messages"][1]["content"] = (
-                            user_prompt + "\n\nReturn a non-empty, complete response."
+                        request_body["messages"][1]["content"] = _user_content(
+                            user_prompt + "\n\nReturn a non-empty, complete response.",
+                            shared_prefix_chars,
+                            cache_marker,
                         )
                     except (httpx.RequestError, RuntimeError):
                         _check_cancelled(cancel_event)
