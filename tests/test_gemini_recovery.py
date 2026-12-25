@@ -402,4 +402,4 @@ def test_hydrogen_is_not_a_quota_fallback_for_existing_flash_routes():
         types.Model(name="models/gemini-4-hydrogen", supported_actions=["generateContent"])
     )
     for mode in ("conserve", "quality_first"):
-        assert "gemini-4-hydrogen" not in generator._default_models(mode, "advisor")
+        assert "gemini-4-hydrogen" not in generator._default_route(mode, "advisor")[0]

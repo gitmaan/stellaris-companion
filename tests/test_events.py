@@ -582,7 +582,7 @@ class TestComputeEvents:
         )
 
         assert [e.summary for e in result if e.event_type == "treaty_ended"] == [
-            "Treaty ended (commercial_pact) with empire #1"
+            "Treaty ended (commercial pact) with empire #1"
         ]
 
     def test_a_corrected_treaty_reading_is_not_recorded_as_history(

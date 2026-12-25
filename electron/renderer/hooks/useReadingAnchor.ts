@@ -9,11 +9,14 @@ export function useReadingAnchor(ref: RefObject<HTMLElement>, identity: string |
     let anchor: { element: HTMLElement; fraction: number } | null = null
     const capture = () => {
       const top = container.getBoundingClientRect().top + 12
-      const elements = Array.from(container.querySelectorAll<HTMLElement>('.chronicle-narrative > p, [data-reading-id]'))
-      const element = elements.find(item => {
+      // Chapters are stacked in document order, so only the first one ending below the line can hold it.
+      const block = Array.from(container.querySelectorAll<HTMLElement>('[data-reading-id]'))
+        .find(item => item.getBoundingClientRect().bottom > top)
+      const paragraphs = Array.from((block ?? container).querySelectorAll<HTMLElement>('.chronicle-narrative > p'))
+      const element = paragraphs.find(item => {
         const rect = item.getBoundingClientRect()
-        return rect.top <= top && rect.bottom > top && !item.hasAttribute('data-reading-id')
-      }) || elements.find(item => item.getBoundingClientRect().bottom > top)
+        return rect.top <= top && rect.bottom > top
+      }) || block || paragraphs.find(item => item.getBoundingClientRect().bottom > top)
       anchor = element ? { element, fraction: (top - element.getBoundingClientRect().top) / Math.max(1, element.offsetHeight) } : null
     }
     const observer = new ResizeObserver(() => {

@@ -1,5 +1,5 @@
 {
-  "game_version": "Cygnus v4.5.3 (4e91)",
+  "game_version": "Corona Borealis v4.6.2 (9281)",
   "source": "Stellaris common/technology definitions with localisation/english display names",
   "technology": {
     "null_void_beam": "Null Void Beam",
@@ -364,6 +364,7 @@
     "tech_galactic_archivism": "Galactic Archivism",
     "tech_galactic_bureaucracy": "Galactic Bureaucracy",
     "tech_galactic_campaigns": "Galactic Campaigns",
+    "tech_galactic_halls": "Galactic Halls",
     "tech_galactic_markets": "Galactic Markets",
     "tech_gargantuan_evolution": "Gargantuan Evolution",
     "tech_gateway_activation": "Gateway Activation",
@@ -415,6 +416,8 @@
     "tech_identity_copy": "Identity Copies",
     "tech_identity_fusion": "Identity Fusion",
     "tech_identity_initialization": "Identity Initialization",
+    "tech_ideology_projection_1": "Ideological Projection",
+    "tech_ideology_projection_2": "Ideological Amplification",
     "tech_improved_incubators": "Improved Incubators",
     "tech_improved_incubators_beastmasters": "Improved Incubators",
     "tech_industrial_farming": "Industrial Agriculture",
@@ -526,6 +529,8 @@
     "tech_node_reformatting_3": "Advanced Node Reformatting",
     "tech_nomads_arkship_defenses": "Arkship Defenses",
     "tech_nomads_growth_chamber_2": "Advanced Growth Chamber",
+    "tech_nomads_ideology_projection_1": "Ideological Projection",
+    "tech_nomads_ideology_projection_2": "Ideological Amplification",
     "tech_nomads_juggernaut": "Juggernaut",
     "tech_nomads_mechanized_mining": "Strategic Extraction",
     "tech_nomads_mine_exotic_gases": "Improved Exotic Gas Extraction",

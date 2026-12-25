@@ -176,6 +176,52 @@ test('Campaign Insights translates the monthly unit', async () => {
   })
 })
 
+test('event lines follow the app language and keep the recorded event as the reference', async () => {
+  const events = [
+    { id: 1, game_date: '2200.02.01', event_type: 'subject_gained', summary: 'New preset_vassal: Vhel Union',
+      display: { key: 'subject_gained', params: { subjectType: { term: 'subjectType', id: 'vassal', name: 'vassal' }, empire: 'Vhel Union' } } },
+    { id: 2, game_date: '2200.03.01', event_type: 'energy_net_change', summary: 'Energy net: +1250.0 → -10.5 (-1260.5)',
+      display: { key: 'energy_net_change', params: { before: 1250, after: -10.5, delta: -1260.5 } } },
+    { id: 3, game_date: '2200.04.01', event_type: 'systems_gained', summary: 'Gained 1 system (10 → 11)',
+      display: { key: 'systemsGained', params: { count: 1, before: 10, after: 11 } } },
+    { id: 4, game_date: '2200.05.01', event_type: 'subject_lost', summary: 'Lost preset_custom: Blorg',
+      display: { key: 'subject_lost', params: { subjectType: { term: 'subjectType', id: 'custom', name: 'custom' }, empire: 'Blorg' } } },
+    { id: 5, game_date: '2200.06.01', event_type: 'war_started', summary: 'War started: Old War', display: null },
+    { id: 6, game_date: '2200.07.01', event_type: 'later', summary: 'From a newer version', display: { key: 'later', params: {} } },
+  ]
+  const backend = createMockChronicleBackend({ chapters: [chapter], chapterEvents: events, recentEvents: events })
+  await withApp(backend, async page => {
+    await page.evaluate(() => window.electronAPI.saveSettings({ language: 'de' }))
+    await page.reload()
+    await open(page, 'chronicle')
+    const lines = [
+      'Neuer Untertan (Vasall): Vhel Union',
+      /^Energie netto: \+1\.250,0 → [-−]10,5 \([-−]1\.260,5\)$/,
+      '1 System gewonnen (10 → 11)',
+      'Untertan verloren (custom): Blorg',
+      'War started: Old War',
+      'From a newer version',
+    ]
+    const block = page.locator('#chapter-1')
+    await block.locator('button[aria-expanded]').last().click()
+    for (const line of lines) await expect(block.getByText(line)).toBeVisible()
+
+    const navigation = await openChapterNavigation(page)
+    await navigation.getByRole('button', { name: de.insights.openButton }).click()
+    const dialog = page.getByRole('dialog')
+    for (const line of lines) await expect(dialog.getByText(line)).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+
+    await block.locator('[data-ask-event]').first().click()
+    const input = page.locator('#page-chat textarea')
+    await expect(input).toHaveValue(/Neuer Untertan \(Vasall\): Vhel Union/)
+    await input.press('Enter')
+    await expect.poll(() => backend.getChatRequests().length).toBe(1)
+    expect(backend.getChatRequests()[0].chronicle_event).toMatchObject({ game_date: events[0].game_date, summary: events[0].summary })
+  })
+})
+
 test('Later hides an update until it is ready, and a failed check keeps Install', async () => {
   await withApp(createMockChronicleBackend(), async (page, app) => {
     const dialog = page.getByRole('dialog', { name: en.update.title })

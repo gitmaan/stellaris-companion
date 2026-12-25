@@ -1211,3 +1211,175 @@ test('Discord relay uses clock-skew-safe relative timeoutMs, isolates public /as
 
   relay.disconnectFromDiscordRelay()
 })
+
+function createHeartbeatFixture(t, overrides = {}) {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] })
+  t.mock.method(console, 'log', () => {})
+  t.mock.method(console, 'error', () => {})
+  const sockets = []
+  class HeartbeatSocket extends EventEmitter {
+    static OPEN = 1
+    constructor(url, opts) {
+      super()
+      this.opts = opts
+      this.readyState = HeartbeatSocket.OPEN
+      this.pings = 0
+      this.terminated = false
+      sockets.push(this)
+    }
+    send() {}
+    ping() { this.pings += 1 }
+    close() { this.readyState = 3 }
+    terminate() {
+      this.terminated = true
+      this.readyState = 3
+      this.emit('close', 1006, '')
+    }
+  }
+  const relay = createDiscordRelay({
+    relayUrl: 'https://relay.example',
+    getMainWindow: () => null,
+    callBackendApiOrThrow: async () => ({ text: 'ok' }),
+    getDiscordTokens: () => ({ accessToken: 'tok-1', userId: 'u-1' }),
+    ensureValidTokens: async () => ({ accessToken: 'tok-1', userId: 'u-1' }),
+    WebSocketImpl: HeartbeatSocket,
+    fetchImpl: async () => ({ ok: true, json: async () => ({ relay_token: 'relay-tok' }) }),
+    reconnectConfig: { jitterPercent: 0 },
+    ...overrides,
+  })
+  return {
+    relay,
+    sockets,
+    state: () => relay.getDiscordRelayConnectionState(),
+    advance: async (ms) => {
+      t.mock.timers.tick(ms)
+      await new Promise((resolve) => setImmediate(resolve))
+    },
+  }
+}
+
+test('Discord relay drops a silent connection after a missed pong and reconnects', async (t) => {
+  const { relay, sockets, state, advance } = createHeartbeatFixture(t)
+  await relay.startDiscordRelayIfConnected()
+  assert.ok(sockets[0].opts.handshakeTimeout > 0)
+  sockets[0].emit('open')
+
+  await advance(25_000)
+  assert.equal(sockets[0].pings, 1)
+  assert.equal(sockets[0].terminated, false)
+  await advance(25_000)
+  assert.equal(sockets[0].terminated, true)
+  assert.equal(state().state, 'reconnecting')
+
+  // A reconnect that fails before opening keeps backing off: 1 s, then 2 s.
+  await advance(1_000)
+  assert.equal(sockets.length, 2)
+  sockets[1].emit('close', 1006, '')
+  await advance(1_999)
+  assert.equal(sockets.length, 2)
+  await advance(1)
+  assert.equal(sockets.length, 3)
+  sockets[2].emit('open')
+  assert.equal(state().state, 'connected')
+
+  // The new connection has its own heartbeat, and the old one is no longer pinged.
+  await advance(25_000)
+  assert.equal(sockets[0].pings, 1)
+  assert.equal(sockets[2].pings, 1)
+})
+
+test('Discord relay keeps a connection that shows any sign of life', async (t) => {
+  const { relay, sockets, state, advance } = createHeartbeatFixture(t)
+  await relay.startDiscordRelayIfConnected()
+  sockets[0].emit('open')
+  for (const args of [['pong'], ['message', '{"type":"auth_ok"}'], ['ping'], ['pong']]) {
+    await advance(25_000)
+    sockets[0].emit(...args)
+  }
+  await advance(25_000)
+  assert.equal(sockets.length, 1)
+  assert.equal(sockets[0].pings, 5)
+  assert.equal(sockets[0].terminated, false)
+  assert.equal(state().state, 'connected')
+})
+
+test('Discord relay pings again instead of dropping the connection right after sleep', async (t) => {
+  let sleptMs = 0
+  const { relay, sockets, advance } = createHeartbeatFixture(t, { now: () => Date.now() + sleptMs })
+  await relay.startDiscordRelayIfConnected()
+  sockets[0].emit('open')
+  await advance(25_000)
+  sleptMs = 3_600_000
+  await advance(25_000)
+  assert.equal(sockets[0].terminated, false)
+  assert.equal(sockets[0].pings, 2)
+  await advance(25_000)
+  assert.equal(sockets[0].terminated, true)
+})
+
+test('Discord relay stops the heartbeat on disconnect, replacement, auth error and close', async (t) => {
+  const { relay, sockets, state, advance } = createHeartbeatFixture(t)
+  const endings = [
+    () => relay.disconnectFromDiscordRelay(),
+    (socket) => socket.emit('message', '{"type":"replaced"}'),
+    (socket) => socket.emit('message', '{"type":"auth_error"}'),
+    (socket) => socket.emit('close', 4002, 'Replaced by new connection'),
+  ]
+  for (const end of endings) {
+    await relay.connectFromStoredTokens()
+    const socket = sockets.at(-1)
+    socket.emit('open')
+    end(socket)
+    await advance(25_000)
+    await advance(25_000)
+    assert.equal(socket.pings, 0)
+    assert.equal(socket.terminated, false)
+    assert.equal(state().state, 'disconnected')
+  }
+  assert.equal(sockets.length, endings.length)
+
+  // A manual reconnect also stops the heartbeat of the socket it replaces.
+  await relay.connectFromStoredTokens()
+  const replaced = sockets.at(-1)
+  replaced.emit('open')
+  await relay.connectFromStoredTokens()
+  await advance(25_000)
+  assert.equal(replaced.pings, 0)
+})
+
+test('Discord relay times out a stalled session request and retries with backoff', async (t) => {
+  const deadlines = []
+  t.mock.method(AbortSignal, 'timeout', (ms) => {
+    const controller = new AbortController()
+    deadlines.push({ ms, expire: () => controller.abort(new Error('timed out')) })
+    return controller.signal
+  })
+  let stalled = true
+  const { relay, sockets, state, advance } = createHeartbeatFixture(t, {
+    fetchImpl: (_url, { signal }) => (stalled
+      ? new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason))
+      })
+      : Promise.resolve({ ok: true, json: async () => ({ relay_token: 'relay-tok' }) })),
+  })
+
+  const started = relay.startDiscordRelayIfConnected()
+  await advance(0)
+  assert.equal(deadlines.length, 1)
+  assert.ok(deadlines[0].ms > 0)
+  deadlines[0].expire()
+  await started
+  assert.equal(state().state, 'reconnecting')
+
+  await advance(1_000)
+  assert.equal(deadlines.length, 2)
+  deadlines[1].expire()
+  await advance(0)
+  stalled = false
+  await advance(1_999)
+  assert.equal(sockets.length, 0)
+  await advance(1)
+  assert.equal(sockets.length, 1)
+  sockets[0].emit('open')
+  assert.equal(state().state, 'connected')
+})

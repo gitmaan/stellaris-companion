@@ -8,6 +8,7 @@ import {
   type ChronicleEventReference,
 } from '../hooks/useBackend'
 import { chapterSections, parseNarrative } from '../lib/chronicleNarrative'
+import { eventText } from '../lib/eventText'
 import { toRoman } from '../lib/roman'
 import Tooltip from './Tooltip'
 
@@ -19,7 +20,8 @@ interface ChronicleContentProps {
   onEdit?: (chapterNumber: number, revision: string, title: string, narrative: string) => Promise<boolean>
   onUndo?: (chapterNumber: number, revision: string) => void
   onRefreshEra?: () => void
-  onAskEvent?: (event: Omit<ChronicleEventReference, 'language'>) => void
+  /** `line` is the event as the player sees it; the reference keeps its recorded summary. */
+  onAskEvent?: (event: Omit<ChronicleEventReference, 'language'>, line: string) => void
   onLoadChapterEvents?: (
     chapterNumber: number,
     chapterId?: string,
@@ -390,7 +392,7 @@ function ChapterBlock({
                         <span className="shrink-0 font-mono text-[11px] text-accent-cyan/80">
                           {ev.game_date || t('common.unknownDate')}
                         </span>
-                        <span className="flex-1 min-w-[min(9rem,100%)] break-words text-text-secondary">{ev.summary}</span>
+                        <span className="flex-1 min-w-[min(9rem,100%)] break-words text-text-secondary">{eventText(ev, i18n)}</span>
                         {onAskEvent && sourceData.save_id === saveId && sourceData.chapter_number === chapter.number &&
                           ev.game_date && /^\d+\.\d{1,2}\.\d{1,2}$/.test(ev.game_date) && ev.summary.trim() && ev.summary.length <= 1000 && (
                           <button
@@ -404,7 +406,7 @@ function ChapterBlock({
                               chapter_id: sourceData.chapter_id ?? chapter.id,
                               game_date: ev.game_date!,
                               summary: ev.summary,
-                            })}
+                            }, eventText(ev, i18n))}
                           >
                             {t('native.tray.askAdvisor')}
                           </button>

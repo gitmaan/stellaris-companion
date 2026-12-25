@@ -136,6 +136,26 @@ test('background chapter finalization starts even when Chronicle has never been 
   })
 })
 
+test('the animated divider pauses while another window has the focus', async () => {
+  await withApp(async page => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+    await page.locator('button[aria-controls="page-chronicle"]').click()
+    const divider = page.locator('#page-chronicle .energy-line').first()
+    await expect(divider).toBeAttached()
+    const state = () => divider.evaluate(element => getComputedStyle(element, '::after').animationPlayState)
+    const focus = focused => page.evaluate(value => {
+      Object.defineProperty(document, 'hasFocus', { configurable: true, value: () => value })
+      window.dispatchEvent(new Event(value ? 'focus' : 'blur'))
+    }, focused)
+    await focus(true)
+    expect(await state()).toBe('running')
+    await focus(false)
+    expect(await state()).toBe('paused')
+    await focus(true)
+    expect(await state()).toBe('running')
+  })
+})
+
 test('scrolling and response feedback preserve unchanged Markdown nodes in a long chat', async () => {
   const turns = Array.from({ length: 150 }, (_, i) => ({
     id: `turn-${i}`, request_id: `turn-${i}`, question: `Review expedition ${i}.`,
@@ -194,6 +214,76 @@ test('scrolling and response feedback preserve unchanged Markdown nodes in a lon
     await expect.poll(() => page.evaluate(id => window.__messageResizeCounts[id] || 0, id)).toBeGreaterThan(resizeCount)
     expect(await page.locator('[data-message-id]').count()).toBeLessThan(40)
   }, { backend })
+})
+
+test('scrolling a long Chronicle measures one chapter and keeps the same reading anchor', async () => {
+  const chapters = Array.from({ length: 6 }, (_, i) => ({
+    id: `chapter-${i + 1}`, number: i + 1, title: `Record ${i + 1}`, start_date: `22${10 + i}.01.01`, end_date: `22${11 + i}.01.01`,
+    summary: '', is_finalized: true, context_stale: false, can_regenerate: true, epigraph: 'A shared record.',
+    narrative: 'Edited record.', sections: Array.from({ length: 8 }, (_, k) => (
+      { type: k % 4 === 2 ? 'quote' : 'prose', text: `Entry ${k}. ${'The crews explored the frontier. '.repeat(6)}`, attribution: '' }
+    )),
+  }))
+  await withApp(async page => {
+    await page.evaluate(() => window.electronAPI.saveSettings({ chronicleRefreshMode: 'manual' }))
+    await page.reload()
+    await page.locator('button[aria-controls="page-chronicle"]').click()
+    await expect(page.locator('#current-era')).toBeAttached()
+    await page.locator('#chapter-3 summary').click()
+    await page.locator('#chapter-3').getByRole('button', { name: en.continuity.editText, exact: true }).click()
+    await expect(page.locator('#chapter-3 textarea')).toBeVisible()
+    const result = await page.locator('[data-chronicle-scroll]').evaluate(container => {
+      const rectOf = Element.prototype.getBoundingClientRect
+      const height = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')
+      const items = Array.from(container.querySelectorAll('.chronicle-narrative > p, [data-reading-id]'))
+      const line = () => rectOf.call(container).top + 12
+      // The paragraph on the reading line, or else the first item that ends below it.
+      const expected = () => {
+        const top = line()
+        const rects = items.map(item => rectOf.call(item))
+        const crossing = items.findIndex((item, i) => item.matches('p') && rects[i].top <= top && rects[i].bottom > top)
+        return items[crossing >= 0 ? crossing : rects.findIndex(rect => rect.bottom > top)]
+      }
+      container.scrollTop = 0
+      const positions = new Set([0, container.scrollHeight])
+      for (const item of items) {
+        const rect = rectOf.call(item)
+        for (const edge of [rect.top, rect.bottom]) for (const offset of [-1, 0, 1]) positions.add(edge - line() + offset)
+      }
+      let measured, chosen
+      const anchors = new Set()
+      const chapters = new Set()
+      const wrong = []
+      let most = 0
+      Element.prototype.getBoundingClientRect = function () {
+        if (this.matches('.chronicle-narrative > p')) measured.add(this)
+        return rectOf.call(this)
+      }
+      // The anchor is the only element whose height the scroll handler reads.
+      Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { configurable: true, get() { chosen = this; return height.get.call(this) } })
+      try {
+        for (const position of positions) {
+          container.scrollTop = position
+          measured = new Set()
+          chosen = undefined
+          container.dispatchEvent(new Event('scroll'))
+          if (chosen !== expected()) wrong.push(position)
+          anchors.add(chosen?.matches('p') ? 'paragraph' : 'chapter')
+          chapters.add(chosen?.closest('[data-reading-id]').id)
+          most = Math.max(most, measured.size)
+        }
+      } finally {
+        Element.prototype.getBoundingClientRect = rectOf
+        Object.defineProperty(HTMLElement.prototype, 'offsetHeight', height)
+      }
+      return { wrong, most, anchors: [...anchors].sort(), chapters: chapters.size }
+    })
+    expect(result.wrong).toEqual([])
+    expect(result.anchors).toEqual(['chapter', 'paragraph'])
+    expect(result.chapters).toBeGreaterThanOrEqual(6)
+    expect(result.most).toBeGreaterThan(0)
+    expect(result.most).toBeLessThanOrEqual(6)
+  }, { backend: createMockChronicleBackend({ chapters }) })
 })
 
 test('returning to a previously viewed history page does not replay message entrances', async () => {
