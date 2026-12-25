@@ -49,16 +49,20 @@ class FakeStream(httpcore.NetworkStream):
         pass
 
 
-def tcp_pair():
+def tcp_pair(buffer_bytes=None):
     with socket.create_server(("127.0.0.1", 0)) as server:
         sock = socket.socket()
+        if buffer_bytes is not None:
+            # A fixed size also stops the system from growing the buffer later.
+            server.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, buffer_bytes)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, buffer_bytes)
         sock.connect(server.getsockname())
         return sock, server.accept()[0]
 
 
 def silent_socket():
     """A socket that looks like an unanswered connect until its peer is drained."""
-    sock, peer = tcp_pair()
+    sock, peer = tcp_pair(buffer_bytes=65536)
     sock.setblocking(False)
     while select.select([], [sock], [], 0.05)[1]:
         with suppress(BlockingIOError):
