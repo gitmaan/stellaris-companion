@@ -1,6 +1,7 @@
 const crypto = require('node:crypto')
 const fs = require('node:fs')
 const path = require('node:path')
+const zlib = require('node:zlib')
 
 function parseArgs(argv) {
   const args = {}
@@ -46,6 +47,51 @@ function indentBlock(value) {
     .join('\n')
 }
 
+function macZipNames(version) {
+  return {
+    arm64: `Stellaris-Companion-${version}-arm64-mac.zip`,
+    x64: `Stellaris-Companion-${version}-mac.zip`,
+  }
+}
+
+function requireMatchingBlockmap(blockmapPath, zipPath, architecture) {
+  const label = `${architecture} macOS blockmap`
+  requireFile(blockmapPath, label)
+  let blockSizes
+  try {
+    const blockmap = JSON.parse(zlib.gunzipSync(fs.readFileSync(blockmapPath)))
+    blockSizes = blockmap.files[0].sizes
+  } catch {
+    throw new Error(`Unreadable ${label}: ${blockmapPath}`)
+  }
+  const { size } = requireFile(zipPath, `${architecture} macOS ZIP`)
+  const describedSize = Array.isArray(blockSizes)
+    ? blockSizes.reduce((total, blockSize) => total + blockSize, 0)
+    : 0
+  if (describedSize !== size) {
+    throw new Error(
+      `The ${label} describes ${describedSize} bytes, but the ZIP has ${size}: ${blockmapPath}`,
+    )
+  }
+}
+
+// electron-updater downloads only the changed blocks when `<zip url>.blockmap`
+// exists. electron-builder uploads that file with a space in the product name,
+// which GitHub turns into a dot, so publish it again under the ZIP's own name.
+function prepareMacBlockmaps({ assetsDir, version }) {
+  return Object.entries(macZipNames(version)).map(([architecture, zipName]) => {
+    const blockmapPath = path.join(assetsDir, `${zipName}.blockmap`)
+    const uploadedPath = path.join(
+      assetsDir,
+      `${zipName.replace('Stellaris-Companion', 'Stellaris.Companion')}.blockmap`,
+    )
+    // The electron-builder upload wins: on a repeated run the copy may be stale.
+    if (fs.existsSync(uploadedPath)) fs.copyFileSync(uploadedPath, blockmapPath)
+    requireMatchingBlockmap(blockmapPath, path.join(assetsDir, zipName), architecture)
+    return blockmapPath
+  })
+}
+
 async function buildMacUpdateManifest({
   assetsDir,
   minimumSystemVersion,
@@ -71,10 +117,7 @@ async function buildMacUpdateManifest({
     throw new Error(`Invalid release date: ${normalizedDate}`)
   }
 
-  const assetNames = {
-    arm64: `Stellaris-Companion-${version}-arm64-mac.zip`,
-    x64: `Stellaris-Companion-${version}-mac.zip`,
-  }
+  const assetNames = macZipNames(version)
   const assets = []
   for (const architecture of ['arm64', 'x64']) {
     const name = assetNames[architecture]
@@ -129,9 +172,12 @@ async function main() {
     releaseNotes: fs.readFileSync(notesPath, 'utf8'),
     version: args.version,
   })
+  const blockmapPaths = prepareMacBlockmaps({ assetsDir, version: args.version })
   fs.mkdirSync(path.dirname(outputPath), { recursive: true })
   fs.writeFileSync(outputPath, manifest, 'utf8')
-  process.stdout.write(`Wrote ${outputPath}\n`)
+  for (const writtenPath of [...blockmapPaths, outputPath]) {
+    process.stdout.write(`Wrote ${writtenPath}\n`)
+  }
 }
 
 if (require.main === module) {
