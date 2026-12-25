@@ -173,3 +173,14 @@ class TestIngestionIntegration:
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+def test_worker_process_delivers_its_result_before_it_exits(tmp_path):
+    job: WorkerJob = {
+        "tier": "t2",
+        "save_path": str(tmp_path / "missing.sav"),
+        "requested_at": 0.0,
+    }
+    result = run_worker_job(job=job, cancel_event=None)
+    assert result["ok"] is False
+    assert "missing.sav" in result["error"]

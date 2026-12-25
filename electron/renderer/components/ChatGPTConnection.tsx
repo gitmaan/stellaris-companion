@@ -80,7 +80,7 @@ export default function ChatGPTConnection({ onActivated, onBusyChange, compact =
           </label>}
           <div className="flex flex-wrap gap-4">
             <button type="button" disabled={busy} onClick={() => void run(() => api.connect({ newAccount: true }))} className="text-accent-cyan hover:underline">{t('chatgpt.addAccount')}</button>
-            <button type="button" disabled={busy} onClick={() => void run(() => api.check())} className="text-text-secondary hover:underline">{t('chatgpt.checkConnection')}</button>
+            <button type="button" disabled={busy} onClick={() => void run(() => api.check({ activate: active }), active)} className="text-text-secondary hover:underline">{t('chatgpt.checkConnection')}</button>
             <button type="button" disabled={busy} onClick={() => void run(() => api.disconnect(), false)} className="text-text-secondary hover:underline">{t('chatgpt.disconnect')}</button>
           </div>
         </div>

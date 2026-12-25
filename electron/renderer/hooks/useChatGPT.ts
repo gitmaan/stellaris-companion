@@ -17,7 +17,11 @@ function setStatus(status: ChatGPTStatus) {
   const changedAccount = snapshot.status?.account?.id !== status.account?.id
   update({ status, ...(changedAccount ? { catalogError: null } : {}) })
 }
-function accept(result: ChatGPTResult) { setStatus(result.status); return result }
+function accept(result: ChatGPTResult) {
+  setStatus(result.status)
+  if (result.ok && result.status.models.length && snapshot.catalogError) update({ catalogError: null })
+  return result
+}
 async function reload() {
   const result = await window.electronAPI?.chatgpt.status()
   if (result?.ok) accept(result)

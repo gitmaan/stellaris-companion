@@ -29,6 +29,8 @@ export default function StoryContinuityPanel({ saveId, isActive = true, offerRel
     const token = ++generation.current
     const result = await backend.story(saveId)
     if (generation.current !== token) return
+    // A brief failure must not close an earlier story that is being read.
+    if (!result.data && result.error && hasStoryLoadedRef.current) return
     hasStoryLoadedRef.current = Boolean(result.data)
     setStory(result.data ?? null)
     setPredecessor(previous => result.data?.candidates.some(candidate => candidate.save_id === previous)

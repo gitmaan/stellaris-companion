@@ -257,7 +257,7 @@ def test_get_planets_uses_colony_state_and_supports_ship_carriers(monkeypatch):
         "population": 120,
         "stability": 72.0,
         "buildings": ["research_lab"],
-        "district_count": 2,
+        "district_kinds": 2,
     }
     assert result["planets"][1]["id"] == "900"
     assert result["planets"][1]["name"] == "Wanderer"

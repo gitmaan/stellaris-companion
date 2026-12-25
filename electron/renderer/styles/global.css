@@ -567,10 +567,12 @@ html, body, #root { height: 100%; overflow: hidden; }
   .energy-line::after {
     content: '';
     position: absolute;
-    inset: 0;
+    inset: 0 auto 0 -200%;
+    width: 300%;
     background: linear-gradient(90deg, transparent 0%, theme('colors.accent.cyan') 50%, transparent 100%);
-    background-size: 200% 100%;
-    animation: energy-flow 3s linear infinite;
+    /* One gradient spans twice the line. Moving it by a transform does not repaint the page. */
+    background-size: calc(200% / 3) 100%;
+    animation: energy-flow 1.5s linear infinite;
   }
 
   /* Status indicator with glow */
@@ -744,10 +746,10 @@ html, body, #root { height: 100%; overflow: hidden; }
 
 @keyframes energy-flow {
   0% {
-    background-position: 200% center;
+    transform: translateX(0);
   }
   100% {
-    background-position: -200% center;
+    transform: translateX(calc(200% / 3));
   }
 }
 

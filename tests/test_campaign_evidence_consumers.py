@@ -33,9 +33,7 @@ class RecordingProvider:
 
 
 def make_companion(monkeypatch, provider="openrouter"):
-    monkeypatch.setattr(
-        "backend.core.companion.genai.Client", lambda **kwargs: SimpleNamespace(models=None)
-    )
+    monkeypatch.setattr("google.genai.Client", lambda **kwargs: SimpleNamespace(models=None))
     recorder = RecordingProvider(provider)
     companion = Companion(
         auto_precompute=False,

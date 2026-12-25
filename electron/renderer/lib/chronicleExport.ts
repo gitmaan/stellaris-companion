@@ -1,4 +1,5 @@
 import type { ChronicleChapter, CurrentEra, NarrativeSection } from '../hooks/useBackend'
+import { chapterSections, parseNarrative } from './chronicleNarrative'
 import { toRoman } from './roman'
 
 type ChronicleExportTheme = 'stellaris-cyan' | 'tactica-green' | 'command-amber'
@@ -198,10 +199,11 @@ export function generateChronicleMarkdown(
       `*${escapeMarkdownInline(collapseSingleLine(chapter.start_date))} – ${escapeMarkdownInline(collapseSingleLine(chapter.end_date))}*`,
     ]
 
-    if (chapter.sections?.length) {
-      chapterLines.push(renderMarkdownSections(chapter.sections, chapter.epigraph))
+    const sections = chapterSections(chapter)
+    if (sections) {
+      chapterLines.push(renderMarkdownSections(sections, chapter.epigraph))
     } else if (chapter.narrative?.trim()) {
-      chapterLines.push(escapeMarkdownProseBlock(chapter.narrative))
+      chapterLines.push(renderMarkdownNarrative(chapter.narrative))
     }
 
     if (chapter.summary?.trim()) {
@@ -219,10 +221,11 @@ export function generateChronicleMarkdown(
       `*${escapeMarkdownInline(collapseSingleLine(currentEra.start_date))} – ${escapeMarkdownInline(collapseSingleLine(currentEra.coverage_date || options.labels.present))}*`,
     ]
 
-    if (currentEra.sections?.length) {
-      eraLines.push(renderMarkdownSections(currentEra.sections))
+    const sections = chapterSections(currentEra)
+    if (sections) {
+      eraLines.push(renderMarkdownSections(sections))
     } else if (currentEra.narrative?.trim()) {
-      eraLines.push(escapeMarkdownProseBlock(currentEra.narrative))
+      eraLines.push(renderMarkdownNarrative(currentEra.narrative))
     }
 
     const eventsText = collapseSingleLine(options.labels.events).replace(
@@ -234,7 +237,7 @@ export function generateChronicleMarkdown(
   }
 
   if (chapters.length === 0 && !currentEra && options.legacyChronicle?.trim()) {
-    blocks.push(escapeMarkdownProseBlock(options.legacyChronicle))
+    blocks.push(renderMarkdownNarrative(options.legacyChronicle))
   }
 
   blocks.push(`---\n\n*${escapeMarkdownInline(collapseSingleLine(options.labels.footer))}*`)
@@ -257,8 +260,10 @@ function escapeMarkdownProseBlock(text: string): string {
       // Neutralize line-leading block constructs (headings, blockquotes, setext underlines,
       // horizontal rules, list markers, fenced code blocks) while preserving inline prose.
       let line = rawLine.replace(/([<>])/g, '\\$1')
-      if (/^\s*(#{1,6}\s|>|[-*+]\s|\d+\.\s|```|~~~|={3,}\s*$|-{3,}\s*$)/.test(line)) {
-        line = line.replace(/^(\s*)(#{1,6}|>|[-*+]|\d+\.|```|~~~|={3,}|-{3,})/, '$1\\$2')
+      // Only punctuation can be escaped, so "2208." needs the backslash after the number.
+      line = line.replace(/^(\s*\d+)([.)])(?=\s)/, '$1\\$2')
+      if (/^\s*(#{1,6}\s|>|[-*+]\s|```|~~~|={3,}\s*$|-{3,}\s*$)/.test(line)) {
+        line = line.replace(/^(\s*)(#{1,6}|>|[-*+]|```|~~~|={3,}|-{3,})/, '$1\\$2')
       }
       return line
     })
@@ -289,10 +294,20 @@ function isAlreadyQuoted(text: string): boolean {
   const trimmed = text.trim()
   return (
     (trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2)
+    || (trimmed.startsWith('„') && /[“”]$/.test(trimmed) && trimmed.length >= 2)
+    || (trimmed.startsWith('『') && trimmed.endsWith('』') && trimmed.length >= 2)
     || (trimmed.startsWith('“') && trimmed.endsWith('”') && trimmed.length >= 2)
     || (trimmed.startsWith('«') && trimmed.endsWith('»') && trimmed.length >= 2)
     || (trimmed.startsWith('「') && trimmed.endsWith('」') && trimmed.length >= 2)
   )
+}
+
+function renderMarkdownNarrative(text: string): string {
+  return parseNarrative(text).map(block => {
+    if (block.type === 'heading') return escapeMarkdownProseBlock(`${'#'.repeat(block.level)} ${block.text}`)
+    if (block.type === 'divider') return '---'
+    return renderMarkdownSections([block])
+  }).join('\n\n')
 }
 
 function renderMarkdownSections(sections: NarrativeSection[], epigraph?: string): string {
@@ -616,8 +631,9 @@ html:lang(ja) .drop-cap::first-letter, html:lang(zh-Hans) .drop-cap::first-lette
 
 function renderChapter(chapter: ChronicleChapter, options: ChronicleExportOptions): string {
   const title = cleanTitle(chapter.title)
-  const narrative = chapter.sections?.length
-    ? renderSections(chapter.sections, chapter.epigraph)
+  const sections = chapterSections(chapter)
+  const narrative = sections
+    ? renderSections(sections, chapter.epigraph)
     : chapter.narrative ? renderNarrativeText(chapter.narrative) : ''
 
   const summary = chapter.summary
@@ -641,8 +657,9 @@ ${summary}
 }
 
 function renderCurrentEra(era: CurrentEra, options: ChronicleExportOptions): string {
-  const narrative = era.sections?.length
-    ? renderSections(era.sections)
+  const sections = chapterSections(era)
+  const narrative = sections
+    ? renderSections(sections)
     : era.narrative ? renderNarrativeText(era.narrative) : ''
 
   return `  <section class="chapter-panel">
@@ -686,17 +703,11 @@ function renderSections(sections: NarrativeSection[], epigraph?: string): string
         isFirstProse = false
         break
       }
-      case 'quote': {
-        const attribution = section.attribution
-          ? `\n        <footer>&mdash; ${escapeHtml(section.attribution)}</footer>`
-          : ''
-        parts.push(`      <blockquote class="chronicle-quote">
-        <p>${formatInline(section.text)}</p>${attribution}
-      </blockquote>`)
+      case 'quote':
+        parts.push(renderQuote(section))
         break
-      }
       case 'declaration':
-        parts.push(`      <div class="declaration"><p>${escapeHtml(section.text)}</p></div>`)
+        parts.push(renderDeclaration(section.text))
         break
     }
   })
@@ -711,27 +722,34 @@ function renderSections(sections: NarrativeSection[], epigraph?: string): string
 function renderNarrativeText(text: string): string {
   if (!text) return ''
 
-  const paragraphs = text.split(/\n\n+/)
-  const parts: string[] = []
-
-  for (const raw of paragraphs) {
-    const para = raw.trim()
-    if (!para) continue
-
-    if (para.startsWith('### ')) {
-      parts.push(`      <h4><span class="sub-marker">&rsaquo;</span> ${escapeHtml(para.slice(4))}</h4>`)
-    } else if (para.startsWith('## ')) {
-      parts.push(`      <h3>${escapeHtml(para.slice(3))}</h3>`)
-    } else if (para.startsWith('# ')) {
-      parts.push(`      <h2>${escapeHtml(para.slice(2))}</h2>`)
-    } else if (para.startsWith('===') || para.startsWith('---')) {
-      parts.push('      <div class="energy-line" style="max-width:100%;margin:32px auto"></div>')
-    } else {
-      parts.push(`      <p>${formatInline(para)}</p>`)
+  return parseNarrative(text).map(block => {
+    switch (block.type) {
+      case 'heading':
+        if (block.level === 3) return `      <h4><span class="sub-marker">&rsaquo;</span> ${escapeHtml(block.text)}</h4>`
+        return block.level === 2 ? `      <h3>${escapeHtml(block.text)}</h3>` : `      <h2>${escapeHtml(block.text)}</h2>`
+      case 'divider':
+        return '      <div class="energy-line" style="max-width:100%;margin:32px auto"></div>'
+      case 'quote':
+        return renderQuote(block)
+      case 'declaration':
+        return renderDeclaration(block.text)
+      default:
+        return `      <p>${formatInline(block.text)}</p>`
     }
-  }
+  }).join('\n')
+}
 
-  return parts.join('\n')
+function renderQuote(section: NarrativeSection): string {
+  const attribution = section.attribution
+    ? `\n        <footer>&mdash; ${escapeHtml(section.attribution)}</footer>`
+    : ''
+  return `      <blockquote class="chronicle-quote">
+        <p>${formatInline(section.text)}</p>${attribution}
+      </blockquote>`
+}
+
+function renderDeclaration(text: string): string {
+  return `      <div class="declaration"><p>${escapeHtml(text)}</p></div>`
 }
 
 // ---------------------------------------------------------------------------
@@ -746,7 +764,7 @@ function formatInline(text: string): string {
   // Italic *text* (not preceded/followed by *)
   s = s.replace(/(?<!\*)\*([^*]+)\*(?!\*)/g, '<em>$1</em>')
   // Quoted "text" → <q>
-  s = s.replace(/&quot;([^&]+?)&quot;/g, '<q>$1</q>')
+  s = s.replace(/&quot;((?:(?!&quot;).)+)&quot;/g, '<q>$1</q>')
 
   return s
 }

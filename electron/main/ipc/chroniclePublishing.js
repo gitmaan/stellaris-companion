@@ -110,6 +110,7 @@ function createChroniclePublishingService({
         state: 'published',
         receipt: recordToReceipt(record),
         syncWarning: toPublicError(error).message,
+        syncWarningCode: toPublicError(error).code,
       }
     }
   }

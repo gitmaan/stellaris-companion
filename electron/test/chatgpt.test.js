@@ -521,3 +521,18 @@ test('response.completed omits usage when absent and forwards usage after schema
     })
   } finally { h.service.close() }
 })
+
+test('a connection check can leave another active provider alone', async () => {
+  const { registerChatGPTIpcHandlers } = require('../main/ipc/chatgpt')
+  const handlers = new Map()
+  const activated = []
+  registerChatGPTIpcHandlers({
+    ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) }, validateSender: () => {},
+    service: { check: async () => ({ ready: true }), status: () => ({ ready: true }) },
+    activate: async (_status, name) => { activated.push(name) }, changed: async () => {},
+  })
+  assert.equal((await handlers.get('chatgpt:check')({}, { activate: false })).ok, true)
+  assert.deepEqual(activated, [])
+  await handlers.get('chatgpt:check')({})
+  assert.deepEqual(activated, ['check'])
+})

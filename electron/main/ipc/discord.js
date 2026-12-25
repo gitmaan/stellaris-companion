@@ -10,6 +10,12 @@ function registerDiscordIpcHandlers({ ipcMain, validateSender, discordOAuth, dis
     return discordOAuth.startDiscordOAuth()
   })
 
+  ipcMain.handle('discord:cancel-connect', async (event) => {
+    validateSender(event)
+    discordOAuth.cancel()
+    return { success: true }
+  })
+
   ipcMain.handle('discord:disconnect', async (event) => {
     validateSender(event)
     discordRelay.disconnectFromDiscordRelay()

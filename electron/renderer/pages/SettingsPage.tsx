@@ -150,6 +150,7 @@ function SettingsPage({
     connecting: discordConnecting,
     error: discordError,
     connectDiscord,
+    cancelDiscordConnect,
     disconnectDiscord,
   } = useDiscord()
 
@@ -187,13 +188,18 @@ function SettingsPage({
   const [alwaysOnTop, setAlwaysOnTop] = useState(false)
   const [alwaysOnTopSaving, setAlwaysOnTopSaving] = useState(false)
   const settingsHydratedRef = useRef(false)
+  // The local service may still be starting, so ask again once it answers.
+  const serviceConnected = Boolean(health && health.connected !== false)
   useEffect(() => {
+    if (!isActive) return
     let cancelled = false
-    void window.electronAPI?.backend.historyStorage().then(result => {
+    window.electronAPI?.backend.historyStorage().then(result => {
       if (!cancelled && result.ok) setHistoryStorage(result.data)
-    })
+    }).catch(() => {})
     return () => { cancelled = true }
-  }, [])
+  }, [isActive, serviceConnected])
+
+  useEffect(() => window.electronAPI?.windowControls?.onUiScaleChanged(setUiScale), [])
 
   useEffect(() => {
     const controls = window.electronAPI?.windowControls
@@ -879,6 +885,11 @@ function SettingsPage({
                                     >
                                         {discordConnecting ? t('settings.discord.connecting') : t('settings.discord.connect')}
                                     </HUDButton>
+                                    {discordConnecting && (
+                                        <HUDButton variant="ghost" onClick={() => void cancelDiscordConnect()} className="w-full">
+                                            {t('common.cancel')}
+                                        </HUDButton>
+                                    )}
                                 </>
                             )}
                             

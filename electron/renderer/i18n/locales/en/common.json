@@ -261,7 +261,8 @@
       "advisorInternal": "The Advisor hit an unexpected internal error. Please try again. If it keeps happening, report this message so we can trace it.",
       "reference": "Reference: {{reference}}",
       "messageTooLong": "Your message is too long. Shorten it to {{max}} characters or fewer and try again.",
-      "invalidRequest": "The advisor could not accept this request. Please try again."
+      "invalidRequest": "The advisor could not accept this request. Please try again.",
+      "providerInvalidUrl": "This server address cannot be used. Enter a full address starting with https://. Addresses starting with http:// work only on your computer or local network."
     },
     "providerSetup": {
       "title": "ADVISOR CONNECTION REQUIRED",
@@ -518,7 +519,8 @@
       "deleted": "Local campaign history permanently deleted.",
       "bulkMoved": "Moved {{count}} campaigns to Trash.",
       "undo": "Undo",
-      "unknownError": "Campaign history could not be updated."
+      "unknownError": "Campaign history could not be updated.",
+      "nothingToReset": "There is no Chronicle in the current language to reset."
     },
     "publish": {
       "eyebrow": "Share // Public Record",
@@ -565,7 +567,12 @@
       "audienceUnlisted": "Anyone with the link can read this story. It stays out of the archive and search results.",
       "tooLarge": "This story is too long to publish. Try omitting the current era.",
       "chapterLimit": "To share chapter {{number}}, shorten “{{field}}” to {{limit}} characters or fewer.",
-      "invalid": "This story could not be prepared. Check the title and chapter text."
+      "invalid": "This story could not be prepared. Check the title and chapter text.",
+      "errors": {
+        "offline": "Could not reach the Chronicle service. Check your connection and try again.",
+        "conflict": "This story was changed since it was last loaded. Check the preview, then try again.",
+        "secureStorage": "The publishing key could not be read from this device's secure storage."
+      }
     },
     "content": {
       "title": "The Chronicles of {{empireName}}",
@@ -615,7 +622,8 @@
         "propaganda": "Propaganda broadcast from state media",
         "pr": "Overly enthusiastic imperial PR department",
         "earnings": "Dry corporate quarterly earnings, but for galactic conquest"
-      }
+      },
+      "loadError": "Could not load your saved instructions. Retry before changing them."
     },
     "exportHtml": {
       "title": "Chronicles of {empire}",
@@ -1441,7 +1449,8 @@
       "metricPending": "This metric begins tracking on your next save.",
       "milestones": "Campaign Milestones",
       "milestonesTruncated": "Showing {{shown}} key milestones of {{total}}"
-    }
+    },
+    "perMonth": "/m"
   },
   "window": {
     "pinAria": "Pin window on top",

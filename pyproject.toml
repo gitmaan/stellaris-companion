@@ -31,7 +31,6 @@ dependencies = [
     "mcp>=2.0.0,<3",
     "uvicorn>=0.23.0",
     "pydantic>=2.0.0",
-    "orjson>=3.9.0",
 ]
 
 [project.scripts]
