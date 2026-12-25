@@ -729,9 +729,9 @@ test('choosing a distant chapter opens it at once while a nearby one still scrol
     ))).toBeLessThanOrEqual(1)
     await settled(5)
 
-    // Tracking resumes after a jump.
+    // Tracking resumes soon after a jump, for a reader who scrolls straight on.
     await choose(0)
-    await settled(0)
+    await page.waitForTimeout(250)
     await reader.evaluate(element => {
       element.scrollTop += element.querySelector('#chapter-3').getBoundingClientRect().top - element.getBoundingClientRect().top
     })
