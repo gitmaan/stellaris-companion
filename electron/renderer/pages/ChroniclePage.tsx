@@ -1015,7 +1015,9 @@ function ChroniclePage({
     const el = document.getElementById(targetId)
     if (el) {
       isScrollingToRef.current = true
-      el.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' })
+      // Animating past whole chapters only delays reading the chosen one.
+      const far = Math.abs(el.getBoundingClientRect().top) > 2 * window.innerHeight
+      el.scrollIntoView({ behavior: reduceMotion || far ? 'auto' : 'smooth', block: 'start' })
       // Re-enable scroll spy after the smooth scroll completes
       clearTimeout(scrollSpyTimer.current)
       scrollSpyTimer.current = setTimeout(() => { isScrollingToRef.current = false }, reduceMotion ? 0 : 800)
