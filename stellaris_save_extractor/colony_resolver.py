@@ -25,6 +25,8 @@ class ColonyRef:
     carrier_id: str | None
     carrier: dict
     schema: Literal["legacy_planet", "colony_carrier"]
+    # The player owns it, but another empire holds it in a war.
+    occupied: bool = False
 
 
 @dataclass(frozen=True)
@@ -248,6 +250,15 @@ def _select_candidate_colony_ids(
     Returns ``(selected_ids, warnings, needs_owned_planet_reverse_lookup)``.
     """
     warnings: list[str] = []
+    # From 4.4 the game lists owned colonies in ``owned_planets`` by colony ID.
+    # ``controlled_colonies`` also holds enemy colonies the empire occupies in a war
+    # and lacks its own that an enemy occupies.
+    owned_planets = _ids_from_collection(
+        country.get("owned_planets", []), keys=("planet", "planet_id", "id")
+    )
+    if owned_planets and all(colony_id in colonies for colony_id in owned_planets):
+        return owned_planets, warnings, False
+
     candidate_groups = (
         _ids_from_collection(
             country.get("controlled_colonies", []), keys=("colony", "colony_id", "id")
@@ -266,9 +277,6 @@ def _select_candidate_colony_ids(
         if present:
             return present, warnings, False
 
-    owned_planets = _ids_from_collection(
-        country.get("owned_planets", []), keys=("planet", "planet_id", "id")
-    )
     if owned_planets:
         direct = [entity_id for entity_id in owned_planets if entity_id in colonies]
         if direct:
@@ -374,6 +382,7 @@ def resolve_player_colonies(
                 carrier_id=planet_id,
                 carrier=planets[planet_id],
                 schema="legacy_planet",
+                occupied=_as_id(planets[planet_id].get("controller")) not in (None, player_id_str),
             )
             for planet_id in owned_ids
             if planet_id in planets
@@ -382,6 +391,9 @@ def resolve_player_colonies(
 
     selected_or_planets, warnings, needs_reverse = _select_candidate_colony_ids(
         country, player_id_str, colonies
+    )
+    controlled_ids = _ids_from_collection(
+        country.get("controlled_colonies"), keys=("colony", "colony_id", "id")
     )
     planet_links: dict[str, list[str]] | None = None
     ship_links: dict[str, list[str]] | None = None
@@ -408,6 +420,7 @@ def resolve_player_colonies(
             carrier_id=carrier_id,
             carrier=carrier,
             schema="colony_carrier",
+            occupied=bool(controlled_ids) and colony_id not in controlled_ids,
         )
 
     resolved_refs: list[ColonyRef] = []

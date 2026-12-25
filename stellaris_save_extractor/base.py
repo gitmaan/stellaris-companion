@@ -59,6 +59,7 @@ def _has_diplomatic_tie(relation: dict) -> bool:
 # whole with ``_get_player_country_entry``. Add a field here before reading it.
 _COUNTRY_FIELDS = [
     "capital",
+    "controlled_colonies",
     "country_type",
     "ethos",
     "federation",
