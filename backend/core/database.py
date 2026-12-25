@@ -30,7 +30,7 @@ from backend.core.chronicle_store import (
     load_chapters_data,
     source_events,
 )
-from backend.core.events import carry_unread_history, compute_events
+from backend.core.events import carry_met_empires, carry_unread_history, compute_events
 from backend.core.json_utils import json_dumps
 from backend.core.language import normalize_language
 
@@ -1839,6 +1839,28 @@ class GameDatabase:
             )
         return len(rows)
 
+    def _carry_met_empires_into_session(
+        self, *, session_id: str, snapshot_id: int, briefing: dict[str, Any]
+    ) -> None:
+        """Start a session knowing the empires met earlier in the campaign."""
+        from backend.core.history import build_event_state_from_briefing
+
+        save_id = self.get_save_id_for_session(session_id)
+        if not save_id:
+            return
+        path, _ = self.get_snapshot_timeline(save_id=save_id, upper_snapshot_id=snapshot_id)
+        if len(path) < 2 or path[-1][0] != snapshot_id:
+            return
+        row = self.get_snapshot_row(path[-2][0]) or {}
+        try:
+            earlier = json.loads(row.get("event_state_json") or "{}")
+        except ValueError:
+            return
+        state = build_event_state_from_briefing(briefing)
+        carried = carry_met_empires(earlier if isinstance(earlier, dict) else {}, state)
+        if carried is not state:
+            self._store_event_history(snapshot_id, carried["history"])
+
     def record_events_for_new_snapshot(
         self,
         *,
@@ -1863,6 +1885,9 @@ class GameDatabase:
                 session_id=session_id, before_snapshot_id=int(snapshot_id)
             )
         if prev_id is None:
+            self._carry_met_empires_into_session(
+                session_id=session_id, snapshot_id=int(snapshot_id), briefing=current_briefing
+            )
             return 0
 
         prev_row = self.get_snapshot_row(prev_id)
@@ -1889,6 +1914,7 @@ class GameDatabase:
         prev_state = prev_briefing if isinstance(prev_briefing, dict) else {}
         curr_state = curr_state if isinstance(curr_state, dict) else {}
         prev_state, carried_state = carry_unread_history(prev_state, curr_state)
+        carried_state = carry_met_empires(prev_state, carried_state)
         if carried_state is not curr_state:
             # Keep the last reading with this snapshot, so the next save is
             # compared with it and not with a gap.

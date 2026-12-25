@@ -750,3 +750,19 @@ def test_official_sdk_exposes_tools_resources_and_prompts(tmp_path: Path) -> Non
             assert "get_strategy_context" in prompt.messages[0].content.text
 
     asyncio.run(exercise_server())
+
+
+@pytest.mark.parametrize(
+    ("question", "focus"),
+    [
+        ("Which warp drive is actually better?", "general"),
+        ("How do I raise our leadership?", "general"),
+        ("Can my fleets win this war?", "military"),
+        ("Who are my allies?", "diplomacy"),
+        ("Which technologies come next?", "technology"),
+        ("How do I survive the War in Heaven?", "crisis"),
+    ],
+)
+def test_focus_is_chosen_by_whole_words(question, focus):
+    context = StellarisMcpContext.__new__(StellarisMcpContext)
+    assert context._resolve_focus(question=question, focus="auto") == focus

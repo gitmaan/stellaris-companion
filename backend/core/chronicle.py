@@ -2226,7 +2226,8 @@ Do NOT give advice. You are a historian, not an advisor.
         if max_events is None:
             events = self.db.get_all_events(session_id=session_id)
         else:
-            events = self.db.get_recent_events(session_id=session_id, limit=max_events)
+            # Newest first; the recap tells them in the order they happened.
+            events = self.db.get_recent_events(session_id=session_id, limit=max_events)[::-1]
 
         briefing_json = self.db.get_latest_session_briefing_json(session_id=session_id)
         briefing = build_model_briefing(json.loads(briefing_json)) if briefing_json else {}
