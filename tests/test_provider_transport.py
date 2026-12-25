@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import select
 import socket
 import ssl
+import statistics
+import sys
 import threading
-from contextlib import closing
+import time
+from contextlib import closing, suppress
 
 import httpcore
 import httpx
@@ -18,6 +22,7 @@ from backend.core.advisor_providers import (
     GeminiAdvisorGenerator,
     LazyGeminiClient,
     OpenAICompatibleAdvisorGenerator,
+    _compatible_client,
     stream_from_generator,
 )
 
@@ -30,8 +35,6 @@ PROXY_VARIABLES = ("http_proxy", "https_proxy", "all_proxy", "no_proxy")
 class FakeStream(httpcore.NetworkStream):
     def __init__(self, *chunks: bytes | Exception):
         self.chunks = list(chunks)
-        self.closed = threading.Event()
-        self.tls = None
 
     def read(self, max_bytes, timeout=None):
         chunk = self.chunks.pop(0) if self.chunks else b""
@@ -43,15 +46,38 @@ class FakeStream(httpcore.NetworkStream):
         pass
 
     def close(self):
-        self.closed.set()
+        pass
 
-    def start_tls(self, ssl_context, server_hostname=None, timeout=None):
-        self.tls = (ssl_context, server_hostname)
-        return self
+
+def tcp_pair():
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        sock = socket.socket()
+        sock.connect(server.getsockname())
+        return sock, server.accept()[0]
+
+
+def silent_socket():
+    """A socket that looks like an unanswered connect until its peer is drained."""
+    sock, peer = tcp_pair()
+    sock.setblocking(False)
+    while select.select([], [sock], [], 0.05)[1]:
+        with suppress(BlockingIOError):
+            sock.send(bytes(65536))
+    return sock, peer
+
+
+def drain(peer):
+    peer.setblocking(False)
+    while select.select([peer], [], [], 0.05)[0]:
+        peer.recv(1 << 20)
 
 
 class Network:
-    """Replaces the resolver and the connects; ``routes`` maps address to outcome."""
+    """Replaces the resolver and the connects; ``routes`` maps address to outcome.
+
+    The outcome of a host's only address is a stream, as from httpcore's own
+    connect. Otherwise it is a socket. An exception fails the connect.
+    """
 
     def __init__(self, monkeypatch):
         self.addresses: list[str] | Exception = []
@@ -60,6 +86,7 @@ class Network:
         self.lookups = []
         monkeypatch.setattr(socket, "getaddrinfo", self.resolve)
         monkeypatch.setattr(httpcore.SyncBackend, "connect_tcp", self.connect)
+        monkeypatch.setattr(provider_transport, "_start_connect", self.start_connect)
 
     def resolve(self, host, port, *_args, **_kwargs):
         self.lookups.append(host)
@@ -74,6 +101,13 @@ class Network:
 
     def connect(self, host, port, timeout=None, local_address=None, socket_options=None):
         self.connects.append((host, timeout))
+        return self.outcome(host)
+
+    def start_connect(self, address):
+        self.connects.append((address[1][0], None))
+        return self.outcome(address[1][0])
+
+    def outcome(self, host):
         outcome = self.routes[host]
         if callable(outcome):
             outcome = outcome()
@@ -91,104 +125,295 @@ def network(monkeypatch):
     return Network(monkeypatch)
 
 
+@pytest.fixture
+def pair():
+    """A connected socket and its peer."""
+    sock, peer = tcp_pair()
+    with sock, peer:
+        yield sock, peer
+
+
+@pytest.fixture
+def silent():
+    sock, peer = silent_socket()
+    with sock, peer:
+        yield sock, peer
+
+
 def connect(timeout=10.0):
     return provider_transport.StaggeredBackend().connect_tcp(HOST, 443, timeout=timeout)
 
 
-def test_an_unanswered_address_does_not_block_the_next_one(network, monkeypatch):
+def connected_socket(stream):
+    return stream.get_extra_info("socket")
+
+
+def test_an_unanswered_address_does_not_block_the_next_one(network, monkeypatch, silent, pair):
     monkeypatch.setattr(provider_transport, "CONNECT_STAGGER_SECONDS", 0.01)
-    answer = threading.Event()
-    late, good = FakeStream(), FakeStream()
-
-    def slow():
-        assert answer.wait(30)
-        return late
-
     network.addresses = [V6, V4]
-    network.routes = {V6: slow, V4: good}
+    network.routes = {V6: silent[0], V4: pair[0]}
 
-    assert connect() is good
-    assert network.connects == [(V6, 10.0), (V4, 10.0)]
-    # The attempt that lost must not leave an open connection behind.
-    answer.set()
-    assert late.closed.wait(30)
-    assert not good.closed.is_set()
+    stream = connect(timeout=30.0)
+    assert connected_socket(stream) is pair[0]
+    assert pair[0].gettimeout() == 30.0
+    assert [address for address, _ in network.connects] == [V6, V4]
+    # The attempt that lost is closed before the connect returns.
+    assert silent[0].fileno() == -1
 
 
-def test_a_slow_address_is_not_cut_short(network, monkeypatch):
+def test_a_slow_address_is_not_cut_short(network, monkeypatch, silent):
     monkeypatch.setattr(provider_transport, "CONNECT_STAGGER_SECONDS", 0.01)
-    second_failed = threading.Event()
-    good = FakeStream()
-
-    def slow():
-        assert second_failed.wait(30)
-        return good
 
     def refused():
-        second_failed.set()
-        return httpcore.ConnectError("refused")
+        drain(silent[1])
+        return ConnectionRefusedError("refused")
 
     network.addresses = [V6, V4]
-    network.routes = {V6: slow, V4: refused}
-    assert connect() is good
+    network.routes = {V6: silent[0], V4: refused}
+    assert connected_socket(connect()) is silent[0]
 
 
-def test_a_refused_address_moves_on_without_waiting(network, monkeypatch):
+def test_a_refused_address_moves_on_without_waiting(network, monkeypatch, pair):
     monkeypatch.setattr(provider_transport, "CONNECT_STAGGER_SECONDS", threading.TIMEOUT_MAX)
-    good = FakeStream()
     network.addresses = [V6, V6_OTHER, V4]
-    network.routes = {V6: httpcore.ConnectError("refused"), V4: good}
-    assert connect() is good
+    network.routes = {V6: ConnectionRefusedError("refused"), V4: pair[0]}
+    assert connected_socket(connect()) is pair[0]
     # Families alternate, so one broken family costs a single step.
     assert [address for address, _ in network.connects] == [V6, V4]
 
 
-@pytest.mark.parametrize("last", [httpcore.ConnectTimeout("late"), httpcore.ConnectError("no")])
-def test_when_all_fail_the_last_resolved_address_is_reported(network, last):
+@pytest.mark.parametrize(
+    ("last", "error"),
+    [(TimeoutError("late"), httpcore.ConnectTimeout), (OSError("no"), httpcore.ConnectError)],
+)
+def test_when_all_fail_the_last_resolved_address_is_reported(network, last, error):
     network.addresses = [V6, V6_OTHER, V4, "192.0.2.2"]
-    network.routes = {address: httpcore.ConnectError("other") for address in network.addresses}
+    network.routes = {address: OSError("other") for address in network.addresses}
     network.routes[network.addresses[-1]] = last
-    with pytest.raises(type(last), match=str(last)):
+    with pytest.raises(error, match=str(last)):
         connect()
     assert len(network.connects) == 4
 
 
+def test_every_address_gets_its_own_timeout(network, monkeypatch, silent):
+    monkeypatch.setattr(provider_transport, "CONNECT_STAGGER_SECONDS", 0.2)
+    other, other_peer = silent_socket()
+    started = []
+
+    def last():
+        started.append(time.monotonic())
+        return other
+
+    network.addresses = [V6, V4]
+    network.routes = {V6: silent[0], V4: last}
+    with other_peer, pytest.raises(httpcore.ConnectTimeout, match="timed out"):
+        connect(timeout=0.5)
+    # Some clocks wake a little early.
+    assert time.monotonic() - started[0] > 0.45
+    assert silent[0].fileno() == other.fileno() == -1
+
+
+def test_repeated_questions_leave_no_attempts_behind(network, monkeypatch):
+    monkeypatch.setattr(provider_transport, "CONNECT_STAGGER_SECONDS", 0)
+    unanswered, peers = [], []
+
+    def hang():
+        sock, peer = silent_socket()
+        unanswered.append(sock)
+        peers.append(peer)
+        return sock
+
+    def answer():
+        sock, peer = tcp_pair()
+        peers.append(peer)
+        peer.sendall(REPLY)
+        return sock
+
+    network.addresses = [V6, V6_OTHER, V4]
+    network.routes = {V6: hang, V6_OTHER: hang, V4: answer}
+    threads = threading.active_count()
+    for _ in range(10):
+        with _compatible_client(180.0) as client:
+            assert client.get(f"http://{HOST}/").text == "ok"
+        assert threading.active_count() == threads
+        assert all(sock.fileno() == -1 for sock in unanswered)
+    assert len(unanswered) >= 10
+    for peer in peers:
+        peer.close()
+
+
 @pytest.mark.parametrize("address", [V4, V6])
-def test_a_single_address_connects_directly_after_one_lookup(network, monkeypatch, address):
-    monkeypatch.setattr(provider_transport.threading, "Thread", None)
+def test_a_single_address_connects_as_httpcore_does_after_one_lookup(network, monkeypatch, address):
+    monkeypatch.setattr(provider_transport, "_connect_first", None)
     network.addresses = [address, address]
     network.routes = {address: FakeStream()}
     assert connect() is network.routes[address]
+    assert network.connects == [(address, 10.0)]
     assert network.lookups == [HOST]
 
 
-def test_tls_still_verifies_the_host_name(network):
-    stream = FakeStream(REPLY)
-    network.addresses = [V6, V4]
-    network.routes = {V6: httpcore.ConnectError("refused"), V4: stream}
+@pytest.fixture
+def direct(monkeypatch):
+    """Real sockets and lookups, without a proxy."""
+    monkeypatch.setattr(provider_transport, "getproxies", dict)
+    for name in PROXY_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.upper(), raising=False)
+
+
+def loopback_server(host="127.0.0.1", port=0):
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+    try:
+        server = socket.socket(family, socket.SOCK_STREAM)
+    except OSError:
+        pytest.skip("IPv6 is not available")
+    try:
+        if family == socket.AF_INET6:
+            server.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+        server.bind((host, port))
+    except OSError:
+        server.close()
+        pytest.skip(f"{host} is not available")
+    server.listen(16)
+    return server
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "::1"])
+def test_a_server_at_an_address_literal_connects_as_httpcore_does(direct, monkeypatch, host):
+    monkeypatch.setattr(provider_transport, "_connect_first", None)
+    with loopback_server(host) as server:
+        port = server.getsockname()[1]
+        stream = provider_transport.StaggeredBackend().connect_tcp(host, port, timeout=10.0)
+        assert stream.get_extra_info("server_addr")[:2] == (host, port)
+        stream.close()
+
+
+def test_a_healthy_localhost_server_gets_one_connection(direct, monkeypatch):
+    attempts = []
+    start_connect = provider_transport._start_connect
+    monkeypatch.setattr(
+        provider_transport,
+        "_start_connect",
+        lambda address: attempts.append(address) or start_connect(address),
+    )
+    with loopback_server() as first, loopback_server() as second:
+        infos = [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", server.getsockname())
+            for server in (first, second)
+        ]
+        monkeypatch.setattr(socket, "getaddrinfo", lambda *_args: infos)
+        counts = []
+        for _ in range(9):
+            attempts.clear()
+            provider_transport.StaggeredBackend().connect_tcp("localhost", 1, 10.0).close()
+            counts.append(len(attempts))
+    # The median, because a stalled test machine can exceed the real 250 ms.
+    assert statistics.median(counts) == 1
+
+
+def test_localhost_reaches_a_server_that_listens_on_ipv4_only(direct):
+    with loopback_server() as server:
+        port = server.getsockname()[1]
+        started = time.monotonic()
+        stream = provider_transport.StaggeredBackend().connect_tcp("localhost", port, 10.0)
+        elapsed = time.monotonic() - started
+        assert stream.get_extra_info("server_addr") == ("127.0.0.1", port)
+        stream.close()
+    if sys.platform == "win32":
+        # Windows takes about 2 s to report the refusal at ::1.
+        assert elapsed < 1.5
+
+
+def test_the_transport_is_httpx_own_apart_from_the_backend(direct):
+    """In particular the pool limits, which must follow httpx's defaults."""
     context = httpx.create_ssl_context()
-    with httpx.Client(**provider_transport.direct_client_args(context)) as client:
-        assert client.get(f"https://{HOST}/").text == "ok"
-    assert stream.tls == (context, HOST)
-    assert context.check_hostname and context.verify_mode == ssl.CERT_REQUIRED
-    assert stream.closed.is_set()
+    ours = provider_transport.direct_client_args(context)["mounts"]["all://"]
+    with ours, httpx.Client(verify=context) as client:
+        stock = client._transport
+        assert type(ours) is type(stock) is httpx.HTTPTransport
+        assert type(ours._pool) is type(stock._pool)
+        settings, expected = vars(ours._pool).copy(), vars(stock._pool).copy()
+        assert type(settings.pop("_network_backend")) is provider_transport.StaggeredBackend
+        assert type(expected.pop("_network_backend")) is httpcore.SyncBackend
+        for state in (settings, expected):
+            state.pop("_optional_thread_lock")
+        assert settings == expected
+        assert settings["_ssl_context"] is context
 
 
-@pytest.mark.parametrize(
-    "name",
-    [
-        name
-        for name in httpcore.__all__
-        if isinstance(getattr(httpcore, name), type)
-        and issubclass(getattr(httpcore, name), Exception)
-        and name != "ConnectionNotAvailable"  # handled inside the pool
-    ],
-)
-def test_every_connection_error_becomes_the_httpx_error(name):
-    with pytest.raises(httpx.TransportError) as raised, provider_transport._httpx_errors():
-        raise getattr(httpcore, name)("reason")
-    assert type(raised.value) is getattr(httpx, name)
-    assert str(raised.value) == "reason"
+@pytest.mark.parametrize("missing", ["pool", "backend", "stream"])
+def test_an_unexpected_httpx_connects_as_before(direct, monkeypatch, missing):
+    if missing == "stream":
+        monkeypatch.setitem(sys.modules, "httpcore._backends.sync", None)
+    else:
+
+        class Transport(httpx.HTTPTransport):
+            def __init__(self, **kwargs):
+                super().__init__(**kwargs)
+                if missing == "pool":
+                    del self._pool
+                else:
+                    del self._pool._network_backend
+
+        monkeypatch.setattr(httpx, "HTTPTransport", Transport)
+    context = httpx.create_ssl_context()
+    args = provider_transport.direct_client_args(context)
+    assert args == {"verify": context}
+    monkeypatch.undo()
+    with httpx.Client(**args) as client:
+        assert type(client._transport) is httpx.HTTPTransport
+
+
+@pytest.mark.parametrize("variables", [(), ("FILE",), ("DIR",), ("FILE", "DIR"), ("MISSING",)])
+def test_certificate_settings_are_read_as_before(direct, monkeypatch, tmp_path, variables):
+    import certifi
+    from google import genai
+
+    for name in ("SSL_CERT_FILE", "SSL_CERT_DIR"):
+        monkeypatch.delenv(name, raising=False)
+    if "FILE" in variables:
+        monkeypatch.setenv("SSL_CERT_FILE", certifi.where())
+    if "DIR" in variables:
+        monkeypatch.setenv("SSL_CERT_DIR", str(tmp_path))
+    if "MISSING" in variables:
+        monkeypatch.setenv("SSL_CERT_FILE", str(tmp_path / "missing.pem"))
+    create = ssl.create_default_context
+    used = []
+
+    def recorded(*args, **kwargs):
+        used.append((args, tuple(sorted(kwargs.items()))))
+        return create(*args, **kwargs)
+
+    monkeypatch.setattr(ssl, "create_default_context", recorded)
+
+    def settings(create_client, http_client):
+        used.clear()
+        try:
+            client = http_client(create_client())
+        except Exception as exc:
+            return type(exc), str(exc), set(used)
+        contexts = {id(client._transport._pool._ssl_context): client._transport._pool._ssl_context}
+        for transport in client._mounts.values():
+            contexts[id(transport._pool._ssl_context)] = transport._pool._ssl_context
+        client.close()
+        (context,) = contexts.values()
+        return (
+            set(used),
+            context.verify_mode,
+            context.check_hostname,
+            context.verify_flags,
+            context.options,
+            context.minimum_version,
+            context.cert_store_stats(),
+        )
+
+    def sdk_client(client):
+        return client._api_client._httpx_client
+
+    compatible = settings(lambda: _compatible_client(180.0), lambda client: client)
+    assert compatible == settings(httpx.Client, lambda client: client)
+    gemini = settings(lambda: LazyGeminiClient("key", 180.0).preload(), sdk_client)
+    assert gemini == settings(lambda: genai.Client(api_key="key"), sdk_client)
 
 
 def compatible_error():
@@ -211,13 +436,13 @@ def compatible_error():
     ("failure", "code"),
     [
         (socket.gaierror(-2, "Name or service not known"), "PROVIDER_UNAVAILABLE"),
-        (httpcore.ConnectError("refused"), "PROVIDER_UNAVAILABLE"),
-        (httpcore.ConnectTimeout("timed out"), "PROVIDER_TIMEOUT"),
+        (ConnectionRefusedError("refused"), "PROVIDER_UNAVAILABLE"),
+        (TimeoutError("timed out"), "PROVIDER_TIMEOUT"),
     ],
 )
 def test_connect_failures_keep_their_user_facing_error(network, monkeypatch, failure, code):
     monkeypatch.setattr("backend.core.advisor_providers._TRANSIENT_RETRY_DELAY_SECONDS", 0)
-    network.addresses = failure if isinstance(failure, OSError) else [V6, V4]
+    network.addresses = failure if isinstance(failure, socket.gaierror) else [V6, V4]
     network.routes = {V6: failure, V4: failure}
     error = compatible_error()
     assert error.code == code
