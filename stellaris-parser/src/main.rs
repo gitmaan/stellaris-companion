@@ -1,6 +1,7 @@
 use clap::{Parser, Subcommand};
 
 mod commands;
+mod document;
 mod edge_cases;
 mod error;
 mod grouped;

@@ -412,6 +412,7 @@ class RustSession:
         section: str,
         batch_size: int = 100,
         *,
+        fields: list[str] | None = None,
         timeout: float | None = None,
     ) -> Iterator[tuple[str, dict]]:
         """Stream entries from a section.
@@ -420,6 +421,8 @@ class RustSession:
             section: Section name (e.g., "country", "fleet")
             batch_size: Number of entries per batch (default: 100).
                        Use 1 for single-entry mode (backward compatible).
+            fields: Optional list of field names. Entries that are blocks then hold
+                    only the fields listed here that they have.
             timeout: Optional per-frame receive timeout override (seconds).
                      Useful for very large entries (e.g., wars with huge battle logs).
 
@@ -433,7 +436,10 @@ class RustSession:
         # Drain any leftover stream from a previous iter_section (prevents nested stream corruption)
         self._drain_stream()
 
-        self._send({"op": "iter_section", "section": section, "batch_size": batch_size})
+        request = {"op": "iter_section", "section": section, "batch_size": batch_size}
+        if fields is not None:
+            request["fields"] = fields
+        self._send(request)
 
         # First frame: stream header
         header = self._recv(timeout=timeout)

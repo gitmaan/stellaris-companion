@@ -273,6 +273,7 @@ const DEFAULT_BACKEND_PORT = (() => {
 })()
 const HAS_EXPLICIT_BACKEND_PORT = Boolean(process.env.STELLARIS_API_PORT)
 const HEALTH_CHECK_INTERVAL = parsePositiveIntEnv('E2E_HEALTH_CHECK_INTERVAL_MS', 5000)
+const HEALTH_CHECK_LOADING_INTERVAL = 500
 const HEALTH_CHECK_TIMEOUT = parsePositiveIntEnv('E2E_HEALTH_CHECK_TIMEOUT_MS', 30000)
 const HEALTH_CHECK_REQUEST_TIMEOUT = parsePositiveIntEnv('E2E_HEALTH_CHECK_REQUEST_TIMEOUT_MS', 4000)
 const HEALTH_CHECK_FAIL_THRESHOLD = parsePositiveIntEnv('E2E_HEALTH_CHECK_FAIL_THRESHOLD', 2)
@@ -770,6 +771,7 @@ const healthCheckManager = createHealthCheckManager({
   },
   updateTrayMenu,
   intervalMs: HEALTH_CHECK_INTERVAL,
+  loadingIntervalMs: HEALTH_CHECK_LOADING_INTERVAL,
   failThreshold: HEALTH_CHECK_FAIL_THRESHOLD,
 })
 

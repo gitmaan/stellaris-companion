@@ -122,6 +122,8 @@ a = Analysis(
     excludes=[
         # Exclude discord.py - not needed for Electron backend
         'discord',
+        # PyInstaller would import it in every process, including each save worker
+        'setuptools',
         # Exclude test modules
         'pytest',
         'unittest',

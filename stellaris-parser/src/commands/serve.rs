@@ -3,13 +3,16 @@
 //! Loads and parses a save file once, then responds to JSON requests via stdin/stdout.
 //! This eliminates re-parsing overhead when making multiple queries against the same save.
 
+use crate::document::{find, is_plain, Document, Node};
 use crate::error::{ErrorKind, SCHEMA_VERSION, TOOL_VERSION};
 use aho_corasick::AhoCorasick;
 use anyhow::{Context, Result};
+use jomini::TextTape;
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Serialize, Serializer};
-use serde_json::{json, Map, Value};
-use std::collections::{HashMap, HashSet};
+use serde_json::Value;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{self, BufRead, BufWriter, Write};
 
 /// Request types for session mode
@@ -23,6 +26,8 @@ enum Request {
         section: String,
         #[serde(default = "default_batch_size")]
         batch_size: usize,
+        #[serde(default)]
+        fields: Option<Vec<String>>,
     },
     GetEntry {
         section: String,
@@ -92,37 +97,20 @@ fn default_batch_size() -> usize {
 
 /// Successful response wrapper
 #[derive(Debug, Serialize)]
-struct SuccessResponse {
+struct SuccessResponse<T: Serialize> {
     ok: bool,
     #[serde(flatten)]
-    data: ResponseData,
+    data: T,
 }
 
 /// Response data variants
 #[derive(Debug, Serialize)]
 #[serde(untagged)]
-#[allow(dead_code)] // Some variants reserved for future streaming modes
 enum ResponseData {
-    Extract {
-        data: Value,
-    },
-    SingleEntry {
-        entry: Value,
-        found: bool,
-    },
-    MultipleEntries {
-        entries: Vec<Value>,
-    },
     StreamHeader {
         stream: bool,
         op: String,
         section: String,
-    },
-    StreamEntry {
-        entry: EntryData,
-    },
-    StreamBatch {
-        entries: Vec<EntryData>,
     },
     StreamDone {
         done: bool,
@@ -141,15 +129,6 @@ enum ResponseData {
     KvMatches {
         matches: HashMap<String, bool>,
     },
-    CountrySummaries {
-        countries: Vec<Value>,
-    },
-}
-
-#[derive(Debug, Serialize)]
-struct EntryData {
-    key: String,
-    value: Value,
 }
 
 /// Error response matching the ParserError contract
@@ -184,36 +163,37 @@ impl ErrorResponse {
     }
 }
 
-/// Parsed save data held in memory for the session
-struct ParsedSave {
-    gamestate: HashMap<String, Value>,
-    gamestate_bytes: Vec<u8>, // Keep for token scanning with Aho-Corasick
-    meta: Option<HashMap<String, Value>>,
+/// Tokens of one save file entry. They borrow the text, and `ParsedSave` borrows them.
+struct ParsedFile<'t> {
+    tape: TextTape<'t>,
+    /// The whole document, only when its tape cannot be read directly.
+    parsed: Option<HashMap<String, Value>>,
 }
 
-impl ParsedSave {
-    /// Load and parse a .sav file
-    fn load(path: &str) -> Result<Self> {
-        let (gamestate_bytes, meta_bytes) = crate::commands::extract::read_sav_file(path)?;
-
-        let gamestate = crate::grouped::parse_document(&gamestate_bytes)
-            .with_context(|| "Failed to parse gamestate")?;
-
-        let meta = if let Some(meta_bytes) = meta_bytes {
-            Some(
-                crate::grouped::parse_document(&meta_bytes)
-                    .with_context(|| "Failed to parse meta file")?,
-            )
-        } else {
+impl<'t> ParsedFile<'t> {
+    fn new(data: &'t [u8]) -> std::result::Result<Self, jomini::Error> {
+        let tape = TextTape::from_slice(data)?;
+        let parsed = if is_plain(tape.tokens()) {
             None
+        } else {
+            Some(crate::grouped::parse_document(data)?)
         };
-
-        Ok(Self {
-            gamestate,
-            gamestate_bytes,
-            meta,
-        })
+        Ok(Self { tape, parsed })
     }
+
+    fn document(&'t self) -> Document<'t> {
+        match &self.parsed {
+            Some(parsed) => Document::from_parsed(parsed),
+            None => Document::from_tape(self.tape.tokens()),
+        }
+    }
+}
+
+/// Parsed save data held in memory for the session
+struct ParsedSave<'t> {
+    gamestate: Document<'t>,
+    gamestate_bytes: &'t [u8], // Keep for token scanning with Aho-Corasick
+    meta: Option<HashMap<String, Value>>,
 }
 
 /// Write a JSON line to an existing buffered writer.
@@ -231,9 +211,18 @@ fn write_response<T: Serialize>(response: &T) -> io::Result<()> {
     write_response_to(&mut writer, response)
 }
 
+/// Write a successful response to stdout.
+fn write_success<T: Serialize>(data: T) -> io::Result<()> {
+    write_response(&SuccessResponse { ok: true, data })
+}
+
 /// Write a stream entry directly to `writer` without cloning the value,
 /// properly JSON-escaping the key via Serde.
-fn write_stream_entry_to<W: Write>(writer: &mut W, key: &str, value: &Value) -> io::Result<()> {
+fn write_stream_entry_to<W: Write, T: Serialize>(
+    writer: &mut W,
+    key: &str,
+    value: &T,
+) -> io::Result<()> {
     writer.write_all(br#"{"ok":true,"entry":{"key":"#)?;
     serde_json::to_writer(&mut *writer, key)?;
     writer.write_all(br#","value":"#)?;
@@ -245,7 +234,10 @@ fn write_stream_entry_to<W: Write>(writer: &mut W, key: &str, value: &Value) -> 
 
 /// Write a batch of stream entries directly to `writer` without cloning,
 /// properly JSON-escaping each key via Serde.
-fn write_stream_batch_to<W: Write>(writer: &mut W, entries: &[(&str, &Value)]) -> io::Result<()> {
+fn write_stream_batch_to<W: Write, K: Serialize, T: Serialize>(
+    writer: &mut W,
+    entries: &[(K, T)],
+) -> io::Result<()> {
     writer.write_all(br#"{"ok":true,"entries":["#)?;
     for (i, (key, value)) in entries.iter().enumerate() {
         if i > 0 {
@@ -270,12 +262,12 @@ fn write_error(error: &str, message: &str, exit_code: i32) -> io::Result<()> {
 /// Borrowed serialization wrapper for `extract_sections` so both single-op and
 /// multi-op paths avoid deep-cloning large parsed section subtrees and never
 /// emit duplicate JSON keys when a section shares a header key name.
-struct BorrowedExtractSections<'a> {
-    parsed: &'a ParsedSave,
-    sections: &'a [String],
+struct BorrowedExtractSections<'r, 't> {
+    parsed: &'r ParsedSave<'t>,
+    sections: &'r [String],
 }
 
-impl Serialize for BorrowedExtractSections<'_> {
+impl Serialize for BorrowedExtractSections<'_, '_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
         let mut overrides_schema_version = false;
         let mut overrides_tool_version = false;
@@ -292,7 +284,7 @@ impl Serialize for BorrowedExtractSections<'_> {
                 if self.parsed.meta.is_some() {
                     unique_sections.push(key);
                 }
-            } else if self.parsed.gamestate.contains_key(key) {
+            } else if self.parsed.gamestate.get(key).is_some() {
                 match key {
                     "schema_version" => overrides_schema_version = true,
                     "tool_version" => overrides_tool_version = true,
@@ -355,8 +347,35 @@ fn handle_extract_sections(parsed: &ParsedSave, sections: Vec<String>) -> io::Re
     write_extract_sections_to(&mut writer, parsed, &sections)
 }
 
+/// A streamed entry, reduced to the requested fields if it is a block
+struct StreamedEntry<'r, 't> {
+    entry: &'r Node<'t>,
+    fields: Option<&'r [String]>,
+}
+
+impl Serialize for StreamedEntry<'_, '_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        match self
+            .fields
+            .and_then(|fields| Some((fields, self.entry.entries()?)))
+        {
+            Some((fields, values)) => {
+                let mut projection = Projection::new();
+                project(&mut projection, &values, fields);
+                projection.serialize(serializer)
+            }
+            None => self.entry.serialize(serializer),
+        }
+    }
+}
+
 /// Handle iter_section operation (streaming) using a single stdout lock & buffer.
-fn handle_iter_section(parsed: &ParsedSave, section: String, batch_size: usize) -> io::Result<()> {
+fn handle_iter_section(
+    parsed: &ParsedSave,
+    section: String,
+    batch_size: usize,
+    fields: Option<&[String]>,
+) -> io::Result<()> {
     let stdout = io::stdout();
     let mut writer = BufWriter::new(stdout.lock());
 
@@ -374,26 +393,16 @@ fn handle_iter_section(parsed: &ParsedSave, section: String, batch_size: usize) 
     )?;
 
     // Get section and iterate
-    if let Some(Value::Object(map)) = parsed.gamestate.get(&section) {
-        if batch_size <= 1 {
+    let entries = parsed.gamestate.section_entries(&section);
+    for chunk in entries.chunks(batch_size.max(1)) {
+        let batch: Vec<_> = chunk
+            .iter()
+            .map(|(key, entry)| (key, StreamedEntry { entry, fields }))
+            .collect();
+        match batch.as_slice() {
             // Single-entry mode (backward compatible)
-            for (key, value) in map {
-                write_stream_entry_to(&mut writer, key, value)?;
-            }
-        } else {
-            // Batched mode - collect entries and write in batches
-            let mut batch: Vec<(&str, &Value)> = Vec::with_capacity(batch_size);
-            for (key, value) in map {
-                batch.push((key.as_str(), value));
-                if batch.len() >= batch_size {
-                    write_stream_batch_to(&mut writer, &batch)?;
-                    batch.clear();
-                }
-            }
-            // Write remaining entries
-            if !batch.is_empty() {
-                write_stream_batch_to(&mut writer, &batch)?;
-            }
+            [(key, entry)] if batch_size <= 1 => write_stream_entry_to(&mut writer, key, entry)?,
+            _ => write_stream_batch_to(&mut writer, &batch)?,
         }
     }
 
@@ -411,85 +420,81 @@ fn handle_iter_section(parsed: &ParsedSave, section: String, batch_size: usize) 
     )
 }
 
-/// Handle get_entry operation - fetch a single entry by section and key
-fn handle_get_entry(parsed: &ParsedSave, section: String, key: String) -> io::Result<()> {
-    // Get the section from gamestate
-    if let Some(Value::Object(map)) = parsed.gamestate.get(&section) {
-        if let Some(entry_value) = map.get(&key) {
-            return write_response(&SuccessResponse {
-                ok: true,
-                data: ResponseData::SingleEntry {
-                    entry: entry_value.clone(),
-                    found: true,
-                },
-            });
-        }
-    }
-
-    // Entry not found - return null with found=false
-    write_response(&SuccessResponse {
-        ok: true,
-        data: ResponseData::SingleEntry {
-            entry: Value::Null,
-            found: false,
-        },
-    })
+/// The `get_entry` result
+#[derive(Serialize)]
+struct FoundEntry<'t> {
+    entry: Option<Node<'t>>,
+    found: bool,
 }
 
-/// Handle get_entries operation - batch fetch multiple entries by keys with optional field projection
-fn handle_get_entries(
-    parsed: &ParsedSave,
-    section: String,
-    keys: Vec<String>,
-    fields: Option<Vec<String>>,
-) -> io::Result<()> {
-    let mut entries: Vec<Value> = Vec::new();
+/// Fetch a single entry by section and key
+fn get_entry<'t>(parsed: &ParsedSave<'t>, section: &str, key: &str) -> FoundEntry<'t> {
+    let entry = find(&parsed.gamestate.section_entries(section), key).cloned();
+    FoundEntry {
+        found: entry.is_some(),
+        entry,
+    }
+}
 
-    // Get the section from gamestate
-    if let Some(Value::Object(map)) = parsed.gamestate.get(&section) {
-        for key in &keys {
-            if let Some(entry_value) = map.get(key) {
-                // Apply field projection if specified
-                let projected = if let Some(ref field_list) = fields {
-                    if let Value::Object(entry_obj) = entry_value {
-                        let mut projected_obj = Map::new();
-                        projected_obj.insert("_key".to_string(), json!(key));
-                        for field in field_list {
-                            if let Some(field_value) = entry_obj.get(field) {
-                                projected_obj.insert(field.clone(), field_value.clone());
-                            }
-                        }
-                        Value::Object(projected_obj)
-                    } else {
-                        // Non-object entry (e.g., "none"), include as-is with key
-                        let mut obj = Map::new();
-                        obj.insert("_key".to_string(), json!(key));
-                        obj.insert("_value".to_string(), entry_value.clone());
-                        Value::Object(obj)
-                    }
-                } else {
-                    // No projection - include full entry with key
-                    let mut obj = Map::new();
-                    obj.insert("_key".to_string(), json!(key));
-                    obj.insert("_value".to_string(), entry_value.clone());
-                    Value::Object(obj)
-                };
-                entries.push(projected);
+/// A field of a projected entry
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Field<'r, 't> {
+    Key(&'r str),
+    Value(Node<'t>),
+}
+
+/// An entry reduced to some of its fields, sorted by name
+type Projection<'r, 't> = BTreeMap<&'r str, Field<'r, 't>>;
+
+/// The `get_entries` result
+#[derive(Serialize)]
+struct FoundEntries<'r, 't> {
+    entries: Vec<Projection<'r, 't>>,
+}
+
+/// Batch fetch entries by key, with optional field projection. Keys that do not
+/// exist are skipped.
+fn get_entries<'r, 't>(
+    parsed: &ParsedSave<'t>,
+    section: &str,
+    keys: &'r [String],
+    fields: Option<&'r [String]>,
+) -> FoundEntries<'r, 't> {
+    let section = parsed.gamestate.section_entries(section);
+    let mut entries = Vec::new();
+    for key in keys {
+        let Some(entry) = find(&section, key) else {
+            continue;
+        };
+        let mut projection = Projection::from([("_key", Field::Key(key))]);
+        match fields.and_then(|fields| Some((fields, entry.entries()?))) {
+            Some((fields, values)) => project(&mut projection, &values, fields),
+            // No projection, or not a block (e.g. "none"): the whole entry
+            None => {
+                projection.insert("_value", Field::Value(entry.clone()));
             }
-            // Note: keys that don't exist are silently skipped
         }
+        entries.push(projection);
     }
-
-    write_response(&SuccessResponse {
-        ok: true,
-        data: ResponseData::MultipleEntries { entries },
-    })
+    FoundEntries { entries }
 }
 
-/// Handle count_keys operation - traverse tree and count occurrences of specified keys
-fn handle_count_keys(parsed: &ParsedSave, keys: Vec<String>) -> io::Result<()> {
-    use std::collections::HashSet;
+/// Add the requested fields that an entry has to its projection
+fn project<'r, 't>(
+    projection: &mut Projection<'r, 't>,
+    values: &[(Cow<'t, str>, Node<'t>)],
+    fields: &'r [String],
+) {
+    for field in fields {
+        if let Some(value) = find(values, field) {
+            projection.insert(field, Field::Value(value.clone()));
+        }
+    }
+}
 
+/// Count occurrences of the specified keys throughout the gamestate
+fn count_keys(parsed: &ParsedSave, keys: &[String]) -> HashMap<String, usize> {
     let key_set: HashSet<&str> = keys.iter().map(|s| s.as_str()).collect();
     let mut counts: HashMap<String, usize> = keys.iter().map(|k| (k.clone(), 0)).collect();
 
@@ -513,23 +518,18 @@ fn handle_count_keys(parsed: &ParsedSave, keys: Vec<String>) -> io::Result<()> {
         }
     }
 
-    // Traverse all sections in the gamestate
-    for section in parsed.gamestate.values() {
-        traverse(section, &key_set, &mut counts);
+    for (_, section) in parsed.gamestate.sections() {
+        traverse(&section.to_value(), &key_set, &mut counts);
     }
-
-    write_response(&SuccessResponse {
-        ok: true,
-        data: ResponseData::KeyCounts { counts },
-    })
+    counts
 }
 
-/// Handle contains_tokens operation - Aho-Corasick scan for token presence
-fn handle_contains_tokens(gamestate_bytes: &[u8], tokens: Vec<String>) -> io::Result<()> {
+/// Aho-Corasick scan for token presence
+fn contains_tokens(gamestate_bytes: &[u8], tokens: &[String]) -> HashMap<String, bool> {
     let mut matches: HashMap<String, bool> = tokens.iter().map(|t| (t.clone(), false)).collect();
 
     if !tokens.is_empty() {
-        let ac = AhoCorasick::new(&tokens).expect("Failed to build Aho-Corasick automaton");
+        let ac = AhoCorasick::new(tokens).expect("Failed to build Aho-Corasick automaton");
 
         for mat in ac.find_iter(gamestate_bytes) {
             let pattern_idx = mat.pattern().as_usize();
@@ -539,10 +539,7 @@ fn handle_contains_tokens(gamestate_bytes: &[u8], tokens: Vec<String>) -> io::Re
         }
     }
 
-    write_response(&SuccessResponse {
-        ok: true,
-        data: ResponseData::TokenMatches { matches },
-    })
+    matches
 }
 
 /// Handle contains_kv operation - whitespace-insensitive key=value check in parsed tree
@@ -632,61 +629,60 @@ fn match_contains_kv(parsed: &ParsedSave, pairs: &[(String, String)]) -> HashMap
     }
 
     // Check top-level root assignments as well as nested sections.
-    for (k, v) in &parsed.gamestate {
-        check_kv_entry(k.as_str(), v, &key_to_values, &mut matches);
-        traverse(v, &key_to_values, &mut matches);
+    for (k, section) in parsed.gamestate.sections() {
+        let v = section.to_value();
+        check_kv_entry(k, &v, &key_to_values, &mut matches);
+        traverse(&v, &key_to_values, &mut matches);
     }
 
     matches
 }
 
-fn handle_contains_kv(parsed: &ParsedSave, pairs: Vec<(String, String)>) -> io::Result<()> {
-    let matches = match_contains_kv(parsed, &pairs);
-    write_response(&SuccessResponse {
-        ok: true,
-        data: ResponseData::KvMatches { matches },
-    })
+/// The `get_country_summaries` result
+#[derive(Serialize)]
+struct CountrySummaries<'r, 't> {
+    countries: Vec<Projection<'r, 't>>,
 }
 
-/// Handle get_country_summaries operation - return lightweight country projections
-fn handle_get_country_summaries(parsed: &ParsedSave, fields: Vec<String>) -> io::Result<()> {
-    let mut countries: Vec<Value> = Vec::new();
-
-    // Get the country section from gamestate
-    if let Some(Value::Object(country_map)) = parsed.gamestate.get("country") {
-        for (country_id, country_data) in country_map {
-            let mut summary = Map::new();
-            summary.insert("id".to_string(), json!(country_id));
-
-            // Extract only the requested fields
-            if let Value::Object(country_obj) = country_data {
-                for field in &fields {
-                    if let Some(value) = country_obj.get(field) {
-                        summary.insert(field.clone(), value.clone());
-                    }
-                }
+/// Return lightweight country projections
+fn get_country_summaries<'r, 't>(
+    countries: &'r [(Cow<'t, str>, Node<'t>)],
+    fields: &'r [String],
+) -> CountrySummaries<'r, 't> {
+    let countries = countries
+        .iter()
+        .map(|(country_id, country)| {
+            let mut summary = Projection::from([("id", Field::Key(country_id))]);
+            if let Some(values) = country.entries() {
+                project(&mut summary, &values, fields);
             }
-
-            countries.push(Value::Object(summary));
-        }
-    }
-
-    write_response(&SuccessResponse {
-        ok: true,
-        data: ResponseData::CountrySummaries { countries },
-    })
+            summary
+        })
+        .collect();
+    CountrySummaries { countries }
 }
 
+/// The result of one operation in a multi-op request
 #[derive(Serialize)]
 #[serde(untagged)]
-enum MultiOpResult<'a> {
-    ExtractSections { data: BorrowedExtractSections<'a> },
-    Json(Value),
+enum MultiOpResult<'r, 't> {
+    ExtractSections {
+        data: BorrowedExtractSections<'r, 't>,
+    },
+    Entry(FoundEntry<'t>),
+    Entries(FoundEntries<'r, 't>),
+    CountrySummaries(CountrySummaries<'r, 't>),
+    Counts {
+        counts: HashMap<String, usize>,
+    },
+    Matches {
+        matches: HashMap<String, bool>,
+    },
 }
 
 #[derive(Serialize)]
-struct BorrowedMultiResults<'a> {
-    results: Vec<MultiOpResult<'a>>,
+struct BorrowedMultiResults<'r, 't> {
+    results: Vec<MultiOpResult<'r, 't>>,
 }
 
 /// Handle multi-op batch request - execute multiple operations in one request
@@ -694,136 +690,35 @@ struct BorrowedMultiResults<'a> {
 ///
 /// Returns results in the same order as the input operations.
 fn handle_multi_op(parsed: &ParsedSave, ops: Vec<MultiOp>) -> io::Result<()> {
-    let mut results: Vec<MultiOpResult<'_>> = Vec::with_capacity(ops.len());
-
-    for op in &ops {
-        let result = match op {
+    let countries = parsed.gamestate.section_entries("country");
+    let results = ops
+        .iter()
+        .map(|op| match op {
             MultiOp::ExtractSections { sections } => MultiOpResult::ExtractSections {
                 data: BorrowedExtractSections { parsed, sections },
             },
             MultiOp::GetEntry { section, key } => {
-                if let Some(Value::Object(map)) = parsed.gamestate.get(section) {
-                    if let Some(entry_value) = map.get(key) {
-                        MultiOpResult::Json(json!({ "entry": entry_value, "found": true }))
-                    } else {
-                        MultiOpResult::Json(json!({ "entry": Value::Null, "found": false }))
-                    }
-                } else {
-                    MultiOpResult::Json(json!({ "entry": Value::Null, "found": false }))
-                }
+                MultiOpResult::Entry(get_entry(parsed, section, key))
             }
             MultiOp::GetEntries {
                 section,
                 keys,
                 fields,
-            } => {
-                let mut entries: Vec<Value> = Vec::new();
-                if let Some(Value::Object(map)) = parsed.gamestate.get(section) {
-                    for key in keys {
-                        if let Some(entry_value) = map.get(key) {
-                            let projected = if let Some(ref field_list) = fields {
-                                if let Value::Object(entry_obj) = entry_value {
-                                    let mut projected_obj = Map::new();
-                                    projected_obj.insert("_key".to_string(), json!(key));
-                                    for field in field_list {
-                                        if let Some(field_value) = entry_obj.get(field) {
-                                            projected_obj
-                                                .insert(field.clone(), field_value.clone());
-                                        }
-                                    }
-                                    Value::Object(projected_obj)
-                                } else {
-                                    let mut obj = Map::new();
-                                    obj.insert("_key".to_string(), json!(key));
-                                    obj.insert("_value".to_string(), entry_value.clone());
-                                    Value::Object(obj)
-                                }
-                            } else {
-                                let mut obj = Map::new();
-                                obj.insert("_key".to_string(), json!(key));
-                                obj.insert("_value".to_string(), entry_value.clone());
-                                Value::Object(obj)
-                            };
-                            entries.push(projected);
-                        }
-                    }
-                }
-                MultiOpResult::Json(json!({ "entries": entries }))
-            }
-            MultiOp::CountKeys { keys } => {
-                use std::collections::HashSet;
-                let key_set: HashSet<&str> = keys.iter().map(|s| s.as_str()).collect();
-                let mut counts: HashMap<String, usize> =
-                    keys.iter().map(|k| (k.clone(), 0)).collect();
-
-                fn traverse(
-                    value: &Value,
-                    key_set: &HashSet<&str>,
-                    counts: &mut HashMap<String, usize>,
-                ) {
-                    match value {
-                        Value::Object(map) => {
-                            for (k, v) in map {
-                                if key_set.contains(k.as_str()) {
-                                    *counts.get_mut(k.as_str()).unwrap() += 1;
-                                }
-                                traverse(v, key_set, counts);
-                            }
-                        }
-                        Value::Array(arr) => {
-                            for v in arr {
-                                traverse(v, key_set, counts);
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-
-                for section in parsed.gamestate.values() {
-                    traverse(section, &key_set, &mut counts);
-                }
-                MultiOpResult::Json(json!({ "counts": counts }))
-            }
-            MultiOp::ContainsTokens { tokens } => {
-                let mut matches: HashMap<String, bool> =
-                    tokens.iter().map(|t| (t.clone(), false)).collect();
-                if !tokens.is_empty() {
-                    let ac =
-                        AhoCorasick::new(tokens).expect("Failed to build Aho-Corasick automaton");
-                    for mat in ac.find_iter(&parsed.gamestate_bytes) {
-                        let pattern_idx = mat.pattern().as_usize();
-                        if pattern_idx < tokens.len() {
-                            matches.insert(tokens[pattern_idx].clone(), true);
-                        }
-                    }
-                }
-                MultiOpResult::Json(json!({ "matches": matches }))
-            }
-            MultiOp::ContainsKv { pairs } => {
-                let matches = match_contains_kv(parsed, pairs);
-                MultiOpResult::Json(json!({ "matches": matches }))
-            }
+            } => MultiOpResult::Entries(get_entries(parsed, section, keys, fields.as_deref())),
+            MultiOp::CountKeys { keys } => MultiOpResult::Counts {
+                counts: count_keys(parsed, keys),
+            },
+            MultiOp::ContainsTokens { tokens } => MultiOpResult::Matches {
+                matches: contains_tokens(parsed.gamestate_bytes, tokens),
+            },
+            MultiOp::ContainsKv { pairs } => MultiOpResult::Matches {
+                matches: match_contains_kv(parsed, pairs),
+            },
             MultiOp::GetCountrySummaries { fields } => {
-                let mut countries: Vec<Value> = Vec::new();
-                if let Some(Value::Object(country_map)) = parsed.gamestate.get("country") {
-                    for (country_id, country_data) in country_map {
-                        let mut summary = Map::new();
-                        summary.insert("id".to_string(), json!(country_id));
-                        if let Value::Object(country_obj) = country_data {
-                            for field in fields {
-                                if let Some(value) = country_obj.get(field) {
-                                    summary.insert(field.clone(), value.clone());
-                                }
-                            }
-                        }
-                        countries.push(Value::Object(summary));
-                    }
-                }
-                MultiOpResult::Json(json!({ "countries": countries }))
+                MultiOpResult::CountrySummaries(get_country_summaries(&countries, fields))
             }
-        };
-        results.push(result);
-    }
+        })
+        .collect();
 
     write_response(&BorrowedSuccessResponse {
         ok: true,
@@ -843,6 +738,14 @@ fn classify_load_error(err: &anyhow::Error) -> (&'static str, i32) {
     }
 }
 
+/// Write a load error response and exit (don't propagate to main error handler)
+fn exit_load_error(err: anyhow::Error) -> ! {
+    let message = format!("{:#}", err);
+    let (error_name, exit_code) = classify_load_error(&err);
+    let _ = write_error(error_name, &message, exit_code);
+    std::process::exit(exit_code);
+}
+
 /// Main serve loop
 pub fn run(path: &str) -> Result<()> {
     // Log startup to stderr (stdout is reserved for protocol)
@@ -852,19 +755,22 @@ pub fn run(path: &str) -> Result<()> {
     );
 
     // Load and parse the save file once
-    let parsed = match ParsedSave::load(path) {
-        Ok(p) => {
-            eprintln!("[serve] Save loaded successfully, entering request loop");
-            p
-        }
-        Err(e) => {
-            // Write error response and exit directly (don't propagate to main error handler)
-            let message = format!("{:#}", e);
-            let (error_name, exit_code) = classify_load_error(&e);
-            let _ = write_error(error_name, &message, exit_code);
-            std::process::exit(exit_code);
-        }
+    let (gamestate_bytes, meta_bytes) =
+        crate::commands::extract::read_sav_file(path).unwrap_or_else(|e| exit_load_error(e));
+    let gamestate = ParsedFile::new(&gamestate_bytes)
+        .with_context(|| "Failed to parse gamestate")
+        .unwrap_or_else(|e| exit_load_error(e));
+    let meta = meta_bytes
+        .map(|bytes| crate::grouped::parse_document(&bytes))
+        .transpose()
+        .with_context(|| "Failed to parse meta file")
+        .unwrap_or_else(|e| exit_load_error(e));
+    let parsed = ParsedSave {
+        gamestate: gamestate.document(),
+        gamestate_bytes: &gamestate_bytes,
+        meta,
     };
+    eprintln!("[serve] Save loaded successfully, entering request loop");
 
     // Enter stdin read loop
     let stdin = io::stdin();
@@ -903,28 +809,31 @@ pub fn run(path: &str) -> Result<()> {
             Request::IterSection {
                 section,
                 batch_size,
-            } => handle_iter_section(&parsed, section, batch_size),
-            Request::GetEntry { section, key } => handle_get_entry(&parsed, section, key),
+                fields,
+            } => handle_iter_section(&parsed, section, batch_size, fields.as_deref()),
+            Request::GetEntry { section, key } => write_success(get_entry(&parsed, &section, &key)),
             Request::GetEntries {
                 section,
                 keys,
                 fields,
-            } => handle_get_entries(&parsed, section, keys, fields),
-            Request::CountKeys { keys } => handle_count_keys(&parsed, keys),
-            Request::ContainsTokens { tokens } => {
-                handle_contains_tokens(&parsed.gamestate_bytes, tokens)
-            }
-            Request::ContainsKv { pairs } => handle_contains_kv(&parsed, pairs),
-            Request::GetCountrySummaries { fields } => {
-                handle_get_country_summaries(&parsed, fields)
-            }
+            } => write_success(get_entries(&parsed, &section, &keys, fields.as_deref())),
+            Request::CountKeys { keys } => write_success(ResponseData::KeyCounts {
+                counts: count_keys(&parsed, &keys),
+            }),
+            Request::ContainsTokens { tokens } => write_success(ResponseData::TokenMatches {
+                matches: contains_tokens(parsed.gamestate_bytes, &tokens),
+            }),
+            Request::ContainsKv { pairs } => write_success(ResponseData::KvMatches {
+                matches: match_contains_kv(&parsed, &pairs),
+            }),
+            Request::GetCountrySummaries { fields } => write_success(get_country_summaries(
+                &parsed.gamestate.section_entries("country"),
+                &fields,
+            )),
             Request::Multi { ops } => handle_multi_op(&parsed, ops),
             Request::Close => {
                 eprintln!("[serve] Received close request, shutting down");
-                write_response(&SuccessResponse {
-                    ok: true,
-                    data: ResponseData::Closed { closed: true },
-                })?;
+                write_success(ResponseData::Closed { closed: true })?;
                 break;
             }
         };
@@ -936,12 +845,15 @@ pub fn run(path: &str) -> Result<()> {
     }
 
     eprintln!("[serve] Session ended");
-    Ok(())
+    // The caller waits for this process to end. Exit now rather than free the save,
+    // which the operating system does at once.
+    std::process::exit(0);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn test_request_parsing() {
@@ -963,25 +875,30 @@ mod tests {
             Request::IterSection {
                 section,
                 batch_size,
+                fields,
             } => {
                 assert_eq!(section, "country");
                 assert_eq!(batch_size, 100); // Default batch size
+                assert!(fields.is_none());
             }
             _ => panic!("Wrong request type"),
         }
     }
 
     #[test]
-    fn test_iter_section_request_with_batch_size() {
-        let json = r#"{"op": "iter_section", "section": "country", "batch_size": 50}"#;
+    fn test_iter_section_request_with_batch_size_and_fields() {
+        let json =
+            r#"{"op": "iter_section", "section": "country", "batch_size": 50, "fields": ["name"]}"#;
         let req: Request = serde_json::from_str(json).unwrap();
         match req {
             Request::IterSection {
                 section,
                 batch_size,
+                fields,
             } => {
                 assert_eq!(section, "country");
                 assert_eq!(batch_size, 50);
+                assert_eq!(fields, Some(vec!["name".to_string()]));
             }
             _ => panic!("Wrong request type"),
         }
@@ -1184,8 +1101,8 @@ mod tests {
             }),
         );
         let parsed = ParsedSave {
-            gamestate,
-            gamestate_bytes: Vec::new(),
+            gamestate: Document::from_parsed(&gamestate),
+            gamestate_bytes: &[],
             meta: None,
         };
         let matches = match_contains_kv(
@@ -1215,8 +1132,8 @@ mod tests {
         let mut meta = HashMap::new();
         meta.insert("name".to_string(), json!("UNE"));
         let parsed = ParsedSave {
-            gamestate,
-            gamestate_bytes: Vec::new(),
+            gamestate: Document::from_parsed(&gamestate),
+            gamestate_bytes: &[],
             meta: Some(meta),
         };
         let mut buf = Vec::new();

@@ -29,7 +29,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import json
 import logging
 import os
 import socket
@@ -39,8 +38,6 @@ import time
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any
-
-import uvicorn
 
 # Add project root to path for imports when running as a script.
 # When invoked as a module (`python -m backend.electron_main`), this is unnecessary.
@@ -503,24 +500,20 @@ def _bind_server_socket(host: str, port: int) -> tuple[socket.socket, int]:
         raise
 
 
-class _ReadyAnnouncingServer(uvicorn.Server):
-    """Uvicorn server that emits STELLARIS_BACKEND_READY only after startup succeeds."""
+def _preload_gemini(companion: Any) -> None:
+    """Load the Gemini SDK in the background so the first question does not wait for it."""
+    preload = getattr(companion.client, "preload", None)
+    if preload is None:
+        return
 
-    def __init__(self, config: uvicorn.Config, *, ready_payload: dict[str, Any]) -> None:
-        super().__init__(config)
-        self._ready_payload = dict(ready_payload)
-        self._ready_announced = False
+    def _load() -> None:
+        try:
+            preload()
+        except Exception as e:
+            # The first question tries again and reports the problem to the player.
+            logger.warning("Could not load the Gemini SDK early: %s", e)
 
-    async def startup(self, sockets: list[socket.socket] | None = None) -> None:
-        await super().startup(sockets=sockets)
-        if not self.should_exit and not self._ready_announced:
-            self._ready_announced = True
-            ready_line = f"STELLARIS_BACKEND_READY {json.dumps(self._ready_payload, separators=(',', ':'))}\n"
-            if sys.stdout is not None:
-                sys.stdout.write(ready_line)
-                sys.stdout.flush()
-            else:
-                logger.warning("sys.stdout is unavailable; could not emit STELLARIS_BACKEND_READY")
+    threading.Thread(target=_load, name="gemini-preload", daemon=True).start()
 
 
 def main() -> None:
@@ -636,7 +629,11 @@ def main() -> None:
     app.state.db = db
     app.state.ingestion = ingestion
 
-    # Start uvicorn server
+    # Start uvicorn server. Imported here because every save worker re-imports this module.
+    import uvicorn
+
+    from backend.api.ready_server import ReadyAnnouncingServer
+
     sock, bound_port = _bind_server_socket(args.host, args.port)
     instance_nonce = (os.environ.get("STELLARIS_BACKEND_INSTANCE_NONCE") or "").strip() or None
     ready_payload = {
@@ -654,7 +651,11 @@ def main() -> None:
             port=bound_port,
             log_level="info",
         )
-        server = _ReadyAnnouncingServer(config, ready_payload=ready_payload)
+        server = ReadyAnnouncingServer(
+            config,
+            ready_payload=ready_payload,
+            on_ready=lambda: _preload_gemini(companion),
+        )
         server.run(sockets=[sock])
     except KeyboardInterrupt:
         logger.info("Shutting down...")
@@ -676,5 +677,6 @@ def main() -> None:
 if __name__ == "__main__":
     import multiprocessing
 
+    # A packaged save worker stops here. It needs the file logging set up above.
     multiprocessing.freeze_support()
     main()
