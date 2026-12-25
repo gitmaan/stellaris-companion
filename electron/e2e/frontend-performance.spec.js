@@ -136,6 +136,26 @@ test('background chapter finalization starts even when Chronicle has never been 
   })
 })
 
+test('the animated divider pauses while another window has the focus', async () => {
+  await withApp(async page => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+    await page.locator('button[aria-controls="page-chronicle"]').click()
+    const divider = page.locator('#page-chronicle .energy-line').first()
+    await expect(divider).toBeAttached()
+    const state = () => divider.evaluate(element => getComputedStyle(element, '::after').animationPlayState)
+    const focus = focused => page.evaluate(value => {
+      Object.defineProperty(document, 'hasFocus', { configurable: true, value: () => value })
+      window.dispatchEvent(new Event(value ? 'focus' : 'blur'))
+    }, focused)
+    await focus(true)
+    expect(await state()).toBe('running')
+    await focus(false)
+    expect(await state()).toBe('paused')
+    await focus(true)
+    expect(await state()).toBe('running')
+  })
+})
+
 test('scrolling and response feedback preserve unchanged Markdown nodes in a long chat', async () => {
   const turns = Array.from({ length: 150 }, (_, i) => ({
     id: `turn-${i}`, request_id: `turn-${i}`, question: `Review expedition ${i}.`,
