@@ -32,6 +32,8 @@ NAME_KEY_PREFIXES: dict[tuple[str, str], tuple[str, ...]] = {
     ("military", "our_war_goal"): ("war_goal_",),
     ("military", "their_war_goal"): ("war_goal_",),
     ("species", "class"): ("",),
+    # ``CRYSTALS_PROJECT`` is "Crystalline Study".
+    ("projects", "key"): ("",),
 }
 
 # (briefing section, field) -> the dict under that field is keyed by save IDs, and what
