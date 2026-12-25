@@ -266,7 +266,7 @@ GAME_TERMS: dict[str, tuple[str, str, str, str, str, str]] = {
     ),
     "occupation": ("besetz*|besatzung*", "occup*", "ocupa*", "ocupa*", "占領", "占领"),
     "join": (
-        "beitret*|beitritt*|anschliess*|anschluss*|einzutret*",
+        "beitret*|beitritt*|anschliessen|anschluss*|einzutret*",
         "rejoindre|rejoign*|adher*|integrer|entrer dans|rejoins",
         "unir*|entrar en una|entrar en la|unirme*|ingres*|unirse",
         "entrar em uma|entrar numa|entrar na|juntar*|ingress*|aderir|entro em|entro numa|entro na",
@@ -1472,7 +1472,7 @@ GAME_TERMS: dict[str, tuple[str, str, str, str, str, str]] = {
     "over": (
         "uberschreit*|ubersteig*",
         "depass*",
-        "super*|exced*|sobrepas*",
+        "supero|supera|superar|superado|exced*|sobrepas*",
         "ultrapass*|exced*|passo da|passar da",
         "超え|超過",
         "超出|超过",
@@ -1592,7 +1592,7 @@ _OTHER_WORDS = _words(
 )
 
 # Spelled the same in English and another language, so they settle nothing.
-_SHARED_WORDS = _words("a am an as con die do has in me no on pour so son was war will")
+_SHARED_WORDS = _words("a am an as con die do fast has in me no on pour so son was war will")
 
 
 def _fold(text: str) -> str:

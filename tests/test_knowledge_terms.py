@@ -64,6 +64,8 @@ def test_prompts_translate_the_question(question):
     [
         "Danke, das war sehr hilfreich!",
         "Einen schönen Tag noch!",
+        "Was soll ich anschließend tun?",
+        "¡Súper, gracias!",
         "Das ist der Grund, warum ich frage.",
         "Merci, c'était très utile !",
         "Tu as un conseil ?",
@@ -118,7 +120,9 @@ def test_rule_names_keep_their_words_when_typed_alone():
             assert _sections(version, label), label
 
 
-@pytest.mark.parametrize("question", ["War score", "Best war strategy", "Help, losing war!"])
+@pytest.mark.parametrize(
+    "question", ["War score", "Win war fast", "Best war strategy", "Help, losing war!"]
+)
 @pytest.mark.parametrize("version", ["4.4.6", "4.6.2"])
 def test_short_english_war_questions_find_war_rules(version, question):
     war_sections = {
