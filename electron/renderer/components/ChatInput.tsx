@@ -117,7 +117,7 @@ function ChatInput({
       </div>
     )}
     <form
-      className="chat-composer relative rounded-lg border border-white/15 bg-bg-primary/80 backdrop-blur-sm px-2 py-[7px] flex items-end gap-2 transition-colors duration-200 focus-within:border-accent-cyan/45 focus-within:shadow-focus-cyan"
+      className="chat-composer relative rounded-lg border border-white/15 bg-bg-primary/80 px-2 py-[7px] flex items-end gap-2 transition-colors duration-200 focus-within:border-accent-cyan/45 focus-within:shadow-focus-cyan"
       onSubmit={handleSubmit}
     >
       <div className="relative group flex-1 min-w-0">
