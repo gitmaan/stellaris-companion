@@ -10,6 +10,11 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
+from backend.core.briefing_reuse import (
+    briefing_source_key,
+    load_stored_briefing,
+    remember_briefing,
+)
 from backend.core.chronicle_store import game_date_key
 from backend.core.database import DEFAULT_KEEP_FULL_BRIEFINGS_RECENT
 from backend.core.history import compute_save_id, record_snapshot_from_briefing
@@ -557,10 +562,18 @@ class IngestionManager:
 
             # Tier 2: Start immediately after T0 - cancellation handles rapid saves
             t2_start = time.time()
-            t2 = self._run_worker_tier("t2", save_path=save_path, request_id=request_id)
-            if t2 is None:
-                continue
-            logger.info("[TIMING] T2 worker complete: %.1fms", (time.time() - t2_start) * 1000)
+            source_key = briefing_source_key(save_path)
+            # A retry always reads the save again.
+            t2 = None if force_t2 else load_stored_briefing(self._db, source_key, meta)
+            reused = t2 is not None
+            if t2 is not None:
+                t2["duration_ms"] = (time.time() - t2_start) * 1000
+                logger.info("[TIMING] Stored briefing reused: %.1fms", t2["duration_ms"])
+            else:
+                t2 = self._run_worker_tier("t2", save_path=save_path, request_id=request_id)
+                if t2 is None:
+                    continue
+                logger.info("[TIMING] T2 worker complete: %.1fms", (time.time() - t2_start) * 1000)
 
             briefing_json = t2.get("briefing_json")
             t2_meta = t2.get("meta")
@@ -602,6 +615,7 @@ class IngestionManager:
                 save_path=save_path,
             )
             superseded_during_persist = False
+            session_id = None
             try:
                 parsed = json.loads(briefing_json)
                 if isinstance(parsed, dict):
@@ -679,6 +693,16 @@ class IngestionManager:
                 (time.time() - activate_start) * 1000,
             )
             logger.info("[TIMING] T2 complete - status now 'ready'")
+
+            if not reused and persist_error is None and session_id is not None:
+                remember_briefing(
+                    self._db,
+                    source_key,
+                    save_path,
+                    session_id=session_id,
+                    payload=t2,
+                    save_meta=meta,
+                )
 
     def _run_worker_tier(
         self, tier: Literal["t2"], *, save_path: Path, request_id: int
