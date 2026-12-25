@@ -19,7 +19,7 @@ export const HUDPanel: React.FC<HUDPanelProps> = ({
   noPadding = false,
   quiet = false,
 }) => {
-  const baseClasses = "relative rounded-sm overflow-hidden backdrop-blur-md transition-all duration-300";
+  const baseClasses = "relative isolate rounded-sm overflow-hidden transition-all duration-300";
   
   const variantClasses = {
     primary: "bg-bg-glass border border-border-subtle hover:border-accent-cyan/30",

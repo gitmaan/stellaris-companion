@@ -733,6 +733,18 @@ class GameDatabase:
                 "ALTER TABLE snapshots ADD COLUMN trade_net REAL;",
                 "ALTER TABLE sessions ADD COLUMN previous_session_snapshot_id INTEGER;",
             ],
+            16: [
+                # Covering index for Campaign Insights. The telemetry columns are stored
+                # after the large JSON columns, so reading them from the table loads every
+                # snapshot's JSON.
+                """
+                CREATE INDEX IF NOT EXISTS idx_snapshots_timeline ON snapshots(
+                    session_id, id, captured_at, game_date, save_hash,
+                    military_power, colony_count, wars_count, energy_net, alloys_net,
+                    tech_power, economy_power, total_pops, research_total, trade_net
+                );
+                """,
+            ],
         }
 
         current = self.get_schema_version()
