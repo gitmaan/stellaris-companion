@@ -84,7 +84,7 @@ MCP clients get the readable form of each ID as before.
 `stellaris_companion/identity_catalog.json` maps every authority, civic, origin, and
 ethic ID defined in the shipped game files to its English display name. It is generated
 by `scripts/generate_identity_catalog.py --game-dir <Stellaris install>` and records the
-source game version (currently Cygnus 4.5.3). It includes non-playable entries (fallen
+source game version (currently Corona Borealis 4.6.2). It includes non-playable entries (fallen
 empire, enclave, nomadic, pre-FTL) and `swap_type` display variants such as Terravore,
 because names say what an ID is called, not whether a player may pick it. IDs without
 an English name in that version, modded IDs, and IDs added after it (until the
