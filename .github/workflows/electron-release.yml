@@ -412,7 +412,7 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v4
 
-      - name: Download both macOS update archives
+      - name: Download both macOS update archives and their blockmaps
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.setup.outputs.tag }}
@@ -428,8 +428,12 @@ jobs:
             --repo "${{ github.repository }}" \
             --pattern "Stellaris-Companion-${VERSION}-mac.zip" \
             --dir /tmp/update-feed
+          gh release download "$TAG" \
+            --repo "${{ github.repository }}" \
+            --pattern "Stellaris?Companion-${VERSION}*-mac.zip.blockmap" \
+            --dir /tmp/update-feed
 
-      - name: Generate architecture-complete macOS update feed
+      - name: Generate architecture-complete macOS update feed and blockmaps
         env:
           CHANNEL: ${{ needs.setup.outputs.channel }}
           VERSION: ${{ needs.setup.outputs.version }}
@@ -457,13 +461,16 @@ jobs:
           cp /tmp/update-feed/latest-linux.yml /tmp/update-feed/beta-linux.yml
           cp /tmp/update-feed/latest-mac.yml /tmp/update-feed/beta-mac.yml
 
-      - name: Upload finalized update feeds
+      - name: Upload finalized update feeds and macOS blockmaps
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.setup.outputs.tag }}
+          VERSION: ${{ needs.setup.outputs.version }}
         shell: bash
         run: |
           gh release upload "$TAG" /tmp/update-feed/*.yml \
+            "/tmp/update-feed/Stellaris-Companion-${VERSION}-arm64-mac.zip.blockmap" \
+            "/tmp/update-feed/Stellaris-Companion-${VERSION}-mac.zip.blockmap" \
             --repo "${{ github.repository }}" \
             --clobber
 

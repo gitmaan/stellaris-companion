@@ -27,6 +27,26 @@ class WorkerResult(TypedDict, total=False):
     worker_pid: int
 
 
+def build_worker_payload(briefing: Any, briefing_json: str, save_meta: Any) -> dict[str, Any]:
+    """What the main process needs from a briefing, besides timings."""
+    briefing_meta = briefing.get("meta", {}) if isinstance(briefing, dict) else {}
+    meta: dict[str, Any] = {}
+    if isinstance(save_meta, dict):
+        meta.update(save_meta)
+    if isinstance(briefing_meta, dict):
+        meta.update(briefing_meta)
+    return {
+        "briefing_json": briefing_json,
+        "meta": meta,
+        "identity": briefing.get("identity") if isinstance(briefing, dict) else None,
+        "situation": briefing.get("situation") if isinstance(briefing, dict) else None,
+        "save_hash": (
+            compute_save_hash_from_briefing(briefing) if isinstance(briefing, dict) else None
+        ),
+        "game_date": meta.get("date"),
+    }
+
+
 def file_identity(stat: os.stat_result) -> tuple[int, int]:
     return (stat.st_mtime_ns, stat.st_size)
 
@@ -123,25 +143,9 @@ def _process_main(job: WorkerJob, out_q: mp.Queue[dict[str, Any]]) -> None:
             timings["json_serialize"] = time.time() - t0
             log_timing("JSON serialize", timings["json_serialize"])
 
-            briefing_meta = briefing.get("meta", {}) if isinstance(briefing, dict) else {}
             extractor_meta = extractor.get_metadata() if isinstance(briefing, dict) else {}
-            worker_meta: dict[str, Any] = {}
-            if isinstance(extractor_meta, dict):
-                worker_meta.update(extractor_meta)
-            if isinstance(briefing_meta, dict):
-                worker_meta.update(briefing_meta)
-
             payload = {
-                "briefing_json": briefing_json,
-                "meta": worker_meta,
-                "identity": (briefing.get("identity") if isinstance(briefing, dict) else None),
-                "situation": (briefing.get("situation") if isinstance(briefing, dict) else None),
-                "save_hash": (
-                    compute_save_hash_from_briefing(briefing)
-                    if isinstance(briefing, dict)
-                    else None
-                ),
-                "game_date": worker_meta.get("date"),
+                **build_worker_payload(briefing, briefing_json, extractor_meta),
                 "loaded_identity": loaded_identity,
                 "duration_ms": (time.time() - started) * 1000,
                 "timings": timings,

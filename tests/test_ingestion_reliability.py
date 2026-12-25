@@ -481,6 +481,25 @@ def test_an_early_read_that_fails_is_repeated_after_the_full_wait(run_new_save):
     assert health["ingestion"]["last_error"] == "t2 failed: Bad CRC-32"
 
 
+def test_a_repeated_retry_still_reads_the_save(run_new_save, campaign_state):
+    manager = campaign_state[2]
+
+    def press_retry(save):
+        manager._last_requested_save_path = save
+        assert manager.request_t2_on_demand()
+
+    with (
+        patch.object(manager, "notify_save", side_effect=press_retry),
+        patch.object(ingestion_module, "load_stored_briefing") as stored,
+    ):
+        health, _ = run_new_save(
+            lambda _save, _result: {"ok": False, "error": "Bad CRC-32"},
+            lambda _save, result: result("2200.01.01"),
+        )
+    assert health["ingestion"]["stage"] == "ready"
+    stored.assert_not_called()
+
+
 def test_an_early_header_read_that_fails_is_repeated(run_new_save, campaign_state):
     manager = campaign_state[2]
     read = manager._read_meta_only

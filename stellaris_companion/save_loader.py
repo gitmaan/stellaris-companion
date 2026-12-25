@@ -92,15 +92,15 @@ def find_most_recent_save_in_directory(save_dir: Path) -> Path | None:
     latest: Path | None = None
     latest_mtime = -1.0
 
-    def consider(path: Path) -> None:
+    def consider(entry: os.DirEntry[str]) -> None:
         nonlocal latest, latest_mtime
         try:
-            st = path.stat()
+            st = entry.stat()
         except (OSError, PermissionError):
             return
         if st.st_mtime > latest_mtime:
             latest_mtime = st.st_mtime
-            latest = path
+            latest = Path(entry.path)
 
     try:
         for candidate in _iter_saves_bounded(save_dir, max_depth=3):
@@ -111,17 +111,22 @@ def find_most_recent_save_in_directory(save_dir: Path) -> Path | None:
     return latest
 
 
-def _iter_saves_bounded(base_path: Path, *, max_depth: int = 3) -> Iterator[Path]:
+def _iter_saves_bounded(base_path: Path, *, max_depth: int = 3) -> Iterator[os.DirEntry[str]]:
     """Yield ``*.sav`` files under ``base_path`` up to ``max_depth`` subfolders deep.
 
     Avoids unbounded ``rglob`` traversal over large repositories, ``.venv``,
     ``node_modules``, or Rust ``target`` trees.
+
+    Yields directory entries: the listing already says which are folders, and on
+    Windows it carries the size and time too, so large save folders on a slow or
+    cloud drive need no extra lookup per file.
     """
-    stack: list[tuple[Path, int]] = [(base_path, 0)]
+    stack: list[tuple[str, int]] = [(str(base_path), 0)]
     while stack:
         current, depth = stack.pop()
         try:
-            entries = list(current.iterdir())
+            with os.scandir(current) as listing:
+                entries = list(listing)
         except (OSError, PermissionError):
             continue
         for entry in entries:
@@ -131,8 +136,8 @@ def _iter_saves_bounded(base_path: Path, *, max_depth: int = 3) -> Iterator[Path
                         continue
                     if entry.name in _SKIP_SCAN_DIRS or entry.name.startswith("."):
                         continue
-                    stack.append((entry, depth + 1))
-                elif entry.suffix.lower() == ".sav":
+                    stack.append((entry.path, depth + 1))
+                elif os.path.splitext(entry.name)[1].lower() == ".sav":
                     yield entry
             except (OSError, PermissionError):
                 continue
@@ -173,13 +178,14 @@ def find_all_saves(search_paths: list[Path] | None = None) -> list[dict]:
         except OSError:
             continue
 
-        for sav_file in _iter_saves_bounded(base_path, max_depth=max_depth):
+        for entry in _iter_saves_bounded(base_path, max_depth=max_depth):
+            sav_file = Path(entry.path)
             try:
                 resolved = sav_file.resolve()
                 if resolved in seen_paths:
                     continue
                 seen_paths.add(resolved)
-                stat = sav_file.stat()
+                stat = entry.stat()
                 saves.append(
                     {
                         "path": sav_file,
