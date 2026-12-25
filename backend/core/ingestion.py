@@ -18,8 +18,9 @@ from backend.core.briefing_reuse import (
 from backend.core.chronicle_store import game_date_key
 from backend.core.database import DEFAULT_KEEP_FULL_BRIEFINGS_RECENT
 from backend.core.history import compute_save_id, record_snapshot_from_briefing
-from backend.core.ingestion_worker import WorkerJob, run_worker_job
+from backend.core.ingestion_worker import WorkerJob, file_identity, run_worker_job
 from stellaris_companion.campaign_evidence import resolve_empire_identity
+from stellaris_companion.save_loader import open_save
 from stellaris_save_extractor import SaveExtractor
 
 logger = logging.getLogger(__name__)
@@ -200,12 +201,14 @@ class IngestionManager:
         *,
         companion: Any,
         db: Any,
-        stable_window_seconds: float = 0.6,
-        stable_max_wait_seconds: float = 10.0,
+        stable_window_seconds: float = 2.4,
+        stable_max_wait_seconds: float = 12.0,
     ) -> None:
         self._companion = companion
         self._db = db
 
+        # The watcher reports a save soon after its last write, so a save that does not
+        # look complete gets its quiet time here.
         self._stable_window_seconds = max(0.2, float(stable_window_seconds))
         self._stable_max_wait_seconds = max(2.0, float(stable_max_wait_seconds))
 
@@ -219,6 +222,12 @@ class IngestionManager:
         self._force_t2 = False
         self._last_save_event_at: float | None = None
         self._last_requested_save_path: Path | None = None
+        # The request whose save was read without the stability wait, and the one
+        # that has to wait because such a read went wrong.
+        self._early_request_id: int | None = None
+        self._settle_request_id: int | None = None
+        # Whether the read in progress was asked for by Retry; a second try is one too.
+        self._reading_forced = False
 
         self._current_read: _SaveRead | None = None
         self._waiting_save_path: Path | None = None
@@ -467,14 +476,46 @@ class IngestionManager:
         """The save's header, read the way the full extraction reads it."""
         return SaveExtractor(str(save_path)).get_metadata()
 
+    @staticmethod
+    def _is_complete_save(save_path: Path) -> bool:
+        """Whether the zip's index, which is written last, is there and fits the file.
+
+        Raises OSError when the file cannot be read now, such as while it is locked.
+        """
+        try:
+            with open_save(save_path) as save_file, zipfile.ZipFile(save_file) as archive:
+                entries = sorted(archive.infolist(), key=lambda entry: entry.header_offset)
+                ends = [entry.header_offset for entry in entries[1:]] + [archive.start_dir]
+                for entry, end in zip(entries, ends, strict=True):
+                    if entry.header_offset + entry.compress_size >= end:
+                        return False
+                archive.read("meta")
+                # Opening checks that the entry starts where the index says.
+                archive.open("gamestate").close()
+                return True
+        except OSError:
+            raise
+        except Exception:
+            return False
+
+    def _retry_settled_locked(self, request_id: int) -> None:
+        """Read the save again, this time after the full stability wait."""
+        self._early_request_id = None
+        self._settle_request_id = request_id
+        self._force_t2 = self._reading_forced
+        self._set_stage_locked("waiting_for_stable_save", "waiting for file stability")
+        self._wakeup.set()
+
     def _wait_for_stable_save(self, save_path: Path, request_id: int) -> bool | str:
-        """Wait until save file is stable and readable as a zip/meta."""
+        """Wait until save file is complete, or stable and readable as a zip/meta."""
         stable_for = 0.0
         last_identity: tuple[int, int] | None = None
-        started = time.monotonic()
+        checked_identity: tuple[int, int] | None = None
+        may_read_early = request_id != self._settle_request_id
+        deadline = time.monotonic() + self._stable_max_wait_seconds
         missing_count = 0
 
-        while (time.monotonic() - started) < self._stable_max_wait_seconds:
+        while time.monotonic() < deadline:
             if self._stop_event.is_set():
                 return "stopped"
             with self._lock:
@@ -496,13 +537,23 @@ class IngestionManager:
                 time.sleep(0.2)
                 continue
 
-            current_identity = (stat.st_mtime_ns, stat.st_size)
+            current_identity = file_identity(stat)
+            settled = time.time() - stat.st_mtime >= _SETTLED_SAVE_AGE_SECONDS
+            # Look once per change.
+            if may_read_early and not settled and current_identity != checked_identity:
+                with contextlib.suppress(OSError):
+                    complete = self._is_complete_save(save_path)
+                    checked_identity = current_identity
+                    if complete and file_identity(save_path.stat()) == current_identity:
+                        self._early_request_id = request_id
+                        return True
             if last_identity is None:
                 last_identity = current_identity
                 # At startup the newest save is usually old. Only its meta has to be
                 # readable, which fails for an incomplete copy with an old time.
-                if time.time() - stat.st_mtime >= _SETTLED_SAVE_AGE_SECONDS:
+                if settled:
                     stable_for = self._stable_window_seconds
+                    deadline -= self._stable_window_seconds
                 else:
                     stable_for = 0.0
                     time.sleep(0.2)
@@ -549,6 +600,7 @@ class IngestionManager:
                 request_id = self._request_id
                 pending = self._status.pending_save_path
                 force_t2 = self._force_t2
+                self._reading_forced = force_t2
                 if not pending and force_t2:
                     fallback = self._last_requested_save_path or (
                         Path(self._status.current_save_path)
@@ -603,11 +655,14 @@ class IngestionManager:
                 self._set_stage_locked("parsing_t0", "reading meta")
 
             try:
+                read_stat = save_path.stat()
                 meta = self._read_meta_only(save_path)
-                mtime = save_path.stat().st_mtime
+                mtime = read_stat.st_mtime
             except Exception as e:
                 with self._lock:
-                    if request_id == self._request_id:
+                    if request_id == self._request_id == self._early_request_id:
+                        self._retry_settled_locked(request_id)
+                    elif request_id == self._request_id:
                         self._status.pending_save_path = None
                         self._status.pending_requested_at = None
                         self._status.pending_meta = {}
@@ -669,6 +724,14 @@ class IngestionManager:
                 if t2 is None:
                     continue
                 logger.info("[TIMING] T2 worker complete: %.1fms", (time.time() - t2_start) * 1000)
+            # A change after the save was loaded does not affect this result, and the game's
+            # next write is read by itself.
+            loaded_identity = t2.get("loaded_identity")
+            if loaded_identity is not None and loaded_identity != file_identity(read_stat):
+                with self._lock:
+                    if request_id == self._request_id:
+                        self._retry_settled_locked(request_id)
+                continue
 
             briefing_json = t2.get("briefing_json")
             t2_meta = t2.get("meta")
@@ -848,6 +911,9 @@ class IngestionManager:
                 return None
 
             if not result.get("ok"):
+                if request_id == self._early_request_id:
+                    self._retry_settled_locked(request_id)
+                    return None
                 err = result.get("error") or "unknown error"
                 self._status.pending_save_path = None
                 self._status.pending_requested_at = None

@@ -14,6 +14,7 @@ from stellaris_companion.rust_bridge import (
     extract_sections,
     iter_section_entries,
 )
+from stellaris_companion.save_loader import open_save
 
 from .colony_resolver import (
     ColonyResolution,
@@ -255,7 +256,7 @@ class SaveExtractorBase:
 
     def _load_meta(self) -> None:
         """Extract meta from the save file (cheap, used for Tier 0 status)."""
-        with zipfile.ZipFile(self.save_path, "r") as z:
+        with open_save(self.save_path) as save_file, zipfile.ZipFile(save_file) as z:
             info = z.getinfo("meta")
             if info.file_size > _MAX_META_BYTES:
                 raise ValueError(
@@ -271,7 +272,7 @@ class SaveExtractorBase:
 
     def _load_gamestate(self) -> None:
         """Extract the full gamestate from the save file (expensive)."""
-        with zipfile.ZipFile(self.save_path, "r") as z:
+        with open_save(self.save_path) as save_file, zipfile.ZipFile(save_file) as z:
             info = z.getinfo("gamestate")
             if info.file_size > _MAX_GAMESTATE_BYTES:
                 raise ValueError(
