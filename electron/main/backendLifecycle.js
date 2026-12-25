@@ -126,6 +126,46 @@ function createRestartSerializer({
   }
 }
 
+const MODEL_ENV_KEYS = ['STELLARIS_ADVISOR_MODEL', 'STELLARIS_MODEL_ROUTING_MODE']
+// Only read while the backend starts, and never a setting the player changed.
+const STARTUP_ENV_KEYS = ['STELLARIS_BACKEND_INSTANCE_NONCE', 'STELLARIS_LAST_SAVE_PATH']
+
+/** Whether a backend started with one environment only needs another model to match the other. */
+function differsOnlyInModel(runningEnv, nextEnv) {
+  const ignored = new Set([...MODEL_ENV_KEYS, ...STARTUP_ENV_KEYS])
+  return Object.keys({ ...runningEnv, ...nextEnv })
+    .every(key => ignored.has(key) || runningEnv[key] === nextEnv[key])
+}
+
+/**
+ * Apply saved settings to the backend one save at a time; the latest settings win.
+ * Restarts whenever applyInPlace resolves to false or fails.
+ */
+function createSettingsApplier({ applyInPlace, restart }) {
+  let latest = 0
+  let queue = Promise.resolve()
+
+  return function apply(settings, { forceRestart = false } = {}) {
+    const turn = ++latest
+    if (forceRestart) {
+      restart(settings)
+      return Promise.resolve()
+    }
+    queue = queue.then(async () => {
+      if (turn !== latest) return
+      let applied = false
+      try {
+        applied = await applyInPlace(settings)
+      } catch (error) {
+        console.warn('Restarting the backend to apply settings:', error?.message)
+      }
+      // A newer save carries these settings too and must not be undone.
+      if (!applied && turn === latest) restart(settings)
+    })
+    return queue
+  }
+}
+
 function parseBackendReadyLine(line) {
   if (typeof line !== 'string') return null
   const prefix = 'STELLARIS_BACKEND_READY '
@@ -353,6 +393,8 @@ module.exports = {
   createBackendReadyWatcher,
   createCrashRecoveryScheduler,
   createRestartSerializer,
+  createSettingsApplier,
+  differsOnlyInModel,
   parseBackendReadyLine,
   terminateChildProcess,
   validateBackendHealthResponse,
