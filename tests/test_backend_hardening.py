@@ -2469,6 +2469,49 @@ def test_reading_embassies_from_relation_flags_does_not_sign_treaties_on_upgrade
     assert not [e for e in events if e.event_type in {"treaty_signed", "treaty_ended"}]
 
 
+def test_empires_only_a_newer_reader_sees_are_not_new_contacts_on_upgrade():
+    """Contact read from ties and wars is a new reading, not a first contact."""
+
+    def snapshot(reading: int, *, allies: list, rivals: list, known: list) -> dict:
+        diplomacy = {
+            "player_id": 0,
+            "allies": allies,
+            "rivals": rivals,
+            "treaties": {},
+            "treaty_reading": reading,
+            "empire_names": {str(cid): f"Empire {cid}" for cid in known},
+            "known_empire_ids": known,
+        }
+        return {"meta": {"date": "2300.01.01"}, "history": {"diplomacy": diplomacy}}
+
+    def changes(prev_reading: int) -> list[tuple[str, int]]:
+        events = compute_events(
+            prev=snapshot(prev_reading, allies=[1], rivals=[2], known=[1, 2, 3]),
+            # 3 was already known; 4, 5 and 6 are visible for the first time.
+            curr=snapshot(
+                TREATY_READING_VERSION, allies=[4], rivals=[3, 5], known=[1, 2, 3, 4, 5, 6]
+            ),
+            from_snapshot_id=1,
+            to_snapshot_id=2,
+        )
+        return [(e.event_type, e.data["country_id"]) for e in events]
+
+    # Changes with empires both readers know are still recorded.
+    known_changes = [("alliance_ended", 1), ("rivalry_declared", 3), ("rivalry_ended", 2)]
+    assert changes(TREATY_READING_VERSION - 1) == known_changes
+    # Snapshots from the same reader are compared in full.
+    assert sorted(changes(TREATY_READING_VERSION)) == sorted(
+        [
+            *known_changes,
+            ("alliance_formed", 4),
+            ("rivalry_declared", 5),
+            ("first_contact", 4),
+            ("first_contact", 5),
+            ("first_contact", 6),
+        ]
+    )
+
+
 def test_uncontacted_border_empires_stay_in_geography_signals_and_events():
     """Border empires are shown before contact, under the extractor's placeholder name."""
     from backend.core.signals import _extract_geography_signals

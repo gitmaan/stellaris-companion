@@ -23,13 +23,34 @@ from .colony_resolver import (
 from .fleet_classification import classify_owned_fleet
 from .name_resolution import ResolvedName
 from .name_resolution import resolve_name as _resolve_name
-from .save_values import block, ethics_of, is_yes, repeated
+from .save_values import block, ethics_of, is_yes, one, repeated
 
 logger = logging.getLogger(__name__)
 
 _UNSET = object()
 _MAX_META_BYTES = 4 * 1024 * 1024  # 4 MiB guard against spoofed/zip-bomb meta entries
 _MAX_GAMESTATE_BYTES = 512 * 1024 * 1024  # 512 MiB guard for raw text fallback
+
+# Ties that only exist between empires that have met. Closed borders are left
+# out: an empire can close them to everyone.
+_DIPLOMATIC_TIE_KEYS = (
+    "alliance",
+    "defensive_pact",
+    "non_aggression_pact",
+    "commercial_pact",
+    "migration_access",
+    "research_agreement",
+    "embassy",
+    "is_rival",
+)
+
+
+def _has_diplomatic_tie(relation: dict) -> bool:
+    """Whether a relation entry records a treaty, embassy, rivalry or truce."""
+    truce = str(one(relation.get("truce")) or "")
+    return any(is_yes(relation.get(key)) for key in _DIPLOMATIC_TIE_KEYS) or (
+        truce.isdigit() and truce != "4294967295"
+    )
 
 
 class SaveExtractorBase:
@@ -631,13 +652,16 @@ class SaveExtractorBase:
         return {fid: cache[fid] for fid in requested if fid in cache}
 
     def _get_contacted_country_ids(self) -> set[int] | None:
-        """Return country IDs with established communications, or None if untracked.
+        """Return country IDs the player has met, or None if untracked.
 
         Real Stellaris saves record ``communications=yes`` on contacted entries
         and include visibility fields (``intel_manager``, ``surveyed``,
         ``visited_objects``, ``first_contact``). Minimal synthetic saves that omit
         all contact-tracking fields return ``None`` so legacy fixtures keep working
         without false negatives.
+
+        A treaty, rivalry or truce with the player, or a war against them, also
+        counts as contact, whether or not the entry records communications.
         """
         cached = getattr(self, "_contacted_country_ids_cache", _UNSET)
         if cached is not _UNSET:
@@ -662,7 +686,7 @@ class SaveExtractorBase:
                     continue
                 if "communications" in rel:
                     has_tracking = True
-                if is_yes(rel.get("communications")):
+                if is_yes(rel.get("communications")) or _has_diplomatic_tie(rel):
                     with contextlib.suppress(KeyError, TypeError, ValueError):
                         contacted.add(int(rel["country"]))
 
@@ -679,14 +703,35 @@ class SaveExtractorBase:
                     continue
                 if "communications" in rel:
                     has_tracking = True
-                if is_yes(rel.get("communications")):
+                if is_yes(rel.get("communications")) or _has_diplomatic_tie(rel):
                     with contextlib.suppress(TypeError, ValueError):
                         contacted.add(int(cid))
                 break
 
+        if has_tracking:
+            contacted |= self._get_war_opponent_ids(player_id_str)
         result = contacted if has_tracking else None
         self._contacted_country_ids_cache = result
         return result
+
+    def _get_war_opponent_ids(self, player_id: str) -> set[int]:
+        """Return the countries on the other side of the player's active wars."""
+        opponents: set[int] = set()
+        for _, war in self._iter_section_if_session("war"):
+            if not isinstance(war, dict):
+                continue
+            sides = [
+                {
+                    str(one(member.get("country")))
+                    for member in repeated(war.get(side))
+                    if isinstance(member, dict)
+                }
+                for side in ("attackers", "defenders")
+            ]
+            for ours, theirs in (sides, reversed(sides)):
+                if player_id in ours:
+                    opponents.update(int(cid) for cid in theirs if cid.isdigit())
+        return opponents
 
     def _get_player_surveyed_planets(self) -> set[str]:
         """Return planet IDs surveyed by the player empire."""
