@@ -313,11 +313,25 @@ export interface CampaignTimelinePoint {
   trade_net: number | null
 }
 
+/** A word the catalogs may translate, with the name to show when they do not. */
+export interface EventTerm {
+  term: string
+  id: string
+  name: string
+}
+
+/** An event line as a message in the `events` catalog; null when only its summary is known. */
+export interface EventDisplay {
+  key: string
+  params: Record<string, string | number | EventTerm>
+}
+
 export interface CampaignMilestone {
   id: number
   game_date: string
   event_type: string
   summary: string
+  display?: EventDisplay | null
 }
 
 export interface CampaignTimelineResponse {
@@ -376,6 +390,7 @@ export interface ChapterSourceEvent {
   game_date: string | null
   event_type: string | null
   summary: string
+  display?: EventDisplay | null
 }
 
 export interface ChapterSourceEventsResponse {

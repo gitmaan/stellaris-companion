@@ -516,6 +516,10 @@ function ChroniclePage({
           }))
           setErrorNeedsSettings(isProviderError(chronicleResult.errorCode))
           setUsageLimited(chronicleResult.errorCode === 'CHATGPT_LIMIT')
+          // Chapters finished before the failure are saved under a new revision.
+          const kept = (await backend.cachedChronicle(selectedSaveId)).data
+          if (!isMountedRef.current || token !== chronicleRequestTokenRef.current) return
+          if (kept?.cached && kept.chapters.length > 0) setChronicle(kept)
         }
       } else if (chronicleResult.data) {
         if (!passive && !chapterOnly) readerCaughtUpRef.current = true
@@ -1056,10 +1060,13 @@ function ChroniclePage({
     const el = document.getElementById(targetId)
     if (el) {
       isScrollingToRef.current = true
-      el.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' })
-      // Re-enable scroll spy after the smooth scroll completes
+      // Animating past whole chapters only delays reading the chosen one.
+      const far = Math.abs(el.getBoundingClientRect().top) > 2 * window.innerHeight
+      el.scrollIntoView({ behavior: reduceMotion || far ? 'auto' : 'smooth', block: 'start' })
+      // Re-enable scroll spy after the scroll completes. An instant one still reports its
+      // scroll event in the next frame, which would select the chapter above a short last one.
       clearTimeout(scrollSpyTimer.current)
-      scrollSpyTimer.current = setTimeout(() => { isScrollingToRef.current = false }, reduceMotion ? 0 : 800)
+      scrollSpyTimer.current = setTimeout(() => { isScrollingToRef.current = false }, reduceMotion ? 0 : far ? 100 : 800)
     }
   }, [regeneratingChapter, reduceMotion])
 
@@ -1445,10 +1452,10 @@ function ChroniclePage({
                 onLoadChapterEvents={handleLoadChapterEvents}
                 onRefreshEra={selectedPlaythrough?.is_current && chronicleConfigured && !chronicle.story_reset_required
                   ? handleRefresh : undefined}
-                onAskEvent={selectedPlaythrough?.is_current && onPrepareEvent ? event => onPrepareEvent({
+                onAskEvent={selectedPlaythrough?.is_current && onPrepareEvent ? (event, line) => onPrepareEvent({
                   empire: empireName,
                   event: { ...event, language: chronicleLanguage },
-                  text: t('chronicle.content.eventPrompt', { date: event.game_date, event: event.summary }),
+                  text: t('chronicle.content.eventPrompt', { date: event.game_date, event: line }),
                 }) : undefined}
                 empireName={empireName}
                 chapters={chronicle.chapters}

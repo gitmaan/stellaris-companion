@@ -60,16 +60,24 @@ def test_actual_trade_request_retains_foundation_and_coverage(monkeypatch, provi
         assert "Verified mechanics for Cetus v4.3.5" in prompt
 
 
-@pytest.mark.parametrize("version", ["4.5.0", "4.5.2", "4.6.0", "unknown", "3.14.0"])
+@pytest.mark.parametrize("version", ["unknown", "3.14.0", "4.7.0"])
 def test_trade_foundation_does_not_cross_unsupported_or_breaking_boundaries(version):
     for topics in (None, "trade and market purchases"):
         prompt = build_game_knowledge_prompt(version, purpose="advisor", topics=topics)
         assert "Trade is the Galactic Market currency" not in prompt
         assert "Trade Routes are removed" not in prompt
+
+
+@pytest.mark.parametrize("version", ["4.5.0", "4.5.2", "4.6.0", "4.6.2"])
+def test_breaking_line_has_its_own_trade_foundation_and_stays_partial(version):
+    for topics in (None, "What should I prioritize next?", "Was soll ich als Nächstes tun?"):
+        prompt = build_game_knowledge_prompt(version, purpose="advisor", topics=topics)
+        assert "Trade is the Galactic Market currency" in prompt
+        assert "Trade Routes do not exist" in prompt
+        assert "Trade Routes are removed" not in prompt
     knowledge = load_game_knowledge(version)
-    if version.startswith("4.5"):
-        assert knowledge.status == "partial"
-        assert knowledge.notes_only
+    assert knowledge.status == "partial"
+    assert knowledge.notes_only
 
 
 def test_chronicle_topic_selection_retains_older_trade_foundation():

@@ -43,6 +43,8 @@ const {
   createBackendReadyWatcher,
   createCrashRecoveryScheduler,
   createRestartSerializer,
+  createSettingsApplier,
+  differsOnlyInModel,
   terminateChildProcess,
   validateBackendHealthResponse,
 } = require('./main/backendLifecycle')
@@ -298,6 +300,8 @@ let authToken = null
 let backendPort = E2E_SKIP_BACKEND_AUTOSTART ? DEFAULT_BACKEND_PORT : null
 let backendInstanceNonce = null
 let backendReadyPromise = null
+// The settings the running backend uses, as environment variables.
+let backendEnv = null
 let isQuitting = false
 let isQuittingForUpdate = false
 let tray = null
@@ -479,6 +483,7 @@ function startPythonBackend(settings) {
   const spawnPort = HAS_EXPLICIT_BACKEND_PORT ? DEFAULT_BACKEND_PORT : 0
   backendPort = null
   const env = buildBackendEnv(settings, { instanceNonce: nonce })
+  backendEnv = { ...env }
 
   let args = []
   if (app.isPackaged) {
@@ -2113,19 +2118,50 @@ ipcMain.handle('get-backend-log-tail', async (event, { maxBytes } = {}) => {
 
 const openRouterOAuth = createOpenRouterOAuth({ openExternal: url => shell.openExternal(url) })
 app.on('before-quit', () => openRouterOAuth.cancel())
+// Resolves to false when the running backend cannot take these settings.
+async function applyModelInPlace(settings) {
+  const child = pythonProcess
+  if (!child || !backendPort || backendRestartSerializer.isInFlight()) return false
+  // ChatGPT accounts live in this process, so a changed account does not show in the environment.
+  if (normalizeAdvisorProvider(settings.advisorProvider) === 'chatgpt') return false
+  const env = buildBackendEnv(settings)
+  if (!differsOnlyInModel(backendEnv, env)) return false
+  await callBackendApiOrThrow('/api/advisor-model', {
+    method: 'POST',
+    timeoutMs: 3000,
+    body: JSON.stringify({
+      model: env.STELLARIS_ADVISOR_MODEL || '',
+      model_routing_mode: env.STELLARIS_MODEL_ROUTING_MODE,
+    }),
+  })
+  if (pythonProcess !== child) return false
+  backendEnv = env
+  startHealthCheck()
+  return true
+}
+
+const applyBackendSettings = createSettingsApplier({
+  applyInPlace: applyModelInPlace,
+  // Restart in the background: the settings are already persisted, and a cold
+  // backend start can take up to HEALTH_CHECK_TIMEOUT on slow or AV-scanned
+  // machines. Progress and failures reach the renderer through the usual
+  // backend-status / health-check updates; the serializer keeps the latest settings.
+  restart: (settings) => {
+    restartPythonBackend(settings).catch((error) => {
+      console.error('Failed to restart Python backend after saving settings:', error)
+      retryAfterFailedRestart()
+    })
+  },
+})
+
 async function applySavedSettings(fullSettings, changedSettings = {}) {
   const backendRelevantSettingsChanged = changesBackendConfiguration(changedSettings)
   if (backendRelevantSettingsChanged) backendConfigured = true
   if (changedSettings.language !== undefined) updateTrayMenu()
   if (backendRelevantSettingsChanged && !E2E_SKIP_BACKEND_AUTOSTART) {
-    // Restart in the background: the settings are already persisted, and a cold
-    // backend start can take up to HEALTH_CHECK_TIMEOUT on slow or AV-scanned
-    // machines. Progress and failures reach the renderer through the usual
-    // backend-status / health-check updates; the serializer keeps the latest settings.
-    restartPythonBackend(fullSettings).catch((error) => {
-      console.error('Failed to restart Python backend after saving settings:', error)
-      retryAfterFailedRestart()
-    })
+    // Choosing a save folder, even the same one, looks for saves again.
+    const forceRestart = changedSettings.saveDir !== undefined || changedSettings.savePath !== undefined
+    await applyBackendSettings(fullSettings, { forceRestart })
   }
 }
 

@@ -528,6 +528,204 @@ def test_truncated_refresh_never_replaces_a_complete_chronicle(campaign):
     assert db.get_cached_chronicle_for_save(SAVE) == before
 
 
+class ScriptedProvider:
+    """Record each provider call and run an optional hook before answering it."""
+
+    def __init__(self, before=None):
+        self.calls = []
+        self.prompts = []
+        self.before = before or (lambda number: None)
+
+    def generate(self, *, user_prompt, response_schema, **kwargs):
+        self.calls.append(response_schema.__name__)
+        self.prompts.append(user_prompt)
+        self.before(len(self.calls))
+        return fake_structured(contents=user_prompt, response_schema=response_schema)[1]
+
+
+def fail_on(position):
+    def before(number):
+        if number == position:
+            raise AdvisorProviderError("Try later", code="PROVIDER_UNAVAILABLE", status_code=503)
+
+    return before
+
+
+def add_two_due_chapters(db, session):
+    for date in ("2205.01.01", "2220.01.01", "2235.01.01", "2239.01.01"):
+        event(db, session, snapshot(db, session, date), date, f"Development of {date}")
+
+
+def stored_archive(db):
+    """Return the stored archive without values that differ between any two runs."""
+
+    def stable(value):
+        if isinstance(value, dict):
+            volatile = {"revision_id", "generated_at", "content_generated_at"}
+            return {k: stable(v) for k, v in value.items() if k not in volatile}
+        return [stable(v) for v in value] if isinstance(value, list) else value
+
+    row = db.get_cached_chronicle_for_save(SAVE)
+    if not row:
+        return None
+    return stable(json.loads(row["chapters_json"])), row["chronicle_text"], row["event_count"]
+
+
+ALL_CALLS = ["ChapterOutput", "ChapterOutput", "CurrentEraOutput"]
+
+
+@pytest.mark.parametrize("position", [1, 2, 3])
+def test_provider_failure_keeps_finished_chapters_and_retry_continues(campaign, tmp_path, position):
+    db, session, _, _ = campaign
+    add_two_due_chapters(db, session)
+    untouched = GameDatabase(tmp_path / "untouched.db")
+    db._conn.backup(untouched._conn)
+    complete = ScriptedProvider()
+    expected = ChronicleGenerator(untouched, provider_generator=complete).generate_chronicle(
+        session
+    )
+    assert complete.calls == ALL_CALLS
+
+    failing = ScriptedProvider(fail_on(position))
+    with pytest.raises(AdvisorProviderError) as failure:
+        ChronicleGenerator(db, provider_generator=failing).generate_chronicle(session)
+    assert failure.value.status_code == 503
+    kept = cached_chronicle_response(db.get_cached_chronicle_for_save(SAVE))
+    assert [chapter["number"] for chapter in kept["chapters"]] == list(range(1, position))
+    assert kept["current_era"] is None
+    if kept["chapters"]:
+        assert kept["coverage_date"] == kept["chapters"][-1]["end_date"]
+
+    retry = ScriptedProvider()
+    result = ChronicleGenerator(db, provider_generator=retry).generate_chronicle(session)
+    assert retry.prompts == complete.prompts[position - 1 :]
+    assert result.keys() == expected.keys()
+    assert (result["pending_chapters"], result["message"]) == (0, None)
+    assert stored_archive(db) == stored_archive(untouched)
+    untouched.close()
+
+
+@pytest.mark.parametrize("chapter_only", [False, True])
+def test_failure_after_a_reset_keeps_the_undo(campaign, chapter_only):
+    db, session, _, _ = campaign
+    add_two_due_chapters(db, session)
+    ChronicleGenerator(db, provider_generator=ScriptedProvider()).generate_chronicle(session)
+    before = stored_archive(db)
+
+    def reset():
+        db.reset_chronicle(SAVE)
+        db.set_chronicle_sync_state(
+            save_id=SAVE,
+            pending_chapters=0,
+            interval_seconds=60,
+            updated_at="2000-01-01T00:00:00+00:00",
+            next_allowed_at="2000-01-01T00:01:00+00:00",
+        )
+
+    reset()
+    with pytest.raises(AdvisorProviderError):
+        ChronicleGenerator(db, provider_generator=ScriptedProvider(fail_on(2))).generate_chronicle(
+            session, chapter_only=chapter_only
+        )
+    assert db.undo_chronicle_reset(SAVE)
+    assert stored_archive(db) == before
+
+    # Chapters are still stored when nothing fails, also without a new current era.
+    reset()
+    result = ChronicleGenerator(db, provider_generator=ScriptedProvider()).generate_chronicle(
+        session, chapter_only=chapter_only
+    )
+    assert [chapter["number"] for chapter in result["chapters"]] == [1, 2]
+    assert stored_archive(db)[0]["chapters"] == before[0]["chapters"]
+
+
+def test_dropped_connection_in_background_run_keeps_finished_chapter_and_old_era(campaign):
+    db, session, _, _ = campaign
+    era = ChronicleGenerator(db, provider_generator=ScriptedProvider()).generate_chronicle(session)
+    add_two_due_chapters(db, session)
+    db.set_chronicle_sync_state(
+        save_id=SAVE,
+        pending_chapters=0,
+        interval_seconds=60,
+        updated_at="2000-01-01T00:00:00+00:00",
+        next_allowed_at="2000-01-01T00:01:00+00:00",
+    )
+    chapter = json.dumps(
+        {
+            "title": "First",
+            "epigraph": "",
+            "summary": "Recorded.",
+            "sections": [{"type": "prose", "text": "Kept prose."}],
+        }
+    )
+    requests = []
+
+    def handle(request):
+        requests.append(request)
+        if len(requests) > 1:
+            raise httpx.RemoteProtocolError("Server disconnected", request=request)
+        return httpx.Response(
+            200, json={"choices": [{"message": {"content": chapter}, "finish_reason": "stop"}]}
+        )
+
+    provider = OpenAICompatibleAdvisorGenerator(
+        config=AdvisorProviderConfig(
+            provider="custom", model="test", base_url="http://127.0.0.1:1234/v1"
+        ),
+        client=httpx.Client(transport=httpx.MockTransport(handle)),
+    )
+    with pytest.raises(AdvisorProviderError):
+        ChronicleGenerator(db, provider_generator=provider).generate_chronicle(
+            session, chapter_only=True
+        )
+    kept = cached_chronicle_response(db.get_cached_chronicle_for_save(SAVE))
+    assert [item["narrative"] for item in kept["chapters"]] == ["Kept prose."]
+    assert kept["current_era"] == era["current_era"]
+
+    retry = ScriptedProvider()
+    result = ChronicleGenerator(db, provider_generator=retry).generate_chronicle(
+        session, chapter_only=True
+    )
+    assert retry.calls == ["ChapterOutput"]
+    assert [item["number"] for item in result["chapters"]] == [1, 2]
+
+
+@pytest.mark.parametrize("operation", ["edit", "reset", "trash"])
+def test_change_between_chapters_wins_over_the_rest_of_the_request(campaign, operation):
+    db, session, _, _ = campaign
+    add_two_due_chapters(db, session)
+
+    def change(number):
+        if number != 2:
+            return
+        current = cached_chronicle_response(db.get_cached_chronicle_for_save(SAVE))
+        if operation == "edit":
+            db.edit_chronicle_chapter(
+                save_id=SAVE,
+                chapter_number=1,
+                language="en",
+                expected_revision=current["chronicle_revision"],
+                narrative="My wording.",
+            )
+        elif operation == "reset":
+            db.reset_chronicle(SAVE)
+        else:
+            db.trash_playthrough(SAVE)
+
+    provider = ScriptedProvider(change)
+    with pytest.raises(ChronicleConflict):
+        ChronicleGenerator(db, provider_generator=provider).generate_chronicle(session)
+    assert provider.calls == ALL_CALLS[:2]
+    kept = cached_chronicle_response(db.get_cached_chronicle_for_save(SAVE))["chapters"]
+    if operation == "edit":
+        assert [chapter["narrative"] for chapter in kept] == ["My wording."]
+        assert kept[0]["manual_edit_locked"] and kept[0]["can_undo"]
+    elif operation == "reset":
+        assert kept == []
+    else:
+        assert len(kept) == 1
+
+
 def test_generation_captures_exact_source_before_late_ingestion(campaign, monkeypatch):
     db, session, _, latest = campaign
     generator = ChronicleGenerator(db)
