@@ -203,6 +203,11 @@ def test_an_agreement_in_force_is_still_reported(briefing_of):
     assert "unaccepted" not in subjects
 
 
+def subject_changes(before: dict, after: dict) -> list[str]:
+    events = compute_events(prev=before, curr=after, from_snapshot_id=1, to_snapshot_id=2)
+    return [event.event_type for event in events if "subject" in event.event_type]
+
+
 def test_correcting_an_old_snapshot_is_not_an_event(briefing_of):
     current = build_event_state_from_briefing(briefing_of({**galaxy(), **demand("demanded")}))
     earlier = json.loads(json.dumps(current))
@@ -214,14 +219,48 @@ def test_correcting_an_old_snapshot_is_not_an_event(briefing_of):
         "empire_names": {"1": "Watched Union"},
     }
 
-    def changes(before: dict, after: dict) -> list[str]:
-        events = compute_events(prev=before, curr=after, from_snapshot_id=1, to_snapshot_id=2)
-        return [event.event_type for event in events if "subject" in event.event_type]
-
-    assert changes(earlier, current) == []
+    assert subject_changes(earlier, current) == []
     # A real end of an agreement leaves no demand behind.
     del current["history"]["subjects"]["unaccepted"]
-    assert changes(earlier, current) == ["freed_from_subject"]
+    assert subject_changes(earlier, current) == ["freed_from_subject"]
+
+
+def vassal_with_an_old_demand() -> dict:
+    """1 is the player's vassal, and the save still holds a demand 1 never accepted."""
+    sections = demand("demanded", owner="0", target="1")
+    in_force = demand("active", owner="0", target="1")["agreements"]["agreements"]["0"]
+    sections["agreements"]["agreements"]["1"] = in_force
+    return sections
+
+
+def test_a_vassal_with_an_old_demand_is_new_only_once(briefing_of):
+    without = build_event_state_from_briefing(briefing_of(galaxy()))
+    current = build_event_state_from_briefing(
+        briefing_of({**galaxy(), **vassal_with_an_old_demand()})
+    )
+    subjects = current["history"]["subjects"]
+    assert (subjects["as_overlord"], subjects["unaccepted"]) == ([1], [0, 1])
+
+    assert subject_changes(without, current) == ["subject_gained"]
+    assert subject_changes(current, current) == []
+    # 1.3.0 did not list the demand, but the vassal was already one.
+    earlier = json.loads(json.dumps(current))
+    del earlier["history"]["subjects"]["unaccepted"]
+    assert subject_changes(earlier, current) == []
+
+
+def test_losing_a_vassal_with_an_old_demand_is_an_event(briefing_of):
+    vassal = build_event_state_from_briefing(
+        briefing_of({**galaxy(), **vassal_with_an_old_demand()})
+    )
+    # The agreement ended; the demand stays in the save.
+    lost = build_event_state_from_briefing(
+        briefing_of({**galaxy(), **demand("demanded", owner="0", target="1")})
+    )
+    subjects = lost["history"]["subjects"]
+    assert (subjects["as_overlord"], subjects["unaccepted"]) == ([], [0, 1])
+
+    assert subject_changes(vassal, lost) == ["subject_lost"]
 
 
 def test_mcp_answers_name_every_empire_before_creatures(monkeypatch, tmp_path):

@@ -1065,8 +1065,10 @@ def compute_events(
     prev_our_subjects, prev_our_overlords = get_subject_sets(prev)
     curr_our_subjects, curr_our_overlords = get_subject_sets(curr)
     # An older snapshot counted a demand nobody accepted as an agreement. Nothing ended
-    # when a newer one leaves it out.
-    never_agreed = get_unaccepted_subject_ids(curr)
+    # when a newer one leaves it out. A snapshot that lists the demand already left it out,
+    # and an agreement in force counts whatever old demand the save holds beside it.
+    never_agreed = get_unaccepted_subject_ids(curr) - get_unaccepted_subject_ids(prev)
+    never_agreed -= curr_our_subjects | curr_our_overlords
     prev_our_subjects -= never_agreed
     prev_our_overlords -= never_agreed
 
