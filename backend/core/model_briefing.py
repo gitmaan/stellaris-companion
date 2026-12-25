@@ -278,6 +278,22 @@ def build_model_briefing(briefing: dict[str, Any]) -> dict[str, Any]:
                 "opinion is not recorded. rivals_player and closed_borders_to_player are stances "
                 "that empire took against the player."
             ),
+            "known_empires": (
+                "diplomacy.known_empires has one entry for each ordinary empire the player has "
+                "met, with only what their intel on it shows in the game. Use it to compare "
+                "fleets and to say who likes or hates whom: rivals, dislikes, disliked_by and "
+                "liked_by are about the other empires, strongest first, and leave out the "
+                "player. From 30 intel, fleet compares its military power with the player's; from "
+                "90, military_power and times_our_military_power give it exactly. An empire's opinions of others need 50 intel "
+                "on that empire. When a fact is missing, say the player's intel is too low to "
+                "tell, not that the save does not record it."
+            ),
+            "subject_agreements": (
+                "Only subjects.as_overlord and subjects.as_subject are agreements in force. "
+                "subjects.unaccepted holds demands that never took effect. The save can keep them "
+                "for decades, so check years_ago: an old one is history. Do not present it as a "
+                "current demand, a threat or a sign of how that empire sees the player today."
+            ),
         },
         "threats": {
             "instruction": (

@@ -2257,6 +2257,8 @@ def _compact_briefing_section(section: str, value: Any, **limits: Any) -> Any:
         return deepcopy(value)
     if section == "ideology":
         value = _flat_ideology(value)
+    if section == "diplomacy":
+        value = _flat_diplomacy(value)
     return _compact_value(value, section=section, **limits)
 
 
@@ -2279,6 +2281,35 @@ def _flat_ideology(value: Any) -> Any:
             colony, empire = target.get("colony"), target.get("empire")
             ship["target"] = f"{colony} ({empire})" if colony and empire else colony or empire
     return ideology
+
+
+def _flat_diplomacy(value: Any) -> Any:
+    """Put empires first in the relations, and write opinions between empires as text.
+
+    Relations come in the save's order, where creatures and enclaves can fill the part of
+    the list that is kept.
+    """
+    if not isinstance(value, dict):
+        return value
+    diplomacy = deepcopy(value)
+    relations = diplomacy.get("relations")
+    if isinstance(relations, list):
+        importance = {"default": 0, "awakened_fallen_empire": 1, "fallen_empire": 2}
+        relations.sort(
+            key=lambda relation: importance.get(
+                str(relation.get("country_type")) if isinstance(relation, dict) else "", 3
+            )
+        )
+    empires = diplomacy.get("known_empires")
+    for empire in empires.values() if isinstance(empires, dict) else []:
+        if not isinstance(empire, dict):
+            continue
+        for key, item in empire.items():
+            if isinstance(item, dict):
+                empire[key] = ", ".join(f"{name} ({opinion})" for name, opinion in item.items())
+            elif isinstance(item, list):
+                empire[key] = ", ".join(str(name) for name in item)
+    return diplomacy
 
 
 def _tenet_text(tenet: dict[str, Any]) -> str:

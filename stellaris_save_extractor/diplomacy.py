@@ -8,7 +8,15 @@ from stellaris_companion.rust_bridge import ParserError, _get_active_session
 
 from .game_vocabulary import WAR_IN_HEAVEN_FLAG
 from .geography import UNKNOWN_EMPIRE_NAME
-from .save_values import block, ethics_of, is_yes, one, repeated, text
+from .save_values import (
+    agreement_in_force,
+    block,
+    ethics_of,
+    is_yes,
+    one,
+    repeated,
+    text,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +32,18 @@ _TREATY_KEYS = (
     ("closed_borders", "closed_borders"),
     ("rival", "is_rival"),
 )
+
+# The intel score at which the game shows each fact about another empire. Its files
+# common/intel_levels and common/intel_categories (4.6.2) turn a score into a level for
+# each category, and a level into what is shown.
+INTEL_RIVALRIES = 20  # diplomacy 1: rivalries
+INTEL_FLEET_COMPARISON = 30  # military 1: relative_fleet
+INTEL_OPINIONS = 50  # diplomacy 2: opinion_breakdown
+INTEL_ALL_FLEETS = 90  # military 3: intel_military_fleets
+# RELATIVE_POWER_SUPERIOR and RELATIVE_POWER_OVERWHELMING in the game's defines.
+_SUPERIOR = 1.5
+_OVERWHELMING = 2.5
+_OPINIONS_LISTED = 3
 
 # Country types that count as diplomatic "empires" for the known-empires tally.
 # Everything else in a relations_manager (enclaves, marauders, drones/space fauna,
@@ -104,6 +124,35 @@ def _format_resolution_name(type_key: str) -> str:
 
     # Fallback: just titlecase the whole thing
     return key.replace("_", " ").title()
+
+
+def _number(value: object) -> float | None:
+    try:
+        return float(one(value))  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+
+
+def _years_between(earlier: str | None, later: str | None) -> int | None:
+    """Whole years from one save date ("2305.08.11") to another."""
+    try:
+        start = [int(part) for part in str(earlier).split(".")]
+        end = [int(part) for part in str(later).split(".")]
+    except ValueError:
+        return None
+    return end[0] - start[0] - (end[1:] < start[1:])
+
+
+def _fleet_comparison(ratio: float) -> str:
+    if ratio >= _OVERWHELMING:
+        return "much stronger than ours"
+    if ratio >= _SUPERIOR:
+        return "stronger than ours"
+    if ratio <= 1 / _OVERWHELMING:
+        return "much weaker than ours"
+    if ratio <= 1 / _SUPERIOR:
+        return "weaker than ours"
+    return "equivalent to ours (neither is 1.5 times the other)"
 
 
 def opinion_summary(relations: list[dict]) -> dict[str, int]:
@@ -315,7 +364,99 @@ class DiplomacyMixin:
         # Summarize by opinion
         result["summary"] = opinion_summary(relations_found)
 
+        known_empires = self._known_empires(player_country, player_id, country_names)
+        if known_empires:
+            result["known_empires"] = known_empires
+
         return result
+
+    def _known_empires(
+        self, player_country: dict, player_id: int, country_names: dict[int, str]
+    ) -> dict[str, dict]:
+        """What the player's intel shows of each ordinary empire they have met.
+
+        Its fleet beside the player's, its rivals, and how it and the other met empires
+        see each other. ``relations`` only holds opinions that involve the player.
+        """
+        contacted = self._get_contacted_country_ids()
+        intel: dict[int, float] = {}
+        for pair in repeated(block(player_country.get("intel_manager")).get("intel")):
+            if isinstance(pair, list) and len(pair) == 2 and str(pair[0]).isdigit():
+                score = _number(block(pair[1]).get("intel"))
+                if score is not None:
+                    intel[int(pair[0])] = score
+        if not contacted or not intel:
+            return {}
+
+        empires = {}
+        for country_id in sorted(contacted - {player_id}):
+            country = self._get_countries_cached().get(str(country_id))
+            if isinstance(country, dict) and _is_diplomatic_empire(text(country.get("type"))):
+                empires[country_id] = country
+
+        def name_of(country_id: int) -> str:
+            return country_names.get(country_id, f"Empire {country_id}")
+
+        # Who thinks what of whom, and who rivals whom, as far as intel shows it.
+        opinions: list[tuple[int, int, int]] = []
+        rivals: dict[int, list[str]] = {}
+        opinions_of_player: dict[int, int] = {}
+        for holder, country in empires.items():
+            for relation in repeated(block(country.get("relations_manager")).get("relation")):
+                if not isinstance(relation, dict) or not text(relation.get("country")).isdigit():
+                    continue
+                target = int(text(relation.get("country")))
+                opinion = _number(relation.get("relation_current"))
+                if target == player_id and opinion is not None:
+                    opinions_of_player[holder] = int(opinion)
+                if target not in empires:
+                    continue
+                seen_from = max(intel.get(holder, 0), intel.get(target, 0))
+                if is_yes(relation.get("is_rival")) and seen_from >= INTEL_RIVALRIES:
+                    rivals.setdefault(holder, []).append(name_of(target))
+                if opinion and intel.get(holder, 0) >= INTEL_OPINIONS:
+                    opinions.append((int(opinion), holder, target))
+        opinions.sort()
+
+        def strongest(rows: list[tuple[int, int, int]], side: int) -> dict[str, int]:
+            return {name_of(row[side]): row[0] for row in rows[:_OPINIONS_LISTED]}
+
+        our_power = _number(player_country.get("military_power"))
+        found: dict[str, dict] = {}
+        for country_id, country in empires.items():
+            if text(country.get("type")) != "default":
+                continue  # fallen empires have a section of their own
+            score = intel.get(country_id, 0)
+            entry: dict = {"country_id": country_id, "intel": int(score)}
+            if country_id in opinions_of_player:
+                entry["opinion_of_player"] = opinions_of_player[country_id]
+            power = _number(country.get("military_power"))
+            if power is not None and our_power and score >= INTEL_ALL_FLEETS:
+                entry["military_power"] = round(power)
+                entry["times_our_military_power"] = round(power / our_power, 2)
+                capacity = _number(country.get("used_naval_capacity"))
+                if capacity is not None:
+                    entry["naval_capacity_used"] = int(capacity)
+            elif power is not None and our_power and score >= INTEL_FLEET_COMPARISON:
+                entry["fleet"] = _fleet_comparison(power / our_power)
+            if rivals.get(country_id):
+                entry["rivals"] = rivals[country_id]
+            own = [row for row in opinions if row[1] == country_id]
+            of_it = [row for row in opinions if row[2] == country_id]
+            entry.update(
+                {
+                    key: value
+                    for key, value in (
+                        ("dislikes", strongest([row for row in own if row[0] < 0], 2)),
+                        ("disliked_by", strongest([row for row in of_it if row[0] < 0], 1)),
+                        ("liked_by", strongest([row for row in of_it[::-1] if row[0] > 0], 1)),
+                    )
+                    if value
+                }
+            )
+            name = name_of(country_id)
+            found[name if name not in found else f"{name} ({country_id})"] = entry
+        return found
 
     def get_federation_details(self) -> dict:
         """Get details for the player's federation (if any).
@@ -708,6 +849,7 @@ class DiplomacyMixin:
             "player_id": self.get_player_empire_id(),
             "as_overlord": {"subjects": [], "count": 0},
             "as_subject": {"overlords": [], "count": 0},
+            "unaccepted": [],
             "count": 0,
         }
 
@@ -728,6 +870,8 @@ class DiplomacyMixin:
         country_names = self._get_country_names_map()
         overlord_entries: list[dict] = []
         subject_entries: list[dict] = []
+        unaccepted: list[dict] = []
+        today = self.get_metadata().get("date")
 
         def parse_terms_rust(term_data: dict) -> dict:
             """Parse term_data from parsed dict structure."""
@@ -861,6 +1005,10 @@ class DiplomacyMixin:
                 "terms": term_data,
             }
 
+            if player_id in (owner_id, target_id) and not agreement_in_force(adata):
+                entry["years_ago"] = _years_between(entry["date_changed"], today)
+                unaccepted.append(entry)
+                continue
             if owner_id == player_id:
                 overlord_entries.append(entry)
             if target_id == player_id:
@@ -875,6 +1023,8 @@ class DiplomacyMixin:
         result["as_subject"]["count"] = len(subject_entries)
         result["as_subject"]["overlords"] = subject_entries[: max(0, min(int(limit), 50))]
         result["count"] = result["as_overlord"]["count"] + result["as_subject"]["count"]
+        unaccepted.sort(key=lambda e: e["years_ago"] if e["years_ago"] is not None else 0)
+        result["unaccepted"] = unaccepted
 
         return result
 

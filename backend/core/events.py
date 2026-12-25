@@ -41,6 +41,7 @@ from backend.core.snapshot_reader import (
     get_system_count,
     get_tech_list,
     get_treaty_reading,
+    get_unaccepted_subject_ids,
     get_unread_signals,
     get_war_battle_locations,
     get_war_details_by_id,
@@ -1015,6 +1016,11 @@ def compute_events(
     # Subject/vassal changes - using snapshot_reader
     prev_our_subjects, prev_our_overlords = get_subject_sets(prev)
     curr_our_subjects, curr_our_overlords = get_subject_sets(curr)
+    # An older snapshot counted a demand nobody accepted as an agreement. Nothing ended
+    # when a newer one leaves it out.
+    never_agreed = get_unaccepted_subject_ids(curr)
+    prev_our_subjects -= never_agreed
+    prev_our_overlords -= never_agreed
 
     # Merge subject details from both snapshots for preset info
     subject_detail_map = get_subject_details(prev)

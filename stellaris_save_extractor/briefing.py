@@ -493,7 +493,7 @@ class BriefingMixin:
             raw = getter(limit=50)
         except Exception:
             return None
-        if not isinstance(raw, dict) or not raw.get("count"):
+        if not isinstance(raw, dict) or not (raw.get("count") or raw.get("unaccepted")):
             return None
 
         def _trim_agreement(item: dict) -> dict:
@@ -548,6 +548,30 @@ class BriefingMixin:
                     if isinstance(e, dict)
                 ],
             },
+            # Demands that never took effect. Their terms are left out: they do not apply.
+            **(
+                {
+                    "unaccepted": [
+                        {
+                            key: e.get(key)
+                            for key in (
+                                "owner_id",
+                                "owner_empire_name",
+                                "target_id",
+                                "target_empire_name",
+                                "preset",
+                                "active_status",
+                                "date_changed",
+                                "years_ago",
+                            )
+                        }
+                        for e in raw["unaccepted"][:5]
+                        if isinstance(e, dict)
+                    ]
+                }
+                if raw.get("unaccepted")
+                else {}
+            ),
         }
 
     def _compact_espionage_for_briefing(
