@@ -1,41 +1,68 @@
-function getSecretStorageStatus(safeStorage, platform = process.platform) {
+// Chromium encrypts with a fixed, public key when Linux has no usable keyring,
+// even if a keyring backend was selected, and marks that ciphertext "v10".
+// On macOS and Windows "v10" is the normal, protected format.
+const LINUX_UNPROTECTED_PREFIX = 'v10'
+
+async function getSecretStorageStatus(safeStorage, platform = process.platform) {
   let encryptionAvailable = false
   try {
-    encryptionAvailable = Boolean(safeStorage?.isEncryptionAvailable?.())
+    encryptionAvailable = Boolean(await safeStorage?.isAsyncEncryptionAvailable?.())
   } catch {
     encryptionAvailable = false
   }
+  if (platform !== 'linux') {
+    return { backend: null, encryptionAvailable, persistentEncryptionAvailable: encryptionAvailable }
+  }
 
   let backend = null
-  if (platform === 'linux' && typeof safeStorage?.getSelectedStorageBackend === 'function') {
+  try {
+    backend = safeStorage?.getSelectedStorageBackend?.() ?? null
+  } catch {
+    backend = null
+  }
+  let isProtected = encryptionAvailable && Boolean(backend) && !['basic_text', 'unknown'].includes(backend)
+  if (isProtected) {
     try {
-      backend = safeStorage.getSelectedStorageBackend()
+      const sample = await safeStorage.encryptStringAsync('sample')
+      isProtected = sample.subarray(0, 3).toString() !== LINUX_UNPROTECTED_PREFIX
     } catch {
-      backend = null
+      isProtected = false
     }
   }
-
-  const linuxBackendIsProtected = platform !== 'linux'
-    || Boolean(backend && !['basic_text', 'unknown'].includes(backend))
-
-  return {
-    backend,
-    encryptionAvailable,
-    persistentEncryptionAvailable: encryptionAvailable && linuxBackendIsProtected,
-  }
+  return { backend, encryptionAvailable, persistentEncryptionAvailable: isProtected }
 }
 
+function listStoredSecretKeys(store) {
+  const settings = store.store
+  return [
+    ...Object.keys(settings.secrets || {}).map(key => `secrets.${key}`),
+    ...Object.keys(settings).filter(key => /^(reportSave|saveDonation)Token-/.test(key)),
+  ]
+}
+
+/**
+ * Encryption is asynchronous, but secrets are read synchronously all over the
+ * main process. refresh() decrypts what is stored into memory, getSecret()
+ * reads that copy, and setSecret() updates it at once and encrypts to disk.
+ */
 function createSecretStorage({
   safeStorage,
   store,
+  listKeys = () => listStoredSecretKeys(store),
   platform = process.platform,
 }) {
+  // Values with no current ciphertext on disk: session-only or still being written.
   const sessionSecrets = new Map()
+  // Values read from disk, valid only while the stored ciphertext is unchanged.
+  const decryptedSecrets = new Map()
   const unreadableSecrets = new Set()
+  const latestWrite = new Map()
+  const pendingWrites = new Set()
   let persistenceFailed = false
+  let refreshing = null
+  let status = { backend: null, encryptionAvailable: false, persistentEncryptionAvailable: false }
 
   function getStatus() {
-    const status = getSecretStorageStatus(safeStorage, platform)
     return {
       ...status,
       persistentEncryptionAvailable: status.persistentEncryptionAvailable && !persistenceFailed,
@@ -43,61 +70,120 @@ function createSecretStorage({
     }
   }
 
-  function getSecret(key) {
-    if (sessionSecrets.has(key)) return sessionSecrets.get(key)
-
+  async function readStored(key) {
+    if (sessionSecrets.has(key)) return
     const stored = store.get(key)
-    if (!stored) return null
+    if (!stored) return
+    if (decryptedSecrets.get(key)?.stored === stored) return
 
-    const status = getStatus()
     let value
+    let shouldReEncrypt = false
+    let failed = false
     try {
       if (!status.encryptionAvailable) throw new Error('Credential storage unavailable')
-      value = safeStorage.decryptString(Buffer.from(stored, 'base64'))
-      unreadableSecrets.delete(key)
+      ;({ result: value, shouldReEncrypt } = await safeStorage.decryptStringAsync(Buffer.from(stored, 'base64')))
     } catch {
+      failed = true
+    }
+    // The secret was replaced or removed while it was being decrypted.
+    if (sessionSecrets.has(key) || store.get(key) !== stored) return
+    if (failed) {
       // A failed decrypt cannot distinguish ciphertext from old base64 plaintext.
       // Preserve the original so a temporarily unavailable keychain can recover.
       unreadableSecrets.add(key)
-      return null
+      return
     }
+    unreadableSecrets.delete(key)
     if (!status.persistentEncryptionAvailable) {
       if (value) sessionSecrets.set(key, value)
       store.delete(key)
+      return
     }
-    return value
+    decryptedSecrets.set(key, { stored, value })
+    if (shouldReEncrypt) await reEncrypt(key, stored, value)
   }
 
-  function setSecret(key, value) {
-    unreadableSecrets.delete(key)
-    if (!value) {
-      sessionSecrets.delete(key)
-      store.delete(key)
-      return { persisted: false }
-    }
-
-    if (!getStatus().persistentEncryptionAvailable) {
-      sessionSecrets.set(key, value)
-      store.delete(key)
-      return { persisted: false }
-    }
-
+  // Move a secret to the current OS key, keeping the readable original on failure.
+  async function reEncrypt(key, stored, value) {
     try {
-      const encrypted = safeStorage.encryptString(value).toString('base64')
+      const encrypted = (await safeStorage.encryptStringAsync(value)).toString('base64')
+      if (sessionSecrets.has(key) || store.get(key) !== stored) return
       store.set(key, encrypted)
+      decryptedSecrets.set(key, { stored: encrypted, value })
+    } catch { /* The next refresh after a restart tries again. */ }
+  }
+
+  async function refreshOnce() {
+    status = await getSecretStorageStatus(safeStorage, platform)
+    const keys = listKeys()
+    for (const key of unreadableSecrets) {
+      if (!store.get(key)) unreadableSecrets.delete(key)
+    }
+    for (const key of keys) await readStored(key)
+  }
+
+  function refresh() {
+    refreshing ||= refreshOnce().finally(() => { refreshing = null })
+    return refreshing
+  }
+
+  function getSecret(key) {
+    if (sessionSecrets.has(key)) return sessionSecrets.get(key)
+    const stored = store.get(key)
+    if (!stored) return null
+    const decrypted = decryptedSecrets.get(key)
+    return decrypted?.stored === stored ? decrypted.value : null
+  }
+
+  async function writeSecret(key, value, write) {
+    const superseded = () => latestWrite.get(key) !== write
+    try {
+      status = await getSecretStorageStatus(safeStorage, platform)
+      if (superseded()) return { persisted: false }
+      if (!getStatus().persistentEncryptionAvailable) {
+        store.delete(key)
+        return { persisted: false }
+      }
+      const encrypted = (await safeStorage.encryptStringAsync(value)).toString('base64')
+      if (superseded()) return { persisted: false }
+      store.set(key, encrypted)
+      decryptedSecrets.set(key, { stored: encrypted, value })
       sessionSecrets.delete(key)
       return { persisted: true }
     } catch {
+      if (superseded()) return { persisted: false }
       persistenceFailed = true
-      sessionSecrets.set(key, value)
       store.delete(key)
       return { persisted: false }
     }
   }
 
+  // Resolves once the secret is on disk, or is known to be session-only.
+  function setSecret(key, value) {
+    const write = Symbol(key)
+    latestWrite.set(key, write)
+    unreadableSecrets.delete(key)
+    decryptedSecrets.delete(key)
+    if (!value) {
+      sessionSecrets.delete(key)
+      store.delete(key)
+      return Promise.resolve({ persisted: false })
+    }
+    sessionSecrets.set(key, value)
+    const pending = writeSecret(key, value, write).finally(() => pendingWrites.delete(pending))
+    pendingWrites.add(pending)
+    return pending
+  }
+
+  async function flush() {
+    await Promise.allSettled([...pendingWrites])
+  }
+
   return {
+    flush,
     getSecret,
     getStatus,
+    refresh,
     setSecret,
   }
 }
@@ -105,4 +191,5 @@ function createSecretStorage({
 module.exports = {
   createSecretStorage,
   getSecretStorageStatus,
+  listStoredSecretKeys,
 }
