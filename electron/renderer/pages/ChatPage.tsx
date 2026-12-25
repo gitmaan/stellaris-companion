@@ -1388,17 +1388,16 @@ function ChatPage({
         <>
 
 
-          <div className="chat-transcript flex-1 min-h-0 flex flex-col overflow-hidden relative rounded-lg bg-black/20 backdrop-blur-sm border border-white/5 mb-3">
-             {/* Decorative lines for chat container */}
-             <div className="absolute top-0 left-0 w-4 h-4 border-t border-l border-white/10 pointer-events-none" />
-             <div className="absolute top-0 right-0 w-4 h-4 border-t border-r border-white/10 pointer-events-none" />
-
+          <div className="chat-transcript flex-1 min-h-0 flex flex-col overflow-hidden relative rounded-lg bg-black/20 border border-white/5 mb-3">
              <VirtualChatList
               items={items}
               identityKey={sessionKey}
               scrollToBottomSignal={scrollToBottomSignal}
               isLoading={isLoading}
             />
+             {/* Decorative lines for chat container, painted over the scroll layer */}
+             <div className="absolute top-0 left-0 w-4 h-4 border-t border-l border-white/10 pointer-events-none" />
+             <div className="absolute top-0 right-0 w-4 h-4 border-t border-r border-white/10 pointer-events-none" />
           </div>
         </>
       )}

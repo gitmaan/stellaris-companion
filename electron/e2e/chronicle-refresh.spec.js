@@ -97,6 +97,34 @@ test('provider failure preserves the story and pauses automatic requests until R
   }
 })
 
+test('chapters finished before a provider failure appear with the error', async () => {
+  const backend = createMockChronicleBackend()
+  const backendPort = await backend.start()
+  const userDataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'stellaris-companion-e2e-'))
+  const app = await launchApp(backendPort, userDataDir)
+  try {
+    const page = await firstLoadedWindow(app)
+    await page.getByRole('button', { name: /Chronicle/i }).click()
+    await expect(page.getByText('Old teaser.')).toBeVisible()
+    await backend.waitForChronicleRequest(() => true)
+
+    backend.setChronicleError({
+      code: 'PROVIDER_INVALID_RESPONSE',
+      beforeFailure: () => backend.changeArchive(chapters => chapters.push({
+        id: 'kept', number: 1, title: 'A kept chapter', start_date: '2200.01.01', end_date: '2204.01.01',
+        narrative: 'Written before the failure.', summary: '', sections: null, is_finalized: true, context_stale: false,
+      })),
+    })
+    backend.advanceCampaign()
+    await expect(page.getByRole('status').filter({ hasText: 'Automatic updates are paused' })).toBeVisible()
+    await expect(page.getByText('Written before the failure.')).toBeVisible()
+  } finally {
+    await app.close()
+    await backend.stop()
+    await fs.rm(userDataDir, { recursive: true, force: true })
+  }
+})
+
 test('chronicle auto-refreshes with a visible full refresh after live progress advances', async () => {
   const backend = createMockChronicleBackend()
   const backendPort = await backend.start()
