@@ -2,6 +2,7 @@
 
 import json
 import os
+import threading
 import time
 import zipfile
 from unittest.mock import patch
@@ -318,3 +319,219 @@ def test_a_settled_save_loads_without_the_stability_wait(tmp_path, monkeypatch):
     waits.clear()
     assert manager._wait_for_stable_save(save, request_id=0) == "timeout"
     assert waits
+
+
+class _HeldReads:
+    """The real coordinator thread with save workers that finish only when told to."""
+
+    def __init__(self, manager, db, companion, monkeypatch, folder):
+        self.manager, self.db, self.companion = manager, db, companion
+        self.folder = folder
+        self.started, self.cancelled = [], []
+        self.results = {}
+        self.changed = threading.Condition()
+        monkeypatch.setattr(ingestion_module, "run_worker_job", self._run_worker_job)
+        monkeypatch.setattr(manager, "_wait_for_stable_save", lambda *args, **kwargs: True)
+
+    def _run_worker_job(self, *, job, cancel_event, on_pid):
+        name = os.path.basename(job["save_path"])
+        with self.changed:
+            self.started.append(name)
+            self.changed.notify_all()
+            while name not in self.results and not cancel_event.is_set():
+                self.changed.wait(0.01)
+            if cancel_event.is_set():
+                self.cancelled.append(name)
+                return {"ok": False, "error": "cancelled"}
+            return self.results.pop(name)
+
+    def save(self, date, folder="empire_1", name=None, notify=True):
+        path = self.folder / folder / (name or f"autosave_{date}.sav")
+        path.parent.mkdir(exist_ok=True)
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr("meta", f'name="Same Empire"\ndate="{date}"')
+        if notify:
+            self.manager.notify_save(path)
+        return path
+
+    def finish(self, path, date, result=None):
+        meta = {
+            "campaign_id": path.parent.name,
+            "player_id": 0,
+            "empire_name": "Same Empire",
+            "date": date,
+        }
+        payload = {
+            "meta": meta,
+            "briefing_json": json.dumps({"meta": meta}),
+            "game_date": date,
+            "save_hash": f"{path.parent.name}-{date}",
+        }
+        with self.changed:
+            self.results[path.name] = result or {"ok": True, "payload": payload}
+            self.changed.notify_all()
+
+    def wait_until(self, condition):
+        deadline = time.monotonic() + 10
+        while not condition():
+            assert time.monotonic() < deadline, (self.started, self.manager.get_status())
+            time.sleep(0.005)
+
+    def wait_for_read(self, path, count=1):
+        self.wait_until(lambda: self.started.count(path.name) == count)
+
+    def wait_until_shown(self, path, date):
+        def shown():
+            status = self.manager.get_status()
+            return status["t2_ready"] and status["t2_game_date"] == date
+
+        self.wait_until(shown)
+        assert self.manager.get_status()["current_save_path"] == str(path)
+        assert self.manager.get_status()["current_save_mtime"] == path.stat().st_mtime
+        assert self.companion.save_path == path
+
+    def recorded_dates(self):
+        rows = self.db.execute("SELECT game_date FROM snapshots ORDER BY id").fetchall()
+        return [row[0] for row in rows]
+
+
+@pytest.fixture
+def held_reads(campaign_state, monkeypatch, tmp_path):
+    db, companion, manager, _, _ = campaign_state
+    reads = _HeldReads(manager, db, companion, monkeypatch, tmp_path)
+    manager.start()
+    yield reads
+    manager.stop()
+
+
+def test_autosaves_faster_than_a_read_do_not_cancel_it(held_reads):
+    manager = held_reads.manager
+    first = held_reads.save("2350.01.01")
+    held_reads.wait_for_read(first)
+    held_reads.save("2350.02.01")
+    newest = held_reads.save("2350.03.01")
+
+    status = manager.get_status()
+    assert status["stage"] == "precomputing_t2"
+    assert status["pending_save_path"] == str(first)
+
+    held_reads.finish(first, "2350.01.01")
+    held_reads.wait_for_read(newest)
+    # The finished save stays in use while the newest one is read.
+    held_reads.wait_until_shown(first, "2350.01.01")
+    assert manager.get_status()["pending_save_path"] == str(newest)
+
+    held_reads.finish(newest, "2350.03.01")
+    held_reads.wait_until_shown(newest, "2350.03.01")
+    assert held_reads.started == [first.name, newest.name]
+    assert held_reads.cancelled == []
+    assert held_reads.recorded_dates() == ["2350.01.01", "2350.03.01"]
+    assert manager.get_status()["pending_save_path"] is None
+
+
+def test_an_autosave_that_arrives_while_a_read_is_stored_does_not_drop_it(held_reads, monkeypatch):
+    record = ingestion_module.record_snapshot_from_briefing
+    newer = []
+
+    def record_during_autosave(**kwargs):
+        if not newer:
+            newer.append(held_reads.save("2350.02.01"))
+        return record(**kwargs)
+
+    monkeypatch.setattr(ingestion_module, "record_snapshot_from_briefing", record_during_autosave)
+    first = held_reads.save("2350.01.01")
+    held_reads.finish(first, "2350.01.01")
+    held_reads.wait_until(lambda: len(held_reads.started) == 2)
+    held_reads.wait_until_shown(first, "2350.01.01")
+    held_reads.finish(newer[0], "2350.02.01")
+    held_reads.wait_until_shown(newer[0], "2350.02.01")
+    assert held_reads.recorded_dates() == ["2350.01.01", "2350.02.01"]
+
+
+def test_an_autosave_that_is_still_being_written_waits_too(held_reads):
+    first = held_reads.save("2350.01.01")
+    held_reads.wait_for_read(first)
+    unfinished = first.with_name("autosave_2350.02.01.sav")
+    unfinished.write_bytes(b"PK")
+    held_reads.manager.notify_save(unfinished)
+    held_reads.finish(first, "2350.01.01")
+    held_reads.wait_until_shown(first, "2350.01.01")
+    assert held_reads.cancelled == []
+
+
+@pytest.mark.parametrize(
+    "new_save",
+    [
+        {"date": "2350.06.01", "folder": "empire_2"},
+        {"date": "2350.01.01"},
+        {"date": "2350.05.01"},
+        {"date": "2350.06.01", "name": "another empire.sav"},
+    ],
+    ids=["other campaign", "earlier date", "same file", "unknown campaign"],
+)
+def test_other_saves_still_cancel_the_running_read(held_reads, new_save):
+    first = held_reads.save("2350.05.01")
+    held_reads.wait_for_read(first)
+    held_reads.save("2350.05.15")  # A waiting save must not come back afterwards.
+    other = held_reads.save(**new_save)
+    held_reads.wait_for_read(other, count=2 if other == first else 1)
+    assert held_reads.cancelled == [first.name]
+    held_reads.finish(other, new_save["date"])
+    held_reads.wait_until_shown(other, new_save["date"])
+    held_reads.wait_until(lambda: held_reads.manager._current_read is None)
+    assert held_reads.recorded_dates() == [new_save["date"]]
+    assert "autosave_2350.05.15.sav" not in held_reads.started
+
+
+def test_a_failed_read_does_not_hold_up_the_waiting_save(held_reads):
+    first = held_reads.save("2350.01.01")
+    held_reads.wait_for_read(first)
+    newer = held_reads.save("2350.02.01")
+    first.unlink()
+    held_reads.finish(first, "", {"ok": False, "error": "worker exited without result"})
+    held_reads.wait_for_read(newer)
+    held_reads.finish(newer, "2350.02.01")
+    held_reads.wait_until_shown(newer, "2350.02.01")
+    assert held_reads.manager.get_status()["last_error"] is None
+
+
+def test_a_hung_read_is_cancelled_only_when_a_save_waits_too_long(held_reads, monkeypatch):
+    monkeypatch.setattr(ingestion_module, "_MAX_READ_SECONDS_WITH_SAVE_WAITING", 0.3)
+    hung = held_reads.save("2350.01.01")
+    held_reads.wait_for_read(hung)
+    waiting = held_reads.save("2350.02.01")
+    held_reads.wait_for_read(waiting)
+    assert held_reads.cancelled == [hung.name]
+
+    # Past the limit with nothing waiting: the read goes on until a save arrives.
+    time.sleep(0.5)
+    assert held_reads.cancelled == [hung.name]
+    newest = held_reads.save("2350.03.01")
+    held_reads.wait_for_read(newest)
+    assert held_reads.cancelled == [hung.name, waiting.name]
+
+
+def test_retrying_a_stalled_read_goes_to_the_waiting_save(held_reads):
+    manager = held_reads.manager
+    first = held_reads.save("2350.01.01")
+    held_reads.wait_for_read(first)
+    waiting = held_reads.save("2350.02.01")
+    assert manager.request_t2_on_demand() is False
+    with manager._lock:
+        manager._status.updated_at -= 60
+    assert manager.request_t2_on_demand() is True
+    held_reads.wait_for_read(waiting)
+    assert held_reads.cancelled == [first.name]
+    held_reads.finish(waiting, "2350.02.01")
+    held_reads.wait_until_shown(waiting, "2350.02.01")
+    assert held_reads.started == [first.name, waiting.name]
+
+
+def test_stopping_does_not_start_the_waiting_save(held_reads):
+    first = held_reads.save("2350.01.01")
+    held_reads.wait_for_read(first)
+    held_reads.save("2350.02.01")
+    held_reads.manager.stop()
+    assert not held_reads.manager._thread.is_alive()
+    assert held_reads.started == held_reads.cancelled == [first.name]
+    assert held_reads.recorded_dates() == []
