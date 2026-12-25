@@ -642,7 +642,15 @@ class BriefingMixin:
         result["wars"] = [
             {
                 key: war[key]
-                for key in ("id", "name", "our_side", "war_goal", "status")
+                for key in (
+                    "id",
+                    "name",
+                    "our_side",
+                    "war_goal",
+                    "our_war_goal",
+                    "their_war_goal",
+                    "status",
+                )
                 if key in war
             }
             for war in wars.get("wars", [])
@@ -651,6 +659,8 @@ class BriefingMixin:
 
         # Check diplomatic situation
         result["contact_count"] = diplomacy.get("relation_count", 0)
+        # contact_count includes enclaves, pirates and space fauna.
+        result["empire_count"] = diplomacy.get("empire_count", 0)
         result["contacts_made"] = result["contact_count"] > 0
         result["allies"] = diplomacy.get("allies", [])
         result["rivals"] = diplomacy.get("rivals", [])

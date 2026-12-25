@@ -110,8 +110,6 @@ opentelemetry-api==1.45.3
     #   stellaris-companion (pyproject.toml)
     #   fastapi
     #   mcp
-orjson==3.13.0
-    # via stellaris-companion (pyproject.toml)
 packaging==26.4
     # via
     #   pyinstaller

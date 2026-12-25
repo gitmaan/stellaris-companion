@@ -287,7 +287,7 @@ def test_an_empire_keeps_all_its_ethics(extractor):
 def test_every_active_special_project_is_counted(extractor):
     projects = extractor.get_special_projects()
     assert projects["active_count"] == 2
-    assert projects["soonest_completion"] == 509
+    assert projects["soonest_expiry_days"] == 509
     assert projects["completed_chains"] == ["first_chain", "second_chain"]
 
 

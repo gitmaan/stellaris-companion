@@ -169,7 +169,7 @@ class EconomyMixin:
             "by_species": {},
             "by_job_category": {},
             "by_stratum": {},
-            "happiness_avg": 0.0,
+            "happiness_avg": None,  # Drones record no happiness
             "employed_pops": 0,
             "unemployed_pops": 0,
         }
@@ -251,8 +251,11 @@ class EconomyMixin:
         result["by_job_category"] = job_category_counts
         result["by_stratum"] = stratum_counts
 
-        # Employed pops = total minus unemployed category
-        unemployed = job_category_counts.get("unemployed", 0)
+        # Employed pops = total minus the unemployed categories
+        # Stellaris 4.x has one unemployed category per stratum.
+        unemployed = sum(
+            count for category, count in job_category_counts.items() if "unemploy" in str(category)
+        )
         result["employed_pops"] = total_pops - unemployed
         result["unemployed_pops"] = unemployed
 

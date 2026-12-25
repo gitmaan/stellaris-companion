@@ -27,6 +27,35 @@ from stellaris_companion import rust_bridge
 RECORD_SAVES_ENV = "STELLARIS_RECORD_SYNTHETIC_SAVES"
 
 
+class UnrequestedFieldError(BaseException):
+    """Not an ``Exception``, so extractors that tolerate bad data cannot hide it."""
+
+
+class ProjectedEntry(dict):
+    """An entry read with ``fields``. Reading any other field is a bug: the real
+    parser leaves it out, so production code would treat it as absent."""
+
+    def __init__(self, value: dict[str, Any], fields: list[str]) -> None:
+        super().__init__({field: value[field] for field in fields if field in value})
+        self._fields = frozenset(fields)
+
+    def _check(self, field: object) -> None:
+        if field not in self._fields:
+            raise UnrequestedFieldError(f"{field!r} was not requested from the parser")
+
+    def __getitem__(self, field):
+        self._check(field)
+        return super().__getitem__(field)
+
+    def __contains__(self, field) -> bool:
+        self._check(field)
+        return super().__contains__(field)
+
+    def get(self, field, default=None):
+        self._check(field)
+        return super().get(field, default)
+
+
 class SyntheticSession:
     """In-memory stand-in for ``rust_bridge.RustSession``."""
 
@@ -47,7 +76,12 @@ class SyntheticSession:
         return {name: deepcopy(self._sections[name]) for name in sections if name in self._sections}
 
     def iter_section(
-        self, section: str, batch_size: int = 100, *, timeout: float | None = None
+        self,
+        section: str,
+        batch_size: int = 100,
+        *,
+        fields: list[str] | None = None,
+        timeout: float | None = None,
     ) -> Iterator[tuple[str, Any]]:
         # The real session cannot nest streams: a second iter_section drains
         # the first. Fail loudly so a case never passes on an impossible order.
@@ -56,7 +90,10 @@ class SyntheticSession:
         self._streaming = True
         try:
             for key, value in list(self._section(section).items()):
-                yield str(key), deepcopy(value)
+                value = deepcopy(value)
+                if fields is not None and isinstance(value, dict):
+                    value = ProjectedEntry(value, fields)
+                yield str(key), value
         finally:
             self._streaming = False
 
@@ -248,7 +285,7 @@ def advisor_request(monkeypatch, payload: dict, question: str):
 
     from backend.core.companion import Companion
 
-    monkeypatch.setattr("backend.core.companion.genai.Client", lambda **kwargs: None)
+    monkeypatch.setattr("google.genai.Client", lambda **kwargs: None)
     recorder = RecordingAdvisor()
     companion = Companion(
         auto_precompute=False,

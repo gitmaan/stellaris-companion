@@ -15,11 +15,10 @@ import time
 from collections.abc import Callable, Iterator
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
-from typing import Any, Literal, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 from urllib.parse import urlparse
 
 import httpx
-from google.genai import types
 from pydantic import BaseModel
 
 from backend.core.model_routing import (
@@ -42,6 +41,9 @@ from stellaris_companion.model_catalog import (
     selection_family,
     stable_family_models,
 )
+
+if TYPE_CHECKING:
+    from google.genai import types
 
 logger = logging.getLogger(__name__)
 
@@ -78,6 +80,8 @@ def gemini_http_options(
     retry_attempts: int | None = None,
 ) -> types.HttpOptions:
     """Build bounded google-genai HttpOptions with a finite millisecond timeout."""
+    from google.genai import types
+
     effective_seconds = (
         DEFAULT_PROVIDER_TIMEOUT_SECONDS if timeout_seconds is None else float(timeout_seconds)
     )
@@ -89,6 +93,43 @@ def gemini_http_options(
     if retry_attempts is not None:
         kwargs["retry_options"] = types.HttpRetryOptions(attempts=retry_attempts)
     return types.HttpOptions(**kwargs)
+
+
+class LazyGeminiClient:
+    """A ``google.genai.Client`` that is created the first time it is used.
+
+    Importing google-genai takes longer than the rest of the backend together, so
+    the app starts without it and calls ``preload`` once it is ready.
+    """
+
+    def __init__(self, api_key: str, timeout_seconds: float | None = None):
+        self._api_key = api_key
+        self._timeout_seconds = timeout_seconds
+        self._lock = threading.Lock()
+        self._client: Any | None = None
+
+    def preload(self) -> Any:
+        with self._lock:
+            if self._client is None:
+                from google import genai
+
+                self._client = genai.Client(
+                    api_key=self._api_key,
+                    http_options=gemini_http_options(self._timeout_seconds),
+                )
+            return self._client
+
+    def __getattr__(self, name: str) -> Any:
+        # Only reached for names this class does not define, such as ``models``.
+        if name.startswith("__"):
+            raise AttributeError(name)
+        return getattr(self.preload(), name)
+
+    def close(self) -> None:
+        with self._lock:
+            close = getattr(self._client, "close", None)
+        if callable(close):
+            close()
 
 
 PROVIDER_BASE_URLS = {
@@ -738,6 +779,8 @@ def _gemini_generation_config(
         and "flash-lite" not in model
     ):
         level = "low"
+    from google.genai import types
+
     cfg = types.GenerateContentConfig(**options, max_output_tokens=output_limit)
     if level != "dynamic":
         cfg.thinking_config = types.ThinkingConfig(thinking_level=level)
@@ -1064,7 +1107,7 @@ class GeminiAdvisorGenerator:
         config_kwargs: dict[str, Any] = {
             "system_instruction": system_prompt,
             "temperature": temperature,
-            "http_options": types.HttpOptions(retry_options=types.HttpRetryOptions(attempts=1)),
+            "http_options": {"retry_options": {"attempts": 1}},
         }
         explicit = str(model or "").strip()
         candidate_models = (
@@ -2697,12 +2740,7 @@ class SharedProviderPool:
                 if callable(gemini_client_factory):
                     gemini_client = gemini_client_factory(config.api_key)
                 else:
-                    from google import genai
-
-                    gemini_client = genai.Client(
-                        api_key=config.api_key,
-                        http_options=gemini_http_options(config.timeout_seconds),
-                    )
+                    gemini_client = LazyGeminiClient(config.api_key, config.timeout_seconds)
             generator = create_advisor_generator(
                 config=config,
                 gemini_client=gemini_client,
