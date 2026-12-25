@@ -1019,10 +1019,13 @@ function ChroniclePage({
     const el = document.getElementById(targetId)
     if (el) {
       isScrollingToRef.current = true
-      el.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' })
-      // Re-enable scroll spy after the smooth scroll completes
+      // Animating past whole chapters only delays reading the chosen one.
+      const far = Math.abs(el.getBoundingClientRect().top) > 2 * window.innerHeight
+      el.scrollIntoView({ behavior: reduceMotion || far ? 'auto' : 'smooth', block: 'start' })
+      // Re-enable scroll spy after the scroll completes. An instant one still reports its
+      // scroll event in the next frame, which would select the chapter above a short last one.
       clearTimeout(scrollSpyTimer.current)
-      scrollSpyTimer.current = setTimeout(() => { isScrollingToRef.current = false }, reduceMotion ? 0 : 800)
+      scrollSpyTimer.current = setTimeout(() => { isScrollingToRef.current = false }, reduceMotion ? 0 : far ? 100 : 800)
     }
   }, [regeneratingChapter, reduceMotion])
 
