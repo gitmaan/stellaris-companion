@@ -101,16 +101,18 @@ NOTABLE_EVENT_TYPES = {
 FOCUS_SECTIONS = {
     "economy": ["economy", "nomad", "situation", "territory", "strategic_geography"],
     "military": ["military", "defense", "technology", "situation", "strategic_geography"],
-    "diplomacy": ["diplomacy", "federation_details", "fallen_empires", "situation"],
+    "diplomacy": ["diplomacy", "ideology", "federation_details", "fallen_empires", "situation"],
     "technology": ["technology", "projects", "progression", "economy"],
     "territory": ["territory", "strategic_geography", "defense", "economy"],
     "chronicle": ["situation", "identity", "diplomacy", "military", "territory", "endgame"],
     "crisis": ["endgame", "military", "diplomacy", "fallen_empires", "defense"],
     "nomad": ["nomad", "economy", "military", "situation", "territory"],
+    "ideology": ["ideology", "progression", "diplomacy", "situation", "leadership"],
     "general": [
         "situation",
         "economy",
         "nomad",
+        "ideology",
         "military",
         "diplomacy",
         "territory",
@@ -122,6 +124,12 @@ FOCUS_SECTIONS = {
 # The first match decides what a question is about.
 _FOCUS_WORDS = (
     ("nomad", r"nomad\w*|arkships?|waystations?|operational reserves?|logistics? ships?"),
+    (
+        "ideology",
+        r"ideolog\w*|tenets?|force of will|willpower|fanatic factions?|"
+        r"galactic halls?|cultural envoys?|academy ships?|divine messengers?|"
+        r"doctrine carriers?|liberation vessels?",
+    ),
     ("economy", r"econom\w*|energy|minerals?|alloys?|consumer goods|deficits?"),
     ("crisis", r"crisis|crises|khan|fallen empires?|war in heaven|endgame"),
     (
@@ -141,6 +149,7 @@ ADVISOR_BRIEFING_SECTIONS = [
     "situation",
     "economy",
     "nomad",
+    "ideology",
     "military",
     "diplomacy",
     "territory",

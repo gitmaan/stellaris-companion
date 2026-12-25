@@ -239,6 +239,7 @@ class BriefingMixin:
         galactic_community = self.get_galactic_community()
         federation_details = self.get_federation_details()
         factions = self.get_factions()
+        ideology = self.get_ideology_state()
         relics = self.get_relics()
         strategic_geography = self.get_strategic_geography()
         fleet_composition = self.get_fleet_composition(limit=50)
@@ -357,6 +358,7 @@ class BriefingMixin:
             },
             "strategic_geography": strategic_geography,
             **({"nomad": nomad} if nomad.get("is_nomadic") else {}),
+            **({"ideology": ideology} if ideology else {}),
         }
 
     def _compact_budget_breakdown_for_briefing(self) -> dict | None:
