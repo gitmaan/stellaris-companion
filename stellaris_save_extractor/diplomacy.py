@@ -13,12 +13,12 @@ from .save_values import block, ethics_of, is_yes, one, repeated, text
 logger = logging.getLogger(__name__)
 
 # Treaties and stances between two empires, as (name here, key in the save's
-# relation block). The save keys were read off real 4.2-4.4 saves, except
-# defensive_pact and non_aggression_pact, which no available save contains and
-# which follow the game's own trigger names (has_defensive_pact, ...).
+# relation block). The save keys were read off real saves, except defensive_pact,
+# which no available save contains and which follows the game's own trigger name
+# (has_defensive_pact).
 _TREATY_KEYS = (
     ("defensive_pact", "defensive_pact"),
-    ("non_aggression_pact", "non_aggression_pact"),
+    ("non_aggression_pact", "non_aggression_pledge"),
     ("commercial_pact", "commercial_pact"),
     ("migration_treaty", "migration_access"),
     ("closed_borders", "closed_borders"),

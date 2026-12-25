@@ -117,7 +117,7 @@ def test_get_naval_capacity_high_confidence_on_clean_base_plus_difficulty():
             "used_naval_capacity": "100",
             "fleet_size": "100",
             "starbase_capacity": "15",
-            "used_starbase_capacity": "12",
+            "starbase_capacity_used": "12",
             "government": {"civics": []},
             "traditions": [],
             "ascension_perks": [],
@@ -134,6 +134,7 @@ def test_get_naval_capacity_high_confidence_on_clean_base_plus_difficulty():
     analysis = naval_capacity["analysis"]
 
     assert naval_capacity["used"] == 100
+    assert naval_capacity["used_starbase_capacity"] == 12
     assert naval_capacity["max"] == 75
     assert naval_capacity["max_is_unknown"] is False
     assert analysis["confidence"] == "high_derived"

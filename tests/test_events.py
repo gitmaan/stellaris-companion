@@ -582,7 +582,7 @@ class TestComputeEvents:
         )
 
         assert [e.summary for e in result if e.event_type == "treaty_ended"] == [
-            "Treaty ended (commercial_pact) with empire #1"
+            "Treaty ended (commercial pact) with empire #1"
         ]
 
     def test_a_corrected_treaty_reading_is_not_recorded_as_history(
@@ -925,6 +925,29 @@ class TestComputeEvents:
         assert crisis_events(both, one) == [("crisis_defeated", "prethoryn")]
         assert crisis_events(one, both) == [("crisis_started", "prethoryn")]
         assert crisis_events(both, both) == []
+
+    def test_a_crisis_beaten_between_two_snapshots_is_recorded(
+        self, base_prev_snapshot, base_curr_snapshot
+    ):
+        def defeats(before, after):
+            base_prev_snapshot["history"]["crisis"] = before
+            base_curr_snapshot["history"]["crisis"] = after
+            result = compute_events(
+                prev=base_prev_snapshot,
+                curr=base_curr_snapshot,
+                from_snapshot_id=1,
+                to_snapshot_id=2,
+            )
+            return [e.data["crisis_type"] for e in result if e.event_type == "crisis_defeated"]
+
+        beaten = {"active": False, "type": None, "defeated": ["prethoryn"]}
+        assert defeats({"active": False, "type": None, "defeated": []}, beaten) == ["prethoryn"]
+        assert defeats({"active": True, "type": "prethoryn", "defeated": []}, beaten) == [
+            "prethoryn"
+        ]
+        assert defeats(beaten, beaten) == []
+        # A snapshot that never recorded defeats cannot date this one.
+        assert defeats({"active": False, "type": None}, beaten) == []
 
     def test_full_border_list_does_not_invent_new_neighbors(
         self, base_prev_snapshot, base_curr_snapshot
