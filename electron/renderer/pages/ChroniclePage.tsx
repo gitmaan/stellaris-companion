@@ -496,6 +496,10 @@ function ChroniclePage({
           }))
           setErrorNeedsSettings(isProviderError(chronicleResult.errorCode))
           setUsageLimited(chronicleResult.errorCode === 'CHATGPT_LIMIT')
+          // Chapters finished before the failure are saved under a new revision.
+          const kept = (await backend.cachedChronicle(selectedSaveId)).data
+          if (!isMountedRef.current || token !== chronicleRequestTokenRef.current) return
+          if (kept?.cached && kept.chapters.length > 0) setChronicle(kept)
         }
       } else if (chronicleResult.data) {
         setChronicle(chronicleResult.data)
