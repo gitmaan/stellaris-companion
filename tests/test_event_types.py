@@ -11,9 +11,12 @@ from typing import Any
 import pytest
 
 from backend.core import events as events_module
+from backend.core.chronicle import CURRENT_ERA_IMMEDIATE_REFRESH_EVENT_TYPES, NOTABLE_EVENT_TYPES
 from backend.core.database import GameDatabase
 from backend.core.event_display import event_display
 from backend.core.events import compute_events
+from backend.core.history import record_snapshot_from_briefing
+from backend.mcp import context as mcp_context
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCALES = ROOT / "electron/renderer/i18n/locales"
@@ -256,6 +259,10 @@ CASES: dict[str, tuple[tuple[dict, dict], str]] = {
     "megastructure_gained": (
         _structures([], [_structure("complete", 5)]),
         "Megastructure gained: Dyson Sphere",
+    ),
+    "routine_structure_gained": (
+        _structures([], [{"id": 1, "type": "hyper_relay", "status": "complete"}]),
+        "Megastructure gained: Hyper Relay",
     ),
     "megastructure_upgraded": (
         _structures([_structure("under_construction", 4)], [_structure("complete", 5)]),
@@ -591,6 +598,75 @@ def test_a_structure_that_disappears_or_arrives_ruined_is_not_reported():
 
 
 # --- What the app receives ---
+
+
+def _record(db, tmp_path, *snapshots) -> str:
+    """Record the snapshots as saves of one campaign, and return its ID."""
+    for number, snapshot in enumerate(snapshots):
+        briefing = {
+            **snapshot,
+            "meta": {**snapshot["meta"], "campaign_id": "c", "player_id": 0, "empire_name": "E"},
+            "identity": {"empire_name": "E"},
+        }
+        record_snapshot_from_briefing(
+            db=db, save_path=tmp_path / "a.sav", save_hash=str(number), briefing=briefing
+        )
+    return db.execute("SELECT save_id FROM sessions").fetchone()[0]
+
+
+@pytest.mark.parametrize("kind", ["hyper_relay", "gateway_final", "orbital_ring_tier_1"])
+def test_routine_structures_are_recorded_but_are_not_turning_points(tmp_path, kind):
+    def year(number: int):
+        relays = [{"id": n, "type": kind, "status": "complete"} for n in range(2 * number + 1)]
+        perks = [f"ap_{n}" for n in range(number // 6)]
+        return _snapshot(
+            f"{2300 + number}.01.01",
+            {
+                "megastructures": {"megastructures": relays},
+                "ascension_perks": {"perks": perks},
+                "wars": {"by_id": {"9": "Great War"} if number == 3 else {}},
+            },
+        )
+
+    with closing(GameDatabase(tmp_path / "history.db")) as db:
+        save_id = _record(db, tmp_path, *(year(number) for number in range(61)))
+        recorded = [row["event_type"] for row in db.get_all_events_by_save_id(save_id=save_id)]
+        milestones = db.get_campaign_timeline(save_id=save_id)["milestones"]
+        catchup = db.get_campaign_catchup(save_id=save_id)["recent_events"]
+
+    assert recorded.count("routine_structure_gained") == 60
+    important = ["war_started", "war_ended", *["ascension_perk_selected"] * 10]
+    assert [event["event_type"] for event in milestones] == important
+    assert [event["event_type"] for event in catchup] == important
+    for turning_points in (
+        NOTABLE_EVENT_TYPES,
+        CURRENT_ERA_IMMEDIATE_REFRESH_EVENT_TYPES,
+        mcp_context.NOTABLE_EVENT_TYPES,
+    ):
+        assert "routine_structure_gained" not in turning_points
+        assert "megastructure_gained" in turning_points
+
+
+def test_many_small_events_do_not_push_a_war_out_of_the_catchup(tmp_path):
+    def snapshot(date: str, known: int, wars: dict[str, str]):
+        names = {str(n): f"Empire {n}" for n in range(1, known + 1)}
+        diplomacy = {"known_empire_ids": list(range(1, known + 1)), "empire_names": names}
+        return _snapshot(date, {"wars": {"by_id": wars}, "diplomacy": diplomacy})
+
+    with closing(GameDatabase(tmp_path / "history.db")) as db:
+        save_id = _record(
+            db,
+            tmp_path,
+            snapshot("2300.01.01", 1, {}),
+            snapshot("2310.01.01", 15, {"9": "Great War"}),
+        )
+        shown = db.get_campaign_catchup(save_id=save_id)["recent_events"]
+
+    # The latest contacts fill the rest, and everything stays in the order it was recorded.
+    assert [event["summary"] for event in shown] == [
+        "War started: Great War",
+        *(f"First contact with Empire {n}" for n in range(5, 16)),
+    ]
 
 
 def test_chapter_events_keep_their_summary_and_add_the_display_form(tmp_path):

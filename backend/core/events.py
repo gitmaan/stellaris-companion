@@ -66,6 +66,10 @@ _MAX_LISTED_BORDER_NEIGHBORS = 15
 
 _MEGASTRUCTURE_UNDER_CONSTRUCTION_STATUSES = {"under_construction", "building"}
 
+# Structures an empire builds by the dozen. The save lists them with the megastructures,
+# but one more of them is not a turning point.
+_ROUTINE_STRUCTURE_PREFIXES = ("hyper_relay", "gateway", "orbital_ring", "habitat")
+
 
 def _pct_change(before: float | int | None, after: float | int | None) -> float | None:
     if before is None or after is None:
@@ -1412,13 +1416,18 @@ def compute_events(
     # is not reported, because the game also removes the site of some finished ones.
     for display_type, mega_ids in gained_megas.items():
         count = len(mega_ids)
+        mega_type = str(curr_megas[mega_ids[0]].get("type") or "megastructure")
+        if mega_type.startswith(_ROUTINE_STRUCTURE_PREFIXES):
+            event_type = "routine_structure_gained"
+        else:
+            event_type = "megastructure_gained"
         events.append(
             DetectedEvent(
-                event_type="megastructure_gained",
+                event_type=event_type,
                 summary=f"Megastructure gained: {display_type}{f' ×{count}' if count > 1 else ''}",
                 data={
                     "mega_ids": mega_ids,
-                    "type": curr_megas[mega_ids[0]].get("type", "megastructure"),
+                    "type": mega_type,
                     "display_type": display_type,
                     "count": count,
                     "from_snapshot_id": from_snapshot_id,

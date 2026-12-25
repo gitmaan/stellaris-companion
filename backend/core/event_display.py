@@ -170,11 +170,11 @@ def _message(event_type: str, data: Mapping[str, Any]) -> tuple[str, dict[str, A
             return event_type, {"name": _format_edict_name(data["edict"])}
         case "ascension_perk_selected":
             return event_type, {"name": _format_perk_name(data["perk"])}
-        case "megastructure_gained":
+        case "megastructure_gained" | "routine_structure_gained":
             values = {"name": data["display_type"]}
             if data["count"] > 1:
                 return "megastructure_gained_several", {**values, "number": str(data["count"])}
-            return event_type, values
+            return "megastructure_gained", values
         case "megastructure_upgraded":
             return event_type, {
                 "name": _stored_megastructure_name(data),

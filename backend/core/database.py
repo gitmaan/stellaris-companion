@@ -118,6 +118,7 @@ _CATCHUP_NOTABLE_EVENT_TYPES = _TIMELINE_MILESTONE_EVENT_TYPES | frozenset(
 )
 
 _CATCHUP_SESSION_GAP_SECONDS = 30 * 60
+_CATCHUP_EVENTS_MAX = 12
 _CHAPTER_SOURCE_EVENTS_MAX = 250
 
 
@@ -148,6 +149,17 @@ def _select_ranked_milestones(
             break
     selected.sort(key=lambda pair: pair[0])
     return [item for _, item in selected], True
+
+
+def _select_catchup_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Keep the most important events, the latest first among equals, in their given order."""
+
+    def rank(index: int) -> tuple[int, int]:
+        tier = _TIMELINE_MILESTONE_TIERS.get(str(events[index].get("event_type") or ""), 4)
+        return tier, -index
+
+    chosen = sorted(range(len(events)), key=rank)[:_CATCHUP_EVENTS_MAX]
+    return [events[index] for index in sorted(chosen)]
 
 
 def _select_chapter_events_prioritized(
@@ -3828,7 +3840,7 @@ class GameDatabase:
                             "display": event_display(ev),
                         }
                     )
-                recent_events = deduped_events[-12:]
+                recent_events = _select_catchup_events(deduped_events)
 
         return {
             "save_id": save_id,
