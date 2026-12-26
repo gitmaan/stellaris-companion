@@ -119,6 +119,46 @@ test('healthcheck polls faster while a save is loading, then slows down again', 
   manager.stop()
 })
 
+test('healthcheck checks at once when a save is detected, also when a check is already running', async () => {
+  const finish = []
+  const manager = createHealthCheckManager({
+    checkBackendHealth: () => new Promise((resolve) => { finish.push(() => resolve({ status: 'ok' })) }),
+    getMainWindow: () => null,
+    getBackendConfigured: () => true,
+    onStatusPayload: () => {},
+    updateTrayMenu: () => {},
+    intervalMs: 60_000,
+    failThreshold: 2,
+  })
+  const settle = () => new Promise((r) => setTimeout(r, 20))
+
+  manager.checkNow()
+  assert.equal(finish.length, 0)
+
+  manager.start()
+  assert.equal(finish.length, 1)
+  // The running check may have read the state from before the save.
+  manager.checkNow()
+  manager.checkNow()
+  assert.equal(finish.length, 1)
+  finish[0]()
+  await settle()
+  assert.equal(finish.length, 2)
+  finish[1]()
+  await settle()
+  assert.equal(finish.length, 2)
+
+  manager.checkNow()
+  assert.equal(finish.length, 3)
+  finish[2]()
+  await settle()
+  assert.equal(finish.length, 3)
+
+  manager.stop()
+  manager.checkNow()
+  assert.equal(finish.length, 3)
+})
+
 test('healthcheck drops a check that finishes after stop and resumes when quitting is called off', async () => {
   const statuses = []
   let finishCheck

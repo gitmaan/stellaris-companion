@@ -29,6 +29,8 @@ NAME_KEY_PREFIXES: dict[tuple[str, str], tuple[str, ...]] = {
     ("situation", "our_war_goal"): ("war_goal_",),
     ("situation", "their_war_goal"): ("war_goal_",),
     ("military", "war_goal"): ("war_goal_",),
+    # ``CRYSTALS_PROJECT`` is "Crystalline Study".
+    ("projects", "key"): ("",),
     ("military", "our_war_goal"): ("war_goal_",),
     ("military", "their_war_goal"): ("war_goal_",),
     ("species", "class"): ("",),

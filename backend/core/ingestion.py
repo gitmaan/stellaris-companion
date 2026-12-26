@@ -8,7 +8,7 @@ import time
 import zipfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 
 from backend.core.briefing_reuse import (
     briefing_source_key,
@@ -18,14 +18,22 @@ from backend.core.briefing_reuse import (
 from backend.core.chronicle_store import game_date_key
 from backend.core.database import DEFAULT_KEEP_FULL_BRIEFINGS_RECENT
 from backend.core.history import compute_save_id, record_snapshot_from_briefing
-from backend.core.ingestion_worker import WorkerJob, run_worker_job
+from backend.core.ingestion_worker import WorkerJob, file_identity, run_worker_job
 from stellaris_companion.campaign_evidence import resolve_empire_identity
+from stellaris_companion.save_loader import open_save
 from stellaris_save_extractor import SaveExtractor
 
 logger = logging.getLogger(__name__)
 
 # A save nobody has written to for this long is not being written now.
 _SETTLED_SAVE_AGE_SECONDS = 10.0
+
+# A newer save waits for the running read, but not longer than this in case it hangs. The
+# limit follows the last completed read, and doubles after each read that did not make it,
+# so a PC on which reads take longer still gets one finished.
+_FIRST_READ_LIMIT_SECONDS = 60.0
+_MIN_READ_LIMIT_SECONDS = 30.0
+_READ_LIMIT_FACTOR = 5.0
 
 IngestionStage = Literal[
     "idle",
@@ -105,6 +113,39 @@ def _is_same_campaign_forward_update(
     return not (active_date is not None and new_date is not None and new_date < active_date)
 
 
+def _is_deleted(path: Path) -> bool:
+    try:
+        path.stat()
+    except OSError as error:
+        return isinstance(error, FileNotFoundError)
+    return False
+
+
+def _autosave_date(path: Path) -> tuple[int, int, int] | None:
+    """The game date in an autosave's name, such as ``autosave_2350.02.01.sav``."""
+    name = path.name.lower()
+    if not (name.startswith("autosave_") and name.endswith(".sav")):
+        return None
+    return game_date_key(name.removeprefix("autosave_").removesuffix(".sav"))
+
+
+def _is_later_autosave(path: Path, *, than: Path) -> bool:
+    """True if both are autosaves in one campaign folder and ``path`` has the later date.
+
+    Goes by the paths alone: the game may still be writing or replacing the new file, and
+    on Windows an open file can get in its way. The header is checked once it is read.
+    """
+    if path.parent.name.strip().lower() in {"", "save games", "saves"}:
+        return False
+    old_date, new_date = _autosave_date(than), _autosave_date(path)
+    if old_date is None or new_date is None or new_date <= old_date:
+        return False
+    try:
+        return path.parent.resolve(strict=False) == than.parent.resolve(strict=False)
+    except OSError:
+        return False
+
+
 @dataclass
 class IngestionStatus:
     stage: IngestionStage = "idle"
@@ -138,8 +179,18 @@ class IngestionStatus:
         return asdict(self)
 
 
+class _SaveRead(NamedTuple):
+    request_id: int
+    path: Path
+    started: float
+    limit: float
+
+
 class IngestionManager:
     """Coordinates save ingestion with latest-only scheduling and process cancellation.
+
+    A newer autosave of the campaign being read waits for that read, so saves that come
+    faster than one read cannot cancel each other forever. Any other save cancels it.
 
     Tier 0: cheap metadata from save zip (meta only).
     Tier 2: full complete briefing + history/event enrichment (runs in a worker process).
@@ -150,12 +201,14 @@ class IngestionManager:
         *,
         companion: Any,
         db: Any,
-        stable_window_seconds: float = 0.6,
-        stable_max_wait_seconds: float = 10.0,
+        stable_window_seconds: float = 2.4,
+        stable_max_wait_seconds: float = 12.0,
     ) -> None:
         self._companion = companion
         self._db = db
 
+        # The watcher reports a save soon after its last write, so a save that does not
+        # look complete gets its quiet time here.
         self._stable_window_seconds = max(0.2, float(stable_window_seconds))
         self._stable_max_wait_seconds = max(2.0, float(stable_max_wait_seconds))
 
@@ -169,6 +222,16 @@ class IngestionManager:
         self._force_t2 = False
         self._last_save_event_at: float | None = None
         self._last_requested_save_path: Path | None = None
+        # The request whose save was read without the stability wait, and the one
+        # that has to wait because such a read went wrong.
+        self._early_request_id: int | None = None
+        self._settle_request_id: int | None = None
+        # Whether the read in progress was asked for by Retry; a second try is one too.
+        self._reading_forced = False
+
+        self._current_read: _SaveRead | None = None
+        self._waiting_save_path: Path | None = None
+        self._read_limit_seconds = _FIRST_READ_LIMIT_SECONDS
 
         self._active_worker: threading.Thread | None = None
         self._active_worker_job: WorkerJob | None = None
@@ -290,38 +353,75 @@ class IngestionManager:
 
     def notify_save(self, save_path: Path) -> None:
         path = Path(save_path)
-        should_mark_stale = False
         briefing_lock = getattr(self._companion, "_briefing_lock", contextlib.nullcontext())
         with briefing_lock, self._lock:
-            self._request_id += 1
-            self._last_save_event_at = time.time()
-            self._last_requested_save_path = path
-            self._status.pending_save_path = str(path)
-            self._status.pending_requested_at = self._last_save_event_at
-            self._status.pending_meta = {}
-            self._status.stage = "waiting_for_stable_save"
-            self._status.stage_detail = "save event received"
-            self._status.updated_at = time.time()
-            self._status.last_error = None
-            self._force_t2 = False
-            self._cancel_active_worker_locked()
-
-            # Keep a valid prior briefing servable only while refreshing a save in the
-            # same campaign folder; cold starts or folder switches mark stale immediately.
-            same_folder = False
-            if self._status.t2_ready and self._status.current_save_path:
-                with contextlib.suppress(OSError):
-                    same_folder = Path(self._status.current_save_path).parent.resolve(
-                        strict=False
-                    ) == path.parent.resolve(strict=False)
-            if not same_folder:
-                self._invalidate_active_briefing_locked()
-                should_mark_stale = True
-            self._wakeup.set()
+            read = self._current_read
+            if (
+                read is not None
+                and read.request_id == self._request_id
+                and _is_later_autosave(path, than=read.path)
+            ):
+                if time.monotonic() - read.started < read.limit:
+                    self._waiting_save_path = path
+                    self._last_requested_save_path = path
+                    return
+                self._read_limit_seconds = read.limit * 2
+            should_mark_stale = self._request_save_locked(path)
 
         if should_mark_stale:
             with contextlib.suppress(Exception):
                 self._companion.mark_precompute_stale()
+
+    def _request_save_locked(self, path: Path) -> bool:
+        """Make ``path`` the save to read now. Returns True if the shown briefing is stale."""
+        self._request_id += 1
+        self._waiting_save_path = None
+        self._last_save_event_at = time.time()
+        self._last_requested_save_path = path
+        self._status.pending_save_path = str(path)
+        self._status.pending_requested_at = self._last_save_event_at
+        self._status.pending_meta = {}
+        self._status.stage = "waiting_for_stable_save"
+        self._status.stage_detail = "save event received"
+        self._status.updated_at = time.time()
+        self._status.last_error = None
+        self._force_t2 = False
+        self._cancel_active_worker_locked()
+        self._wakeup.set()
+
+        # Keep a valid prior briefing servable only while refreshing a save in the
+        # same campaign folder; cold starts or folder switches mark stale immediately.
+        if self._status.t2_ready and self._status.current_save_path:
+            with contextlib.suppress(OSError):
+                if Path(self._status.current_save_path).parent.resolve(
+                    strict=False
+                ) == path.parent.resolve(strict=False):
+                    return False
+        self._invalidate_active_briefing_locked()
+        return True
+
+    def _finish_read(self) -> None:
+        """End the current read, however it went, and request the save that waited for it."""
+        should_mark_stale = False
+        briefing_lock = getattr(self._companion, "_briefing_lock", contextlib.nullcontext())
+        with briefing_lock, self._lock:
+            read, self._current_read = self._current_read, None
+            waiting, self._waiting_save_path = self._waiting_save_path, None
+            if waiting is not None and not self._stop_event.is_set():
+                if _is_deleted(waiting):
+                    # Nothing newer to read, so keep the result of the read that ended.
+                    self._last_requested_save_path = read.path if read else None
+                else:
+                    should_mark_stale = self._request_save_locked(waiting)
+        if should_mark_stale:
+            with contextlib.suppress(Exception):
+                self._companion.mark_precompute_stale()
+
+    def _cancel_overdue_read(self, read: _SaveRead, cancel_event: threading.Event) -> None:
+        with self._lock:
+            if read.request_id == self._request_id and self._waiting_save_path is not None:
+                self._read_limit_seconds = read.limit * 2
+                cancel_event.set()
 
     def request_t2_on_demand(self, *, force_if_stalled_seconds: float | None = 30.0) -> bool:
         """Re-queue Tier-2 ingestion when idle/errored, or force-cancel a stalled active job."""
@@ -347,6 +447,7 @@ class IngestionManager:
             if target is None:
                 return False
             self._request_id += 1
+            self._waiting_save_path = None
             self._force_t2 = True
             self._last_save_event_at = time.time()
             self._status.pending_save_path = str(target)
@@ -375,14 +476,46 @@ class IngestionManager:
         """The save's header, read the way the full extraction reads it."""
         return SaveExtractor(str(save_path)).get_metadata()
 
+    @staticmethod
+    def _is_complete_save(save_path: Path) -> bool:
+        """Whether the zip's index, which is written last, is there and fits the file.
+
+        Raises OSError when the file cannot be read now, such as while it is locked.
+        """
+        try:
+            with open_save(save_path) as save_file, zipfile.ZipFile(save_file) as archive:
+                entries = sorted(archive.infolist(), key=lambda entry: entry.header_offset)
+                ends = [entry.header_offset for entry in entries[1:]] + [archive.start_dir]
+                for entry, end in zip(entries, ends, strict=True):
+                    if entry.header_offset + entry.compress_size >= end:
+                        return False
+                archive.read("meta")
+                # Opening checks that the entry starts where the index says.
+                archive.open("gamestate").close()
+                return True
+        except OSError:
+            raise
+        except Exception:
+            return False
+
+    def _retry_settled_locked(self, request_id: int) -> None:
+        """Read the save again, this time after the full stability wait."""
+        self._early_request_id = None
+        self._settle_request_id = request_id
+        self._force_t2 = self._reading_forced
+        self._set_stage_locked("waiting_for_stable_save", "waiting for file stability")
+        self._wakeup.set()
+
     def _wait_for_stable_save(self, save_path: Path, request_id: int) -> bool | str:
-        """Wait until save file is stable and readable as a zip/meta."""
+        """Wait until save file is complete, or stable and readable as a zip/meta."""
         stable_for = 0.0
         last_identity: tuple[int, int] | None = None
-        started = time.monotonic()
+        checked_identity: tuple[int, int] | None = None
+        may_read_early = request_id != self._settle_request_id
+        deadline = time.monotonic() + self._stable_max_wait_seconds
         missing_count = 0
 
-        while (time.monotonic() - started) < self._stable_max_wait_seconds:
+        while time.monotonic() < deadline:
             if self._stop_event.is_set():
                 return "stopped"
             with self._lock:
@@ -404,13 +537,23 @@ class IngestionManager:
                 time.sleep(0.2)
                 continue
 
-            current_identity = (stat.st_mtime_ns, stat.st_size)
+            current_identity = file_identity(stat)
+            settled = time.time() - stat.st_mtime >= _SETTLED_SAVE_AGE_SECONDS
+            # Look once per change.
+            if may_read_early and not settled and current_identity != checked_identity:
+                with contextlib.suppress(OSError):
+                    complete = self._is_complete_save(save_path)
+                    checked_identity = current_identity
+                    if complete and file_identity(save_path.stat()) == current_identity:
+                        self._early_request_id = request_id
+                        return True
             if last_identity is None:
                 last_identity = current_identity
                 # At startup the newest save is usually old. Only its meta has to be
                 # readable, which fails for an incomplete copy with an old time.
-                if time.time() - stat.st_mtime >= _SETTLED_SAVE_AGE_SECONDS:
+                if settled:
                     stable_for = self._stable_window_seconds
+                    deadline -= self._stable_window_seconds
                 else:
                     stable_for = 0.0
                     time.sleep(0.2)
@@ -447,6 +590,7 @@ class IngestionManager:
 
     def _run(self) -> None:
         while not self._stop_event.is_set():
+            self._finish_read()
             self._wakeup.wait(timeout=0.5)
             self._wakeup.clear()
             if self._stop_event.is_set():
@@ -456,6 +600,7 @@ class IngestionManager:
                 request_id = self._request_id
                 pending = self._status.pending_save_path
                 force_t2 = self._force_t2
+                self._reading_forced = force_t2
                 if not pending and force_t2:
                     fallback = self._last_requested_save_path or (
                         Path(self._status.current_save_path)
@@ -510,11 +655,14 @@ class IngestionManager:
                 self._set_stage_locked("parsing_t0", "reading meta")
 
             try:
+                read_stat = save_path.stat()
                 meta = self._read_meta_only(save_path)
-                mtime = save_path.stat().st_mtime
+                mtime = read_stat.st_mtime
             except Exception as e:
                 with self._lock:
-                    if request_id == self._request_id:
+                    if request_id == self._request_id == self._early_request_id:
+                        self._retry_settled_locked(request_id)
+                    elif request_id == self._request_id:
                         self._status.pending_save_path = None
                         self._status.pending_requested_at = None
                         self._status.pending_meta = {}
@@ -554,13 +702,15 @@ class IngestionManager:
                     self._status.t0_meta = dict(meta)
 
                 self._force_t2 = False
+                read = _SaveRead(request_id, save_path, time.monotonic(), self._read_limit_seconds)
+                self._current_read = read
                 self._set_stage_locked("precomputing_t2", "building complete briefing")
 
             if should_mark_stale:
                 with contextlib.suppress(Exception):
                     self._companion.mark_precompute_stale()
 
-            # Tier 2: Start immediately after T0 - cancellation handles rapid saves
+            # Tier 2: Start immediately after T0 - notify_save() handles rapid saves
             t2_start = time.time()
             source_key = briefing_source_key(save_path)
             # A retry always reads the save again.
@@ -570,10 +720,18 @@ class IngestionManager:
                 t2["duration_ms"] = (time.time() - t2_start) * 1000
                 logger.info("[TIMING] Stored briefing reused: %.1fms", t2["duration_ms"])
             else:
-                t2 = self._run_worker_tier("t2", save_path=save_path, request_id=request_id)
+                t2 = self._run_worker_tier("t2", save_path=save_path, read=read)
                 if t2 is None:
                     continue
                 logger.info("[TIMING] T2 worker complete: %.1fms", (time.time() - t2_start) * 1000)
+            # A change after the save was loaded does not affect this result, and the game's
+            # next write is read by itself.
+            loaded_identity = t2.get("loaded_identity")
+            if loaded_identity is not None and loaded_identity != file_identity(read_stat):
+                with self._lock:
+                    if request_id == self._request_id:
+                        self._retry_settled_locked(request_id)
+                continue
 
             briefing_json = t2.get("briefing_json")
             t2_meta = t2.get("meta")
@@ -705,8 +863,9 @@ class IngestionManager:
                 )
 
     def _run_worker_tier(
-        self, tier: Literal["t2"], *, save_path: Path, request_id: int
+        self, tier: Literal["t2"], *, save_path: Path, read: _SaveRead
     ) -> dict[str, Any] | None:
+        request_id = read.request_id
         cancel_event = threading.Event()
         job: WorkerJob = {
             "tier": tier,
@@ -726,12 +885,17 @@ class IngestionManager:
                 if request_id == self._request_id and self._active_worker_cancel is cancel_event:
                     self._status.worker_pid = pid
 
+        overdue = threading.Timer(read.limit, self._cancel_overdue_read, args=(read, cancel_event))
+        overdue.daemon = True
+        overdue.start()
+
         result: dict[str, Any]
         try:
             result = run_worker_job(job=job, cancel_event=cancel_event, on_pid=_record_pid)
         except Exception as e:
             result = {"ok": False, "error": str(e)}
         finally:
+            overdue.cancel()
             with self._lock:
                 if self._active_worker_cancel is cancel_event:
                     self._cancel_active_worker_locked()
@@ -747,6 +911,9 @@ class IngestionManager:
                 return None
 
             if not result.get("ok"):
+                if request_id == self._early_request_id:
+                    self._retry_settled_locked(request_id)
+                    return None
                 err = result.get("error") or "unknown error"
                 self._status.pending_save_path = None
                 self._status.pending_requested_at = None
@@ -755,6 +922,10 @@ class IngestionManager:
                 self._status.last_error = f"{tier} failed: {err}"
                 self._set_stage_locked("error", f"{tier} failed")
                 return None
+
+            self._read_limit_seconds = max(
+                _MIN_READ_LIMIT_SECONDS, _READ_LIMIT_FACTOR * (time.monotonic() - read.started)
+            )
 
         payload = result.get("payload") if isinstance(result.get("payload"), dict) else None
         return payload or {}

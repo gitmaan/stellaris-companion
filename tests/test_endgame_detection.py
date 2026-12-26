@@ -89,6 +89,61 @@ def test_a_beaten_crisis_is_remembered_and_no_longer_in_progress(read):
     assert crisis["crises_defeated"] == ["prethoryn"]
 
 
+def test_the_gray_tempest_and_the_voidworm_plague_are_crises(read):
+    crisis = read(
+        "get_crisis_status",
+        flags=["l_cluster_opened", "gray_goo_crisis_active", "voidworms_plague_crisis_started"],
+        countries=[("gray_goo", "NAME_Gray_Goo", 3), ("voidworms_crisis", "NAME_Voidworms")],
+    )
+    assert crisis["crisis_active"] is True
+    assert crisis["crisis_types_detected"] == ["gray_tempest", "voidworm_plague"]
+    assert [item["type"] for item in crisis["crisis_countries"]] == [
+        "gray_tempest",
+        "voidworm_plague",
+    ]
+
+
+def test_an_end_game_crisis_is_named_before_a_mid_game_one(read):
+    crisis = read(
+        "get_crisis_status",
+        flags=["gray_goo_crisis_active"],
+        countries=[("gray_goo", "NAME_Gray_Goo", 3), ("the_reckoning", "NAME_Reckoning")],
+    )
+    assert crisis["crisis_type"] == "the_reckoning"
+
+
+@pytest.mark.parametrize(
+    ("flags", "countries"),
+    [
+        (["gray_goo_crisis_active"], []),
+        (["gray_goo_crisis_active"], [("gray_goo", "NAME_Gray_Goo", 0)]),
+        ([], [("gray_goo", "NAME_Gray_Goo", 3)]),
+    ],
+)
+def test_a_gray_tempest_that_is_over_is_not_reported(read, flags, countries):
+    crisis = read("get_crisis_status", flags=["l_cluster_opened", *flags], countries=countries)
+    assert crisis["crisis_active"] is False
+    assert crisis["crisis_countries"] == []
+
+
+def test_what_waits_in_a_closed_l_cluster_is_not_given_away(read):
+    crisis = read(
+        "get_crisis_status",
+        flags=["active_gray_goo", "gray_goo_crisis_set", "gray_goo_empire_set"],
+    )
+    assert crisis["crisis_active"] is False
+
+
+def test_an_ended_voidworm_plague_is_remembered(read):
+    crisis = read(
+        "get_crisis_status",
+        flags=["voidworms_plague_crisis_started", "voidworms_plague_crisis_ended"],
+        countries=[("voidworms", "NAME_Voidworms")],
+    )
+    assert crisis["crisis_active"] is False
+    assert crisis["crises_defeated"] == ["voidworm_plague"]
+
+
 def test_space_fauna_and_ordinary_empires_are_not_a_crisis(read):
     crisis = read(
         "get_crisis_status",

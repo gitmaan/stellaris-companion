@@ -14,6 +14,7 @@ from stellaris_companion.rust_bridge import (
     extract_sections,
     iter_section_entries,
 )
+from stellaris_companion.save_loader import open_save
 
 from .colony_resolver import (
     ColonyResolution,
@@ -23,7 +24,7 @@ from .colony_resolver import (
 from .fleet_classification import classify_owned_fleet
 from .name_resolution import ResolvedName
 from .name_resolution import resolve_name as _resolve_name
-from .save_values import block, ethics_of, is_yes, one, repeated
+from .save_values import block, ethics_of, is_yes, one, repeated, text
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +37,7 @@ _MAX_GAMESTATE_BYTES = 512 * 1024 * 1024  # 512 MiB guard for raw text fallback
 _DIPLOMATIC_TIE_KEYS = (
     "alliance",
     "defensive_pact",
-    "non_aggression_pact",
+    "non_aggression_pledge",
     "commercial_pact",
     "migration_access",
     "research_agreement",
@@ -59,6 +60,7 @@ def _has_diplomatic_tie(relation: dict) -> bool:
 # whole with ``_get_player_country_entry``. Add a field here before reading it.
 _COUNTRY_FIELDS = [
     "capital",
+    "controlled_colonies",
     "country_type",
     "ethos",
     "federation",
@@ -82,6 +84,7 @@ _GALACTIC_OBJECT_FIELDS = [
     "visited_by",
 ]
 _POP_GROUP_FIELDS = ["happiness", "key", "planet", "size"]
+_LEGACY_POP_FIELDS = ["category", "happiness", "job", "planet", "species"]
 
 
 class SaveExtractorBase:
@@ -104,6 +107,7 @@ class SaveExtractorBase:
         self._section_cache: dict[str, str | None] = {}
         self._section_bounds_cache: dict[str, tuple[int, int] | None] = {}
         self._building_types = None  # Lazy-loaded building ID→type map
+        self._district_levels = None  # Lazy-loaded district ID→level map
         self._country_names = None  # Lazy-loaded country ID→name map
         self._country_authorities = None  # Lazy-loaded country ID→authority map
         self._country_ethics = None  # Lazy-loaded country ID→ethics list map
@@ -143,6 +147,7 @@ class SaveExtractorBase:
         self._section_cache.clear()
         self._section_bounds_cache.clear()
         self._building_types = None
+        self._district_levels = None
         self._country_names = None
         self._country_authorities = None
         self._country_ethics = None
@@ -228,9 +233,30 @@ class SaveExtractorBase:
         }
         return self._building_types
 
+    def _get_district_levels(self) -> dict[str, int]:
+        """How many of each district are built, by district ID.
+
+        From 4.0 a colony lists one ID per kind of district it has, and the global
+        districts section holds that kind's ``level``: the number built. Entries
+        without a readable level are left out.
+        """
+        if self._district_levels is None:
+            sections = extract_sections(self.gamestate_path, ["districts"])
+            levels = {
+                district_id: text(one(data).get("level"))
+                for district_id, data in block(sections.get("districts")).items()
+                if isinstance(one(data), dict)
+            }
+            self._district_levels = {
+                district_id: int(level)
+                for district_id, level in levels.items()
+                if level.isascii() and level.isdigit()
+            }
+        return self._district_levels
+
     def _load_meta(self) -> None:
         """Extract meta from the save file (cheap, used for Tier 0 status)."""
-        with zipfile.ZipFile(self.save_path, "r") as z:
+        with open_save(self.save_path) as save_file, zipfile.ZipFile(save_file) as z:
             info = z.getinfo("meta")
             if info.file_size > _MAX_META_BYTES:
                 raise ValueError(
@@ -246,7 +272,7 @@ class SaveExtractorBase:
 
     def _load_gamestate(self) -> None:
         """Extract the full gamestate from the save file (expensive)."""
-        with zipfile.ZipFile(self.save_path, "r") as z:
+        with open_save(self.save_path) as save_file, zipfile.ZipFile(save_file) as z:
             info = z.getinfo("gamestate")
             if info.file_size > _MAX_GAMESTATE_BYTES:
                 raise ValueError(
@@ -928,6 +954,8 @@ class SaveExtractorBase:
         """Iterate pop_groups section once and cache for reuse.
 
         Used by economy (pop statistics) and planets (species distribution).
+        Before 4.0 every pop is an entry of its own in ``pop``; each is returned as
+        a group of one.
 
         Returns:
             Dict mapping pop_group ID (string) to its ``_POP_GROUP_FIELDS``
@@ -942,6 +970,21 @@ class SaveExtractorBase:
         for group_id, group_data in self._iter_section_if_session("pop_groups", _POP_GROUP_FIELDS):
             if isinstance(group_data, dict):
                 self._pop_groups_cache[group_id] = group_data
+
+        if not self._pop_groups_cache:
+            for pop_id, pop in self._iter_section_if_session("pop", _LEGACY_POP_FIELDS):
+                if not isinstance(pop, dict):
+                    continue
+                category = pop.get("category")
+                if category and "job" not in pop:
+                    # 4.x gives the unemployed of each stratum a category of their own.
+                    category = f"{category}_unemployment"
+                self._pop_groups_cache[pop_id] = {
+                    "happiness": pop.get("happiness"),
+                    "key": {"species": pop.get("species"), "category": category},
+                    "planet": pop.get("planet"),
+                    "size": "1",
+                }
 
         return self._pop_groups_cache
 

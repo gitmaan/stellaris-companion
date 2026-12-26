@@ -35,7 +35,7 @@ class SaveFileHandler(FileSystemEventHandler):
         on_save_detected: Callable[[Path], None] | None = None,
         on_save_detected_async: Callable[[Path], Awaitable[None]] | None = None,
         loop: asyncio.AbstractEventLoop | None = None,
-        debounce_seconds: float = 2.0,
+        debounce_seconds: float = 0.25,
     ):
         """Initialize the handler.
 
@@ -156,7 +156,7 @@ class SaveWatcher:
         watch_paths: list[Path] | None = None,
         on_save_detected: Callable[[Path], None] | None = None,
         on_save_detected_async: Callable[[Path], Awaitable[None]] | None = None,
-        debounce_seconds: float = 2.0,
+        debounce_seconds: float = 0.25,
     ):
         """Initialize the save watcher.
 
