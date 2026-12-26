@@ -36,6 +36,7 @@ from backend.core.story_continuity import (
 from stellaris_companion.campaign_evidence import resolve_empire_identity
 from stellaris_companion.evidence_policy import EvidencePurpose, build_evidence_policy
 from stellaris_companion.game_knowledge import build_game_knowledge_prompt, load_game_knowledge
+from stellaris_companion.knowledge_terms import to_english_game_terms
 from stellaris_companion.technology_names import (
     name_usage,
     names_source,
@@ -1708,7 +1709,7 @@ class StellarisMcpContext:
             return raw_focus
 
         # Whole words only: "warp" is not about war, nor "leadership" about ships.
-        text = question.lower()
+        text = to_english_game_terms(question).lower()
         for name, words in _FOCUS_WORDS:
             if re.search(rf"\b(?:{words})\b", text):
                 return name

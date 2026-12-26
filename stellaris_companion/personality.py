@@ -82,7 +82,8 @@ def build_optimized_prompt(
     Factual boundaries belong to the shared evidence policy. Unknown identity or
     situation fields stay unknown instead of turning into a default empire.
     """
-    empire_name = identity.get("empire_name", "the Empire")
+    # The name comes from the save: keep it to one short line in the system prompt.
+    empire_name = " ".join(str(identity.get("empire_name") or "the Empire").split())[:120]
     typed_identity = resolve_empire_identity(identity)
     authority_entry = typed_identity.get("authority") or {}
     authority = authority_entry.get("id")

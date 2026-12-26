@@ -30,7 +30,8 @@ _RESERVED_CONTEXT_LINE_PATTERN = re.compile(
     r"(?im)^([ \t]*)(?:"
     r"---\s*(?:BEGIN|END)\s+SYSTEM-SUPPLIED\s+QUESTION\s+CONTEXT\s*---|"
     r"GAME\s+MECHANICS\s+(?:SUPPLEMENT|REFERENCE)\b|"
-    r"NAVAL\s+CAPACITY\s+(?:RESPONSE\s+)?POLICY\b|"
+    r"NAVAL\s+CAPACITY\s+(?:(?:RESPONSE\s+)?POLICY|FACTS)\b|"
+    r"CURRENT\s+RESOURCE\s+DEFICITS\b|"
     r"\[INTERNAL\s+(?:GAME\s+KNOWLEDGE|CONTENT\s+EVIDENCE)\b"
     r")"
 )

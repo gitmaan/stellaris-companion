@@ -109,7 +109,12 @@ def _gemini_client_args() -> dict[str, Any]:
         cafile=os.environ.get("SSL_CERT_FILE", certifi.where()),
         capath=os.environ.get("SSL_CERT_DIR"),
     )
-    return {**direct_client_args(context), "event_hooks": {"request": [cap_connect_timeout]}}
+    return {
+        **direct_client_args(context),
+        "event_hooks": {"request": [cap_connect_timeout]},
+        # A redirect to another address would take the API key with it.
+        "follow_redirects": False,
+    }
 
 
 class LazyGeminiClient:
@@ -1449,7 +1454,9 @@ class GeminiAdvisorGenerator:
                 last_error = AdvisorProviderError(
                     _redact_sensitive_text(exc, self.config.api_key),
                     code=code,
-                    status_code=400 if code == "PROVIDER_CONTEXT_LIMIT" else 502,
+                    status_code={"PROVIDER_CONTEXT_LIMIT": 400, "PROVIDER_TIMEOUT": 504}.get(
+                        code, 502
+                    ),
                 )
                 call["error_code"] = code
                 logger.info("Gemini stream generation: %s", json.dumps(call))
@@ -2897,6 +2904,8 @@ class ChatGPTAdvisorGenerator:
                             payload = json.loads(line[5:])
                             if event == "delta":
                                 on_text(str(payload.get("delta") or ""))
+                            elif event == "reset":
+                                on_text(None)
                             elif event == "done":
                                 return httpx.Response(200, json=payload)
                             elif event == "error":

@@ -1605,7 +1605,9 @@ _FOREIGN_LOOKALIKES = _words("for or to")
 def _fold(text: str) -> str:
     """Lowercase and drop Latin accents, keeping Japanese voicing marks."""
     folded = []
-    for char in unicodedata.normalize("NFKC", text).casefold():
+    # "main-d'œuvre" is one letter to Unicode, but two to everyone who types it.
+    text = unicodedata.normalize("NFKC", text).casefold().replace("œ", "oe").replace("æ", "ae")
+    for char in text:
         base = unicodedata.normalize("NFD", char)[0]
         folded.append(base if base.isascii() else char)
     return "".join(folded).replace("\u2019", "'")
@@ -1636,20 +1638,20 @@ _NOT_TERMS = (
     "ich kriege nich*|ich kriege nix|ich kriege kaum|ich kriege nur|ich kriege zu|"
     "ich kriege mehr|ich kriege immer|kriegen|kriegt|kriegst|einen rat|rat geben|"
     "beste rat|bester rat|besten rat|guter rat|guten rat|dein rat|deinen rat|ihr rat|"
-    "ihren rat|brauche rat|um rat|"
+    "ihren rat|brauche rat|um rat|soll ich handeln|jetzt handeln|verlager*|"
     "arten von|kompakt*|zum gluck|gestalten|gestaltet|es handelt|handelt es|behandel*|verhandel*|"
     # French
-    "comment marche|ca marche|marchent|un conseil|des conseils|conseils pour|au sujet de|"
+    "comment marche|ca marche|ne marche pas|ne marche plus|reserver|marchent|un conseil|des conseils|conseils pour|au sujet de|"
     "quel conseil|quels conseils|ton conseil|tes conseils|vos conseils|bon conseil|"
     "bons conseils|meilleur conseil|meilleurs conseils|"
     # Spanish
-    "hace falta|hacen falta|no logro|un consejo|algun consejo|consejos|vale la pena|"
+    "a cargo|me hago cargo|hacerme cargo|hace falta|hacen falta|no logro|un consejo|algun consejo|consejos|vale la pena|"
     # Portuguese
     "um conselho|algum conselho|conselhos|vale a pena|"
     # Japanese
-    "種類|"
+    "種類|艦種|各種|多種|主席|匹敵|"
     # Chinese
-    "建议|造成|创造|如何工作|怎么工作|怎样工作|工作原理|工作方式"
+    "建议|封建|人造|造成|创造|如何工作|怎么工作|怎样工作|工作原理|工作方式"
 )
 
 
