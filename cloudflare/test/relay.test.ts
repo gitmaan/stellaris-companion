@@ -209,6 +209,13 @@ describe('splitResponse', () => {
     assert.equal(chunks[1], 'b'.repeat(40))
   })
 
+  it('never cuts an emoji in half', () => {
+    const chunks = splitResponse(`${'航'.repeat(1999)}🚀${'航'.repeat(200)}`)
+    assert.deepEqual(chunks, ['航'.repeat(1999), `🚀${'航'.repeat(200)}`])
+    const truncated = splitResponse('🚀'.repeat(9000), 1999)
+    assert.ok(truncated.every(chunk => chunk.length <= 1999 && chunk.isWellFormed()))
+  })
+
   it('caps outgoing chunks at MAX_DISCORD_CHUNKS (5) with truncation suffix <= 2000 chars', () => {
     const longText = Array.from({ length: 12 }, (_, i) => `Section ${i}: ${'x'.repeat(1800)}`).join('\n\n')
     const chunks = splitResponse(longText)

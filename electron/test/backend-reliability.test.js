@@ -738,3 +738,22 @@ test('waitForQuitCleanup waits for secret flush, survives backend stop failure, 
   })
   assert.equal(saved, true)
 })
+
+test('settings saved during a failed restart are still applied', async () => {
+  const started = []
+  let failFirst
+  const serializer = createRestartSerializer({
+    stopBackend: async () => {},
+    startBackend: settings => {
+      started.push(settings.key)
+      return started.length === 1 ? new Promise((_, reject) => { failFirst = reject }) : Promise.resolve()
+    },
+    restartDelayMs: 0,
+  })
+  const first = serializer.restart({ key: 'A' })
+  while (!failFirst) await new Promise(resolve => setImmediate(resolve))
+  const second = serializer.restart({ key: 'B' })
+  failFirst(new Error('Python backend failed to become ready'))
+  await Promise.all([first, second])
+  assert.deepEqual(started, ['A', 'B'])
+})

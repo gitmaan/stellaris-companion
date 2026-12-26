@@ -271,3 +271,14 @@ test('exports keep the quotes and declarations of a chapter saved as plain text'
   assert.match(md, /^2208\\\. A quiet year\.$/m)
   assert.doesNotMatch(md, /===|\\>/)
 })
+
+test('an exported chapter title does not repeat its chapter number in any app language', () => {
+  const { generateChronicleMarkdown } = loadChronicleExport()
+  const labels = { chronicle: 'C', chapter: 'Ch', summary: 'S', currentEra: 'E', storyContinues: 'SC', events: '{count}', title: 'T', stardateRange: 'R', exported: 'X' }
+  const exported = title => generateChronicleMarkdown('Empire', [{ number: 1, title, start_date: '2200.01.01', end_date: '2210.01.01', narrative: 'Text.', summary: '', sections: null }], null, { locale: 'en', labels })
+  const plain = exported('Dawn')
+  for (const prefix of ['Chapter I: ', 'Kapitel 1: ', 'Chapitre II : ', 'Cap\u00edtulo 3: ', '\u7b2c\u4e00\u7ae0\uff1a', '\u7b2c 1 \u7ae0 ']) {
+    assert.equal(exported(`${prefix}Dawn`), plain, prefix)
+  }
+  assert.notEqual(exported('Chapter of Ash'), exported('Ash'))
+})

@@ -111,7 +111,7 @@ function App() {
     const timeout = new Promise<never>((_, reject) => {
       setTimeout(() => reject(new Error('Settings load timed out')), 5000)
     })
-    Promise.race([window.electronAPI?.getSettings() ?? Promise.reject(new Error('Electron API unavailable')), timeout]).then(async (settings) => {
+    Promise.race([window.electronAPI?.getPreferences() ?? Promise.reject(new Error('Electron API unavailable')), timeout]).then(async (settings) => {
       const loadedSettings = settings as {
         uiTheme?: unknown
         chronicleRefreshMode?: unknown

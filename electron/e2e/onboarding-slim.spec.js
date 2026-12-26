@@ -525,16 +525,14 @@ for (const bootstrap of ['delayed', 'failed']) {
       const { page, app } = f
       const savedSettings = await page.evaluate(() => window.electronAPI.getSettings())
       await app.evaluate(({ ipcMain }, { bootstrap, savedSettings }) => {
-        let reads = 0
         globalThis.__settingsMode = bootstrap
         globalThis.__pendingSettings = []
         globalThis.__catalogCalls = 0
         globalThis.__testedModels = []
         ipcMain.removeHandler('load-settings')
         ipcMain.handle('load-settings', () => {
-          // The first read initializes the app's language. Subsequent reads
-          // include the onboarding controller's own persisted connection.
-          if (++reads === 1 || globalThis.__settingsMode === 'ready') return savedSettings
+          // The app's own language comes from its preferences, not from here.
+          if (globalThis.__settingsMode === 'ready') return savedSettings
           if (globalThis.__settingsMode === 'failed') throw new Error('Synthetic settings read failure')
           return new Promise(resolve => globalThis.__pendingSettings.push(() => resolve(savedSettings)))
         })

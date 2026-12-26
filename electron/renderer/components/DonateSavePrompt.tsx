@@ -26,7 +26,7 @@ export default function DonateSavePrompt({ enabled, onDonate }: Props) {
   useEffect(() => {
     if (!enabled || !allowed || !window.electronAPI?.onBackendStatus) return
     return window.electronAPI.onBackendStatus(status => {
-      if (status.save_loaded && (status.snapshot_count ?? 0) >= MIN_SNAPSHOTS) setEligible(true)
+      setEligible(Boolean(status.save_loaded) && (status.snapshot_count ?? 0) >= MIN_SNAPSHOTS)
     })
   }, [enabled, allowed])
 

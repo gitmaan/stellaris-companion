@@ -24,7 +24,7 @@ from .colony_resolver import (
 from .fleet_classification import classify_owned_fleet
 from .name_resolution import ResolvedName
 from .name_resolution import resolve_name as _resolve_name
-from .save_values import block, ethics_of, is_yes, one, repeated, text
+from .save_values import block, ethics_of, has_truce, is_yes, one, repeated, text
 
 logger = logging.getLogger(__name__)
 
@@ -48,10 +48,7 @@ _DIPLOMATIC_TIE_KEYS = (
 
 def _has_diplomatic_tie(relation: dict) -> bool:
     """Whether a relation entry records a treaty, embassy, rivalry or truce."""
-    truce = str(one(relation.get("truce")) or "")
-    return any(is_yes(relation.get(key)) for key in _DIPLOMATIC_TIE_KEYS) or (
-        truce.isdigit() and truce != "4294967295"
-    )
+    return any(is_yes(relation.get(key)) for key in _DIPLOMATIC_TIE_KEYS) or has_truce(relation)
 
 
 # The fields kept in the cached copies of sections that hold an entry for every
@@ -269,7 +266,7 @@ class SaveExtractorBase:
                     raise ValueError(
                         f"Save metadata exceeds maximum allowed size ({_MAX_META_BYTES} bytes)"
                     )
-                self._meta = raw_bytes.decode("utf-8", errors="replace")
+                self._meta = raw_bytes.decode("utf-8-sig", errors="replace")
 
     def _load_gamestate(self) -> None:
         """Extract the full gamestate from the save file (expensive)."""
@@ -597,7 +594,13 @@ class SaveExtractorBase:
             # This starbase belongs to the player
             result["total"] += 1
 
-            if "citadel" in level:
+            if "deep_space_citadel" in level:
+                # Built next to a system's own starbase, like an orbital ring.
+                result["deep_space_citadels"] = result.get("deep_space_citadels", 0) + 1
+            elif "waystation" in level:
+                result["waystations"] = result.get("waystations", 0) + 1
+                result["total_systems"] += 1
+            elif "citadel" in level:
                 result["citadels"] += 1
                 result["total_upgraded"] += 1
                 result["total_systems"] += 1

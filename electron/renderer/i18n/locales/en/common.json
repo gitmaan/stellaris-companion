@@ -257,6 +257,7 @@
       "providerContextLimit": "The active context window cannot fit this campaign briefing. Increase the provider's context setting to at least 32K, or choose a larger-context model.",
       "providerInvalidResponse": "{{provider}} returned an incomplete or unreadable response. Please try again.",
       "providerEmptyResponse": "{{provider}} returned an empty response. Try again or choose another model.",
+      "providerLengthLimit": "The model used its whole reply limit before it wrote an answer. Turn its thinking down, or choose another model.",
       "providerRequestFailed": "{{provider}} could not reply. Open AI setup and check the connection, then try again.",
       "advisorInternal": "The Advisor hit an unexpected internal error. Please try again. If it keeps happening, report this message so we can trace it.",
       "reference": "Reference: {{reference}}",
@@ -1163,6 +1164,7 @@
     "submittedIssue": "Submitted. Issue: {{issueUrl}}",
     "submitted": "Submitted. Thank you!",
     "submitFailedDetail": "Could not submit. {{detail}}",
+    "submitNoAnswer": "The report server did not answer in time. Your report may still have arrived.",
     "copied": "Report copied. Paste it into your issue or feedback.",
     "copyFailed": "Could not copy the report.",
     "buildFailedDetail": "Could not build the report. {{detail}}",
@@ -1285,6 +1287,16 @@
     "crash": {
       "title": "Stellaris Companion crashed",
       "message": "An unexpected error occurred in the app."
+    },
+    "damaged": {
+      "settingsTitle": "Settings could not be read",
+      "settingsMessage": "Your settings file was damaged, so the app started with default settings.",
+      "settingsDetail": "Your campaign history is not affected. Please add your AI key or sign in again. The damaged file was kept here:",
+      "historyTitle": "Campaign history could not be read",
+      "historyMessage": "The file that holds your campaigns, chats and Chronicles is damaged.",
+      "historyDetail": "Nothing has been deleted. You can start a new history now, and the damaged file will be kept next to it. If you have a backup, choose Not now, close the app and put the backup in its place.",
+      "startNew": "Start a new history",
+      "notNow": "Not now"
     },
     "discord": {
       "generic": "Check Stellaris Companion on your desktop, then try again.",

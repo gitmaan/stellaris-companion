@@ -534,3 +534,43 @@ test('a saved unlisted receipt can be previewed offline without touching its sec
   assert.equal(requests, 1)
   assert.deepEqual(store.get('chroniclePublications'), before)
 })
+
+test('a story that is already gone from the website can be removed here too', async () => {
+  const { service } = createHarness(async (_url, init) => init.method === 'DELETE'
+    ? Response.json({ error: { code: 'not_found', message: 'Gone' } }, { status: 404 })
+    : Response.json(receiptResponse(1), { status: 201 }))
+  await service.publish(samplePublication())
+  assert.deepEqual(await service.remove('save-local-only-1'), { removed: true })
+  assert.equal((await service.getStatus('save-local-only-1', { localOnly: true })).state, 'unpublished')
+})
+
+for (const late of ['gone', 'found']) {
+  test(`a late status reply (${late}) does not replace a newer publication`, async () => {
+    let answerStatus
+    const { service, store } = createHarness(async (_url, init) => {
+      if (init.method === 'GET') return new Promise(resolve => { answerStatus = resolve })
+      return Response.json(receiptResponse(init.method === 'PUT' ? 2 : 1))
+    })
+    await service.publish(samplePublication())
+    const status = service.getStatus('save-local-only-1')
+    await new Promise(resolve => setImmediate(resolve))
+    await service.publish(samplePublication())
+    answerStatus(late === 'gone'
+      ? Response.json({ error: { code: 'not_found', message: 'Gone' } }, { status: 404 })
+      : Response.json(receiptResponse(1)))
+    assert.equal((await status).receipt.revision, 2)
+    assert.equal(store.get('chroniclePublications')[0].revision, 2)
+  })
+}
+
+test('colour codes, empty blocks and a long summary do not stop a Chronicle from being published', () => {
+  const publication = samplePublication({ empireName: '\u0015YTest\u0015! Directorate' })
+  const [chapter] = publication.document.chapters
+  chapter.summary = 'A long summary. '.repeat(100)
+  chapter.sections.push({ type: 'quote', text: '  ', attribution: '' })
+  const normalized = normalizePublicationPayload(publication)
+  assert.equal(normalized.empireName, 'Test Directorate')
+  assert.equal(normalized.document.chapters[0].sections.length, 1)
+  assert.ok(normalized.document.chapters[0].summary.length <= 1000)
+  assert.ok(normalized.document.chapters[0].summary.endsWith('…'))
+})

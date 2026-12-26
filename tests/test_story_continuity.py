@@ -392,6 +392,30 @@ def test_a_story_detached_by_rewind_can_be_linked_again(db):
     assert store.context(new[0])["status"] == "continued"
 
 
+def test_an_answer_that_was_cut_off_is_not_inherited(db):
+    old = capture(db, 0, "2300.01.01")
+    cache(db, old, "The Omnian age.")
+    conversation = db.create_advisor_conversation(old[0])["id"]
+    for name, status in (("Whole", "complete"), ("Cut off", "truncated"), ("Old", None)):
+        db.save_advisor_turn(
+            save_id=old[0],
+            conversation_id=conversation,
+            request_id=name,
+            question=f"{name}?",
+            answer="Invade when",
+            language="en",
+            game_date="2300.01.01",
+            source_hash=name,
+            snapshot_id=old[2],
+            response={
+                "story_revision": NO_STORY,
+                **({"completion": {"status": status}} if status else {}),
+            },
+        )
+    linked = continue_from(db, capture(db, 7, "2301.01.01"), old)
+    assert {turn["question"] for turn in linked["parts"][0]["discussions"]} == {"Whole?", "Old?"}
+
+
 def test_dated_event_turns_are_excluded_from_inherited_discussions_and_languages_normalize(db):
     old = capture(db, 0, "2300.01.01")
     cache(db, old, "The Omnian age.")
@@ -444,3 +468,73 @@ def test_dated_event_turns_are_excluded_from_inherited_discussions_and_languages
     regional = StoryContinuity(db).context(new[0], language="en-US")
     assert regional["parts"][0]["chronicle"] == linked["parts"][0]["chronicle"]
     assert regional["parts"][0]["discussions"] == discussions
+
+
+def test_permanent_delete_erases_earlier_chats_stored_with_chapters(db, monkeypatch):
+    old = capture(db, 0, "2300.01.01")
+    cache(db, old, "PRIVATE OLD PROSE")
+    child = capture(db, 7, "2301.01.01")
+    continue_from(db, child, old)
+    cache(db, child, "New age.")
+    row = db.get_chronicle_by_save_id(child[0])
+    data = json.loads(row["chapters_json"])
+    # Versions up to 1.4.0 stored the earlier empire's story and chats with each chapter.
+    data["chapters"][0]["source_bundle"] = {
+        "briefing": child[3],
+        "events": [],
+        "story_context": "PRIVATE OLD CHAT",
+    }
+    data["chapter_undo"] = {"1": {"source_bundle": {"story_context": "PRIVATE OLD CHAT"}}}
+    db.execute("UPDATE cached_chronicles SET chapters_json=?", (json.dumps(data),))
+    db.reset_chronicle(child[0])
+    db.undo_chronicle_reset(child[0])
+    db.execute(
+        "INSERT INTO chronicle_revisions(save_id,language,reason,payload_json) VALUES(?,?,?,?)",
+        (child[0], "en", "reset", json.dumps([{"chapters_json": json.dumps(data)}])),
+    )
+
+    db.trash_playthrough(old[0])
+    prompts = []
+    generator = ChronicleGenerator(db)
+
+    def generate(**kwargs):
+        prompts.append(kwargs["contents"])
+        return fake_structured(**kwargs)
+
+    monkeypatch.setattr(generator, "_generate_structured_content", generate)
+    generator.regenerate_chapter(child[1], 1, confirm=True)
+    assert prompts and "PRIVATE" not in prompts[0]
+    source = StellarisMcpContext(db=db).get_chronicle_source_material(
+        scope="chapter", chapter_number=1
+    )
+    assert "PRIVATE" not in json.dumps(source)
+
+    db.delete_playthrough(old[0])
+    stored = [
+        str(tuple(row))
+        for table in ("cached_chronicles", "chronicle_revisions", "story_continuations")
+        for row in db.execute(f"SELECT * FROM {table}").fetchall()
+    ]
+    assert stored and not any("PRIVATE" in row for row in stored)
+
+
+def test_deleting_the_only_earlier_empire_leaves_a_separate_story(db):
+    old = capture(db, 0, "2300.01.01")
+    other = capture(db, 3, "2300.06.01", name="Third Empire")
+    child = capture(db, 7, "2301.01.01")
+    continue_from(db, child, old)
+    db.delete_playthrough(old[0])
+    offer = StoryContinuity(db).offer(child[0])
+    assert offer["status"] == "separate"
+    assert [item["save_id"] for item in offer["candidates"]] == [other[0]]
+
+
+def test_a_damaged_story_record_does_not_block_deleting_a_campaign(db):
+    old = capture(db, 0, "2300.01.01")
+    child = capture(db, 7, "2301.01.01")
+    continue_from(db, child, old)
+    unrelated = capture(db, 0, "2250.01.01", galaxy="galaxy-12")
+    db.execute("UPDATE story_continuations SET history_json='{broken'")
+    assert StoryContinuity(db).context(child[0])["parts"] == []
+    db.delete_playthrough(unrelated[0])
+    assert db.get_playthrough(unrelated[0]) is None

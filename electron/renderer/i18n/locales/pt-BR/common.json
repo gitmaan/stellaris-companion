@@ -108,6 +108,7 @@
       "providerContextLimit": "A janela de contexto ativa não cabe neste briefing de campanha. Aumente a configuração de contexto do provedor para pelo menos 32K ou escolha um modelo de contexto maior.",
       "providerInvalidResponse": "{{provider}} retornou uma resposta incompleta ou ilegível. Tente novamente.",
       "providerEmptyResponse": "{{provider}} retornou uma resposta vazia. Tente novamente ou escolha outro modelo.",
+      "providerLengthLimit": "O modelo usou todo o limite de resposta antes de escrever uma resposta. Reduza o nível de raciocínio ou escolha outro modelo.",
       "providerRequestFailed": "{{provider}} não conseguiu responder. Verifique a conexão em Configuração de IA e tente novamente.",
       "advisorInternal": "O Conselheiro encontrou um erro interno inesperado. Tente novamente. Se continuar acontecendo, relate esta mensagem para que possamos rastreá-la.",
       "reference": "Referência: {{reference}}",
@@ -1143,6 +1144,16 @@
       "title": "O Stellaris Companion falhou",
       "message": "Ocorreu um erro inesperado no aplicativo."
     },
+    "damaged": {
+      "settingsTitle": "Não foi possível ler as configurações",
+      "settingsMessage": "Seu arquivo de configurações estava danificado. O aplicativo foi iniciado com as configurações padrão.",
+      "settingsDetail": "O histórico das suas campanhas não foi afetado. Adicione sua chave de IA novamente ou entre de novo. O arquivo danificado foi mantido aqui:",
+      "historyTitle": "Não foi possível ler o histórico de campanhas",
+      "historyMessage": "O arquivo que guarda suas campanhas, conversas e crônicas está danificado.",
+      "historyDetail": "Nada foi excluído. Você pode começar um novo histórico agora; o arquivo danificado será mantido ao lado dele. Se você tiver um backup, escolha “Agora não”, feche o aplicativo e coloque o backup no lugar do arquivo.",
+      "startNew": "Começar um novo histórico",
+      "notNow": "Agora não"
+    },
     "discord": {
       "generic": "Verifique o Stellaris Companion no computador e tente novamente.",
       "expired": "A solicitação expirou antes de chegar ao conselheiro. Tente de novo.",
@@ -1220,6 +1231,7 @@
     "submittedIssue": "Enviado. Chamado: {{issueUrl}}",
     "submitted": "Enviado. Obrigado!",
     "submitFailedDetail": "Não foi possível enviar. {{detail}}",
+    "submitNoAnswer": "O servidor não respondeu a tempo. Seu relatório pode ter chegado mesmo assim.",
     "copied": "Relatório copiado. Cole-o no chamado ou comentário.",
     "copyFailed": "Não foi possível copiar o relatório.",
     "buildFailedDetail": "Não foi possível criar o relatório. {{detail}}",

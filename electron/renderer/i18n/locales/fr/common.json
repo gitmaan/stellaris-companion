@@ -108,6 +108,7 @@
       "providerContextLimit": "La fenêtre de contexte est trop petite pour ce briefing de campagne. Augmentez le contexte du fournisseur à au moins 32K ou choisissez un modèle avec un contexte plus large.",
       "providerInvalidResponse": "{{provider}} a renvoyé une réponse incomplète ou illisible. Veuillez réessayer.",
       "providerEmptyResponse": "{{provider}} a renvoyé une réponse vide. Réessayez ou choisissez un autre modèle.",
+      "providerLengthLimit": "Le modèle a utilisé toute sa limite de réponse avant d’écrire une réponse. Réduisez son niveau de réflexion ou choisissez un autre modèle.",
       "providerRequestFailed": "{{provider}} n’a pas pu répondre. Vérifiez la connexion dans la configuration IA, puis réessayez.",
       "advisorInternal": "Le Conseiller a rencontré une erreur interne inattendue. Réessayez. Si cela se reproduit, signalez ce message afin que nous puissions le retracer.",
       "reference": "Référence : {{reference}}",
@@ -1143,6 +1144,16 @@
       "title": "Stellaris Companion a planté",
       "message": "Une erreur inattendue s’est produite dans l’application."
     },
+    "damaged": {
+      "settingsTitle": "Impossible de lire les paramètres",
+      "settingsMessage": "Votre fichier de paramètres était endommagé. L’application a démarré avec les paramètres par défaut.",
+      "settingsDetail": "L’historique de vos campagnes n’est pas touché. Ajoutez de nouveau votre clé d’IA ou reconnectez-vous. Le fichier endommagé a été conservé ici :",
+      "historyTitle": "Impossible de lire l’historique des campagnes",
+      "historyMessage": "Le fichier qui contient vos campagnes, discussions et chroniques est endommagé.",
+      "historyDetail": "Rien n’a été supprimé. Vous pouvez commencer un nouvel historique ; le fichier endommagé sera conservé à côté. Si vous avez une sauvegarde, choisissez « Pas maintenant », fermez l’application et remplacez le fichier par la sauvegarde.",
+      "startNew": "Commencer un nouvel historique",
+      "notNow": "Pas maintenant"
+    },
     "discord": {
       "generic": "Vérifiez Stellaris Companion sur votre ordinateur, puis réessayez.",
       "expired": "La demande a expiré avant de parvenir au conseiller. Réessayez.",
@@ -1220,6 +1231,7 @@
     "submittedIssue": "Envoyé. Ticket : {{issueUrl}}",
     "submitted": "Envoyé. Merci !",
     "submitFailedDetail": "Envoi impossible. {{detail}}",
+    "submitNoAnswer": "Le serveur n’a pas répondu à temps. Votre rapport est peut-être tout de même arrivé.",
     "copied": "Rapport copié. Collez-le dans votre signalement ou avis.",
     "copyFailed": "Impossible de copier le rapport.",
     "buildFailedDetail": "Impossible de créer le rapport. {{detail}}",

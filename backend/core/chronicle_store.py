@@ -45,7 +45,12 @@ def events_between_dates(
 
 def load_chapters_data(cached: dict[str, Any] | None) -> dict[str, Any]:
     raw = (cached or {}).get("chapters_json")
-    data = json.loads(raw) if isinstance(raw, str) and raw else {}
+    try:
+        data = json.loads(raw) if isinstance(raw, str) and raw else {}
+    except ValueError as exc:
+        raise ValueError(
+            "This Chronicle's stored chapters are damaged. Reset the Chronicle to write a new one."
+        ) from exc
     if not isinstance(data, dict):
         raise ValueError("Stored Chronicle chapter data is not an object")
     data = deepcopy(data)
@@ -59,6 +64,14 @@ def load_chapters_data(cached: dict[str, Any] | None) -> dict[str, Any]:
         if isinstance(chapter, dict):
             chapter.setdefault("id", chapter_identity(chapter))
     return data
+
+
+def load_chapters_data_or_empty(cached: dict[str, Any] | None) -> dict[str, Any]:
+    """Read a damaged archive as an empty one, so that it can still be reset or replaced."""
+    try:
+        return load_chapters_data(cached)
+    except ValueError:
+        return load_chapters_data(None)
 
 
 def compact_chronicle_context(briefing: dict[str, Any]) -> dict[str, Any]:
