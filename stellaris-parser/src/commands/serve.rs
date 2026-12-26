@@ -1247,6 +1247,46 @@ mod tests {
         Error,
     }
 
+    /// Whether `actual` is `expected`, apart from empty blocks at the start of a list,
+    /// which only `actual` may have.
+    fn same_but_for_leading_empty_blocks(expected: &Value, actual: &Value) -> bool {
+        let same = same_but_for_leading_empty_blocks;
+        match (expected, actual) {
+            (Value::Array(expected), Value::Array(actual)) => {
+                let Some(extra) = actual.len().checked_sub(expected.len()) else {
+                    return false;
+                };
+                let (extra, rest) = actual.split_at(extra);
+                extra.iter().all(|item| *item == json!([]))
+                    && expected.iter().zip(rest).all(|(a, b)| same(a, b))
+            }
+            (Value::Object(expected), Value::Object(actual)) => {
+                expected.len() == actual.len()
+                    && expected
+                        .iter()
+                        .zip(actual)
+                        .all(|((key, a), (other, b))| key == other && same(a, b))
+            }
+            _ => expected == actual,
+        }
+    }
+
+    fn assert_same_answer(expected: &str, actual: &str, context: &str) {
+        if expected == actual {
+            return;
+        }
+        let read = |text: &str| -> Vec<Value> {
+            serde_json::Deserializer::from_str(text)
+                .into_iter()
+                .collect::<Result<_, _>>()
+                .unwrap()
+        };
+        assert!(
+            same_but_for_leading_empty_blocks(&json!(read(expected)), &json!(read(actual))),
+            "{context}\nexpected {expected}\nactual   {actual}"
+        );
+    }
+
     /// Check that a save answers, or fails, like one parsed as a whole.
     fn load_like_full_parse(data: &[u8]) -> Load {
         let text = String::from_utf8_lossy(data);
@@ -1269,7 +1309,7 @@ mod tests {
         let expected = answers(&session(whole.document()), &requests);
         let actual = answers(&session(loaded.document()), &requests);
         for ((request, expected), actual) in requests.iter().zip(&expected).zip(&actual) {
-            assert_eq!(expected, actual, "{request} on {text}");
+            assert_same_answer(expected, actual, &format!("{request} on {text}"));
         }
         if loaded.is_on_demand() {
             Load::OnDemand

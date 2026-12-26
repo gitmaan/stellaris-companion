@@ -8,6 +8,8 @@
 //! only finds where the value ends, and the full parser decides what it means or
 //! which error it is. The scan stops where even that is uncertain.
 
+use jomini::{Scalar, TextToken};
+
 /// A `key=value` field.
 #[derive(Clone, Copy)]
 pub struct Field<'t> {
@@ -53,6 +55,58 @@ pub fn fields(text: &[u8]) -> (Vec<Field<'_>>, &[u8]) {
             }
         }
     }
+}
+
+/// The tokens of the value of a plain field.
+///
+/// The parser's own tape skips empty blocks at the start of a list, so the values
+/// after them would move to other positions: it reads `{ { } { a=1 } }` like
+/// `{ { a=1 } }`. These tokens keep them.
+pub fn value_tokens<'t>(field: &Field<'t>) -> Vec<TextToken<'t>> {
+    debug_assert!(field.plain);
+    let mut scanner = Scanner {
+        text: field.text,
+        position: field.value,
+    };
+    let mut tokens = Vec::new();
+    let mut open = Vec::new();
+    loop {
+        scanner.space();
+        if scanner.take(b'{') {
+            open.push(tokens.len());
+            tokens.push(TextToken::Array {
+                end: 0,
+                mixed: false,
+            });
+        } else if scanner.take(b'}') {
+            let Some(start) = open.pop() else { break };
+            let close = tokens.len();
+            if let TextToken::Array { end, .. } | TextToken::Object { end, .. } = &mut tokens[start]
+            {
+                *end = close;
+            }
+            tokens.push(TextToken::End(start));
+        } else if scanner.take(b'=') {
+            // A first word with `=` after it is a key, so this is a block.
+            if let Some(&start) = open.last().filter(|start| *start + 2 == tokens.len()) {
+                tokens[start] = TextToken::Object {
+                    end: 0,
+                    mixed: false,
+                };
+            }
+        } else {
+            let quoted = scanner.peek() == Some(b'"');
+            let Some(text) = scanner.scalar().map(Scalar::new) else {
+                break;
+            };
+            tokens.push(if quoted {
+                TextToken::Quoted(text)
+            } else {
+                TextToken::Unquoted(text)
+            });
+        }
+    }
+    tokens
 }
 
 #[derive(Clone, Copy, PartialEq)]
