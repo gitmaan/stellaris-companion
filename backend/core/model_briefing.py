@@ -398,6 +398,19 @@ def build_model_briefing(briefing: dict[str, Any]) -> dict[str, Any]:
                 "guessed from it as the exact in-game name."
             ),
         }
+    situation = result.get("situation")
+    if isinstance(situation, dict) and situation.get("active_situations"):
+        result["model_context"]["active_situations"] = {
+            "instruction": (
+                "situation.active_situations is the player's Situation Log. progress runs from 0 "
+                "to progress_when_full, and change_last_month is how much it moved last month. "
+                "For an entry with shortage_of, a positive change means the shortage is getting "
+                "worse: the empire defaults when it is full, and it is over at 0. Raise a "
+                "worsening shortage before other economic advice; months_until_default assumes "
+                "the same change every month. For any other entry the save does not say whether "
+                "full is a good or a bad outcome, so do not claim either."
+            ),
+        }
     nomad = result.get("nomad")
     if isinstance(nomad, dict) and nomad.get("is_nomadic") is True:
         result["model_context"]["nomad_economy"] = _nomad_economy_rules(version)
