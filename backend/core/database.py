@@ -31,7 +31,12 @@ from backend.core.chronicle_store import (
     source_events,
 )
 from backend.core.event_display import event_display
-from backend.core.events import carry_met_empires, carry_unread_history, compute_events
+from backend.core.events import (
+    carry_met_empires,
+    carry_unread_history,
+    compute_events,
+    drop_reading_changes,
+)
 from backend.core.json_utils import json_dumps
 from backend.core.language import normalize_language
 
@@ -1954,6 +1959,19 @@ class GameDatabase:
             from_snapshot_id=int(prev_id),
             to_snapshot_id=int(snapshot_id),
         )
+        # The stored state names the version that read the save. A retried snapshot
+        # can have been read before the update that is running now.
+        try:
+            stored_state = json.loads(curr_row.get("event_state_json") or "{}")
+        except ValueError:
+            stored_state = {}
+        reading = stored_state.get("reading_version") if isinstance(stored_state, dict) else None
+        if prev_state.get("reading_version") != reading:
+            detected = drop_reading_changes(
+                detected,
+                same_date=game_date_key(prev_row.get("game_date"))
+                == game_date_key(curr_row.get("game_date")),
+            )
         payloads = [
             {"event_type": e.event_type, "summary": e.summary, "data": e.data} for e in detected
         ]

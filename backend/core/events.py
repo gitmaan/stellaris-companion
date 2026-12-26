@@ -426,6 +426,36 @@ def carry_met_empires(prev: dict[str, Any], curr: dict[str, Any]) -> dict[str, A
     return {**curr, "history": {**history, "diplomacy": diplomacy}}
 
 
+# Events that compare a number or crisis state whose reading an update can correct.
+_READING_DEPENDENT_EVENT_TYPES = frozenset(
+    {
+        "military_power_change",
+        "military_fleet_change",
+        "colony_count_change",
+        "energy_net_change",
+        "alloys_net_change",
+        "consumer_goods_net_change",
+        "food_net_change",
+        "minerals_net_change",
+        "crisis_started",
+        "crisis_defeated",
+        "crisis_level_increased",
+    }
+)
+
+
+def drop_reading_changes(events: list[DetectedEvent], *, same_date: bool) -> list[DetectedEvent]:
+    """Remove what only changed because an app update reads saves differently.
+
+    Used when two snapshots were read by different versions. On the same date
+    nothing happened in the game. On a later date the corrected readings cannot
+    be told from real changes, so only those are left out, for this one save.
+    """
+    if same_date:
+        return []
+    return [event for event in events if event.event_type not in _READING_DEPENDENT_EVENT_TYPES]
+
+
 def _is_same_empire(prev: dict[str, Any], curr: dict[str, Any]) -> bool:
     before, now = (get_diplomacy(snapshot).get("player_id") for snapshot in (prev, curr))
     return before is None or now is None or before == now
