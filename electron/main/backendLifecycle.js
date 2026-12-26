@@ -389,6 +389,38 @@ function createCrashRecoveryScheduler({
   }
 }
 
+async function waitForQuitCleanup({
+  stopBackend,
+  flushSecrets,
+  timeoutMs = 3000,
+} = {}) {
+  const tasks = []
+  if (typeof stopBackend === 'function') {
+    tasks.push(Promise.resolve().then(() => stopBackend()))
+  }
+  if (typeof flushSecrets === 'function') {
+    tasks.push(Promise.resolve().then(() => flushSecrets()))
+  }
+  if (tasks.length === 0) return
+
+  let timer = null
+  try {
+    const cleanup = Promise.allSettled(tasks)
+    if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+      await cleanup
+      return
+    }
+    await Promise.race([
+      cleanup,
+      new Promise((resolve) => {
+        timer = setTimeout(resolve, timeoutMs)
+      }),
+    ])
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
+
 module.exports = {
   createBackendReadyWatcher,
   createCrashRecoveryScheduler,
@@ -399,4 +431,5 @@ module.exports = {
   terminateChildProcess,
   validateBackendHealthResponse,
   waitForChildExit,
+  waitForQuitCleanup,
 }
