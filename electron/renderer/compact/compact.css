@@ -64,6 +64,10 @@ article > p { margin: 8px 0; font-size: 15px; color: #ffda87; }
 .answer :is(ul, ol) { padding-left: 1.3em; }
 .answer pre { white-space: pre-wrap; }
 .answer code { font: 13px/1.4 JetBrains, monospace; }
+.markdown-table { overflow-x: auto; }
+.markdown-table table { border-collapse: collapse; }
+.markdown-table :is(th, td) { min-width: 5em; padding: 3px 7px; border: 1px solid #22566a; overflow-wrap: break-word; vertical-align: top; }
+.markdown-table th { color: #6ee7da; }
 .answer blockquote, .resource-estimates { padding-left: 9px; border-left: 2px solid #19adc7; color: #bddce8; }
 .resource-estimates { display: grid; gap: 4px; font-size: 15px; }
 form, .blocked, .event { flex: none; display: flex; align-items: center; gap: 8px; padding: 12px 14px; margin-top: auto; }
