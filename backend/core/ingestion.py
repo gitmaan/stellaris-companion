@@ -514,6 +514,7 @@ class IngestionManager:
         may_read_early = request_id != self._settle_request_id
         deadline = time.monotonic() + self._stable_max_wait_seconds
         missing_count = 0
+        skipped_quiet_time = False
 
         while time.monotonic() < deadline:
             if self._stop_event.is_set():
@@ -551,7 +552,8 @@ class IngestionManager:
                 last_identity = current_identity
                 # At startup the newest save is usually old. Only its meta has to be
                 # readable, which fails for an incomplete copy with an old time.
-                if settled:
+                if settled and not skipped_quiet_time:
+                    skipped_quiet_time = True
                     stable_for = self._stable_window_seconds
                     deadline -= self._stable_window_seconds
                 else:

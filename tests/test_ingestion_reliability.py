@@ -346,6 +346,53 @@ def test_an_incomplete_settled_save_is_reported_without_the_quiet_time(tmp_path,
     assert 9 < clock[0] < 10
 
 
+def test_transient_stat_errors_on_a_settled_save_do_not_shrink_deadline_repeatedly(
+    tmp_path, monkeypatch
+):
+    clock = [0.0]
+    monkeypatch.setattr(ingestion_module.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(
+        ingestion_module.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s)
+    )
+    save = tmp_path / "old.sav"
+    _write_save(save)
+    os.utime(save, (time.time() - 3600,) * 2)
+
+    stat_calls = [0]
+    real_stat = Path.stat
+
+    def flaky_stat(path, *args, **kwargs):
+        if path == save:
+            stat_calls[0] += 1
+            if stat_calls[0] in (2, 4, 6, 8):
+                raise PermissionError("in use")
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", flaky_stat)
+    manager = IngestionManager(companion=None, db=None)
+    real_read_meta = manager._read_meta_only
+    meta_attempts = []
+
+    def locked_at_first(path):
+        meta_attempts.append(clock[0])
+        if clock[0] < 4.0:
+            raise OSError("locked")
+        return real_read_meta(path)
+
+    monkeypatch.setattr(manager, "_read_meta_only", locked_at_first)
+    assert manager._wait_for_stable_save(save, request_id=0) is True
+    assert meta_attempts[0] == 0.0
+    assert len(meta_attempts) == 2
+    assert meta_attempts[1] >= 4.0
+
+    # When the save stays unreadable, the deadline still only loses one quiet window.
+    clock[0] = 0.0
+    stat_calls[0] = 0
+    with patch.object(manager, "_read_meta_only", side_effect=OSError("locked")):
+        assert manager._wait_for_stable_save(save, request_id=0) == "timeout"
+    assert 9 < clock[0] < 10
+
+
 def _write_save(path, date="2200.01.01"):
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("meta", f'name="Empire"\ndate="{date}"')
