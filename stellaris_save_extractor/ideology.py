@@ -50,6 +50,18 @@ FORCE_OF_WILL_LEVELS = 5
 _FORCE_OF_WILL_LEVEL = re.compile(r"^crisis_force_of_will_level_(\d+)$")
 
 _NULL_ID = "4294967295"
+_ETHICS = frozenset(
+    {
+        "authoritarian",
+        "egalitarian",
+        "materialist",
+        "militarist",
+        "pacifist",
+        "spiritualist",
+        "xenophile",
+        "xenophobe",
+    }
+)
 
 
 def _id(value: Any) -> str | None:
@@ -131,7 +143,10 @@ class IdeologyMixin:
     @staticmethod
     def _ideology_ethics(ideology: dict[str, Any]) -> dict[str, str | None]:
         """An Ideology's ethic. Xenophobe ones also have a second: ``xenophobe_militarist``."""
-        ethic, _, secondary = text(ideology.get("type")).partition("_")
+        kind = text(ideology.get("type"))
+        ethic, _, secondary = kind.partition("_")
+        if ethic not in _ETHICS or secondary not in _ETHICS:
+            ethic, secondary = kind, ""  # a name of several words, not two ethics
         return {"ethic": ethic or None, **({"secondary_ethic": secondary} if secondary else {})}
 
     def _ideology_name(self, ideology: dict[str, Any]) -> str:

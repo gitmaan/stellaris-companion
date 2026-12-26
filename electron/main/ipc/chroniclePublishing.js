@@ -38,7 +38,7 @@ function createChroniclePublishingService({
 
   async function publish(payload) {
     const publication = normalizePublicationPayload(payload)
-    const identity = ensurePublisherIdentity()
+    const identity = await ensurePublisherIdentity()
     const records = readPublicationRecords(store)
     const existing = records.find(record => record.saveId === publication.saveId) || null
     const clientPublicationId = existing?.clientPublicationId || crypto.randomUUID()
@@ -96,7 +96,7 @@ function createChroniclePublishingService({
     if (localOnly) return { state: 'published', receipt: recordToReceipt(record) }
 
     try {
-      const identity = ensurePublisherIdentity()
+      const identity = await ensurePublisherIdentity()
       const response = await requestJson({ method: 'GET', path: `/${record.storyId}`, identity })
       const receipt = normalizeReceipt(response, record.title || '', record.clientPublicationId)
       writePublicationRecord(store, { saveId, state: 'published', ...receipt })
@@ -122,7 +122,7 @@ function createChroniclePublishingService({
       throw new ChroniclePublishingError('This Chronicle has not been published.', 'not_found', 404)
     }
 
-    const identity = ensurePublisherIdentity()
+    const identity = await ensurePublisherIdentity()
     await requestJson({
       method: 'DELETE',
       path: `/${record.storyId}`,
@@ -143,34 +143,55 @@ function createChroniclePublishingService({
     }))
   }
 
+  let identityInFlight = null
   function ensurePublisherIdentity() {
-    if (!isEncryptionAvailable()) {
-      throw new ChroniclePublishingError(
-        'Secure credential storage is unavailable on this device. Chronicle publishing is disabled to protect the management key.',
-        'secure_storage_unavailable',
-      )
-    }
+    identityInFlight ||= loadOrCreatePublisherIdentity().finally(() => { identityInFlight = null })
+    return identityInFlight
+  }
+
+  async function loadOrCreatePublisherIdentity() {
+    if (!isEncryptionAvailable()) throw storageUnavailable()
 
     let publisherId = store.get('chroniclePublisherId', '')
-    const existingIdentity = typeof publisherId === 'string' && UUID_PATTERN.test(publisherId)
-    if (typeof publisherId !== 'string' || !UUID_PATTERN.test(publisherId)) {
-      publisherId = crypto.randomUUID()
-      store.set('chroniclePublisherId', publisherId)
-    }
-
+    const hasPublisherId = typeof publisherId === 'string' && UUID_PATTERN.test(publisherId)
     let publisherSecret = getSecret(secretStoreKey)
     if (typeof publisherSecret !== 'string' || !SECRET_PATTERN.test(publisherSecret)) {
-      if (existingIdentity || store.get(secretStoreKey)) {
+      const records = readPublicationRecords(store)
+      // A new key could not manage stories published with the old one.
+      if (store.get(secretStoreKey) || (hasPublisherId && records.some(record => record.storyId))) {
         throw new ChroniclePublishingError(
           'The saved publishing key could not be read. Unlock your credential storage and restart the app.',
           'secure_storage_unavailable',
         )
       }
+      publisherId = crypto.randomUUID()
       publisherSecret = crypto.randomBytes(32).toString('base64url')
-      setSecret(secretStoreKey, publisherSecret)
+      // Nothing may be published until its management key is on disk.
+      let saved
+      try {
+        saved = await setSecret(secretStoreKey, publisherSecret)
+      } catch {
+        saved = null
+      }
+      if (saved?.persisted !== true) {
+        await Promise.resolve(setSecret(secretStoreKey, null)).catch(() => {})
+        throw storageUnavailable()
+      }
+      if (hasPublisherId) store.set('chroniclePublications', [])
+      store.set('chroniclePublisherId', publisherId)
+    } else if (!hasPublisherId) {
+      publisherId = crypto.randomUUID()
+      store.set('chroniclePublisherId', publisherId)
     }
 
     return { publisherId: publisherId.toLowerCase(), publisherSecret }
+  }
+
+  function storageUnavailable() {
+    return new ChroniclePublishingError(
+      'Secure credential storage is unavailable on this device. Chronicle publishing is disabled to protect the management key.',
+      'secure_storage_unavailable',
+    )
   }
 
   async function readResponseTextWithinLimit(response, maxBytes) {

@@ -1181,7 +1181,7 @@ GAME_TERMS: dict[str, tuple[str, str, str, str, str, str]] = {
     "victory": ("*sieg|siegpunkt*", "victoire*", "victoria*", "vitoria*", "勝利", "胜利"),
     "cultural envoy": (
         "kulturgesandt*|kulturell* gesandt*",
-        "emissaire* culturel*|envoye* culturel*",
+        "emissaire* culturel*|envoye* culturel*|cultural envoy*",
         "enviado* cultural*|emisario* cultural*",
         "enviado* cultura*|emissario* cultura*",
         "文化使節|文化特使",
@@ -1592,7 +1592,9 @@ _OTHER_WORDS = _words(
 )
 
 # Spelled the same in English and another language, so they settle nothing.
-_SHARED_WORDS = _words("a am an as con die do fast has in me no on pour so son was war will")
+_SHARED_WORDS = _words(
+    "a ai am an as con d die do fast has in me no on plus pour s so son t type was war will"
+)
 
 
 def _fold(text: str) -> str:
@@ -1624,7 +1626,7 @@ def _wording_pattern(wording: str) -> str:
 _NOT_TERMS = (
     # German
     "krieg ich|kriege ich|ich krieg|ich kriege|kriegen|kriegt|kriegst|einen rat|rat geben|"
-    "arten von|zum gluck|gestalten|gestaltet|es handelt|handelt es|behandel*|verhandel*|"
+    "arten von|kompakt*|zum gluck|gestalten|gestaltet|es handelt|handelt es|behandel*|verhandel*|"
     # French
     "comment marche|ca marche|marchent|un conseil|des conseils|conseils pour|au sujet de|"
     # Spanish

@@ -12,6 +12,7 @@ const {
   parseBackendReadyLine,
   terminateChildProcess,
   validateBackendHealthResponse,
+  waitForQuitCleanup,
 } = require('../main/backendLifecycle')
 const { registerBackendIpcHandlers } = require('../main/ipc/backend')
 const { createHealthCheckManager } = require('../main/healthcheck')
@@ -671,4 +672,55 @@ test('crashRecoveryScheduler retries through startup crashes when wired with rea
     'start:3',
     'exhausted:3',
   ])
+})
+
+test('waitForQuitCleanup waits for secret flush, survives backend stop failure, and respects timeout', async () => {
+  // Waits for flushSecrets even after stopBackend resolves quickly.
+  let flushDone = false
+  let releaseFlush
+  const waiting = waitForQuitCleanup({
+    stopBackend: async () => {},
+    flushSecrets: () => new Promise((resolve) => {
+      releaseFlush = () => {
+        flushDone = true
+        resolve()
+      }
+    }),
+    timeoutMs: 1000,
+  })
+  let waitingResolved = false
+  waiting.then(() => { waitingResolved = true })
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(flushDone, false)
+  assert.equal(waitingResolved, false)
+  releaseFlush()
+  await waiting
+  assert.equal(flushDone, true)
+  assert.equal(waitingResolved, true)
+
+  // Survives both async rejection and synchronous throw from stopBackend while still finishing flushSecrets.
+  for (const stopBackend of [
+    async () => { throw new Error('stop rejected') },
+    () => { throw new Error('stop threw synchronously') },
+  ]) {
+    let flushedAfterError = false
+    await waitForQuitCleanup({
+      stopBackend,
+      flushSecrets: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 15))
+        flushedAfterError = true
+      },
+      timeoutMs: 1000,
+    })
+    assert.equal(flushedAfterError, true)
+  }
+
+  // Resolves when timeoutMs elapses even if shutdown tasks hang.
+  const startedAt = Date.now()
+  await waitForQuitCleanup({
+    stopBackend: () => new Promise(() => {}),
+    flushSecrets: () => new Promise(() => {}),
+    timeoutMs: 30,
+  })
+  assert.ok(Date.now() - startedAt < 500)
 })

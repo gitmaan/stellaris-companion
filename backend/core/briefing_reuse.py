@@ -21,6 +21,7 @@ from backend.core.ingestion_worker import build_worker_payload
 from stellaris_companion.game_install import find_game_install
 from stellaris_companion.game_names import _localisation_fingerprint
 from stellaris_companion.rust_bridge import PARSER_BINARY
+from stellaris_companion.save_loader import open_save
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +57,7 @@ def briefing_source_key(save_path: Path) -> str | None:
     """Everything the briefing of ``save_path`` depends on, or None when it cannot be told."""
     try:
         stat = save_path.stat()
-        with zipfile.ZipFile(save_path) as archive:
+        with open_save(save_path) as save_file, zipfile.ZipFile(save_file) as archive:
             contents = [(info.filename, info.file_size, info.CRC) for info in archive.infolist()]
         install = find_game_install()
         source = [

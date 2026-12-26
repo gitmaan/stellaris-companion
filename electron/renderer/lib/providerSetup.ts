@@ -19,8 +19,15 @@ export function freeTextModel(models: ProviderModel[]) {
 export function replaceMaskedKey(previous: string, next: string) {
   if (!previous.includes('...') || next === previous) return next
   if (next.includes(previous)) return next.replace(previous, '')
-  // Part of the mask is left, so there is no usable key to keep.
-  return next.includes('..') ? '' : next
+  if (!next.includes('..')) return next
+  // Text added inside the mask starts the new key. If its position is ambiguous, or
+  // part of the mask was removed, there is no usable key to keep.
+  const added = next.length - previous.length
+  const candidates = new Set<string>()
+  for (let at = 1; added > 0 && at < previous.length; at += 1) {
+    if (next.startsWith(previous.slice(0, at)) && next.endsWith(previous.slice(at))) candidates.add(next.slice(at, at + added))
+  }
+  return candidates.size === 1 ? [...candidates][0] : ''
 }
 
 export function providerOrigin(url: string) {
