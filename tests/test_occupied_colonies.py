@@ -75,20 +75,24 @@ war={
 """
 
 
-@pytest.fixture(scope="module")
-def briefing(tmp_path_factory):
+def _ingest_gamestate(tmp_path, gamestate: str) -> dict:
     pytest.importorskip("stellaris_companion.rust_bridge")
     from backend.core.ingestion_worker import _process_main
 
-    path = tmp_path_factory.mktemp("save") / "war.sav"
+    path = tmp_path / "war.sav"
     with zipfile.ZipFile(path, "w") as archive:
-        archive.writestr("gamestate", GAMESTATE.encode("utf-8"))
+        archive.writestr("gamestate", gamestate.encode("utf-8"))
         archive.writestr("meta", b'version="Corona Borealis v4.6.2"\nname="tester"\n')
     results: queue.Queue = queue.Queue()
     _process_main({"tier": "t2", "save_path": str(path), "requested_at": 0.0}, results)
     result = results.get_nowait()
     assert result["ok"], result
     return json.loads(result["payload"]["briefing_json"])
+
+
+@pytest.fixture(scope="module")
+def briefing(tmp_path_factory):
+    return _ingest_gamestate(tmp_path_factory.mktemp("save"), GAMESTATE)
 
 
 def test_only_owned_colonies_count_as_the_players(briefing):
@@ -116,3 +120,33 @@ def test_an_occupied_arkship_capital_is_located_by_its_ship(briefing):
     # Ship 1 and planet 1 are different carriers with the same ID.
     assert (capital["empire"], capital["system_id"]) == ("Wanderers", "200")
     assert war["strategic_control"]["player_capital_colony_occupied_by_enemy_side"] is False
+
+
+@pytest.mark.parametrize(
+    "controlled_colonies",
+    [
+        pytest.param("controlled_colonies={ }", id="empty"),
+        pytest.param("", id="missing"),
+        pytest.param("controlled_colonies={ 20 }", id="enemy_only"),
+    ],
+)
+def test_every_colony_occupied_is_marked_regardless_of_controlled_colonies(
+    tmp_path, controlled_colonies
+):
+    gamestate = (
+        GAMESTATE.replace("controlled_colonies={ 10 20 }", controlled_colonies)
+        .replace("owner=0 controller=0", "owner=0 controller=1")
+        .replace("controlled_colonies={ 11 }", "controlled_colonies={ 10 11 20 }")
+    )
+    result = _ingest_gamestate(tmp_path, gamestate)
+    planets = result["territory"]["planets"]["planets"]
+    assert [planet["name"] for planet in planets] == ["Home", "Frontier"]
+    assert [planet.get("occupied_by_enemy") for planet in planets] == [True, True]
+
+
+def test_missing_controlled_colonies_falls_back_to_planet_controller(tmp_path):
+    gamestate = GAMESTATE.replace("controlled_colonies={ 10 20 }", "")
+    result = _ingest_gamestate(tmp_path, gamestate)
+    home, frontier = result["territory"]["planets"]["planets"]
+    assert "occupied_by_enemy" not in home
+    assert frontier["occupied_by_enemy"] is True

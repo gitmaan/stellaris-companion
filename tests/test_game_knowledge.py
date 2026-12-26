@@ -5,8 +5,10 @@ import pytest
 from stellaris_companion.game_knowledge import (
     _find_default_patches_dir,
     _partition_relevant_sections,
+    _search_terms,
     build_game_knowledge_prompt,
     load_game_knowledge,
+    split_game_knowledge_prompt,
 )
 
 
@@ -403,6 +405,24 @@ def test_cultural_envoy_question_still_gets_the_force_of_will_rule():
         "4.6.2", purpose="advisor", topics="How do Cultural Envoys work?"
     )
     assert "**Cultural Envoys:**" in prompt
+
+
+def test_bare_cultural_envoys_does_not_select_culture_workers():
+    prompt = build_game_knowledge_prompt("4.6.2", purpose="advisor", topics="Cultural envoys")
+    _, topic_block = split_game_knowledge_prompt(
+        "4.6.2", purpose="advisor", topics="Cultural envoys"
+    )
+    for text in (prompt, topic_block):
+        assert "**Cultural Envoys:**" in text
+        assert "### Culture Workers, Leaders and Council" not in text
+
+
+@pytest.mark.parametrize("question", ["Resource surpluses", "Surplus policy"])
+def test_surplus_terms_match_resource_surpluses_section(question):
+    assert _search_terms("surpluses") == _search_terms("surplus")
+    prompt = build_game_knowledge_prompt("4.6.2", purpose="advisor", topics=question)
+    assert "### Resource Surpluses and Trade" in prompt
+    assert "**Surplus Policy:**" in prompt
 
 
 def test_462_replaces_only_the_force_of_will_eligibility_rule():

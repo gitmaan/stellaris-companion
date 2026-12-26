@@ -169,13 +169,108 @@ test('a change made while stored secrets are loading is not overwritten', async 
   assert.equal(storage.getSecret('api-key'), 'new')
 })
 
-test('a failed write keeps the secret for the session', async () => {
-  const { store, storage, safeStorage } = setup({ platform: 'darwin' })
-  safeStorage.encryptStringAsync = async () => { throw new Error('Keychain denied') }
+test('a failed write keeps the secret for the session and does not block later writes', async () => {
+  const { store, storage, safeStorage } = setup({
+    platform: 'darwin',
+    initial: { 'api-key': encode('v10:stale-value') },
+  })
+  const encrypt = safeStorage.encryptStringAsync
+  let shouldFail = true
+  safeStorage.encryptStringAsync = async (value) => {
+    if (shouldFail) throw new Error('Keychain denied')
+    return encrypt(value)
+  }
+
   assert.deepEqual(await storage.setSecret('api-key', 'value'), { persisted: false })
-  assert.equal(store.get('api-key'), undefined)
+  assert.equal(store.get('api-key'), undefined, 'old ciphertext is removed when replacement write fails')
   assert.equal(storage.getSecret('api-key'), 'value')
   assert.equal(storage.getStatus().persistentEncryptionAvailable, false)
+
+  shouldFail = false
+  assert.deepEqual(await storage.setSecret('other-key', 'other-value'), { persisted: true })
+  assert.equal(store.get('other-key'), encode('v11:other-value'))
+  assert.equal(storage.getStatus().persistentEncryptionAvailable, false, 'still unavailable while api-key is unsaved')
+
+  assert.deepEqual(await storage.setSecret('api-key', 'recovered-value'), { persisted: true })
+  assert.equal(store.get('api-key'), encode('v11:recovered-value'))
+  assert.equal(storage.getSecret('api-key'), 'recovered-value')
+  assert.equal(storage.getStatus().persistentEncryptionAvailable, true)
+})
+
+test('keeps valid Linux v11 ciphertext on disk when the storage probe fails transiently', async () => {
+  const protectedValue = encode('v11:keyring-secret')
+  const { store, storage, safeStorage } = setup({
+    platform: 'linux',
+    initial: { 'api-key': protectedValue },
+  })
+  safeStorage.encryptStringAsync = async () => { throw new Error('Transient probe error') }
+
+  await storage.refresh()
+  assert.equal(storage.getSecret('api-key'), 'keyring-secret')
+  assert.equal(store.get('api-key'), protectedValue)
+  assert.equal(storage.getStatus().persistentEncryptionAvailable, false)
+})
+
+test('a probe failure during write keeps status unavailable until the secret is saved or cleared', async () => {
+  const { store, storage, safeStorage } = setup({ platform: 'linux' })
+  const encrypt = safeStorage.encryptStringAsync
+  let probeFails = true
+  safeStorage.encryptStringAsync = async (value) => {
+    if (probeFails && value === 'sample') throw new Error('Keyring temporarily unavailable')
+    return encrypt(value)
+  }
+
+  assert.deepEqual(await storage.setSecret('api-key', 'session-only'), { persisted: false })
+  assert.equal(store.get('api-key'), undefined)
+  assert.equal(storage.getSecret('api-key'), 'session-only')
+  assert.equal(storage.getStatus().persistentEncryptionAvailable, false)
+
+  probeFails = false
+  await storage.refresh()
+  assert.equal(storage.getStatus().persistentEncryptionAvailable, false)
+
+  await storage.setSecret('api-key', null)
+  assert.equal(storage.getStatus().persistentEncryptionAvailable, true)
+})
+
+test('flush waits for writes that start while earlier writes are finishing', async () => {
+  const { store, storage, safeStorage } = setup({ platform: 'darwin' })
+  const encrypt = safeStorage.encryptStringAsync
+  let releaseFirst
+  let releaseSecond
+  let secondStarted = false
+  safeStorage.encryptStringAsync = async (value) => {
+    if (value === 'first') {
+      await new Promise((resolve) => { releaseFirst = resolve })
+    } else if (value === 'second') {
+      secondStarted = true
+      await new Promise((resolve) => { releaseSecond = resolve })
+    }
+    return encrypt(value)
+  }
+
+  const first = storage.setSecret('key-1', 'first')
+  while (!releaseFirst) await new Promise(resolve => setImmediate(resolve))
+
+  const flushed = storage.flush()
+  let flushResolved = false
+  flushed.then(() => { flushResolved = true })
+
+  const second = storage.setSecret('key-2', 'second')
+  while (!releaseSecond) await new Promise(resolve => setImmediate(resolve))
+
+  releaseFirst()
+  await first
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(secondStarted, true)
+  assert.equal(flushResolved, false)
+
+  releaseSecond()
+  await flushed
+  await second
+  assert.equal(flushResolved, true)
+  assert.equal(store.get('key-1'), encode('v11:first'))
+  assert.equal(store.get('key-2'), encode('v11:second'))
 })
 
 test('re-encrypts after a key rotation and keeps the original if that fails', async () => {

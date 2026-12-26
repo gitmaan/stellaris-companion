@@ -129,6 +129,21 @@ def test_low_intel_shows_only_what_the_game_shows(briefing_of):
     assert empires["Friendly Order"]["fleet"].startswith("equivalent to ours")
 
 
+def test_zero_player_military_power_keeps_intel_fleet_info(briefing_of):
+    sections = galaxy()
+    sections["country"]["0"]["military_power"] = "0"
+    sections["country"]["3"]["military_power"] = "0"
+    empires = briefing_of(sections)["diplomacy"]["known_empires"]
+
+    watched = empires["Watched Union"]
+    assert watched["military_power"] == 1500
+    assert watched["naval_capacity_used"] == 220
+    assert "times_our_military_power" not in watched
+
+    assert empires["Bitter Kingdom"]["fleet"] == "much stronger than ours"
+    assert empires["Friendly Order"]["fleet"].startswith("equivalent to ours")
+
+
 def test_an_empire_the_player_has_not_met_is_never_named(briefing_of):
     briefing = briefing_of(galaxy(_4="100"))
 
@@ -261,6 +276,42 @@ def test_losing_a_vassal_with_an_old_demand_is_an_event(briefing_of):
     assert (subjects["as_overlord"], subjects["unaccepted"]) == ([], [0, 1])
 
     assert subject_changes(vassal, lost) == ["subject_lost"]
+
+
+def test_losing_a_subject_then_receiving_a_demand_between_new_snapshots(briefing_of):
+    before_vassal = build_event_state_from_briefing(
+        briefing_of({**galaxy(), **demand("active", owner="0", target="1")})
+    )
+    after_vassal = build_event_state_from_briefing(
+        briefing_of({**galaxy(), **demand("demanded", owner="0", target="1")})
+    )
+    assert before_vassal["history"]["subjects"]["unaccepted"] == []
+    assert subject_changes(before_vassal, after_vassal) == ["subject_lost"]
+
+    before_overlord = build_event_state_from_briefing(
+        briefing_of({**galaxy(), **demand("active", owner="1", target="0")})
+    )
+    after_overlord = build_event_state_from_briefing(
+        briefing_of({**galaxy(), **demand("demanded", owner="1", target="0")})
+    )
+    assert before_overlord["history"]["subjects"]["unaccepted"] == []
+    assert subject_changes(before_overlord, after_overlord) == ["freed_from_subject"]
+
+
+def test_undated_unaccepted_demands_sort_last(briefing_of):
+    undated = demand("demanded", owner="1", target="0")["agreements"]["agreements"]["0"]
+    del undated["date_changed"]
+    older = demand("demanded", owner="2", target="0")["agreements"]["agreements"]["0"]
+    older["date_changed"] = "2229.06.01"
+    recent = demand("demanded", owner="3", target="0")["agreements"]["agreements"]["0"]
+    recent["date_changed"] = "2295.01.01"
+
+    sections = {
+        **galaxy(),
+        "agreements": {"agreements": {"0": undated, "1": older, "2": recent}},
+    }
+    unaccepted = briefing_of(sections)["diplomacy"]["subjects"]["unaccepted"]
+    assert [entry["years_ago"] for entry in unaccepted] == [5, 70, None]
 
 
 def test_mcp_answers_name_every_empire_before_creatures(monkeypatch, tmp_path):

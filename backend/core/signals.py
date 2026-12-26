@@ -636,12 +636,19 @@ def _extract_subjects_signals(extractor: SaveExtractor) -> dict[str, Any]:
         - subject_details: dict mapping country_id to {preset, specialization}
         - empire_names: dict mapping country_id to empire name
         - unaccepted: sorted list of the country IDs named in demands that never took
-          effect; only present when there are any
+          effect; always present, even when empty, so event diffing knows demands
+          were already excluded
     """
     raw = extractor.get_subjects()
 
     if not isinstance(raw, dict):
-        return {"as_overlord": [], "as_subject": [], "subject_details": {}, "empire_names": {}}
+        return {
+            "as_overlord": [],
+            "as_subject": [],
+            "subject_details": {},
+            "empire_names": {},
+            "unaccepted": [],
+        }
 
     overlord_data = raw.get("as_overlord")
     subject_data = raw.get("as_subject")
@@ -775,8 +782,8 @@ def _extract_subjects_signals(extractor: SaveExtractor) -> dict[str, Any]:
         for key in ("owner_id", "target_id"):
             with contextlib.suppress(AttributeError, TypeError, ValueError):
                 unaccepted.add(int(entry.get(key)))
-    if unaccepted:
-        signals["unaccepted"] = sorted(unaccepted)
+    # Kept when empty: it tells the event diff that demands were already left out.
+    signals["unaccepted"] = sorted(unaccepted)
     return signals
 
 

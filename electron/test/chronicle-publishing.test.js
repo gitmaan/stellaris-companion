@@ -53,7 +53,11 @@ function createHarness(fetchImpl, extraOptions = {}) {
   const service = createChroniclePublishingService({
     store,
     getSecret: key => secrets.get(key) || null,
-    setSecret: (key, value) => secrets.set(key, value),
+    setSecret: async (key, value) => {
+      if (value) secrets.set(key, value)
+      else secrets.delete(key)
+      return { persisted: Boolean(value) }
+    },
     secretStoreKey: 'chronicle-secret',
     isEncryptionAvailable: () => true,
     fetchImpl,
@@ -91,19 +95,134 @@ test('normalizes only the structured Chronicle fields and drops local-only data'
   assert.equal('attribution' in normalized.document.chapters[0].sections[0], false)
 })
 
-test('does not replace an established publisher identity when its secret is unreadable', () => {
+test('does not replace an established publisher identity when its secret is unreadable', async () => {
   const { service, store, secrets } = createHarness(() => {
     throw new Error('No network request expected')
   })
   const publisherId = '84b66f39-ccab-4d60-8d50-82b34537cb5d'
   store.set('chroniclePublisherId', publisherId)
   store.set('chronicle-secret', 'original-encrypted-bytes')
-  assert.throws(() => service.ensurePublisherIdentity(), {
+  await assert.rejects(service.ensurePublisherIdentity(), {
     code: 'secure_storage_unavailable',
   })
   assert.equal(store.get('chroniclePublisherId'), publisherId)
   assert.equal(store.get('chronicle-secret'), 'original-encrypted-bytes')
   assert.equal(secrets.size, 0)
+})
+
+test('does not publish or store a publisher ID when secret persistence fails, and succeeds on retry', async () => {
+  let requests = 0
+  let shouldPersist = false
+  const store = new MemoryStore()
+  const secrets = new Map()
+  const service = createChroniclePublishingService({
+    store,
+    getSecret: key => secrets.get(key) || null,
+    setSecret: async (key, value) => {
+      if (!value) {
+        secrets.delete(key)
+        return { persisted: false }
+      }
+      secrets.set(key, value)
+      return { persisted: shouldPersist }
+    },
+    secretStoreKey: 'chronicle-secret',
+    isEncryptionAvailable: () => true,
+    fetchImpl: async () => {
+      requests += 1
+      return Response.json(receiptResponse(1), { status: 201 })
+    },
+    apiBaseUrl: 'https://example.test/api/chronicles',
+  })
+
+  await assert.rejects(service.publish(samplePublication()), (error) => (
+    error instanceof ChroniclePublishingError && error.code === 'secure_storage_unavailable'
+  ))
+  assert.equal(requests, 0)
+  assert.equal(store.get('chroniclePublisherId'), undefined)
+  assert.equal(store.get('chroniclePublications'), undefined)
+  assert.equal(secrets.size, 0)
+
+  shouldPersist = true
+  const receipt = await service.publish(samplePublication())
+  assert.equal(requests, 1)
+  assert.equal(receipt.revision, 1)
+  assert.match(store.get('chroniclePublisherId'), /^[0-9a-f-]{36}$/)
+  assert.match(secrets.get('chronicle-secret'), /^[A-Za-z0-9_-]{43}$/)
+})
+
+test('concurrent identity lookups share one in-flight identity creation', async () => {
+  let setSecretCalls = 0
+  let releaseSave
+  const store = new MemoryStore()
+  const secrets = new Map()
+  const service = createChroniclePublishingService({
+    store,
+    getSecret: key => secrets.get(key) || null,
+    setSecret: async (key, value) => {
+      setSecretCalls += 1
+      await new Promise((resolve) => { releaseSave = resolve })
+      if (value) secrets.set(key, value)
+      else secrets.delete(key)
+      return { persisted: Boolean(value) }
+    },
+    secretStoreKey: 'chronicle-secret',
+    isEncryptionAvailable: () => true,
+    fetchImpl: async () => Response.json(receiptResponse(1), { status: 201 }),
+    apiBaseUrl: 'https://example.test/api/chronicles',
+  })
+
+  const first = service.ensurePublisherIdentity()
+  const second = service.ensurePublisherIdentity()
+  while (!releaseSave) await new Promise(resolve => setImmediate(resolve))
+  releaseSave()
+
+  const [id1, id2] = await Promise.all([first, second])
+  assert.equal(setSecretCalls, 1)
+  assert.deepEqual(id1, id2)
+  assert.equal(store.get('chroniclePublisherId'), id1.publisherId)
+  assert.equal(secrets.get('chronicle-secret'), id1.publisherSecret)
+})
+
+test('recovers an orphaned publisher ID when no ciphertext or published story exists', async () => {
+  const { service, store, secrets } = createHarness(async () => Response.json(receiptResponse(1), { status: 201 }))
+  const orphanedId = '84b66f39-ccab-4d60-8d50-82b34537cb5d'
+  store.set('chroniclePublisherId', orphanedId)
+  store.set('chroniclePublications', [{
+    saveId: 'save-local-only-1',
+    clientPublicationId: 'f47ac10b-58cc-4372-a567-0e02b2c3d479',
+    state: 'failed',
+    title: 'Unconfirmed Chronicle',
+  }])
+
+  const identity = await service.ensurePublisherIdentity()
+  assert.notEqual(identity.publisherId, orphanedId)
+  assert.equal(store.get('chroniclePublisherId'), identity.publisherId)
+  assert.equal(secrets.get('chronicle-secret'), identity.publisherSecret)
+  assert.deepEqual(store.get('chroniclePublications'), [])
+})
+
+test('refuses to replace a publisher ID that has a published story even without stored ciphertext', async () => {
+  const { service, store, secrets } = createHarness(() => {
+    throw new Error('No network request expected')
+  })
+  const publisherId = '84b66f39-ccab-4d60-8d50-82b34537cb5d'
+  store.set('chroniclePublisherId', publisherId)
+  store.set('chroniclePublications', [{
+    saveId: 'save-local-only-1',
+    clientPublicationId: 'f47ac10b-58cc-4372-a567-0e02b2c3d479',
+    storyId: '00cd337e-0852-45bb-a15f-9b645f8db2bd',
+    revision: 1,
+    state: 'published',
+    title: 'Published Chronicle',
+  }])
+
+  await assert.rejects(service.ensurePublisherIdentity(), {
+    code: 'secure_storage_unavailable',
+  })
+  assert.equal(store.get('chroniclePublisherId'), publisherId)
+  assert.equal(secrets.size, 0)
+  assert.equal(store.get('chroniclePublications').length, 1)
 })
 
 test('publishes, updates, checks status, and deletes with an encrypted anonymous identity', async () => {
@@ -305,7 +424,7 @@ test('oversized Content-Length aborts signal and cancels the body stream', async
   assert.equal(bodyCancelled, true)
 })
 
-test('refuses to create a management key without encrypted credential storage', () => {
+test('refuses to create a management key without encrypted credential storage', async () => {
   const service = createChroniclePublishingService({
     store: new MemoryStore(),
     getSecret: () => null,
@@ -315,7 +434,7 @@ test('refuses to create a management key without encrypted credential storage', 
     fetchImpl: async () => Response.json({}),
   })
 
-  assert.throws(service.ensurePublisherIdentity, (error) => (
+  await assert.rejects(service.ensurePublisherIdentity(), (error) => (
     error instanceof ChroniclePublishingError && error.code === 'secure_storage_unavailable'
   ))
 })
