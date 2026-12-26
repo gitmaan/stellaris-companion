@@ -1,6 +1,6 @@
-# Stable 1.4.1 candidate
+# Beta 1.4.1-beta.1 candidate
 
-A fix release after
+A beta of the fix release after
 [v1.4.0](https://github.com/gitmaan/stellaris-companion/releases/tag/v1.4.0), from a
 round of trying to break it.
 
