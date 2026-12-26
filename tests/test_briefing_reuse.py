@@ -270,3 +270,29 @@ def test_a_trashed_campaign_is_reused_and_a_deleted_one_extracted(app, save):
     assert "Union" not in app.record.read_text()
     assert app.launch(save)
     assert app.snapshots == 1
+
+
+def test_briefing_source_key_lets_the_game_move_the_save(app, save, tmp_path, monkeypatch):
+    moved = tmp_path / "moved.sav"
+    opened = []
+    shared = []
+    real_open_save = briefing_reuse.open_save
+
+    def track_open_save(path):
+        shared.append(path)
+        return real_open_save(path)
+
+    class MovedWhileOpen(zipfile.ZipFile):
+        def __init__(self, file, *args, **kwargs):
+            super().__init__(file, *args, **kwargs)
+            os.replace(save, moved)
+            os.replace(moved, save)
+            opened.append(file)
+
+    monkeypatch.setattr(briefing_reuse, "open_save", track_open_save)
+    monkeypatch.setattr(briefing_reuse.zipfile, "ZipFile", MovedWhileOpen)
+
+    assert briefing_reuse.briefing_source_key(save) is not None
+    assert shared == [save]
+    assert len(opened) == 1
+    assert not isinstance(opened[0], (str, os.PathLike))
