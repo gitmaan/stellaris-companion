@@ -169,6 +169,7 @@ _SEARCH_STOP_WORDS = frozenset(
 _WORD_FORMS = {
     "automate": "automation",
     "occupy": "occupation",
+    "surpluses": "surplus",
     "unhappy": "happiness",
     "vassalize": "vassal",
 }

@@ -67,6 +67,7 @@ def test_prompts_translate_the_question(question):
         "Was soll ich anschließend tun?",
         "¡Súper, gracias!",
         "Super, danke!",
+        "Kompakt",
         "Too fast",
         "That was fast, thanks!",
         "Das ist der Grund, warum ich frage.",
@@ -124,7 +125,17 @@ def test_rule_names_keep_their_words_when_typed_alone():
 
 
 @pytest.mark.parametrize(
-    "question", ["War score", "Win war fast", "Best war strategy", "Help, losing war!"]
+    "question",
+    [
+        "War score",
+        "Win war fast",
+        "Best war strategy",
+        "Help, losing war!",
+        "AI war",
+        "AI at war",
+        "war type",
+        "Enemy's war goals",
+    ],
 )
 @pytest.mark.parametrize("version", ["4.4.6", "4.6.2"])
 def test_short_english_war_questions_find_war_rules(version, question):
