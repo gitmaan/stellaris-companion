@@ -87,6 +87,16 @@ function createChroniclePublishingService({
     return receipt
   }
 
+  // The story can be updated, removed or published anew while its status is on the way.
+  // A late reply about the earlier one must not replace what is known about it now.
+  function changedSince(record) {
+    const latest = readPublicationRecords(store).find(item => item.saveId === record.saveId) || null
+    if (latest?.storyId === record.storyId && latest?.revision === record.revision) return null
+    return latest?.storyId && latest.revision
+      ? { state: 'published', receipt: recordToReceipt(latest) }
+      : { state: 'unpublished' }
+  }
+
   async function getStatus(saveIdValue, { localOnly = false } = {}) {
     const saveId = normalizeSaveId(saveIdValue)
     const record = readPublicationRecords(store).find(item => item.saveId === saveId) || null
@@ -99,9 +109,13 @@ function createChroniclePublishingService({
       const identity = await ensurePublisherIdentity()
       const response = await requestJson({ method: 'GET', path: `/${record.storyId}`, identity })
       const receipt = normalizeReceipt(response, record.title || '', record.clientPublicationId)
+      const latest = changedSince(record)
+      if (latest) return latest
       writePublicationRecord(store, { saveId, state: 'published', ...receipt })
       return { state: 'published', receipt }
     } catch (error) {
+      const latest = changedSince(record)
+      if (latest) return latest
       if (error instanceof ChroniclePublishingError && error.code === 'not_found') {
         removePublicationRecord(store, saveId)
         return { state: 'unpublished' }
@@ -123,13 +137,18 @@ function createChroniclePublishingService({
     }
 
     const identity = await ensurePublisherIdentity()
-    await requestJson({
-      method: 'DELETE',
-      path: `/${record.storyId}`,
-      identity,
-      body: { expected_revision: record.revision },
-      allowEmpty: true,
-    })
+    try {
+      await requestJson({
+        method: 'DELETE',
+        path: `/${record.storyId}`,
+        identity,
+        body: { expected_revision: record.revision },
+        allowEmpty: true,
+      })
+    } catch (error) {
+      // Already gone from the website, which is what was asked for.
+      if (!(error instanceof ChroniclePublishingError && error.code === 'not_found')) throw error
+    }
     removePublicationRecord(store, saveId)
     return { removed: true }
   }
@@ -391,7 +410,7 @@ function normalizeDocument(value) {
       narrative: requireText(chapter.narrative, 'chapter narrative', 50000, number),
       // Editing invalidates the generated summary. Use only the already public
       // chapter title, never text from the previous version or a new AI request.
-      summary: requireText(typeof chapter.summary === 'string' && !chapter.summary.trim() ? chapter.title : chapter.summary, 'chapter summary', 1000),
+      summary: shortenedText(typeof chapter.summary === 'string' && !chapter.summary.trim() ? chapter.title : chapter.summary, 'chapter summary', 1000),
       is_finalized: requireBoolean(chapter.is_finalized, 'chapter finalized state'),
       context_stale: requireBoolean(chapter.context_stale, 'chapter context state'),
       can_regenerate: requireBoolean(chapter.can_regenerate, 'chapter regeneration state'),
@@ -422,7 +441,8 @@ function normalizeSections(value) {
   if (!Array.isArray(value) || value.length > 40) {
     throw new ChroniclePublishingError('A Chronicle section list is invalid.', 'invalid_request')
   }
-  return value.map((value) => {
+  // An empty block has nothing to publish.
+  return value.filter(item => typeof item?.text !== 'string' || cleanText(item.text)).map((value) => {
     const section = requireRecord(value, 'section')
     if (!SECTION_TYPES.has(section.type)) {
       throw new ChroniclePublishingError('A Chronicle section type is invalid.', 'invalid_request')
@@ -504,11 +524,26 @@ function requireRecord(value, field) {
   return value
 }
 
+// Names in a save can carry the game's colour codes, such as \x15Y ... \x15!.
+function cleanText(value) {
+  return value.replace(/\r\n?/g, '\n').replace(/\u0015[A-Za-z!]?/g, '')
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').trim()
+}
+
+// For text that only accompanies the story: a long one is cut, not refused.
+function shortenedText(value, field, maxLength) {
+  if (typeof value !== 'string') return requireText(value, field, maxLength)
+  const text = cleanText(value)
+  if (text.length <= maxLength) return requireText(text, field, maxLength)
+  const cut = text.slice(0, maxLength - 1).replace(/[\uD800-\uDBFF]$/, '')
+  return `${cut.replace(/\s+\S*$/, '') || cut}…`
+}
+
 function requireText(value, field, maxLength, chapterNumber) {
   if (typeof value !== 'string') {
     throw new ChroniclePublishingError(`${field} is invalid.`, 'invalid_request')
   }
-  const normalized = value.replace(/\r\n?/g, '\n').trim()
+  const normalized = cleanText(value)
   if (chapterNumber !== undefined && normalized.length > maxLength) {
     const error = new ChroniclePublishingError(
       `Chapter ${chapterNumber} exceeds the ${maxLength} character limit for ${field}.`, 'chapter_too_long')
@@ -523,7 +558,8 @@ function requireText(value, field, maxLength, chapterNumber) {
 
 function optionalTextField(value, key, field, maxLength) {
   if (value == null || (typeof value === 'string' && value.trim() === '')) return {}
-  return { [key]: requireText(value, field, maxLength) }
+  if (typeof value === 'string' && !cleanText(value)) return {}
+  return { [key]: shortenedText(value, field, maxLength) }
 }
 
 function requireBoolean(value, field) {

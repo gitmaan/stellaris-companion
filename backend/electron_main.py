@@ -65,20 +65,23 @@ def configure_logging() -> None:
     log_dir_raw = os.environ.get("STELLARIS_LOG_DIR")
     if log_dir_raw:
         log_dir = Path(log_dir_raw)
-        log_dir.mkdir(parents=True, exist_ok=True)
         requested_log_name = os.environ.get(
             "STELLARIS_LOG_FILE_NAME", "stellaris-companion-backend.log"
         )
         log_name = Path(requested_log_name).name or "stellaris-companion-backend.log"
-        logfile = log_dir / log_name
-        handlers.append(
-            RotatingFileHandler(
-                logfile,
-                maxBytes=5_000_000,
-                backupCount=3,
-                encoding="utf-8",
+        try:
+            log_dir.mkdir(parents=True, exist_ok=True)
+            handlers.append(
+                RotatingFileHandler(
+                    log_dir / log_name,
+                    maxBytes=5_000_000,
+                    backupCount=3,
+                    encoding="utf-8",
+                )
             )
-        )
+        except OSError as error:
+            # The app works without its log file, so a read-only folder must not stop it.
+            print(f"Log file unavailable: {error}", file=sys.stderr)
 
     logging.basicConfig(
         level=level,

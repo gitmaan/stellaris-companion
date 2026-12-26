@@ -6,6 +6,7 @@ import sqlite3
 
 import pytest
 
+from backend import electron_main
 from backend.core.database import GameDatabase
 from backend.electron_main import _history_failure_marker
 
@@ -46,3 +47,11 @@ def test_the_cause_of_a_failed_upgrade_is_found():
         upgrade()
     assert _history_failure_marker(error.value) == "HISTORY_DB_DAMAGED"
     assert _history_failure_marker(RuntimeError("Disk is full")) == "HISTORY_DB_UPGRADE_FAILED"
+
+
+def test_a_log_folder_that_cannot_be_used_does_not_stop_the_backend(tmp_path, monkeypatch, capsys):
+    blocked = tmp_path / "logs"
+    blocked.write_text("a file where the folder should be")
+    monkeypatch.setenv("STELLARIS_LOG_DIR", str(blocked))
+    electron_main.configure_logging()
+    assert "Log file unavailable" in capsys.readouterr().err
