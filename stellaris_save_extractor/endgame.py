@@ -8,6 +8,7 @@ import re
 from stellaris_companion.rust_bridge import ParserError, _get_active_session
 
 from .game_vocabulary import (
+    CRISES_WITH_WARNING,
     CRISIS_COUNTRY_TYPES,
     CRISIS_FLAGS,
     KHAN_COUNTRY_TYPE,
@@ -24,7 +25,7 @@ logger = logging.getLogger(__name__)
 _PLAYER_CRISIS_PERKS = {
     "ap_become_the_crisis": "galactic_nemesis",
     "ap_cosmogenesis": "cosmogenesis",
-    "ap_behemoth_fury": "behemoth_fury",
+    "ap_behemoths": "behemoth_fury",
     "ap_galactic_hyperthermia": "galactic_hyperthermia",
 }
 
@@ -88,8 +89,14 @@ class EndgameMixin:
                 if crisis_name == "unbidden":
                     # The game sets this flag once all three Extradimensional factions are gone.
                     active -= {"aberrant", "vehement"}
-            elif (arrived and arrived in flags) or (running and running in flags):
+            elif running and running in flags:
                 active.add(crisis_name)
+            elif arrived and arrived in flags:
+                if crisis_name in CRISES_WITH_WARNING:
+                    # Only the first signs so far; the invasion itself comes later.
+                    active.discard(crisis_name)
+                else:
+                    active.add(crisis_name)
         crisis_countries = [c for c in crisis_countries if c["type"] in active]
 
         result = {

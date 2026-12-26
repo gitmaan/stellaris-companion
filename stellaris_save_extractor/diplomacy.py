@@ -12,6 +12,7 @@ from .save_values import (
     agreement_in_force,
     block,
     ethics_of,
+    has_truce,
     is_yes,
     one,
     repeated,
@@ -19,6 +20,10 @@ from .save_values import (
 )
 
 logger = logging.getLogger(__name__)
+
+# More than any player has. The history compares the whole list, so a cut one would show
+# subjects as lost.
+MAX_SUBJECTS = 500
 
 # Treaties and stances between two empires, as (name here, key in the save's
 # relation block). The save keys were read off real saves, except defensive_pact,
@@ -337,7 +342,7 @@ class DiplomacyMixin:
                 )
             if is_yes(relation.get("embassy")):
                 relation_info["embassy"] = True
-            if "truce" in relation:
+            if has_truce(relation):
                 relation_info["has_truce"] = True
             if has_contact:
                 relation_info["has_contact"] = True
@@ -1024,9 +1029,11 @@ class DiplomacyMixin:
         subject_entries.sort(key=lambda e: (e.get("preset") or "", e.get("owner_id", 0)))
 
         result["as_overlord"]["count"] = len(overlord_entries)
-        result["as_overlord"]["subjects"] = overlord_entries[: max(0, min(int(limit), 50))]
+        result["as_overlord"]["subjects"] = overlord_entries[
+            : max(0, min(int(limit), MAX_SUBJECTS))
+        ]
         result["as_subject"]["count"] = len(subject_entries)
-        result["as_subject"]["overlords"] = subject_entries[: max(0, min(int(limit), 50))]
+        result["as_subject"]["overlords"] = subject_entries[: max(0, min(int(limit), MAX_SUBJECTS))]
         result["count"] = result["as_overlord"]["count"] + result["as_subject"]["count"]
         unaccepted.sort(key=lambda e: (e["years_ago"] is None, e["years_ago"] or 0))
         result["unaccepted"] = unaccepted
@@ -1490,6 +1497,9 @@ class DiplomacyMixin:
                     player_claims.append(claim_info)
                 # Is this someone claiming a player-owned system?
                 elif system_owner == player_id:
+                    contacted = self._get_contacted_country_ids()
+                    if contacted is not None and claim_owner_id not in contacted:
+                        claim_info["claimant_name"] = UNKNOWN_EMPIRE_NAME
                     claims_against.append(claim_info)
 
         # Sort by system name for readability

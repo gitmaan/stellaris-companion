@@ -28,6 +28,7 @@ from backend.core.chronicle_store import (
     events_between_dates,
     game_date_key,
     load_chapters_data,
+    load_chapters_data_or_empty,
     source_events,
 )
 from backend.core.event_display import event_display
@@ -286,23 +287,6 @@ DEFAULT_KEEP_FULL_BRIEFINGS_RECENT = 0
 @dataclass(frozen=True)
 class DatabaseConfig:
     path: Path
-
-
-def _live_timeline(rows: Iterable[Any]) -> list[tuple[int, tuple[int, int, int]]]:
-    """Return dated captures still on the played timeline, in capture order.
-
-    Loading an older save starts a new branch: every capture dated after it is
-    superseded. Dates along the returned path never decrease.
-    """
-    path: list[tuple[int, tuple[int, int, int]]] = []
-    for row in rows:
-        key = game_date_key(row["game_date"])
-        if key is None:
-            continue
-        while path and path[-1][1] > key:
-            path.pop()
-        path.append((int(row["id"]), key))
-    return path
 
 
 def _event_snapshot_ids(event: dict[str, Any]) -> set[int]:
@@ -1867,21 +1851,15 @@ class GameDatabase:
         with self._lock:
             rows = self._conn.execute(
                 f"""
-                SELECT sn.id, sn.game_date
+                SELECT sn.id, sn.game_date, sn.save_hash
                 FROM snapshots sn JOIN sessions s ON s.id = sn.session_id
                 WHERE {scope} AND (? IS NULL OR sn.id <= ?)
                 ORDER BY sn.id ASC;
                 """,
                 (*params, upper_snapshot_id, upper_snapshot_id),
             ).fetchall()
-        path = _live_timeline(rows)
-        live = {snapshot_id for snapshot_id, _ in path}
-        superseded = {
-            int(row["id"])
-            for row in rows
-            if int(row["id"]) not in live and game_date_key(row["game_date"]) is not None
-        }
-        return path, superseded
+        live_rows, _, superseded = _live_timeline_rows(rows)
+        return [(int(row["id"]), game_date_key(row["game_date"])) for row in live_rows], superseded
 
     def get_previous_snapshot_id(self, *, session_id: str, before_snapshot_id: int) -> int | None:
         with self._lock:
@@ -1938,28 +1916,6 @@ class GameDatabase:
             )
         return len(rows)
 
-    def _carry_met_empires_into_session(
-        self, *, session_id: str, snapshot_id: int, briefing: dict[str, Any]
-    ) -> None:
-        """Start a session knowing the empires met earlier in the campaign."""
-        from backend.core.history import build_event_state_from_briefing
-
-        save_id = self.get_save_id_for_session(session_id)
-        if not save_id:
-            return
-        path, _ = self.get_snapshot_timeline(save_id=save_id, upper_snapshot_id=snapshot_id)
-        if len(path) < 2 or path[-1][0] != snapshot_id:
-            return
-        row = self.get_snapshot_row(path[-2][0]) or {}
-        try:
-            earlier = json.loads(row.get("event_state_json") or "{}")
-        except ValueError:
-            return
-        state = build_event_state_from_briefing(briefing)
-        carried = carry_met_empires(earlier if isinstance(earlier, dict) else {}, state)
-        if carried is not state:
-            self._store_event_history(snapshot_id, carried["history"])
-
     def record_events_for_new_snapshot(
         self,
         *,
@@ -1969,12 +1925,15 @@ class GameDatabase:
     ) -> int:
         """Compute and store events for a newly inserted snapshot.
 
-        The baseline is the previous snapshot on this capture's timeline in the
-        same session. After loading an older save, that is the latest capture at
-        or before its date, never the abandoned future captured just before it.
+        The baseline is the previous snapshot on this campaign's timeline, also when
+        an earlier session recorded it. After loading an older save, that is the latest
+        capture at or before its date, never the abandoned future captured just before it.
         """
+        save_id = self.get_save_id_for_session(session_id)
         path, _ = self.get_snapshot_timeline(
-            session_id=session_id, upper_snapshot_id=int(snapshot_id)
+            save_id=save_id,
+            session_id=None if save_id else session_id,
+            upper_snapshot_id=int(snapshot_id),
         )
         if path and path[-1][0] == int(snapshot_id):
             prev_id = path[-2][0] if len(path) > 1 else None
@@ -1984,9 +1943,6 @@ class GameDatabase:
                 session_id=session_id, before_snapshot_id=int(snapshot_id)
             )
         if prev_id is None:
-            self._carry_met_empires_into_session(
-                session_id=session_id, snapshot_id=int(snapshot_id), briefing=current_briefing
-            )
             return 0
 
         prev_row = self.get_snapshot_row(prev_id)
@@ -2571,7 +2527,7 @@ class GameDatabase:
             current = self.get_cached_chronicle_for_save(save_id, language=language)
             if (
                 expected_revision is not None
-                and chronicle_revision(load_chapters_data(current)) != expected_revision
+                and chronicle_revision(load_chapters_data_or_empty(current)) != expected_revision
             ):
                 raise ChronicleConflict(
                     "The Chronicle changed. Read the newer version before resetting."
@@ -2584,7 +2540,10 @@ class GameDatabase:
             payload = [dict(row) for row in rows]
             meaningful = any(
                 str(row.get("chronicle_text") or "").strip()
-                or (row.get("chapters_json") and not load_chapters_data(row).get("reset_tombstone"))
+                or (
+                    row.get("chapters_json")
+                    and not load_chapters_data_or_empty(row).get("reset_tombstone")
+                )
                 for row in payload
             )
             if not meaningful:
@@ -2616,7 +2575,7 @@ class GameDatabase:
             current = self.get_cached_chronicle_for_save(save_id, language=language)
             if (
                 expected_revision is not None
-                and chronicle_revision(load_chapters_data(current)) != expected_revision
+                and chronicle_revision(load_chapters_data_or_empty(current)) != expected_revision
             ):
                 raise ChronicleConflict(
                     "The Chronicle changed. Read the newer version before undoing its reset."
@@ -2637,7 +2596,7 @@ class GameDatabase:
                 str(row["chronicle_text"] or "").strip()
                 or (
                     row["chapters_json"]
-                    and not load_chapters_data(dict(row)).get("reset_tombstone")
+                    and not load_chapters_data_or_empty(dict(row)).get("reset_tombstone")
                 )
                 for row in rows
             ):
@@ -2646,6 +2605,8 @@ class GameDatabase:
             payload = json.loads(revision["payload_json"])
             if not isinstance(payload, list):
                 return False
+            # The style text belongs to the player, not the archive: keep what it says now.
+            custom_instructions = self.get_chronicle_custom_instructions(save_id)
             columns = (
                 "id",
                 "session_id",
@@ -2666,9 +2627,15 @@ class GameDatabase:
             for raw in payload:
                 if not isinstance(raw, dict):
                     continue
-                restored = load_chapters_data(raw)
-                restored["revision_id"] = uuid.uuid4().hex
-                raw["chapters_json"] = json_dumps(restored)
+                try:
+                    restored = load_chapters_data(raw)
+                except ValueError:
+                    pass  # The reset set aside a damaged archive; put back exactly that.
+                else:
+                    restored["revision_id"] = uuid.uuid4().hex
+                    raw["chapters_json"] = json_dumps(restored)
+                if raw.get("save_id"):
+                    raw["chronicle_custom_instructions"] = custom_instructions
                 self._conn.execute(
                     f"INSERT INTO cached_chronicles({', '.join(columns)}) VALUES({', '.join('?' for _ in columns)})",
                     tuple(raw.get(column) for column in columns),
@@ -3034,11 +3001,14 @@ class GameDatabase:
                 for raw in rows:
                     if raw["chronicle_custom_instructions"] == value:
                         continue
-                    data = load_chapters_data(dict(raw))
-                    data["revision_id"] = uuid.uuid4().hex
+                    chapters_json = raw["chapters_json"]
+                    with contextlib.suppress(ValueError):  # A damaged archive is left as it is.
+                        data = load_chapters_data(dict(raw))
+                        data["revision_id"] = uuid.uuid4().hex
+                        chapters_json = json_dumps(data)
                     self._conn.execute(
                         "UPDATE cached_chronicles SET chronicle_custom_instructions=?,chapters_json=? WHERE id=?",
-                        (value, json_dumps(data), raw["id"]),
+                        (value, chapters_json, raw["id"]),
                     )
             else:
                 self._conn.execute(
@@ -3424,6 +3394,15 @@ class GameDatabase:
                 (eligible[-1],),
             ).fetchone()
             return dict(row) if row else None
+
+    def get_first_snapshot_after(
+        self, *, save_id: str, snapshot_id: int, upper_snapshot_id: int | None = None
+    ) -> dict[str, Any] | None:
+        """Get the next snapshot on the live timeline with a later game date."""
+        path, _ = self.get_snapshot_timeline(save_id=save_id, upper_snapshot_id=upper_snapshot_id)
+        start = next((key for sid, key in path if sid == snapshot_id), None)
+        later = [sid for sid, key in path if sid > snapshot_id and (start is None or key > start)]
+        return self.get_snapshot_row(later[0]) if later else None
 
     def get_snapshot_range_for_save(
         self, save_id: str, upper_snapshot_id: int | None = None

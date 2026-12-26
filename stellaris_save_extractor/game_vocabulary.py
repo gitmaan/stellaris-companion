@@ -59,6 +59,10 @@ CRISIS_FLAGS: dict[str, tuple[str | None, str | None, str | None]] = {
     ),
 }
 
+# For these the "arrived" flag comes with the first warning, years before the invasion:
+# the Prethoryn's subspace echoes and the Contingency's ghost signal.
+CRISES_WITH_WARNING = frozenset({"prethoryn", "contingency"})
+
 # `awakened_marauders` is the Great Khan's horde, and also a placeholder the Heirs
 # of the Khan origin creates, so the Khan's rise is read from the flags below.
 MARAUDER_COUNTRY_TYPES = frozenset({"dormant_marauders", "marauder_raiders", "ruined_marauders"})

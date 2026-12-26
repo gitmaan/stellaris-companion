@@ -432,6 +432,8 @@ _READING_DEPENDENT_EVENT_TYPES = frozenset(
         "military_power_change",
         "military_fleet_change",
         "colony_count_change",
+        "systems_gained",
+        "systems_lost",
         "energy_net_change",
         "alloys_net_change",
         "consumer_goods_net_change",

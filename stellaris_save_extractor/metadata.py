@@ -63,8 +63,12 @@ class MetadataMixin:
             result["gamestate_chars"] = len(self.gamestate)
 
         # The save's own top-level lines. Lines inside a block (the flag) are indented.
-        for key, value in re.findall(r"^(version|name|date)=(.*)$", self.meta, re.M):
-            result[key] = value.strip().strip('"')
+        for key, value in re.findall(r"^(version|name|date)\s*=(.*)$", self.meta, re.M):
+            quoted = re.match(r'\s*"((?:\\.|[^"\\])*)"', value)
+            # A name can contain quotes, which the game writes as \".
+            result[key] = (
+                re.sub(r'\\(["\\])', r"\1", quoted.group(1)) if quoted else value.strip().strip('"')
+            )
 
         # Parse required_dlcs block
         result["required_dlcs"], result["required_dlcs_status"] = (
@@ -104,10 +108,11 @@ class MetadataMixin:
         meta = getattr(self, "_meta", None) or ""
         # Ignore comments without stripping a # inside a quoted name.
         meta = re.sub(r'("(?:\\.|[^"\\])*")|#[^\n]*', lambda m: m.group(1) or "", meta)
-        if not re.search(rf"\b{re.escape(key)}\s*=", meta):
+        # At the start of a line: a name may contain the same words.
+        if not re.search(rf"^\s*{re.escape(key)}\s*=", meta, re.M):
             return [], "not_recorded"
 
-        open_match = re.search(rf"\b{re.escape(key)}\s*=\s*\{{", meta)
+        open_match = re.search(rf"^\s*{re.escape(key)}\s*=\s*\{{", meta, re.M)
         if not open_match:
             return [], "invalid"
 

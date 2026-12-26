@@ -5,6 +5,8 @@ import contextlib
 # Rust bridge for Clausewitz parsing (required for session mode)
 from stellaris_companion.rust_bridge import ParserError, _get_active_session
 
+from .diplomacy import MAX_SUBJECTS
+
 _DEFAULT_MID_GAME_YEAR = 2300
 _DEFAULT_END_GAME_YEAR = 2400
 
@@ -485,7 +487,7 @@ class BriefingMixin:
     def _compact_subjects_for_briefing(self) -> dict | None:
         """Build a compact summary of player subject/overlord agreements.
 
-        Preserves the full agreement set (up to ``get_subjects``'s cap of 50)
+        Preserves the full agreement set (up to ``MAX_SUBJECTS``)
         so ``_BriefingBackedExtractor.get_subjects()`` retains every subject ID
         for Chronicle history diffing; ``model_briefing.py`` bounds the list
         further for LLM prompt size.
@@ -494,7 +496,7 @@ class BriefingMixin:
         if not callable(getter):
             return None
         try:
-            raw = getter(limit=50)
+            raw = getter(limit=MAX_SUBJECTS)
         except Exception:
             return None
         if not isinstance(raw, dict) or not (raw.get("count") or raw.get("unaccepted")):

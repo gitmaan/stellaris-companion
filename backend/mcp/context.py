@@ -640,7 +640,14 @@ class StellarisMcpContext:
                     save_id, chapter.get("end_snapshot_id")
                 )
                 briefing = build_model_briefing(raw_chapter_briefing)
-                story_text = source.get("story_context", "")
+                # Read fresh: a copy stored with the chapter would outlive a deletion.
+                story_text = story_prompt(
+                    StoryContinuity(self.db).context(
+                        save_id,
+                        snapshot_id=chapter.get("end_snapshot_id"),
+                        language=self.language,
+                    )
+                )
             else:
                 briefing = session_briefing
                 story_text = story_prompt(story_ctx)

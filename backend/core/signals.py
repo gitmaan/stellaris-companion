@@ -29,7 +29,8 @@ SIGNALS_FORMAT_VERSION = 1
 # campaign history as treaties signed or ended on the day the app was updated.
 # 3: embassies and truces are also read from the player's relation flags.
 # 4: a tie or a war with the player counts as contact without communications.
-TREATY_READING_VERSION = 4
+# 5: the "no truce" value is no longer read as a truce.
+TREATY_READING_VERSION = 5
 
 _MEGASTRUCTURE_STAGE_SUFFIX_RE = re.compile(r"_(\d+)$")
 
@@ -70,7 +71,7 @@ class _BriefingBackedExtractor:
     def get_subjects(self) -> dict[str, Any]:
         diplomacy = self._as_dict(self._briefing.get("diplomacy"))
         cached = self._as_dict(diplomacy.get("subjects")) if diplomacy else None
-        return cached or self._extractor.get_subjects()
+        return cached or self._extractor.get_subjects(limit=500)
 
     def get_technology(self) -> dict[str, Any]:
         return self._as_dict(self._briefing.get("technology")) or self._extractor.get_technology()
@@ -1319,6 +1320,12 @@ def _extract_systems_signals(extractor: SaveExtractor) -> dict[str, Any]:
     by_level = raw.get("by_level", {})
     if not isinstance(by_level, dict):
         by_level = {}
+    # These stand in a system that already has its own starbase.
+    count -= sum(
+        amount
+        for level, amount in by_level.items()
+        if isinstance(amount, int) and ("orbital_ring" in level or "deep_space_citadel" in level)
+    )
 
     return {
         "player_id": player_id,

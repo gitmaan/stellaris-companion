@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from stellaris_companion.stored_names import stored_name
+from stellaris_save_extractor.save_values import is_yes
 
 NameSource = Literal["missing", "literal", "game_text", "template", "localization_key", "fallback"]
 NameContext = Literal["generic", "planet", "country", "species", "fleet"]
@@ -129,6 +130,10 @@ def _resolve_name_block(
         return ResolvedName(display=default, raw_key=None, source="missing", confidence=0.0)
 
     key = key.strip()
+
+    if is_yes(block.get("literal")):
+        # The player typed this name, so it is never looked up, even if it looks like a key.
+        return ResolvedName(display=key, raw_key=None, source="literal", confidence=1.0)
 
     # Fleet %SEQ% templates (e.g. Fleet #1)
     if context == "fleet" and key == "%SEQ%":
