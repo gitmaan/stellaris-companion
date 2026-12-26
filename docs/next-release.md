@@ -1,10 +1,10 @@
-# Stable 1.4.0 candidate
+# Stable 1.4.1 candidate
 
-The next stable release after
-[v1.3.0](https://github.com/gitmaan/stellaris-companion/releases/tag/v1.3.0). It adds
-partial, version-gated rules for Stellaris 4.5.3, 4.6, 4.6.1 and 4.6.2, and reads
-Willpower Ideologies from saves. Sources and limits are in the
-[4.6 audit](../patches/audits/4.6.2.md).
+A fix release after
+[v1.4.0](https://github.com/gitmaan/stellaris-companion/releases/tag/v1.4.0), from a
+round of trying to break it.
+
+- [ ] Deploy the Discord relay in `cloudflare/` after merging. `src/discord.ts` changed.
 
 Still to check with real players:
 
