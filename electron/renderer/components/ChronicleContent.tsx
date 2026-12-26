@@ -80,7 +80,7 @@ function ChronicleContent({
 
       {chapters.map(chapter => (
         <ChapterBlock
-          key={chapter.number}
+          key={`${saveId}:${chapter.number}`}
           chapter={chapter}
           saveId={saveId}
           revision={revision}
@@ -130,6 +130,11 @@ function ChronicleHeading({ empireName, coverageDate }: {
 /**
  * Single chapter block with its own memoized narrative
  */
+interface EditStart { revision: string; id?: string; title: string; narrative: string }
+
+// Another campaign replaces every chapter on the page. Unsaved text waits here.
+const chapterDrafts = new Map<string, { title: string; narrative: string; start: EditStart }>()
+
 function ChapterBlock({
   chapter, saveId, revision, mutationBusy, onEdit, onUndo, onLoadChapterEvents, onAskEvent,
   onRegenerate,
@@ -159,10 +164,16 @@ function ChapterBlock({
   const wasJustRegenerated = justRegenerated === chapter.number
   const isConfirming = confirmingRegen === chapter.number
   const [regenInstructions, setRegenInstructions] = useState('')
-  const [editing, setEditing] = useState(false)
-  const [draftTitle, setDraftTitle] = useState('')
-  const [draftNarrative, setDraftNarrative] = useState('')
-  const [editStart, setEditStart] = useState<{ revision: string; id?: string; title: string; narrative: string } | null>(null)
+  const [draftKey] = useState(() => [saveId, i18n.resolvedLanguage, chapter.id ?? chapter.number].join('|'))
+  const [unsaved] = useState(() => chapterDrafts.get(draftKey))
+  const [editing, setEditing] = useState(Boolean(unsaved))
+  const [draftTitle, setDraftTitle] = useState(unsaved?.title ?? '')
+  const [draftNarrative, setDraftNarrative] = useState(unsaved?.narrative ?? '')
+  const [editStart, setEditStart] = useState<EditStart | null>(unsaved?.start ?? null)
+  useEffect(() => {
+    if (editing && editStart) chapterDrafts.set(draftKey, { title: draftTitle, narrative: draftNarrative, start: editStart })
+    else chapterDrafts.delete(draftKey)
+  }, [draftKey, editing, editStart, draftTitle, draftNarrative])
   const [saving, setSaving] = useState(false)
   const [sourcesOpen, setSourcesOpen] = useState(false)
   const [sourcesLoading, setSourcesLoading] = useState(false)

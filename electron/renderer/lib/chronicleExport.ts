@@ -140,7 +140,7 @@ export function generateChronicleHtml(
   const legacyHtml = chapters.length === 0 && !currentEra && options.legacyChronicle?.trim()
     ? `<section class="chapter-panel narrative">${renderNarrativeText(options.legacyChronicle)}</section>`
     : ''
-  const title = options.labels.title.replace('{empire}', empireName)
+  const title = options.labels.title.replace('{empire}', () => empireName)
   const locale = /^(en|de|fr|es|pt-BR|ja|zh-Hans|en-XA)$/.test(options.locale) ? options.locale : 'en'
 
   return `<!DOCTYPE html>
@@ -185,7 +185,7 @@ export function generateChronicleMarkdown(
   options: ChronicleExportOptions,
 ): string {
   const safeEmpire = escapeMarkdownInline(collapseSingleLine(empireName))
-  const title = collapseSingleLine(options.labels.title).replace('{empire}', safeEmpire)
+  const title = collapseSingleLine(options.labels.title).replace('{empire}', () => safeEmpire)
   const blocks: string[] = [`# ${title}`]
 
   for (const chapter of chapters) {

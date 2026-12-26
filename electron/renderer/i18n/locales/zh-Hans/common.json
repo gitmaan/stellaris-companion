@@ -1220,6 +1220,7 @@
     "submittedIssue": "已提交。问题链接：{{issueUrl}}",
     "submitted": "已提交，谢谢！",
     "submitFailedDetail": "无法提交。{{detail}}",
+    "submitNoAnswer": "服务器未及时响应。你的报告可能已经送达。",
     "copied": "报告已复制，请粘贴到问题或反馈中。",
     "copyFailed": "无法复制报告。",
     "buildFailedDetail": "无法生成报告。{{detail}}",

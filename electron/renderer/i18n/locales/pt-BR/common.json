@@ -1230,6 +1230,7 @@
     "submittedIssue": "Enviado. Chamado: {{issueUrl}}",
     "submitted": "Enviado. Obrigado!",
     "submitFailedDetail": "Não foi possível enviar. {{detail}}",
+    "submitNoAnswer": "O servidor não respondeu a tempo. Seu relatório pode ter chegado mesmo assim.",
     "copied": "Relatório copiado. Cole-o no chamado ou comentário.",
     "copyFailed": "Não foi possível copiar o relatório.",
     "buildFailedDetail": "Não foi possível criar o relatório. {{detail}}",

@@ -1230,6 +1230,7 @@
     "submittedIssue": "Envoyé. Ticket : {{issueUrl}}",
     "submitted": "Envoyé. Merci !",
     "submitFailedDetail": "Envoi impossible. {{detail}}",
+    "submitNoAnswer": "Le serveur n’a pas répondu à temps. Votre rapport est peut-être tout de même arrivé.",
     "copied": "Rapport copié. Collez-le dans votre signalement ou avis.",
     "copyFailed": "Impossible de copier le rapport.",
     "buildFailedDetail": "Impossible de créer le rapport. {{detail}}",

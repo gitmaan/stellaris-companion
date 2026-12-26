@@ -1230,6 +1230,7 @@
     "submittedIssue": "Enviado. Incidencia: {{issueUrl}}",
     "submitted": "Enviado. ¡Gracias!",
     "submitFailedDetail": "No se pudo enviar. {{detail}}",
+    "submitNoAnswer": "El servidor no respondió a tiempo. Es posible que tu informe haya llegado de todos modos.",
     "copied": "Informe copiado. Pégalo en tu incidencia o comentario.",
     "copyFailed": "No se pudo copiar el informe.",
     "buildFailedDetail": "No se pudo crear el informe. {{detail}}",

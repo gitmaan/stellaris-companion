@@ -1220,6 +1220,7 @@
     "submittedIssue": "送信しました。報告先：{{issueUrl}}",
     "submitted": "送信しました。ありがとうございます。",
     "submitFailedDetail": "送信できませんでした。{{detail}}",
+    "submitNoAnswer": "サーバーが時間内に応答しませんでした。報告は届いている可能性があります。",
     "copied": "報告をコピーしました。問題の報告またはフィードバックに貼り付けてください。",
     "copyFailed": "報告をコピーできませんでした。",
     "buildFailedDetail": "報告を作成できませんでした。{{detail}}",

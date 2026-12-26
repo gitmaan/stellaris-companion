@@ -1220,6 +1220,7 @@
     "submittedIssue": "Gesendet. Ticket: {{issueUrl}}",
     "submitted": "Gesendet. Vielen Dank!",
     "submitFailedDetail": "Senden fehlgeschlagen. {{detail}}",
+    "submitNoAnswer": "Der Server hat nicht rechtzeitig geantwortet. Dein Bericht ist möglicherweise trotzdem angekommen.",
     "copied": "Bericht kopiert. Füge ihn in dein Ticket oder Feedback ein.",
     "copyFailed": "Bericht konnte nicht kopiert werden.",
     "buildFailedDetail": "Bericht konnte nicht erstellt werden. {{detail}}",

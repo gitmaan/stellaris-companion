@@ -91,15 +91,8 @@ test('feedback previews the unobscured screen and submits exactly the opted-in p
       expect(submissions[0].context.backend_log_tail).toBeUndefined()
       expect(await app.evaluate(() => globalThis.feedbackCaptures.length)).toBe(1)
     }
-    await page.getByLabel(zh.report.includeScreenshot, { exact: true }).uncheck()
-    await page.getByLabel(zh.report.includeDiagnostics, { exact: true }).uncheck()
-    await expect(preview).toHaveCount(0)
-    if (await submit.isEnabled()) {
-      await submit.click()
-      await expect.poll(() => submissions.length).toBe(2)
-      expect(submissions[1].context.screenshot).toBeUndefined()
-      expect(submissions[1].context.diagnostics).toBeUndefined()
-    }
+    // A sent report cannot be sent twice.
+    if (submissions.length) await expect(submit).toBeDisabled()
     await page.getByRole('button', { name: zh.report.close, exact: true }).click()
     await expect(page.getByRole('dialog')).toHaveCount(0)
     expect(await page.locator('#root').evaluate(root => root.inert)).toBe(false)
@@ -142,5 +135,31 @@ test('capture errors restore the dialog and allow retry without losing the repor
     await page.getByRole('button', { name: zh.chat.message.report, exact: true }).click()
     await expect(page.getByLabel(zh.report.includeScreenshot, { exact: true })).not.toBeChecked()
     await expect(page.locator('[data-feedback-preview] img')).toHaveCount(0)
+  })
+})
+
+test('a report server that never answers does not trap the player', async () => {
+  await withApp(async page => {
+    const submit = page.getByRole('button', { name: zh.report.submit, exact: true })
+    test.skip(!await submit.isEnabled(), 'This build has no report endpoint')
+    let asked = 0
+    await page.route(feedbackEndpoint, () => { asked += 1 })
+    await submit.click()
+    await expect.poll(() => asked).toBe(1)
+    await page.getByRole('button', { name: zh.report.close, exact: true }).click()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+
+    // The unsent text is still there for the same answer, but not for another one.
+    const report = page.getByRole('button', { name: zh.chat.message.report, exact: true })
+    const description = page.getByPlaceholder(zh.report.descriptionPlaceholder)
+    await report.click()
+    await expect(description).toHaveValue('文字不全，显示有问题')
+    await page.getByRole('button', { name: zh.report.close, exact: true }).click()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await page.locator('#page-chat textarea').fill('另一个问题')
+    await page.locator('#page-chat button[type=submit]').click()
+    await expect(report).toHaveCount(2)
+    await report.last().click()
+    await expect(description).toHaveValue('')
   })
 })

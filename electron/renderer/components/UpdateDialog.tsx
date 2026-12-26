@@ -94,6 +94,11 @@ function extractReleaseHighlights(releaseNotes?: string, maxHighlights = 5): str
     .slice(0, Math.min(maxHighlights, 3))
 }
 
+/** Notes already shown belong to this update only if it is the same version. */
+function sameVersion(state: UpdateState, info?: UpdateInfoPayload): UpdateState | undefined {
+  return !info?.version || state.version === info.version ? state : undefined
+}
+
 function isSameDownload(state: UpdateState, info?: UpdateInfoPayload): boolean {
   return state.downloaded && state.version === info?.version
 }
@@ -166,8 +171,8 @@ export default function UpdateDialog() {
         available: prev.available || prev.dismissed?.version !== info?.version,
         downloaded: isSameDownload(prev, info),
         version: info?.version ?? prev.version,
-        releaseName: info?.releaseName ?? prev.releaseName,
-        releaseNotes: releaseNotes ?? prev.releaseNotes,
+        releaseName: info?.releaseName ?? sameVersion(prev, info)?.releaseName,
+        releaseNotes: releaseNotes ?? sameVersion(prev, info)?.releaseNotes,
         downloading: !isSameDownload(prev, info),
         progress: isSameDownload(prev, info) ? 100 : 0,
         error: undefined,
@@ -192,8 +197,8 @@ export default function UpdateDialog() {
         available: prev.available || prev.dismissed?.version !== info?.version || !prev.dismissed?.downloaded,
         downloaded: true,
         version: info?.version ?? prev.version,
-        releaseName: info?.releaseName ?? prev.releaseName,
-        releaseNotes: releaseNotes ?? prev.releaseNotes,
+        releaseName: info?.releaseName ?? sameVersion(prev, info)?.releaseName,
+        releaseNotes: releaseNotes ?? sameVersion(prev, info)?.releaseNotes,
         downloading: false,
         installing: false,
         progress: 100,

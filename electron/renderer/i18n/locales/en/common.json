@@ -1163,6 +1163,7 @@
     "submittedIssue": "Submitted. Issue: {{issueUrl}}",
     "submitted": "Submitted. Thank you!",
     "submitFailedDetail": "Could not submit. {{detail}}",
+    "submitNoAnswer": "The report server did not answer in time. Your report may still have arrived.",
     "copied": "Report copied. Paste it into your issue or feedback.",
     "copyFailed": "Could not copy the report.",
     "buildFailedDetail": "Could not build the report. {{detail}}",

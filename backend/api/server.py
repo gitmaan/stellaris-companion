@@ -567,6 +567,7 @@ def create_app() -> FastAPI:
         description="Backend API for Stellaris Companion Electron app",
         version="1.1.0",
         docs_url=None,  # Disable Swagger UI in production
+        openapi_url=None,  # It would answer without the token
         redoc_url=None,  # Disable ReDoc in production
     )
     app.state.chronicle_provider_pool = SharedProviderPool()
@@ -1222,7 +1223,7 @@ def create_app() -> FastAPI:
     def list_advisor_conversations(request: Request, save_id: str) -> dict[str, Any]:
         db = _advisor_database(request, save_id)
         try:
-            return {"conversations": db.list_advisor_conversations(save_id)}
+            return {"conversations": db.list_advisor_conversations(save_id, limit=500)}
         except sqlite3.Error as exc:
             _advisor_history_unavailable(exc)
 
