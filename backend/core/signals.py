@@ -635,6 +635,8 @@ def _extract_subjects_signals(extractor: SaveExtractor) -> dict[str, Any]:
         - as_subject: sorted list of country IDs (our overlords)
         - subject_details: dict mapping country_id to {preset, specialization}
         - empire_names: dict mapping country_id to empire name
+        - unaccepted: sorted list of the country IDs named in demands that never took
+          effect; only present when there are any
     """
     raw = extractor.get_subjects()
 
@@ -762,12 +764,20 @@ def _extract_subjects_signals(extractor: SaveExtractor) -> dict[str, Any]:
     str_details = {str(k): v for k, v in details.items()}
     str_names = {str(k): v for k, v in empire_names.items()}
 
-    return {
+    signals = {
         "as_overlord": sorted(overlord_ids),
         "as_subject": sorted(subject_ids),
         "subject_details": str_details,
         "empire_names": str_names,
     }
+    unaccepted: set[int] = set()
+    for entry in raw.get("unaccepted") or []:
+        for key in ("owner_id", "target_id"):
+            with contextlib.suppress(AttributeError, TypeError, ValueError):
+                unaccepted.add(int(entry.get(key)))
+    if unaccepted:
+        signals["unaccepted"] = sorted(unaccepted)
+    return signals
 
 
 def _extract_technology_signals(extractor: SaveExtractor) -> dict[str, Any]:

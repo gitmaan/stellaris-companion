@@ -72,6 +72,7 @@ _COUNTRY_FIELDS = [
     "relations_manager",
     "starting_system",
     "type",
+    "used_naval_capacity",
 ]
 _GALACTIC_OBJECT_FIELDS = [
     "claims",

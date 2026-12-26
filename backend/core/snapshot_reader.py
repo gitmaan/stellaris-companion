@@ -343,6 +343,15 @@ def get_subject_sets(
     return our_subjects, our_overlords
 
 
+def get_unaccepted_subject_ids(briefing: dict[str, Any]) -> set[int]:
+    """Countries named in a subject agreement that never took effect.
+
+    Snapshots from 1.3.0 and earlier counted such a demand as an agreement.
+    """
+    ids = get_subjects(briefing).get("unaccepted")
+    return {cid for cid in ids if isinstance(cid, int)} if isinstance(ids, list) else set()
+
+
 def get_subject_details(briefing: dict[str, Any]) -> dict[int, dict]:
     """Get subject detail map for event summaries.
 

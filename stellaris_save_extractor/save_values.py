@@ -35,6 +35,16 @@ def ethics_of(country: Any) -> list[str]:
     return [ethic for ethic in written if isinstance(ethic, str)]
 
 
+def agreement_in_force(agreement: Any) -> bool:
+    """Whether a subject agreement took effect.
+
+    The save also keeps demands that were never accepted, as ``active_status=demanded``,
+    and does not drop them: one can be on record decades later.
+    """
+    status = agreement.get("active_status") if isinstance(agreement, dict) else None
+    return text(status, "active") == "active"
+
+
 def one(value: Any) -> Any:
     """The value of a key a reader expects once: the first when the save repeats it."""
     if isinstance(value, list):

@@ -8,7 +8,13 @@ from collections import defaultdict
 
 # Rust bridge for Clausewitz parsing (required for session mode)
 from stellaris_companion.rust_bridge import ParserError, _get_active_session
-from stellaris_save_extractor.save_values import ethics_of, one, repeated, text
+from stellaris_save_extractor.save_values import (
+    agreement_in_force,
+    ethics_of,
+    one,
+    repeated,
+    text,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -1213,7 +1219,7 @@ class PlayerMixin:
             }
 
         for agreement in inner_agreements.values():
-            if not isinstance(agreement, dict):
+            if not isinstance(agreement, dict) or not agreement_in_force(agreement):
                 continue
             # Subject naval-cap terms (e.g. satrapy, scholarium) apply to the subject (`target`).
             target = agreement.get("target")

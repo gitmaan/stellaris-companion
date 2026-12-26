@@ -9,6 +9,8 @@ a key into the game's text, often with variables that are names themselves::
     name={ key="%ADJ%" variables={ 1={ key="of_Technologists"
            variables={ 1={ key="Union" } } } } }                   -> Union of Technologists
     name={ key="%SEQ%" variables={ fmt={ key="HUMAN1_FLEET" } num={ key="3" } } } -> 3rd Fleet
+    name={ key="%PREFIX%" variables={ adjective={ key="SPEC_Xani" }
+           1={ key="ideo_suffix_6" } } }                           -> Xanilism
 
 The game builds the name from its text files. The rules for the special keys are
 written in the game's own ``name_system`` text file (word order of adjectives,
@@ -119,6 +121,8 @@ class _Renderer:
             return self.render(variables.get("1"), depth + 1)
         if key == "%ADJECTIVE%":
             return self.adjective_from_noun(variables, depth)
+        if key == "%PREFIX%":
+            return self.with_suffix(variables, depth)
         if key in ("%LEADER_1%", "%LEADER_2%"):
             if "2" not in variables:
                 return self.render(variables.get("1"), depth + 1)
@@ -237,6 +241,27 @@ class _Renderer:
                 return pattern.replace("*", stem).replace("$1$", described)
         pattern = self.text("adj_format") or "adj $1$"
         return pattern.replace("adj", noun, 1).replace("$1$", described)
+
+    def with_suffix(self, variables: dict[str, Any], depth: int) -> str | None:
+        """An Ideology's one-word name: a word and an ending, with no space between.
+
+        The game's text gives an ending a second form for words that end in a vowel:
+        "$ideo_suffix_alism$|||vowel_ended:$ideo_suffix_lism$".
+        """
+        word = self.render(variables.get("adjective"), depth + 1)
+        ending = variables.get("1")
+        key = ending.get("key") if isinstance(ending, dict) else None
+        written = self.names._entries.get(key) if isinstance(key, str) else None
+        if not word or written is None:
+            return None
+        form = default_form(written)
+        if word[-1].lower() in "aeiou":
+            for other in written.split("|||")[1:]:
+                name, _, text = other.partition(":")
+                if name == "vowel_ended" and text:
+                    form = text
+        suffix = self.fill(form, {}, depth + 1)
+        return word + suffix.strip() if suffix else None
 
     def numbered(self, variables: dict[str, Any], depth: int) -> str | None:
         """A sequential name: the pattern's number formats filled with the number."""

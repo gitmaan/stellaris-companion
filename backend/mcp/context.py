@@ -103,16 +103,27 @@ NOTABLE_EVENT_TYPES = {
 FOCUS_SECTIONS = {
     "economy": ["economy", "nomad", "situation", "territory", "strategic_geography"],
     "military": ["military", "defense", "technology", "situation", "strategic_geography"],
-    "diplomacy": ["diplomacy", "federation_details", "fallen_empires", "situation"],
+    "diplomacy": ["diplomacy", "ideology", "federation_details", "fallen_empires", "situation"],
     "technology": ["technology", "projects", "progression", "economy"],
     "territory": ["territory", "strategic_geography", "defense", "economy"],
     "chronicle": ["situation", "identity", "diplomacy", "military", "territory", "endgame"],
     "crisis": ["endgame", "military", "diplomacy", "fallen_empires", "defense"],
     "nomad": ["nomad", "economy", "military", "situation", "territory"],
+    # "Should I declare an ideology war?" is about fleets too.
+    "ideology": [
+        "ideology",
+        "military",
+        "defense",
+        "progression",
+        "diplomacy",
+        "situation",
+        "leadership",
+    ],
     "general": [
         "situation",
         "economy",
         "nomad",
+        "ideology",
         "military",
         "diplomacy",
         "territory",
@@ -124,6 +135,12 @@ FOCUS_SECTIONS = {
 # The first match decides what a question is about.
 _FOCUS_WORDS = (
     ("nomad", r"nomad\w*|arkships?|waystations?|operational reserves?|logistics? ships?"),
+    (
+        "ideology",
+        r"ideolog\w*|tenets?|force of will|willpower|fanatic factions?|"
+        r"galactic halls?|cultural envoys?|academy ships?|divine messengers?|"
+        r"doctrine carriers?|liberation vessels?",
+    ),
     ("economy", r"econom\w*|energy|minerals?|alloys?|consumer goods|deficits?"),
     ("crisis", r"crisis|crises|khan|fallen empires?|war in heaven|endgame"),
     (
@@ -143,6 +160,7 @@ ADVISOR_BRIEFING_SECTIONS = [
     "situation",
     "economy",
     "nomad",
+    "ideology",
     "military",
     "diplomacy",
     "territory",
@@ -186,6 +204,7 @@ DISPLAY_ID_PREFIXES = (
     "auth_",
     "origin_",
     "tradition_",
+    "tenet_",
     "tr_",
     "ap_",
     "trait_",
@@ -354,12 +373,13 @@ class StellarisMcpContext:
         briefing_size = len(json.dumps(payload["briefing"], ensure_ascii=False))
         if briefing_size > MAX_ADVISOR_BRIEFING_CHARS:
             payload["briefing_mode"] = "focused_fallback"
-            payload["briefing"] = self._select_briefing_sections(briefing, resolved_focus)
-            payload["briefing_note"] = (
-                "The rich Advisor Briefing exceeded the local payload ceiling, so this "
-                "response includes a focused section fallback. Use get_empire_briefing "
-                "for follow-up detail if needed."
-            )
+            payload["briefing"], left_out = _fit_briefing(payload["briefing"], resolved_focus)
+            if left_out:
+                payload["briefing_note"] = (
+                    "The rich Advisor Briefing exceeded the local payload ceiling, so these "
+                    f"sections were left out: {', '.join(left_out)}. Read them with "
+                    "get_empire_briefing before saying that something in them is unknown."
+                )
         payload["briefing_size_chars"] = len(json.dumps(payload["briefing"], ensure_ascii=False))
         return _drop_empty(payload)
 
@@ -2200,6 +2220,36 @@ def _technology_instruction() -> str:
     )
 
 
+def _fit_briefing(briefing: dict[str, Any], focus: str) -> tuple[dict[str, Any], list[str]]:
+    """Leave out the sections that do not fit the payload ceiling, and name them.
+
+    ``briefing`` lists its sections by importance. Those the question is about always
+    stay; each of the others stays while there is room for it.
+    """
+    always = {
+        "meta",
+        "identity",
+        "model_context",
+        *FOCUS_SECTIONS.get(focus, FOCUS_SECTIONS["general"]),
+    }
+    # One section's own JSON object is as long as its share of the whole one.
+    sizes = {
+        section: len(json.dumps({section: value}, ensure_ascii=False))
+        for section, value in briefing.items()
+    }
+    room = MAX_ADVISOR_BRIEFING_CHARS - sum(sizes[key] for key in briefing if key in always)
+    kept: dict[str, Any] = {}
+    left_out: list[str] = []
+    for section, value in briefing.items():
+        if section not in always:
+            if sizes[section] > room:
+                left_out.append(section)
+                continue
+            room -= sizes[section]
+        kept[section] = value
+    return kept, left_out
+
+
 def _compact_briefing_section(section: str, value: Any, **limits: Any) -> Any:
     # Truncating evidence or humanizing canonical IDs changes their meaning.
     # Keep the small interpretation contract and its source fields intact.
@@ -2207,7 +2257,70 @@ def _compact_briefing_section(section: str, value: Any, **limits: Any) -> Any:
         return _player_facing_model_context(value)
     if section in {"meta", "identity"}:
         return deepcopy(value)
+    if section == "ideology":
+        value = _flat_ideology(value)
+    if section == "diplomacy":
+        value = _flat_diplomacy(value)
     return _compact_value(value, section=section, **limits)
+
+
+def _flat_ideology(value: Any) -> Any:
+    """Write Tenets and Envoy targets as text: as dicts they sit below the depth limit."""
+    if not isinstance(value, dict):
+        return value
+    ideology = deepcopy(value)
+    others = ideology.get("other_ideologies")
+    for entry in [ideology.get("followed"), *(others if isinstance(others, list) else [])]:
+        if isinstance(entry, dict) and isinstance(entry.get("tenets"), list):
+            entry["tenets"] = ", ".join(
+                _tenet_text(tenet) for tenet in entry["tenets"] if isinstance(tenet, dict)
+            )
+    envoys = ideology.get("cultural_envoys")
+    ships = envoys.get("ships") if isinstance(envoys, dict) else None
+    for ship in ships if isinstance(ships, list) else []:
+        target = ship.get("target") if isinstance(ship, dict) else None
+        if isinstance(target, dict):
+            colony, empire = target.get("colony"), target.get("empire")
+            ship["target"] = f"{colony} ({empire})" if colony and empire else colony or empire
+    return ideology
+
+
+def _flat_diplomacy(value: Any) -> Any:
+    """Put empires first in the relations, and write opinions between empires as text.
+
+    Relations come in the save's order, where creatures and enclaves can fill the part of
+    the list that is kept.
+    """
+    if not isinstance(value, dict):
+        return value
+    diplomacy = deepcopy(value)
+    relations = diplomacy.get("relations")
+    if isinstance(relations, list):
+        importance = {"default": 0, "awakened_fallen_empire": 1, "fallen_empire": 2}
+        relations.sort(
+            key=lambda relation: importance.get(
+                str(relation.get("country_type")) if isinstance(relation, dict) else "", 3
+            )
+        )
+    empires = diplomacy.get("known_empires")
+    for empire in empires.values() if isinstance(empires, dict) else []:
+        if not isinstance(empire, dict):
+            continue
+        for key, item in empire.items():
+            if isinstance(item, dict):
+                empire[key] = ", ".join(f"{name} ({opinion})" for name, opinion in item.items())
+            elif isinstance(item, list):
+                empire[key] = ", ".join(str(name) for name in item)
+    return diplomacy
+
+
+def _tenet_text(tenet: dict[str, Any]) -> str:
+    """Such as "Curiosity (tier 1, active)". A foreign Tenet does not say whether it is active."""
+    details = [f"tier {tenet['tier']}"] if tenet.get("tier") is not None else []
+    if "active" in tenet:
+        details.append("active" if tenet["active"] else "not active")
+    name = _display_identifier(str(tenet.get("type") or ""), "ideology", "tenets")
+    return f"{name} ({', '.join(details)})" if details else name
 
 
 def _player_facing_model_context(value: Any) -> Any:
