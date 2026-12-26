@@ -200,6 +200,9 @@ class BriefingMixin:
         situation = self._build_situation_from_data(
             meta, wars, diplomacy, resources, crisis, fallen
         )
+        active_situations = self.get_active_situations()
+        if active_situations:
+            situation["active_situations"] = active_situations
 
         planets = self.get_planets()
         starbases = self.get_starbases()
