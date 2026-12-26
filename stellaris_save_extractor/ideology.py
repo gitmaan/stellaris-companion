@@ -104,7 +104,13 @@ class IdeologyMixin:
         module = self._ideology_module(country)
         force_of_will = self._force_of_will(country)
         if not ideologies and not force_of_will:
-            return {}
+            # The player founds the first Ideology through one of these.
+            factions = (
+                self._fanatic_factions(session, {}, player_id)
+                if "Willpower" in self.get_metadata().get("required_dlcs", [])
+                else []
+            )
+            return {"followed": None, "fanatic_factions": factions} if factions else {}
 
         followed_id = _id(module.get("adopted_ideology"))
         tenets = block(sections.get("tenets"))

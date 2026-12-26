@@ -206,6 +206,12 @@ def is_deficit_question(question: str) -> bool:
         folded,
     ):
         return True
+    if re.search(
+        r"\bfalta de (?:energ[ií]a|cr[ée]dito|minera|aliment|comida|bienes|bens|aleaci|liga"
+        r"|recurso|influ|unida|com[eé]rcio)",
+        folded,
+    ):
+        return True
     return any(
         term in folded
         for term in (
@@ -219,7 +225,6 @@ def is_deficit_question(question: str) -> bool:
             "mangel",
             "pénurie",
             "escasez",
-            "falta de",
             "不足",
             "短缺",
             # The first briefing can prioritize war or a crisis in the

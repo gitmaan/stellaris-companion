@@ -477,3 +477,23 @@ def test_a_question_about_an_ideology_war_keeps_the_military_sections(relay, mon
 
     assert (context["focus"], context["briefing_mode"]) == ("ideology", "focused_fallback")
     assert {"ideology", "military", "defense"} <= set(context["briefing"])
+
+
+@pytest.mark.parametrize("willpower", [True, False])
+def test_fanatic_factions_show_before_the_first_ideology(monkeypatch, tmp_path, willpower):
+    sections = willpower_sections()
+    del sections["country"]["0"]["crisis_progression"]
+    del sections["ideologies"]
+    names = '"Willpower"' if willpower else '"Utopia"'
+    meta = f"{META}\nrequired_dlcs={{\n\t{names}\n}}\n"
+    payload = ingest_synthetic_save(monkeypatch, tmp_path, sections, meta=meta)
+    ideology = json.loads(payload["briefing_json"]).get("ideology")
+
+    if not willpower:
+        assert ideology is None
+        return
+    assert ideology["followed"] is None
+    assert [entry["name"] for entry in ideology["fanatic_factions"]] == [
+        "Reason Front",
+        "Creed Cell",
+    ]

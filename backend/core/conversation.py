@@ -292,6 +292,12 @@ class ConversationManager:
                 session = Session()
             self._sessions[session_key] = session
 
+    def last_question(self, session_key: str, *, current_game_date: str | None) -> str | None:
+        """Return the question before this one, while the conversation is still active."""
+        with self._lock:
+            history = self._get_or_create(session_key, current_game_date=current_game_date).history
+            return history[-1].question if history else None
+
     def build_prompt(
         self,
         *,

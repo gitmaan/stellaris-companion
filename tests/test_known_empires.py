@@ -351,3 +351,13 @@ def test_mcp_answers_name_every_empire_before_creatures(monkeypatch, tmp_path):
         assert diplomacy["known_empires"]["Bitter Kingdom"]["rivals"] == "Watched Union"
     first = [relation["empire_name"] for relation in answers[0]["diplomacy"]["relations"][:3]]
     assert set(first) == {"Watched Union", "Bitter Kingdom", "Friendly Order"}
+
+
+def test_empires_that_share_a_name_keep_their_own_opinions(briefing_of):
+    sections = galaxy()
+    sections["country"]["3"]["name"] = sections["country"]["1"]["name"]
+    empires = briefing_of(sections)["diplomacy"]["known_empires"]
+
+    assert set(empires) == {"Watched Union (1)", "Bitter Kingdom", "Watched Union (3)"}
+    assert empires["Bitter Kingdom"]["rivals"] == ["Watched Union (1)"]
+    assert empires["Watched Union (1)"]["liked_by"] == {"Watched Union (3)": 33}

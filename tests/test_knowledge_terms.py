@@ -221,3 +221,41 @@ def test_questions_about_war_are_not_mistaken_for_everyday_words(question):
 )
 def test_words_that_only_look_english_do_not_stop_the_translation(question, expected):
     assert expected in to_english_game_terms(question).split()
+
+
+def _topic_rules(question: str, previous: str | None = None) -> str:
+    return split_game_knowledge_prompt(
+        "4.6.2", purpose="advisor", topics=question, previous_topics=previous
+    )[1]
+
+
+def test_a_follow_up_keeps_the_rules_of_the_question_before_it():
+    for first, follow_up in (
+        ("How do I found an ideology?", "how much does it cost?"),
+        ("Wie gründe ich eine Ideologie?", "Was kostet das?"),
+    ):
+        assert "Founding an Ideology" not in _topic_rules(follow_up)
+        assert "Founding an Ideology" in _topic_rules(follow_up, first)
+
+
+@pytest.mark.parametrize(
+    ("question", "term"),
+    [
+        ("Naval Capacityを増やすには？", "naval capacity"),
+        ("如何提高Naval Capacity？", "naval capacity"),
+        ("Was macht mein Archeschiff?", "arkship"),
+        ("Wie ändere ich den Reichsfokus?", "focus"),
+        ("Lohnt sich eine Weltraumzitadelle?", "citadel"),
+    ],
+)
+def test_more_wordings_reach_their_english_term(question, term):
+    assert term in to_english_game_terms(question).lower()
+
+
+@pytest.mark.parametrize(
+    "question", ["Was ist der beste Rat?", "Quel conseil me donnes-tu ?", "Mehr Unterhaltung?"]
+)
+def test_everyday_advice_and_entertainment_are_not_game_terms(question):
+    terms = to_english_game_terms(question).lower().split()
+    assert "council" not in terms
+    assert "upkeep" not in terms

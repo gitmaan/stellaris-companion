@@ -125,7 +125,7 @@ GAME_TERMS: dict[str, tuple[str, str, str, str, str, str]] = {
         "平台",
     ),
     "upkeep": (
-        "*unterhalt*",
+        "*unterhalt|*unterhalts*",
         "entretien*|maintenance",
         "mantenimiento*",
         "manutencao",
@@ -668,7 +668,7 @@ GAME_TERMS: dict[str, tuple[str, str, str, str, str, str]] = {
         "住房",
     ),
     "amenities": (
-        "annehmlichkeit*",
+        "annehmlichkeit*|dienstleistung*",
         "commodite*|agrement*",
         "servicios|comodidad*",
         "comodidad*|amenidade*",
@@ -899,7 +899,7 @@ GAME_TERMS: dict[str, tuple[str, str, str, str, str, str]] = {
         "产出|产量",
     ),
     "focus": (
-        "fokus*|schwerpunkt*",
+        "fokus*|reichsfokus*|schwerpunkt*",
         "focalis*|priorite imperiale",
         "enfoque*",
         "foco|focos",
@@ -1406,7 +1406,7 @@ GAME_TERMS: dict[str, tuple[str, str, str, str, str, str]] = {
     ),
     "nomad nomadic": ("nomad*", "nomad*", "nomad*", "nomad*", "遊牧|ノマド|放浪民", "游牧|流浪"),
     "arkship": (
-        "archenschiff*|arche|archen|arkship*",
+        "archenschiff*|archeschiff*|arche|archen|arkship*",
         "vaisseau*-arche*|vaisseau* arche*|arche|arches|arkship*",
         "nave* arca*|arca|arcas|arkship*",
         "nave*-arca*|nave* arca*|arca|arcas|arkship*",
@@ -1478,7 +1478,7 @@ GAME_TERMS: dict[str, tuple[str, str, str, str, str, str]] = {
         "超出|超过",
     ),
     "citadel": (
-        "zitadelle*",
+        "*zitadelle*",
         "citadelle*",
         "ciudadela*",
         "cidadela*",
@@ -1635,9 +1635,13 @@ _NOT_TERMS = (
     "ich krieg nur|ich krieg zu|ich krieg mehr|ich krieg immer|ich kriege kein*|"
     "ich kriege nich*|ich kriege nix|ich kriege kaum|ich kriege nur|ich kriege zu|"
     "ich kriege mehr|ich kriege immer|kriegen|kriegt|kriegst|einen rat|rat geben|"
+    "beste rat|bester rat|besten rat|guter rat|guten rat|dein rat|deinen rat|ihr rat|"
+    "ihren rat|brauche rat|um rat|"
     "arten von|kompakt*|zum gluck|gestalten|gestaltet|es handelt|handelt es|behandel*|verhandel*|"
     # French
     "comment marche|ca marche|marchent|un conseil|des conseils|conseils pour|au sujet de|"
+    "quel conseil|quels conseils|ton conseil|tes conseils|vos conseils|bon conseil|"
+    "bons conseils|meilleur conseil|meilleurs conseils|"
     # Spanish
     "hace falta|hacen falta|no logro|un consejo|algun consejo|consejos|vale la pena|"
     # Portuguese
@@ -1674,6 +1678,8 @@ def _build_index() -> dict[str, tuple[re.Pattern[str], tuple[str, ...]]]:
 
 
 _INDEX = _build_index()
+# Japanese and Chinese join English names to the next word: "Naval Capacityを増やす".
+_CJK_RUN = re.compile("[\u2e80-\U0003ffff]+")
 # Marks translated text, so that the rest of the same word can be dropped with it.
 _USED = "\0"
 
@@ -1712,7 +1718,7 @@ def to_english_game_terms(question: str) -> str:
     # Left-over words may be English names. Grammar words only look like English.
     terms.extend(
         word
-        for word in re.findall(rf"[\w{_USED}]+", "".join(rest))
+        for word in re.findall(rf"[\w{_USED}]+", _CJK_RUN.sub(" ", "".join(rest)))
         if word.isascii() and _USED not in word and word not in _OTHER_WORDS
     )
     if not is_other:

@@ -336,6 +336,7 @@ class StoryContinuity:
             """SELECT * FROM advisor_turns
                WHERE save_id=?
                  AND json_extract(response_json, '$.chronicle_event') IS NULL
+                 AND COALESCE(json_extract(response_json, '$.completion.status'), '') != 'truncated'
                ORDER BY created_at DESC""",
             (save_id,),
         ).fetchall():

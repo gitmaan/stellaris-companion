@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+from collections import Counter
 
 # Rust bridge for Clausewitz parsing (required for session mode)
 from stellaris_companion.rust_bridge import ParserError, _get_active_session
@@ -398,8 +399,13 @@ class DiplomacyMixin:
             if isinstance(country, dict) and _is_diplomatic_empire(text(country.get("type"))):
                 empires[country_id] = country
 
+        names = {key: country_names.get(key, f"Empire {key}") for key in empires}
+        shared = {name for name, count in Counter(names.values()).items() if count > 1}
+
         def name_of(country_id: int) -> str:
-            return country_names.get(country_id, f"Empire {country_id}")
+            # Two empires can share a name. The ID keeps their entries apart.
+            name = names[country_id]
+            return f"{name} ({country_id})" if name in shared else name
 
         # Who thinks what of whom, and who rivals whom, as far as intel shows it.
         opinions: list[tuple[int, int, int]] = []
@@ -459,8 +465,7 @@ class DiplomacyMixin:
                     if value
                 }
             )
-            name = name_of(country_id)
-            found[name if name not in found else f"{name} ({country_id})"] = entry
+            found[name_of(country_id)] = entry
         return found
 
     def get_federation_details(self) -> dict:

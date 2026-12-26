@@ -5,6 +5,7 @@ from __future__ import annotations
 import codecs
 import contextlib
 import ipaddress
+import itertools
 import json
 import logging
 import os
@@ -540,6 +541,20 @@ def _completion_metadata(
         metadata["estimated_input_tokens"] = call.get("estimated_prompt_tokens")
         metadata["prompt_truncation_warning"] = call["prompt_truncation_warning"]
     return metadata
+
+
+def _length_limit_error(text: str) -> AdvisorProviderError:
+    if text.strip():
+        return AdvisorProviderError(
+            "The provider reached the response length limit. Please request a shorter response.",
+            code="PROVIDER_INVALID_RESPONSE",
+        )
+    # Asking again rarely helps when the whole allowance went on thinking.
+    return AdvisorProviderError(
+        "The model used its whole reply limit before it wrote an answer. "
+        "Turn its thinking down, or choose another model.",
+        code="PROVIDER_LENGTH_LIMIT",
+    )
 
 
 def _preserve_partial(
@@ -1833,7 +1848,7 @@ class OpenAICompatibleAdvisorGenerator:
                 choice = payload["choices"][0]
                 if not isinstance(choice, dict) or not isinstance(choice.get("message"), dict):
                     raise ValueError("Invalid message")
-                response_text = _content_to_text(choice["message"].get("content"))
+                response_text = _clean_answer(_content_to_text(choice["message"].get("content")))
                 finish = choice.get("finish_reason")
                 if finish is not None and not isinstance(finish, str):
                     raise ValueError("Invalid finish reason")
@@ -1921,10 +1936,7 @@ class OpenAICompatibleAdvisorGenerator:
                     completion=_completion_metadata(call, diagnostics, status),
                 )
                 if finish_normalized == "length":
-                    last_error = AdvisorProviderError(
-                        "The provider reached the response length limit. Please request a shorter response.",
-                        code="PROVIDER_INVALID_RESPONSE",
-                    )
+                    last_error = _length_limit_error(response_text)
                     if response_text.strip() and purpose == "advisor" and response_schema is None:
                         partial = result
                     request_body[token_limit_key] = min(
@@ -2127,12 +2139,15 @@ class OpenAICompatibleAdvisorGenerator:
                 },
             ],
             token_limit_key: output_limit,
-            "stream": True,
+        }
+        request_body["stream"] = self.supports_live_text
+        if not self.supports_live_text:
+            headers["Accept"] = "application/json"
+        if self.supports_live_text and self._sends_stream_options:
             # Request usage telemetry across all OpenAI-compatible servers (including
             # Ollama / LM Studio / Custom) so silent prompt-truncation detection works;
             # endpoints that reject `stream_options` fall back automatically on HTTP 400.
-            "stream_options": {"include_usage": True},
-        }
+            request_body["stream_options"] = {"include_usage": True}
 
         if reasoning_effort:
             request_body["reasoning_effort"] = reasoning_effort
@@ -2166,14 +2181,16 @@ class OpenAICompatibleAdvisorGenerator:
 
         try:
             with _watch_cancel(cancel_event, _close_dedicated_client):
-                for attempt in range(GENERATION_MAX_ATTEMPTS):
+                attempt = -1
+                while attempt + 1 < GENERATION_MAX_ATTEMPTS:
+                    attempt += 1
                     _check_cancelled(cancel_event)
                     call: dict[str, Any] = {
                         "attempt": attempt + 1,
                         "requested_model": requested_model,
                         "resolved_model": resolved_model,
                         "output_limit": request_body[token_limit_key],
-                        "stream": True,
+                        "stream": request_body["stream"],
                     }
                     diagnostics.append(call)
                     if emitted_any_delta:
@@ -2205,52 +2222,43 @@ class OpenAICompatibleAdvisorGenerator:
                                         resolved_model = request_body["model"] = replacement
                                         continue
                                     err_lower = (response.text or "").lower()
+                                    # A refused way of answering was never billed, so
+                                    # it leaves the two generation calls untouched.
                                     if (
-                                        attempt + 1 < GENERATION_MAX_ATTEMPTS
-                                        and "stream_options" in request_body
+                                        "stream_options" in request_body
                                         and response.status_code in (400, 422)
                                         and "stream_options" in err_lower
                                     ):
                                         request_body.pop("stream_options", None)
+                                        self._sends_stream_options = False
+                                        diagnostics.pop()
+                                        attempt -= 1
+                                        continue
+                                    # 406 and 501 are how some servers refuse streaming itself.
+                                    if (
+                                        request_body["stream"]
+                                        and last_error.code != "PROVIDER_CONTEXT_LIMIT"
+                                        and (
+                                            response.status_code in (406, 501)
+                                            or response.status_code in (400, 422)
+                                            and _refuses_streaming(response)
+                                        )
+                                    ):
+                                        request_body.pop("stream_options", None)
+                                        request_body["stream"] = False
+                                        headers["Accept"] = "application/json"
+                                        diagnostics.pop()
+                                        attempt -= 1
                                         continue
                                     if (
                                         attempt + 1 < GENERATION_MAX_ATTEMPTS
                                         and cache_marker
-                                        and not _refuses_streaming(response)
                                         and _may_reject_marker(response, last_error)
                                     ):
                                         cache_marker = None
                                         marker_removed = True
                                         request_body["messages"][1]["content"] = user_prompt
                                         continue
-                                    if (
-                                        response.status_code in (400, 422)
-                                        and last_error.code != "PROVIDER_CONTEXT_LIMIT"
-                                        and "stream" in err_lower
-                                        and "stream_options" not in err_lower
-                                    ):
-                                        # Server explicitly rejects streaming; fall back once to
-                                        # standard non-streaming generation.
-                                        fallback_result = self.generate(
-                                            system_prompt=system_prompt,
-                                            user_prompt=user_prompt,
-                                            model=model,
-                                            temperature=temperature,
-                                            max_output_tokens=max_output_tokens,
-                                            purpose=purpose,
-                                            shared_prefix_chars=(
-                                                shared_prefix_chars if cache_marker else 0
-                                            ),
-                                        )
-                                        _check_cancelled(cancel_event)
-                                        if fallback_result.text:
-                                            yield AdvisorStreamEvent(
-                                                kind="delta", delta=fallback_result.text
-                                            )
-                                        yield AdvisorStreamEvent(
-                                            kind="done", result=fallback_result
-                                        )
-                                        return
                                     if (
                                         attempt + 1 < GENERATION_MAX_ATTEMPTS
                                         and response.status_code in _TRANSIENT_HTTP_STATUS_CODES
@@ -2269,6 +2277,7 @@ class OpenAICompatibleAdvisorGenerator:
                                     )
                                 content_type = (response.headers.get("content-type") or "").lower()
                                 chunks_text: list[str] = []
+                                answer = _AnswerText()
                                 finish: str | None = None
                                 refusal_seen = False
                                 saw_done_marker = False
@@ -2276,9 +2285,29 @@ class OpenAICompatibleAdvisorGenerator:
                                 response_model = resolved_model
                                 usage: dict[str, Any] = {}
 
+                                json_body: str | None = None
+                                lines = _iter_sse_lines(response, cancel_event)
                                 if "application/json" in content_type:
+                                    json_body = response.read().decode("utf-8")
+                                elif "event-stream" not in content_type:
+                                    # Some servers label either kind of answer as plain text.
+                                    first = next((line for line in lines if line.strip()), "")
+                                    if first.lstrip().startswith("{"):
+                                        json_body = "\n".join([first, *lines])
+                                    else:
+                                        lines = itertools.chain([first], lines)
+
+                                if json_body is not None:
                                     is_json_fallback = True
-                                    payload = json.loads(response.read().decode("utf-8"))
+                                    payload = json.loads(json_body)
+                                    if payload.get("error") and not payload.get("choices"):
+                                        raise AdvisorProviderError(
+                                            _redact_sensitive_text(
+                                                _stream_error_message(payload["error"]),
+                                                self.config.api_key,
+                                            ),
+                                            code="PROVIDER_REQUEST_FAILED",
+                                        )
                                     choice = payload["choices"][0]
                                     if not isinstance(choice, dict) or not isinstance(
                                         choice.get("message"), dict
@@ -2321,7 +2350,9 @@ class OpenAICompatibleAdvisorGenerator:
                                             "The provider returned an unsupported completion state",
                                             code="PROVIDER_REQUEST_FAILED",
                                         )
-                                    text_piece = _content_to_text(choice["message"].get("content"))
+                                    text_piece = _clean_answer(
+                                        _content_to_text(choice["message"].get("content"))
+                                    )
                                     if text_piece:
                                         chunks_text.append(text_piece)
                                         emitted_any_delta = True
@@ -2332,6 +2363,7 @@ class OpenAICompatibleAdvisorGenerator:
                                     def _consume_event(
                                         raw_lines: list[str],
                                         output: list[str],
+                                        cleaner: _AnswerText = answer,
                                     ) -> tuple[
                                         str | None,
                                         bool,
@@ -2348,21 +2380,19 @@ class OpenAICompatibleAdvisorGenerator:
                                         event_obj = json.loads(data_str)
                                         if not isinstance(event_obj, dict):
                                             return None, False, None, None, None, False
-                                        if isinstance(event_obj.get("error"), dict):
-                                            err_msg = str(
-                                                event_obj["error"].get("message")
-                                                or "The provider stopped with an error"
-                                            )
+                                        if error := event_obj.get("error"):
                                             # Only explicit upstream failures can preserve
                                             # an interrupted reply. Refusals and unknown
                                             # failures keep the standard error path.
-                                            error = event_obj["error"]
-                                            interrupted = _upstream_interruption(error) and any(
-                                                chunk.strip() for chunk in output
+                                            interrupted = (
+                                                isinstance(error, dict)
+                                                and _upstream_interruption(error)
+                                                and any(chunk.strip() for chunk in output)
                                             )
                                             raise AdvisorProviderError(
                                                 _redact_sensitive_text(
-                                                    err_msg, self.config.api_key
+                                                    _stream_error_message(error),
+                                                    self.config.api_key,
                                                 ),
                                                 code="PROVIDER_STREAM_INTERRUPTED"
                                                 if interrupted
@@ -2392,7 +2422,9 @@ class OpenAICompatibleAdvisorGenerator:
                                                         ev_refusal = True
                                                     content_part = delta_obj.get("content")
                                                     if content_part is not None:
-                                                        piece = _delta_content_to_text(content_part)
+                                                        piece = cleaner.feed(
+                                                            _delta_content_to_text(content_part)
+                                                        )
                                                         if piece:
                                                             ev_delta = piece
                                                 raw_fr = choice0.get("finish_reason")
@@ -2439,7 +2471,7 @@ class OpenAICompatibleAdvisorGenerator:
                                                 code="PROVIDER_REQUEST_FAILED",
                                             )
 
-                                    for line in _iter_sse_lines(response, cancel_event):
+                                    for line in lines:
                                         if line == "":
                                             if data_lines:
                                                 (
@@ -2474,6 +2506,14 @@ class OpenAICompatibleAdvisorGenerator:
                                         if line.startswith("data:"):
                                             data_lines.append(line[5:].lstrip(" "))
                                     if not saw_done_marker and data_lines:
+                                        # An event cut off half-way is an interrupted answer,
+                                        # not an invalid one that could be asked for again.
+                                        try:
+                                            if "\n".join(data_lines).strip() != "[DONE]":
+                                                json.loads("\n".join(data_lines))
+                                        except ValueError:
+                                            data_lines = []
+                                    if not saw_done_marker and data_lines:
                                         (
                                             ev_delta,
                                             ev_refusal,
@@ -2501,6 +2541,12 @@ class OpenAICompatibleAdvisorGenerator:
                                                     kind="delta", delta=ev_delta
                                                 )
 
+                        if rest := answer.feed("", final=True):
+                            chunks_text.append(rest)
+                            emitted_any_delta = True
+                            yield AdvisorStreamEvent(kind="delta", delta=rest)
+                        if not request_body["stream"]:
+                            self.supports_live_text = False
                         response_text = "".join(chunks_text).strip()
                         call["finish_reason"] = finish[:64] if finish else None
                         call["returned_model"] = response_model
@@ -2590,10 +2636,7 @@ class OpenAICompatibleAdvisorGenerator:
                             completion=_completion_metadata(call, diagnostics, status),
                         )
                         if finish_normalized == "length":
-                            last_error = AdvisorProviderError(
-                                "The provider reached the response length limit. Please request a shorter response.",
-                                code="PROVIDER_INVALID_RESPONSE",
-                            )
+                            last_error = _length_limit_error(response_text)
                             if response_text.strip() and purpose == "advisor":
                                 partial = result
                             request_body[token_limit_key] = min(
@@ -3339,10 +3382,56 @@ def _delta_content_to_text(content: Any) -> str:
     return ""
 
 
+class _AnswerText:
+    """Clean an answer as it arrives.
+
+    Joins a character that was sent as two halves, and leaves out the thinking that
+    some servers write into the answer as a leading ``<think>`` block.
+    """
+
+    def __init__(self) -> None:
+        self._held = ""
+        self._part = "start"
+
+    def feed(self, piece: str, *, final: bool = False) -> str:
+        """Return the text that is ready to show; the rest waits for the next piece."""
+        text, self._held = self._held + piece, ""
+        half = ""
+        if not final and text and "\ud800" <= text[-1] <= "\udbff":
+            text, half = text[:-1], text[-1]
+        text = text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+        if self._part == "start" and (body := text.lstrip()):
+            if body.startswith("<think>"):
+                self._part, text = "thinking", body[len("<think>") :]
+            elif not final and "<think>".startswith(body):
+                self._held = body + half
+                return text[: len(text) - len(body)]
+            else:
+                self._part = "answer"
+        if self._part == "thinking":
+            _, end, answer = text.partition("</think>")
+            if not end:
+                self._held = text[-len("</think>") :] + half
+                return ""
+            self._part, text = "answer", answer.lstrip()
+        self._held = half
+        return text
+
+
+def _clean_answer(text: str) -> str:
+    return _AnswerText().feed(text, final=True).strip()
+
+
+def _stream_error_message(error: Any) -> str:
+    message = error.get("message") if isinstance(error, dict) else error
+    return str(message or "The provider stopped with an error")
+
+
 def _read_completion_stream(response: httpx.Response, on_text: LiveText) -> httpx.Response:
     """Report a streamed completion as it arrives and return it as one ordinary response."""
     payload: dict[str, Any] = {}
     pieces: list[str] = []
+    answer = _AnswerText()
     finish: Any = None
     refusal = ""
     done = False
@@ -3364,7 +3453,7 @@ def _read_completion_stream(response: httpx.Response, on_text: LiveText) -> http
         delta = choice.get("delta") or {}
         finish = choice.get("finish_reason") or finish
         refusal += str(delta.get("refusal") or "")
-        piece = _delta_content_to_text(delta.get("content"))
+        piece = answer.feed(_delta_content_to_text(delta.get("content")))
         if piece:
             pieces.append(piece)
             if not refusal and finish != "content_filter":
@@ -3399,8 +3488,7 @@ def _read_completion_stream(response: httpx.Response, on_text: LiveText) -> http
         return httpx.Response(status, json={"error": error})
     if finish is None and not done:
         raise httpx.RemoteProtocolError("Stream ended before the response was complete")
-    # A server may split one escaped emoji over two events. Join its halves again.
-    text = "".join(pieces).encode("utf-16", "surrogatepass").decode("utf-16", "surrogatepass")
+    text = "".join(pieces) + answer.feed("", final=True)
     message = {"content": text, "refusal": refusal or None}
     payload["choices"] = [{"message": message, "finish_reason": finish}]
     return httpx.Response(response.status_code, json=payload)

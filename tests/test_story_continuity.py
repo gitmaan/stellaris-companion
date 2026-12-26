@@ -392,6 +392,30 @@ def test_a_story_detached_by_rewind_can_be_linked_again(db):
     assert store.context(new[0])["status"] == "continued"
 
 
+def test_an_answer_that_was_cut_off_is_not_inherited(db):
+    old = capture(db, 0, "2300.01.01")
+    cache(db, old, "The Omnian age.")
+    conversation = db.create_advisor_conversation(old[0])["id"]
+    for name, status in (("Whole", "complete"), ("Cut off", "truncated"), ("Old", None)):
+        db.save_advisor_turn(
+            save_id=old[0],
+            conversation_id=conversation,
+            request_id=name,
+            question=f"{name}?",
+            answer="Invade when",
+            language="en",
+            game_date="2300.01.01",
+            source_hash=name,
+            snapshot_id=old[2],
+            response={
+                "story_revision": NO_STORY,
+                **({"completion": {"status": status}} if status else {}),
+            },
+        )
+    linked = continue_from(db, capture(db, 7, "2301.01.01"), old)
+    assert {turn["question"] for turn in linked["parts"][0]["discussions"]} == {"Whole?", "Old?"}
+
+
 def test_dated_event_turns_are_excluded_from_inherited_discussions_and_languages_normalize(db):
     old = capture(db, 0, "2300.01.01")
     cache(db, old, "The Omnian age.")
