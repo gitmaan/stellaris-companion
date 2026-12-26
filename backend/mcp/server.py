@@ -414,6 +414,7 @@ def build_tool_definitions() -> list[dict[str, Any]]:
                             "chronicle",
                             "crisis",
                             "nomad",
+                            "ideology",
                         ],
                         "default": "auto",
                     },

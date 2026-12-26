@@ -5,7 +5,7 @@ import logging
 import math
 from typing import Any
 
-from .save_values import is_yes, repeated
+from .save_values import agreement_in_force, is_yes, repeated
 
 logger = logging.getLogger(__name__)
 
@@ -396,7 +396,7 @@ class GeographyMixin:
                 )
                 if isinstance(inner, dict):
                     for adata in inner.values():
-                        if not isinstance(adata, dict):
+                        if not isinstance(adata, dict) or not agreement_in_force(adata):
                             continue
                         try:
                             owner_id = int(adata["owner"])

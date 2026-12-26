@@ -242,6 +242,7 @@ class BriefingMixin:
         galactic_community = self.get_galactic_community()
         federation_details = self.get_federation_details()
         factions = self.get_factions()
+        ideology = self.get_ideology_state()
         relics = self.get_relics()
         strategic_geography = self.get_strategic_geography()
         fleet_composition = self.get_fleet_composition(limit=50)
@@ -361,6 +362,7 @@ class BriefingMixin:
             },
             "strategic_geography": strategic_geography,
             **({"nomad": nomad} if nomad.get("is_nomadic") else {}),
+            **({"ideology": ideology} if ideology else {}),
         }
 
     def _compact_budget_breakdown_for_briefing(self) -> dict | None:
@@ -495,7 +497,7 @@ class BriefingMixin:
             raw = getter(limit=50)
         except Exception:
             return None
-        if not isinstance(raw, dict) or not raw.get("count"):
+        if not isinstance(raw, dict) or not (raw.get("count") or raw.get("unaccepted")):
             return None
 
         def _trim_agreement(item: dict) -> dict:
@@ -550,6 +552,30 @@ class BriefingMixin:
                     if isinstance(e, dict)
                 ],
             },
+            # Demands that never took effect. Their terms are left out: they do not apply.
+            **(
+                {
+                    "unaccepted": [
+                        {
+                            key: e.get(key)
+                            for key in (
+                                "owner_id",
+                                "owner_empire_name",
+                                "target_id",
+                                "target_empire_name",
+                                "preset",
+                                "active_status",
+                                "date_changed",
+                                "years_ago",
+                            )
+                        }
+                        for e in raw["unaccepted"][:5]
+                        if isinstance(e, dict)
+                    ]
+                }
+                if raw.get("unaccepted")
+                else {}
+            ),
         }
 
     def _compact_espionage_for_briefing(

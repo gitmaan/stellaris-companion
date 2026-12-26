@@ -347,6 +347,22 @@ def build_model_briefing(briefing: dict[str, Any]) -> dict[str, Any]:
                 "opinion is not recorded. rivals_player and closed_borders_to_player are stances "
                 "that empire took against the player."
             ),
+            "known_empires": (
+                "diplomacy.known_empires has one entry for each ordinary empire the player has "
+                "met, with only what their intel on it shows in the game. Use it to compare "
+                "fleets and to say who likes or hates whom: rivals, dislikes, disliked_by and "
+                "liked_by are about the other empires, strongest first, and leave out the "
+                "player. From 30 intel, fleet compares its military power with the player's; from "
+                "90, military_power and times_our_military_power give it exactly. An empire's opinions of others need 50 intel "
+                "on that empire. When a fact is missing, say the player's intel is too low to "
+                "tell, not that the save does not record it."
+            ),
+            "subject_agreements": (
+                "Only subjects.as_overlord and subjects.as_subject are agreements in force. "
+                "subjects.unaccepted holds demands that never took effect. The save can keep them "
+                "for decades, so check years_ago: an old one is history. Do not present it as a "
+                "current demand, a threat or a sign of how that empire sees the player today."
+            ),
         },
         "threats": {
             "instruction": (
@@ -411,6 +427,8 @@ def build_model_briefing(briefing: dict[str, Any]) -> dict[str, Any]:
                 "full is a good or a bad outcome, so do not claim either."
             ),
         }
+    if isinstance(result.get("ideology"), dict):
+        result["model_context"]["ideology"] = _ideology_rules()
     nomad = result.get("nomad")
     if isinstance(nomad, dict) and nomad.get("is_nomadic") is True:
         result["model_context"]["nomad_economy"] = _nomad_economy_rules(version)
@@ -581,6 +599,50 @@ def _nomad_economy_rules(version: str) -> dict[str, str]:
             "information is not available rather than inferring the economy is unhealthy."
         ),
         "market": "Minerals and Energy can be bought on the market but not sold.",
+    }
+
+
+def _ideology_rules() -> dict[str, str]:
+    """Rules for reading the Willpower section of a briefing."""
+    return {
+        "followed": (
+            "ideology.followed is the Ideology the player's empire follows; null means it "
+            "follows none. player_is_authority says whether the player leads it. A tenet with "
+            "active false, or marked not active, is chosen but not in effect for the player "
+            "yet."
+        ),
+        "strength": (
+            "strength.current is the player's own Ideological Strength, from 0 to 1,000. "
+            "momentum is the total of its monthly gains and losses over the last 10 years, "
+            "or since adoption if that is shorter. Strength spent through the Ideological "
+            "Leverage policy is not part of momentum, so a fall from 1,000 to 750 is not by "
+            "itself a sign of trouble."
+        ),
+        "other_ideologies": (
+            "Only Ideologies the player has intel on are listed. authority null means the "
+            "leader is not known to the player. Tenets and authority_strength appear only at "
+            "full intel (100): when they are missing, say more intel is needed and do not "
+            "guess them."
+        ),
+        "fanatic_factions": (
+            "These are Fanatic Factions inside the player's own empire. "
+            "supports_our_ideology false means the faction backs a foreign Ideology or none."
+        ),
+        "cultural_envoys": (
+            "Some empires see Cultural Envoys under another name, such as Academy Ship "
+            "(Materialist), Divine Messenger (Spiritualist), Doctrine Carrier (Authoritarian) "
+            "or Liberation Vessel (Egalitarian). They need an Official aboard: "
+            "without_official counts those that have none. converting means the ship has an "
+            "order to convert its target colony."
+        ),
+        "force_of_will": (
+            "level is the Ambition level reached, up to 5. Force of Will uses the game's "
+            "crisis progression in the save but does not make the player a crisis empire."
+        ),
+        "missing_data": (
+            "A part listed under unavailable could not be read from this save. Galactic Halls "
+            "built as Nomad Waystation modules are not listed."
+        ),
     }
 
 

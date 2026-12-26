@@ -290,6 +290,47 @@ def test_mcp_advisors_receive_shared_versioned_mechanics(
         assert "No verified mechanics pack covers" in expected
 
 
+def test_a_briefing_over_the_ceiling_leaves_out_only_what_does_not_fit(tmp_path, monkeypatch):
+    db, session_id, _ = _make_test_db(tmp_path)
+    briefing = json.loads(db.get_latest_session_briefing_json(session_id=session_id))
+    # Too large for the space that is left.
+    briefing["leviathans"] = {f"note_{n}": "x" * 100 for n in range(20)}
+    # Not a section the relay knows; small enough to fit after the large one.
+    briefing["mod_section"] = {"total_count": 1}
+    db.update_session_latest_briefing(
+        session_id=session_id,
+        latest_briefing_json=json_dumps(briefing),
+        last_game_date="2235.04.01",
+    )
+    context = StellarisMcpContext(db=db)
+    rich = context.get_strategy_context(question="What should I fix in my economy?")
+    assert rich["briefing_mode"] == "rich"
+    assert "briefing_note" not in rich
+
+    ceiling = rich["briefing_size_chars"] - 500
+    monkeypatch.setattr("backend.mcp.context.MAX_ADVISOR_BRIEFING_CHARS", ceiling)
+    payload = context.get_strategy_context(question="What should I fix in my economy?")
+
+    assert payload["focus"] == "economy"
+    assert payload["briefing_mode"] == "focused_fallback"
+    assert payload["briefing_size_chars"] <= ceiling
+    # Everything else is still there, not only the sections about the economy.
+    assert set(rich["briefing"]) - set(payload["briefing"]) == {"leviathans"}
+    assert "leviathans" in payload["briefing_note"]
+    assert "mod_section" not in payload["briefing_note"]
+
+
+def test_the_sections_a_question_is_about_stay_over_the_ceiling(tmp_path, monkeypatch):
+    db, _, _ = _make_test_db(tmp_path)
+    monkeypatch.setattr("backend.mcp.context.MAX_ADVISOR_BRIEFING_CHARS", 1)
+
+    payload = StellarisMcpContext(db=db).get_strategy_context(focus="economy")
+
+    assert {"meta", "identity", "model_context", "economy", "territory"} <= set(payload["briefing"])
+    assert "technology" not in payload["briefing"]
+    assert "technology" in payload["briefing_note"]
+
+
 def test_mcp_mechanics_survive_briefing_fallback_and_no_question(tmp_path, monkeypatch):
     db, session_id, _ = _make_test_db(tmp_path)
     briefing = json.loads(db.get_latest_session_briefing_json(session_id=session_id))

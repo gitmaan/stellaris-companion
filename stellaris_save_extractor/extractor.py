@@ -14,6 +14,7 @@ from .diplomacy import DiplomacyMixin
 from .economy import EconomyMixin
 from .endgame import EndgameMixin
 from .geography import GeographyMixin
+from .ideology import IdeologyMixin
 from .leaders import LeadersMixin
 from .leviathans import LeviathansMixin
 from .metadata import MetadataMixin
@@ -44,6 +45,7 @@ class SaveExtractor(
     NomadsMixin,
     DiplomacyMixin,
     PoliticsMixin,
+    IdeologyMixin,
     PlanetsMixin,
     SpeciesMixin,
     GeographyMixin,
