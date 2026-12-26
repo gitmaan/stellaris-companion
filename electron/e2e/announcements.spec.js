@@ -94,8 +94,11 @@ async function readIds(page) {
 
 test('the illustrated release announcement opens once and remains available from Config', async ({}, info) => {
   const version = require('../package.json').version
-  const release = releaseFeed.announcements.find(item => item.id === 'whats-new-' + version)
-  test.skip(!release, 'No illustrated announcement for this release')
+  // Betas and small releases have no illustrated announcement of their own. Use the
+  // latest one in the feed then, so the journey still runs for every release.
+  const own = releaseFeed.announcements.find(item => item.id === 'whats-new-' + version)
+  const release = own || releaseFeed.announcements.find(item => item.id.startsWith('whats-new-'))
+  test.skip(!release, 'No illustrated announcement is in the feed')
   // Electron launched from source reports its runtime version. The service
   // tests check version eligibility separately.
   const item = { ...release, publishedAt: '2020-01-01T00:00:00Z', minVersion: undefined, maxVersion: undefined }
@@ -112,9 +115,11 @@ test('the illustrated release announcement opens once and remains available from
     await page.locator('button[aria-controls="page-settings"]').click()
     await page.locator('.settings-sections select').selectOption('updates')
     const link = page.locator('#updates').getByRole('link', { name: item.link.label })
-    await expect(link).toHaveAttribute('href', item.link.url)
+    // Config always links to the notes of the version that is running.
+    const notesUrl = own ? item.link.url : 'https://github.com/gitmaan/stellaris-companion/releases/tag/v' + version
+    await expect(link).toHaveAttribute('href', notesUrl)
     await link.click()
-    await expect.poll(() => fixture.externalUrls()).toEqual([item.link.url])
+    await expect.poll(() => fixture.externalUrls()).toEqual([notesUrl])
     await expect(page.getByRole('dialog', { name: 'Transmissions' })).toHaveCount(0)
     await page.screenshot({ path: info.outputPath('config.png'), animations: 'disabled' })
   } finally {

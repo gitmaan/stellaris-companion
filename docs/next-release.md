@@ -1,26 +1,16 @@
-# Unreleased: Stellaris 4.6 support
+# Beta 1.4.0-beta.1 candidate
 
-The Advisor and Chronicle receive partial, version-gated rules for Stellaris 4.5.3,
-4.6, 4.6.1 and 4.6.2. Version 1.3.0 gives 4.6 saves no mechanics at all. Sources and
-limits are in the [4.6 audit](../patches/audits/4.6.2.md).
+The first beta since
+[v1.3.0](https://github.com/gitmaan/stellaris-companion/releases/tag/v1.3.0). It adds
+partial, version-gated rules for Stellaris 4.5.3, 4.6, 4.6.1 and 4.6.2, and reads
+Willpower Ideologies from saves. Sources and limits are in the
+[4.6 audit](../patches/audits/4.6.2.md).
 
-Draft highlight for `electron/release-notes.md`, to add when the release is prepared:
+To check during the beta:
 
-- Get advice based on the Stellaris 4.6 patch notes, up to 4.6.2, including Ideologies,
-  Galactic Halls and the new Surplus policy.
-
-Before the release:
-
-- [ ] Load a real 4.6 save and check the briefing, Advisor and Chronicle. No 4.6 save
-  was available when these rules were written.
-- [ ] Regenerate `identity_catalog.json` and `technology_catalog.json` from a 4.6.2
-  install. Until then, new civics, origins and technologies can appear by their save IDs
-  where the player's own game files are not available.
-
-# Stable 1.3.0 candidate
-
-Released on 18 December 2026 as
-[v1.3.0](https://github.com/gitmaan/stellaris-companion/releases/tag/v1.3.0).
+- [ ] New saves appear promptly on Windows while Stellaris itself is writing them.
+- [ ] Chronicle text appears while it is written with ChatGPT sign-in, OpenRouter and
+  DeepSeek.
 
 This file lists what is left to check before the next release. Remove items when they
 are done. Older release records are in this file's Git history.
