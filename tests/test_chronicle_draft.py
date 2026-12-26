@@ -309,6 +309,105 @@ def test_server_that_ignores_streaming_needs_no_second_call():
     assert len(calls) == 1
 
 
+@pytest.mark.parametrize(
+    "content_type",
+    ["text/plain; charset=utf-8", "application/octet-stream", None],
+)
+@pytest.mark.parametrize("prefix", ["", "event: message\n", ": keep-alive\n\n"])
+def test_mislabelled_event_stream_is_still_streamed(content_type, prefix):
+    calls = []
+    pieces = []
+
+    def handle(request):
+        body = json.loads(request.content)
+        calls.append((body["stream"], request.headers.get("accept")))
+        payload = prefix.encode() + completion(body["stream"]).read()
+        headers = {"content-type": content_type} if content_type is not None else {}
+        return httpx.Response(200, headers=headers, stream=Chunks(payload))
+
+    result = outcome(compatible(handle), pieces.append)
+    assert result.text == json.dumps(STORY)
+    assert "".join(filter(None, pieces)) == json.dumps(STORY)
+    assert calls == [(True, "text/event-stream")]
+
+
+@pytest.mark.parametrize("content_type", ["text/plain", None])
+def test_unlabelled_json_response_is_accepted_without_retry(content_type):
+    calls = []
+
+    def handle(request):
+        body = json.loads(request.content)
+        calls.append(body["stream"])
+        response = completion(False)
+        if content_type is not None:
+            response.headers["content-type"] = content_type
+        else:
+            del response.headers["content-type"]
+        return response
+
+    assert outcome(compatible(handle), lambda _piece: None).text == json.dumps(STORY)
+    assert calls == [True]
+
+
+@pytest.mark.parametrize("status", [400, 422])
+def test_stream_options_refused_once_and_remembered(status):
+    seen = []
+    pieces = []
+
+    def handle(request):
+        body = json.loads(request.content)
+        seen.append((body["stream"], "stream_options" in body, request.headers.get("accept")))
+        if "stream_options" in body:
+            return httpx.Response(
+                status, json={"error": {"message": "Unknown field stream_options"}}
+            )
+        return completion(body["stream"])
+
+    generator = compatible(handle)
+    for _ in range(2):
+        result = outcome(generator, pieces.append)
+        assert result.text == json.dumps(STORY)
+        assert result.completion["attempts"] == 1
+    assert [entry[:2] for entry in seen] == [(True, True), (True, False), (True, False)]
+    assert {entry[2] for entry in seen} == {"text/event-stream"}
+    assert generator.supports_live_text is True
+    assert "".join(filter(None, pieces)) == json.dumps(STORY) * 2
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        {"type": "invalid_request_error", "message": "Refused inside stream"},
+        {"code": 422, "message": "Unknown field stream_options"},
+    ],
+)
+def test_error_inside_accepted_stream_does_not_trigger_second_call(error):
+    calls = []
+
+    def handle(request):
+        calls.append(json.loads(request.content))
+        body = f"data: {json.dumps({'error': error})}\n\n".encode()
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            stream=Chunks(body),
+        )
+
+    generator = compatible(handle)
+    with pytest.raises(AdvisorProviderError):
+        generator.generate(
+            system_prompt="S",
+            user_prompt="U",
+            purpose="chronicle",
+            response_schema=ChapterOutput,
+            allow_schema_fallback=False,
+            on_text=lambda _piece: None,
+        )
+    assert len(calls) == 1
+    assert generator.supports_live_text is True
+    assert generator._sends_stream_options is True
+
+
 def gemini(handle):
     client = genai.Client(
         api_key="k",

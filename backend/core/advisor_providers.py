@@ -418,6 +418,18 @@ def _may_reject_marker(response: httpx.Response, error: AdvisorProviderError) ->
     )
 
 
+def _refuses_streaming(response: httpx.Response) -> bool:
+    """True when the error names streaming itself, not a word such as "upstream"."""
+    try:
+        error = response.json().get("error")
+    except (ValueError, AttributeError):
+        error = None
+    if isinstance(error, dict) and error.get("param") == "stream":
+        return True
+    message = _compatible_error_message(response)
+    return re.search(r"\bstream(?:ed|ing)?\b", message, re.IGNORECASE) is not None
+
+
 def _is_official_deepseek(config: AdvisorProviderConfig) -> bool:
     """True when targeting an official DeepSeek endpoint via the preset or custom URL."""
     return config.provider in {
@@ -1543,6 +1555,7 @@ class OpenAICompatibleAdvisorGenerator:
     """OpenAI Chat Completions adapter used by local and hosted presets."""
 
     supports_live_text = True
+    _sends_stream_options = True
 
     def __init__(
         self,
@@ -1981,13 +1994,24 @@ class OpenAICompatibleAdvisorGenerator:
         url = f"{self.config.base_url}/chat/completions"
         if on_text is not None and self.supports_live_text:
             on_text(None)
-            stream_body = {**body, "stream": True, "stream_options": {"include_usage": True}}
-            with self.client.stream("POST", url, headers=headers, json=stream_body) as response:
-                content_type = (response.headers.get("content-type") or "").lower()
-                if response.is_success and "event-stream" in content_type:
-                    return _read_completion_stream(response, on_text)
-                response.read()
-            if response.is_success or not _should_retry_without_schema(
+            stream_headers = {**headers, "Accept": "text/event-stream"}
+            stream_body = {**body, "stream": True}
+            if self._sends_stream_options:
+                stream_body["stream_options"] = {"include_usage": True}
+            response, accepted = self._stream_completion(on_text, url, stream_headers, stream_body)
+            if (
+                not accepted
+                and "stream_options" in stream_body
+                and response.status_code in (400, 422)
+                and "stream_options" in (response.text or "").lower()
+            ):
+                # Only the usage report was refused, so live text still works without it.
+                self._sends_stream_options = False
+                del stream_body["stream_options"]
+                response, accepted = self._stream_completion(
+                    on_text, url, stream_headers, stream_body
+                )
+            if accepted or not _should_retry_without_schema(
                 response, provider=self.config.provider
             ):
                 return response
@@ -1997,6 +2021,26 @@ class OpenAICompatibleAdvisorGenerator:
             self.supports_live_text = not plain.is_success
             return plain
         return self.client.post(url, headers=headers, json=body)
+
+    def _stream_completion(
+        self, on_text: LiveText, url: str, headers: dict[str, str], body: dict[str, Any]
+    ) -> tuple[httpx.Response, bool]:
+        """Return the answer and whether the server accepted the call.
+
+        An error inside an accepted stream has its own status but may be billed,
+        so it is not retried as a non-streaming call.
+        """
+        with self.client.stream("POST", url, headers=headers, json=body) as response:
+            if not response.is_success:
+                response.read()
+                return response, False
+            content_type = (response.headers.get("content-type") or "").lower()
+            if "event-stream" not in content_type:
+                # Some servers label their events as plain text, or not at all.
+                response.read()
+                if not response.text.lstrip().startswith(("data:", "event:", ":")):
+                    return response, True
+            return _read_completion_stream(response, on_text), True
 
     def generate_stream(
         self,
@@ -2170,6 +2214,7 @@ class OpenAICompatibleAdvisorGenerator:
                                     if (
                                         attempt + 1 < GENERATION_MAX_ATTEMPTS
                                         and cache_marker
+                                        and not _refuses_streaming(response)
                                         and _may_reject_marker(response, last_error)
                                     ):
                                         cache_marker = None

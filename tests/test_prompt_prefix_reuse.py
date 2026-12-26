@@ -194,6 +194,34 @@ def test_rejected_marker_is_dropped_once_and_remembered(target, stream):
     assert later.contents == [PROMPT, PROMPT]
 
 
+@pytest.mark.parametrize(
+    "error",
+    [
+        {
+            "message": "Your organization must be verified to stream this model.",
+            "param": "stream",
+        },
+        {"message": "Invalid parameter", "param": "stream"},
+        {"message": "Streaming is not supported"},
+    ],
+    ids=["verified-param", "param-only", "message-only"],
+)
+def test_streaming_refusal_falls_back_in_two_calls_and_keeps_the_marker(error):
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        seen.append((body["stream"], isinstance(body["messages"][1]["content"], list)))
+        if body["stream"]:
+            return rejection(**error)
+        return answer("Hold the line.", stream=False)
+
+    result = run(make_generator(OPENAI, handler), stream=True)
+    assert result.text == "Hold the line."
+    assert seen == [(True, True), (False, True)]
+    assert not advisor_providers._PROMPT_CACHE_MARKER_REJECTED
+
+
 @both_paths
 def test_bad_request_with_another_cause_stops_at_two_calls_and_keeps_the_marker(stream):
     provider = Provider(rejection(), rejection())
