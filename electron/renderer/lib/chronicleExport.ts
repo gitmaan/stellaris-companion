@@ -783,5 +783,6 @@ function escapeHtml(str: string): string {
 }
 
 function cleanTitle(title: string): string {
-  return title.replace(/^Chapter\s+\w+:\s*/i, '')
+  // The export adds its own chapter number, in the language of the story.
+  return title.replace(/^(?:(?:Chapter|Kapitel|Chapitre|Cap[ií]tulo)\s+\w+\s*[:：]|第\s*[\d一二三四五六七八九十百]+\s*章\s*[:：]?)\s*/i, '')
 }

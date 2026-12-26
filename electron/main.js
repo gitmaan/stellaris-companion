@@ -96,6 +96,8 @@ const {
 
 const IS_DEV = process.env.NODE_ENV === 'development'
 const IS_E2E = process.env.E2E === '1'
+// Playwright's debugger can read this lazy global while fetch is loading, which breaks fetch for good.
+if (IS_E2E) void globalThis.performance
 // Local journeys must not steal the desktop. Opt in to visible windows for
 // interactive debugging or for CI running inside its own virtual display.
 const E2E_HIDDEN = IS_E2E && process.env.E2E_SHOW_WINDOWS !== '1'
@@ -2205,6 +2207,12 @@ async function applyModelInPlace(settings) {
   if (!child || !backendPort || backendRestartSerializer.isInFlight()) return false
   // ChatGPT accounts live in this process, so a changed account does not show in the environment.
   if (normalizeAdvisorProvider(settings.advisorProvider) === 'chatgpt') return false
+  return applyModel(settings)
+}
+
+async function applyModel(settings) {
+  const child = pythonProcess
+  if (!child || !backendPort || backendRestartSerializer.isInFlight()) return false
   const env = buildBackendEnv(settings)
   if (!differsOnlyInModel(backendEnv, env)) return false
   await callBackendApiOrThrow('/api/advisor-model', {
@@ -2252,7 +2260,11 @@ registerChatGPTIpcHandlers({
     const modelOnly = operation === 'select-model' && store.get('advisorProvider') === 'chatgpt'
     const settings = { advisorProvider: 'chatgpt', advisorModel: status.model, advisorBaseUrl: '' }
     await saveSettings(settings)
-    if (!modelOnly) await applySavedSettings(await getSettingsWithSecrets(), settings)
+    if (!modelOnly) return applySavedSettings(await getSettingsWithSecrets(), settings)
+    // The next answer already uses the new model. This keeps the name on screen right too.
+    await applyModel(await getSettingsWithSecrets()).catch(error => {
+      console.warn('Could not update the displayed ChatGPT model:', error instanceof Error ? error.message : error)
+    })
   },
   changed: async () => {
     if (store.get('advisorProvider') === 'chatgpt') {
