@@ -143,7 +143,11 @@ def _years_between(earlier: str | None, later: str | None) -> int | None:
     return end[0] - start[0] - (end[1:] < start[1:])
 
 
-def _fleet_comparison(ratio: float) -> str:
+def _fleet_comparison(power: float, our_power: float) -> str:
+    if our_power:
+        ratio = power / our_power
+    else:
+        ratio = _OVERWHELMING if power else 1.0
     if ratio >= _OVERWHELMING:
         return "much stronger than ours"
     if ratio >= _SUPERIOR:
@@ -431,14 +435,15 @@ class DiplomacyMixin:
             if country_id in opinions_of_player:
                 entry["opinion_of_player"] = opinions_of_player[country_id]
             power = _number(country.get("military_power"))
-            if power is not None and our_power and score >= INTEL_ALL_FLEETS:
+            if power is not None and score >= INTEL_ALL_FLEETS:
                 entry["military_power"] = round(power)
-                entry["times_our_military_power"] = round(power / our_power, 2)
+                if our_power:
+                    entry["times_our_military_power"] = round(power / our_power, 2)
                 capacity = _number(country.get("used_naval_capacity"))
                 if capacity is not None:
                     entry["naval_capacity_used"] = int(capacity)
-            elif power is not None and our_power and score >= INTEL_FLEET_COMPARISON:
-                entry["fleet"] = _fleet_comparison(power / our_power)
+            elif None not in (power, our_power) and score >= INTEL_FLEET_COMPARISON:
+                entry["fleet"] = _fleet_comparison(power, our_power)
             if rivals.get(country_id):
                 entry["rivals"] = rivals[country_id]
             own = [row for row in opinions if row[1] == country_id]
@@ -1023,7 +1028,7 @@ class DiplomacyMixin:
         result["as_subject"]["count"] = len(subject_entries)
         result["as_subject"]["overlords"] = subject_entries[: max(0, min(int(limit), 50))]
         result["count"] = result["as_overlord"]["count"] + result["as_subject"]["count"]
-        unaccepted.sort(key=lambda e: e["years_ago"] if e["years_ago"] is not None else 0)
+        unaccepted.sort(key=lambda e: (e["years_ago"] is None, e["years_ago"] or 0))
         result["unaccepted"] = unaccepted
 
         return result
