@@ -389,36 +389,30 @@ function createCrashRecoveryScheduler({
   }
 }
 
+async function settleWithin(task, timeoutMs) {
+  let timer = null
+  try {
+    await Promise.race([
+      Promise.resolve().then(task).catch(() => {}),
+      new Promise((resolve) => { timer = setTimeout(resolve, timeoutMs) }),
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+// Stopping the backend can be cut short. A key that is still being saved needs
+// longer, because a slow keyring would otherwise lose it.
 async function waitForQuitCleanup({
   stopBackend,
   flushSecrets,
   timeoutMs = 3000,
+  secretsTimeoutMs = 15000,
 } = {}) {
-  const tasks = []
-  if (typeof stopBackend === 'function') {
-    tasks.push(Promise.resolve().then(() => stopBackend()))
-  }
-  if (typeof flushSecrets === 'function') {
-    tasks.push(Promise.resolve().then(() => flushSecrets()))
-  }
-  if (tasks.length === 0) return
-
-  let timer = null
-  try {
-    const cleanup = Promise.allSettled(tasks)
-    if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
-      await cleanup
-      return
-    }
-    await Promise.race([
-      cleanup,
-      new Promise((resolve) => {
-        timer = setTimeout(resolve, timeoutMs)
-      }),
-    ])
-  } finally {
-    if (timer) clearTimeout(timer)
-  }
+  await Promise.all([
+    typeof stopBackend === 'function' && settleWithin(stopBackend, timeoutMs),
+    typeof flushSecrets === 'function' && settleWithin(flushSecrets, secretsTimeoutMs),
+  ])
 }
 
 module.exports = {

@@ -26,11 +26,17 @@ def _briefing(date: str, *, energy: float, colonies: int, wars: dict | None = No
     }
 
 
-def _record(db: GameDatabase, briefing: dict, *, reading: int | None = EVENT_READING_VERSION):
+def _record(
+    db: GameDatabase,
+    briefing: dict,
+    *,
+    reading: int | None = EVENT_READING_VERSION,
+    is_new: bool = True,
+):
     inserted, snapshot_id, _ = record_snapshot_from_briefing(
         db=db, save_path=None, save_hash=json.dumps(briefing), briefing=briefing
     )
-    assert inserted
+    assert inserted is is_new
     if reading != EVENT_READING_VERSION:
         state = json.loads(db.get_snapshot_row(snapshot_id)["event_state_json"])
         state.pop("reading_version")
@@ -51,11 +57,13 @@ WAR = {"7": "Synthetic War"}
 
 
 @pytest.mark.parametrize("reading", [None, EVENT_READING_VERSION - 1])
-def test_rereading_the_same_save_after_an_update_records_nothing(tmp_path, reading):
+def test_rereading_the_same_save_after_an_update_corrects_its_snapshot(tmp_path, reading):
     with closing(GameDatabase(tmp_path / "history.db")) as db:
         _record(db, _briefing("2300.01.01", energy=250, colonies=19), reading=reading)
-        _record(db, _briefing("2300.01.01", energy=-80, colonies=17, wars=WAR))
+        _record(db, _briefing("2300.01.01", energy=-80, colonies=17, wars=WAR), is_new=False)
         assert _event_types(db) == set()
+        rows = db.execute("SELECT colony_count, energy_net FROM snapshots;").fetchall()
+        assert [tuple(row) for row in rows] == [(17, -80)]
 
         # The corrected reading is the new baseline, so real changes count again.
         _record(db, _briefing("2301.01.01", energy=200, colonies=21, wars=WAR))
@@ -73,4 +81,11 @@ def test_saves_read_by_the_same_version_are_compared_in_full(tmp_path):
     with closing(GameDatabase(tmp_path / "history.db")) as db:
         _record(db, _briefing("2300.01.01", energy=250, colonies=19))
         _record(db, _briefing("2301.01.01", energy=-80, colonies=17, wars=WAR))
+        assert {*CHANGES, "war_started"} <= _event_types(db)
+
+
+def test_two_saves_on_one_date_read_by_the_same_version_stay_separate(tmp_path):
+    with closing(GameDatabase(tmp_path / "history.db")) as db:
+        _record(db, _briefing("2300.01.01", energy=250, colonies=19))
+        _record(db, _briefing("2300.01.01", energy=-80, colonies=17, wars=WAR))
         assert {*CHANGES, "war_started"} <= _event_types(db)

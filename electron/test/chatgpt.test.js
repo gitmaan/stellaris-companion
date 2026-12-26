@@ -536,3 +536,19 @@ test('a connection check can leave another active provider alone', async () => {
   await handlers.get('chatgpt:check')({})
   assert.deepEqual(activated, ['check'])
 })
+
+test('opening the model list again writes nothing, and only a sign-out may drop the last saved copy', async () => {
+  const writes = []
+  const secrets = new Map()
+  const h = harness({ service: {
+    getSecret: key => secrets.get(key),
+    setSecret: (key, value, options) => { secrets.set(key, value); writes.push(options) },
+  } })
+  await h.signIn()
+  const afterSignIn = writes.length
+  assert.ok(writes.every(options => options.keepPrevious))
+  await h.service.listModels()
+  assert.equal(writes.length, afterSignIn)
+  await h.service.disconnect()
+  assert.equal(writes.at(-1).keepPrevious, false)
+})

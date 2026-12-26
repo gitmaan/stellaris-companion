@@ -41,11 +41,11 @@ function fakeSafeStorage({ backend = 'gnome_libsecret', prefix = 'v11' } = {}) {
   }
 }
 
-function setup({ initial, platform = 'linux', ...options } = {}) {
+function setup({ initial, platform = 'linux', irreplaceableKeys, ...options } = {}) {
   const store = new MemoryStore(initial)
   const safeStorage = fakeSafeStorage(options)
   const open = () => createSecretStorage({
-    safeStorage, store, platform, listKeys: () => [...store.values.keys()],
+    safeStorage, store, platform, irreplaceableKeys, listKeys: () => [...store.values.keys()],
   })
   return { store, safeStorage, open, storage: open() }
 }
@@ -209,6 +209,40 @@ test('keeps valid Linux v11 ciphertext on disk when the storage probe fails tran
   assert.equal(storage.getSecret('api-key'), 'keyring-secret')
   assert.equal(store.get('api-key'), protectedValue)
   assert.equal(storage.getStatus().persistentEncryptionAvailable, false)
+})
+
+test('an irreplaceable secret stays on disk until a keyring can protect it', async () => {
+  const unprotected = encode('v10:publisher-key')
+  const { store, safeStorage, open, storage } = setup({
+    prefix: 'v10', initial: { publisher: unprotected }, irreplaceableKeys: ['publisher'],
+  })
+
+  await storage.refresh()
+  assert.equal(storage.getSecret('publisher'), 'publisher-key')
+  assert.equal(store.get('publisher'), unprotected)
+  assert.equal(storage.getStatus().persistentEncryptionAvailable, false)
+
+  safeStorage.encryptStringAsync = async value => Buffer.from(`v11:${value}`)
+  const restarted = open()
+  await restarted.refresh()
+  assert.equal(restarted.getSecret('publisher'), 'publisher-key')
+  assert.equal(store.get('publisher'), encode('v11:publisher-key'))
+})
+
+test('keepPrevious leaves the last saved value when a new one cannot be saved', async () => {
+  const saved = encode('v11:accounts')
+  const { store, storage, safeStorage, open } = setup({ initial: { accounts: saved } })
+  const encrypt = safeStorage.encryptStringAsync
+  safeStorage.encryptStringAsync = async () => { throw new Error('Keyring temporarily unavailable') }
+
+  assert.deepEqual(await storage.setSecret('accounts', 'newer', { keepPrevious: true }), { persisted: false })
+  assert.equal(storage.getSecret('accounts'), 'newer')
+  assert.equal(store.get('accounts'), saved)
+
+  safeStorage.encryptStringAsync = encrypt
+  const restarted = open()
+  await restarted.refresh()
+  assert.equal(restarted.getSecret('accounts'), 'accounts')
 })
 
 test('a probe failure during write keeps status unavailable until the secret is saved or cleared', async () => {

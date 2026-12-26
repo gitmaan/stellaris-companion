@@ -721,6 +721,20 @@ test('waitForQuitCleanup waits for secret flush, survives backend stop failure, 
     stopBackend: () => new Promise(() => {}),
     flushSecrets: () => new Promise(() => {}),
     timeoutMs: 30,
+    secretsTimeoutMs: 30,
   })
   assert.ok(Date.now() - startedAt < 500)
+
+  // A key that is slow to save outlasts the backend's limit.
+  let saved = false
+  await waitForQuitCleanup({
+    stopBackend: () => new Promise(() => {}),
+    flushSecrets: async () => {
+      await new Promise((resolve) => setTimeout(resolve, 80))
+      saved = true
+    },
+    timeoutMs: 20,
+    secretsTimeoutMs: 2000,
+  })
+  assert.equal(saved, true)
 })
