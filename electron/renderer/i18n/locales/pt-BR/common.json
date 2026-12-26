@@ -1143,6 +1143,16 @@
       "title": "O Stellaris Companion falhou",
       "message": "Ocorreu um erro inesperado no aplicativo."
     },
+    "damaged": {
+      "settingsTitle": "Não foi possível ler as configurações",
+      "settingsMessage": "Seu arquivo de configurações estava danificado. O aplicativo foi iniciado com as configurações padrão.",
+      "settingsDetail": "O histórico das suas campanhas não foi afetado. Adicione sua chave de IA novamente ou entre de novo. O arquivo danificado foi mantido aqui:",
+      "historyTitle": "Não foi possível ler o histórico de campanhas",
+      "historyMessage": "O arquivo que guarda suas campanhas, conversas e crônicas está danificado.",
+      "historyDetail": "Nada foi excluído. Você pode começar um novo histórico agora; o arquivo danificado será mantido ao lado dele. Se você tiver um backup, escolha “Agora não”, feche o aplicativo e coloque o backup no lugar do arquivo.",
+      "startNew": "Começar um novo histórico",
+      "notNow": "Agora não"
+    },
     "discord": {
       "generic": "Verifique o Stellaris Companion no computador e tente novamente.",
       "expired": "A solicitação expirou antes de chegar ao conselheiro. Tente de novo.",

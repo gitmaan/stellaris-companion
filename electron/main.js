@@ -26,6 +26,8 @@ const { createHealthCheckManager } = require('./main/healthcheck')
 const {
   buildHistoryUpgradeFailureDialog,
   extractHistoryUpgradeError,
+  isHistoryDamaged,
+  setAsideDamagedHistory,
 } = require('./main/historyUpgrade')
 const {
   getSaveDirCandidates: resolvePlatformSaveDirCandidates,
@@ -182,8 +184,13 @@ const SECRET_STORE_KEYS = {
 }
 
 // Initialize electron-store for non-secret settings
+let damagedSettingsFile = null
 const store = createSettingsStore({
   cwd: app.getPath('userData'),
+  onDamaged: (file) => {
+    damagedSettingsFile = file
+    console.error('Settings could not be read. The damaged file was kept as', file)
+  },
   defaults: {
     // Save directory (folder) containing Stellaris "save games".
     // NOTE: Legacy key was `savePath` (directory), which is migrated on startup.
@@ -579,7 +586,10 @@ function startPythonBackend(settings) {
     // If not quitting, notify renderer of disconnect and schedule bounded crash recovery.
     if (!isQuitting) {
       const historyUpgradeError = extractHistoryUpgradeError(startupStderr)
-      lastBackendExitReason = historyUpgradeError ? 'history_upgrade_failed' : 'crash'
+      const historyDamaged = !historyUpgradeError && isHistoryDamaged(startupStderr)
+      lastBackendExitReason = historyDamaged
+        ? 'history_damaged'
+        : historyUpgradeError ? 'history_upgrade_failed' : 'crash'
       if (mainWindow && !mainWindow.isDestroyed()) {
         const statusPayload = {
           connected: false,
@@ -601,13 +611,49 @@ function startPythonBackend(settings) {
         }
       }
 
-      if (!historyUpgradeError && !E2E_SKIP_BACKEND_AUTOSTART) {
+      if (historyDamaged) offerNewHistory()
+      if (!historyUpgradeError && !historyDamaged && !E2E_SKIP_BACKEND_AUTOSTART) {
         backendCrashRecovery.handleUnexpectedExit({ reason: 'crash' })
       }
     }
   })
 
   return child
+}
+
+let offeringNewHistory = false
+
+/** The history file cannot be read. Keep it, and start a new one only if the player agrees. */
+async function offerNewHistory() {
+  if (offeringNewHistory) return
+  offeringNewHistory = true
+  const dbPath = path.join(app.getPath('userData'), 'stellaris_history.db')
+  try {
+    const options = {
+      type: 'error',
+      title: tNative('damaged.historyTitle'),
+      message: tNative('damaged.historyMessage'),
+      detail: `${tNative('damaged.historyDetail')}\n\n${dbPath}`,
+      buttons: [tNative('damaged.notNow'), tNative('damaged.startNew')],
+      defaultId: 0,
+      cancelId: 0,
+    }
+    const { response } = await withNativeDialog(() => (
+      mainWindow && !mainWindow.isDestroyed()
+        ? dialog.showMessageBox(mainWindow, options)
+        : dialog.showMessageBox(options)
+    ))
+    if (response !== 1 || isQuitting) return
+    // A restart the player asked for meanwhile may still have the file open.
+    await stopPythonBackend()
+    console.warn('Damaged campaign history kept as', setAsideDamagedHistory(dbPath))
+    backendCrashRecovery.reset()
+    await restartPythonBackend(await getSettingsWithSecrets())
+  } catch (error) {
+    console.error('Could not start a new campaign history:', error)
+  } finally {
+    offeringNewHistory = false
+  }
 }
 
 /**
@@ -1075,6 +1121,17 @@ function setUiScaleFromShortcut(scale) {
   applyUiScaleToWindow()
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('window-ui-scale-changed', scale)
+  }
+}
+
+/** What the window needs before it opens. None of it waits for the system's key storage. */
+function getPreferences() {
+  return {
+    uiTheme: getUiThemeSetting(),
+    chronicleRefreshMode: getChronicleRefreshModeSetting(),
+    modelRoutingMode: getModelRoutingModeSetting(),
+    language: getLanguageSetting(),
+    resolvedLanguage: getResolvedLanguageSetting(),
   }
 }
 
@@ -1843,11 +1900,16 @@ function createWindow() {
     if (saveStateTimeout) clearTimeout(saveStateTimeout)
     saveStateTimeout = setTimeout(() => {
       if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isMinimized()) {
-        const bounds = mainWindow.getBounds()
-        store.set('windowState', bounds)
+        try {
+          store.set('windowState', mainWindow.getBounds())
+        } catch (error) {
+          // A full disk must not close the app.
+          console.error('Could not save the window position:', error)
+        }
       }
     }, 500)
   }
+  let pageCrashTimes = []
   mainWindow.on('resize', saveWindowState)
   mainWindow.on('move', saveWindowState)
 
@@ -1927,7 +1989,19 @@ function createWindow() {
   mainWindow.webContents.on('did-start-navigation', (_event, _url, inPlace, mainFrame) => {
     if (mainFrame && !inPlace) compactAdvisor.destroy()
   })
-  mainWindow.webContents.on('render-process-gone', compactAdvisor.destroy)
+  mainWindow.webContents.on('render-process-gone', (_event, details) => {
+    compactAdvisor.destroy()
+    if (isQuitting || !mainWindow || mainWindow.isDestroyed() || details?.reason === 'clean-exit') return
+    console.error('The app window stopped working:', details?.reason, details?.exitCode)
+    // A page that keeps crashing stays down rather than reloading forever.
+    const now = Date.now()
+    pageCrashTimes = [...pageCrashTimes.filter(time => now - time < 60_000), now]
+    if (pageCrashTimes.length > 3) return
+    // Chromium is still clearing up the old page inside this event.
+    setTimeout(() => {
+      if (!isQuitting && mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.reload()
+    }, 250)
+  })
   mainWindow.on('closed', () => {
     compactAdvisor.destroy()
     mainWindow = null
@@ -2194,6 +2268,7 @@ registerSettingsIpcHandlers({
   dialog: { showOpenDialog: (...args) => withNativeDialog(() => dialog.showOpenDialog(...args)) },
   getMainWindow: () => mainWindow,
   getSettings,
+  getPreferences,
   saveSettings,
   getSettingsWithSecrets,
   discoverAdvisorModels,
@@ -2511,6 +2586,14 @@ app.whenReady().then(async () => {
   // Create window and tray immediately (user sees UI fast)
   createWindow()
   phaseStart = logTiming('Create window', phaseStart)
+  if (damagedSettingsFile && !E2E_HIDDEN) {
+    void withNativeDialog(() => dialog.showMessageBox(mainWindow, {
+      type: 'warning',
+      title: tNative('damaged.settingsTitle'),
+      message: tNative('damaged.settingsMessage'),
+      detail: `${tNative('damaged.settingsDetail')}\n\n${damagedSettingsFile}`,
+    })).catch(error => console.error('Could not explain the damaged settings file:', error))
+  }
 
   globalHotkeyManager.applyOnStartup(getToggleHotkeySetting())
   askAdvisorHotkey.applyOnStartup(store.get('askAdvisorHotkey', ''))

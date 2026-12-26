@@ -270,7 +270,11 @@ function registerCompactAdvisor({
         const { x, y, width } = logicalBounds(win)
         if (lastBounds && x === lastBounds.x && y === lastBounds.y && width === lastBounds.width) return
         lastBounds = { x, y, width }
-        store.set('compactPosition', { x, y, width })
+        try {
+          store.set('compactPosition', { x, y, width })
+        } catch (error) {
+          console.error('Could not save the compact window position:', error)
+        }
       }, 250)
     }
     win.on('move', remember)

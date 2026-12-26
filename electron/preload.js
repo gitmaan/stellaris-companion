@@ -65,6 +65,7 @@ ipcRenderer.on('window-ask-advisor', (_event, deferFocus = false) => {
 contextBridge.exposeInMainWorld('electronAPI', {
   // Settings
   getSettings: () => ipcRenderer.invoke('load-settings'),
+  getPreferences: () => ipcRenderer.invoke('load-preferences'),
   saveSettings: (settings) => ipcRenderer.invoke('save-settings', settings),
   showFolderDialog: () => ipcRenderer.invoke('select-folder'),
   advisorProviders: {

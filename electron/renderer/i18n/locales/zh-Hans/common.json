@@ -1133,6 +1133,16 @@
       "title": "Stellaris Companion 已崩溃",
       "message": "应用发生意外错误。"
     },
+    "damaged": {
+      "settingsTitle": "无法读取设置",
+      "settingsMessage": "设置文件已损坏，应用已使用默认设置启动。",
+      "settingsDetail": "你的战役历史未受影响。请重新添加 AI 密钥或重新登录。损坏的文件保留在此处：",
+      "historyTitle": "无法读取战役历史",
+      "historyMessage": "保存战役、聊天和编年史的文件已损坏。",
+      "historyDetail": "没有删除任何内容。你现在可以开始新的历史记录，损坏的文件会保留在旁边。如果你有备份，请选择“暂不”，关闭应用，然后用备份替换该文件。",
+      "startNew": "开始新的历史记录",
+      "notNow": "暂不"
+    },
     "discord": {
       "generic": "请检查电脑上的 Stellaris Companion，然后重试。",
       "expired": "请求在到达顾问之前已过期。请重试。",

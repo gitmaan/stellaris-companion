@@ -1143,6 +1143,16 @@
       "title": "Stellaris Companion a planté",
       "message": "Une erreur inattendue s’est produite dans l’application."
     },
+    "damaged": {
+      "settingsTitle": "Impossible de lire les paramètres",
+      "settingsMessage": "Votre fichier de paramètres était endommagé. L’application a démarré avec les paramètres par défaut.",
+      "settingsDetail": "L’historique de vos campagnes n’est pas touché. Ajoutez de nouveau votre clé d’IA ou reconnectez-vous. Le fichier endommagé a été conservé ici :",
+      "historyTitle": "Impossible de lire l’historique des campagnes",
+      "historyMessage": "Le fichier qui contient vos campagnes, discussions et chroniques est endommagé.",
+      "historyDetail": "Rien n’a été supprimé. Vous pouvez commencer un nouvel historique ; le fichier endommagé sera conservé à côté. Si vous avez une sauvegarde, choisissez « Pas maintenant », fermez l’application et remplacez le fichier par la sauvegarde.",
+      "startNew": "Commencer un nouvel historique",
+      "notNow": "Pas maintenant"
+    },
     "discord": {
       "generic": "Vérifiez Stellaris Companion sur votre ordinateur, puis réessayez.",
       "expired": "La demande a expiré avant de parvenir au conseiller. Réessayez.",

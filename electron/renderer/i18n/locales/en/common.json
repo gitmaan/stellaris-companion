@@ -1286,6 +1286,16 @@
       "title": "Stellaris Companion crashed",
       "message": "An unexpected error occurred in the app."
     },
+    "damaged": {
+      "settingsTitle": "Settings could not be read",
+      "settingsMessage": "Your settings file was damaged, so the app started with default settings.",
+      "settingsDetail": "Your campaign history is not affected. Please add your AI key or sign in again. The damaged file was kept here:",
+      "historyTitle": "Campaign history could not be read",
+      "historyMessage": "The file that holds your campaigns, chats and Chronicles is damaged.",
+      "historyDetail": "Nothing has been deleted. You can start a new history now, and the damaged file will be kept next to it. If you have a backup, choose Not now, close the app and put the backup in its place.",
+      "startNew": "Start a new history",
+      "notNow": "Not now"
+    },
     "discord": {
       "generic": "Check Stellaris Companion on your desktop, then try again.",
       "expired": "The request expired before it reached Advisor. Please try again.",

@@ -12,6 +12,7 @@ function registerSettingsIpcHandlers({
   dialog,
   getMainWindow,
   getSettings,
+  getPreferences,
   saveSettings,
   getSettingsWithSecrets,
   onSettingsSaved,
@@ -23,6 +24,11 @@ function registerSettingsIpcHandlers({
   ipcMain.handle('load-settings', async (event) => {
     validateSender(event)
     return getSettings()
+  })
+
+  ipcMain.handle('load-preferences', (event) => {
+    validateSender(event)
+    return getPreferences()
   })
 
   ipcMain.handle('save-settings', async (event, settings) => {

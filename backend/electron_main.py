@@ -32,6 +32,7 @@ import contextlib
 import logging
 import os
 import socket
+import sqlite3
 import sys
 import threading
 import time
@@ -516,6 +517,20 @@ def _preload_gemini(companion: Any) -> None:
     threading.Thread(target=_load, name="gemini-preload", daemon=True).start()
 
 
+def _history_failure_marker(error: BaseException | None) -> str:
+    """Name why the history database did not open, for the Electron shell."""
+    # A failed upgrade can wrap the database error that caused it.
+    while error is not None:
+        message = str(error).lower()
+        if isinstance(error, sqlite3.DatabaseError):
+            if "malformed" in message or "not a database" in message:
+                return "HISTORY_DB_DAMAGED"
+            if "locked" in message or "busy" in message:
+                return "HISTORY_DB_BUSY"
+        error = error.__cause__ or error.__context__
+    return "HISTORY_DB_UPGRADE_FAILED"
+
+
 def main() -> None:
     """Main entry point for the Electron backend."""
     args = parse_args()
@@ -567,9 +582,10 @@ def main() -> None:
         db = get_default_db()
         logger.info(f"History DB ready: {db.path}")
     except Exception as e:
-        # The Electron shell recognizes this marker and shows a focused recovery
+        # The Electron shell recognizes these markers and shows a focused recovery
         # message instead of leaving the user with a generic disconnected state.
-        logger.error(f"HISTORY_DB_UPGRADE_FAILED: {e}")
+        # A database that is only busy gets no marker, so the shell tries again.
+        logger.error(f"{_history_failure_marker(e)}: {e}")
         sys.exit(1)
 
     # Initialize companion (Electron ingestion manager owns save loading + precompute).

@@ -1143,6 +1143,16 @@
       "title": "Stellaris Companion se ha cerrado inesperadamente",
       "message": "Se produjo un error inesperado en la aplicación."
     },
+    "damaged": {
+      "settingsTitle": "No se pudo leer la configuración",
+      "settingsMessage": "El archivo de configuración estaba dañado. La aplicación se inició con la configuración predeterminada.",
+      "settingsDetail": "El historial de tus campañas no se ha visto afectado. Vuelve a añadir tu clave de IA o a iniciar sesión. El archivo dañado se conserva aquí:",
+      "historyTitle": "No se pudo leer el historial de campañas",
+      "historyMessage": "El archivo que contiene tus campañas, chats y crónicas está dañado.",
+      "historyDetail": "No se ha eliminado nada. Puedes empezar un historial nuevo ahora; el archivo dañado se conservará junto a él. Si tienes una copia de seguridad, elige «Ahora no», cierra la aplicación y sustituye el archivo por la copia.",
+      "startNew": "Empezar un historial nuevo",
+      "notNow": "Ahora no"
+    },
     "discord": {
       "generic": "Revisa Stellaris Companion en tu equipo y vuelve a intentarlo.",
       "expired": "La solicitud caducó antes de llegar al asesor. Inténtalo de nuevo.",

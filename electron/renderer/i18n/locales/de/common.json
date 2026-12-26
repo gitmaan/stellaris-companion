@@ -1133,6 +1133,16 @@
       "title": "Stellaris Companion ist abgestürzt",
       "message": "In der App ist ein unerwarteter Fehler aufgetreten."
     },
+    "damaged": {
+      "settingsTitle": "Einstellungen konnten nicht gelesen werden",
+      "settingsMessage": "Deine Einstellungsdatei war beschädigt. Die App wurde mit Standardeinstellungen gestartet.",
+      "settingsDetail": "Dein Kampagnenverlauf ist nicht betroffen. Füge deinen KI-Schlüssel erneut hinzu oder melde dich wieder an. Die beschädigte Datei wurde hier aufbewahrt:",
+      "historyTitle": "Kampagnenverlauf konnte nicht gelesen werden",
+      "historyMessage": "Die Datei mit deinen Kampagnen, Chats und Chroniken ist beschädigt.",
+      "historyDetail": "Es wurde nichts gelöscht. Du kannst jetzt einen neuen Verlauf beginnen; die beschädigte Datei bleibt daneben erhalten. Wenn du eine Sicherung hast, wähle „Nicht jetzt“, schließe die App und ersetze die Datei durch die Sicherung.",
+      "startNew": "Neuen Verlauf beginnen",
+      "notNow": "Nicht jetzt"
+    },
     "discord": {
       "generic": "Prüfe Stellaris Companion auf deinem Computer und versuche es erneut.",
       "expired": "Die Anfrage ist abgelaufen, bevor sie den Berater erreichte. Versuche es erneut.",

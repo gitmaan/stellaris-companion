@@ -552,3 +552,41 @@ test('opening the model list again writes nothing, and only a sign-out may drop 
   await h.service.disconnect()
   assert.equal(writes.at(-1).keepPrevious, false)
 })
+
+test('a long answer is not cut off while text keeps arriving, but silence ends it', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const settle = () => new Promise(resolve => setImmediate(resolve))
+  const encode = event => new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`)
+  let body, signedIn = false
+  const h = harness({ fetch: request => {
+    if (!signedIn || !request.url.endsWith('/responses')) return undefined
+    return new Response(new ReadableStream({ start(controller) {
+      body = controller
+      request.signal.addEventListener('abort', () => controller.error(request.signal.reason))
+    } }))
+  } })
+  await h.signIn()
+  signedIn = true
+  let answer
+  const ask = async () => {
+    body = null
+    answer = h.service.generate({ instructions: 'Advisor', input: 'Ask' })
+    answer.catch(() => {})
+    while (!body) await settle()
+  }
+
+  await ask()
+  for (let minute = 0; minute < 6; minute += 1) {
+    body.enqueue(encode({ type: 'response.output_text.delta', delta: 'x' }))
+    await settle(); await settle()
+    t.mock.timers.tick(60_000)
+  }
+  body.enqueue(encode(completed('xxxxxx'))); body.close()
+  assert.equal((await answer).text, 'xxxxxx')
+
+  await ask()
+  body.enqueue(encode({ type: 'response.output_text.delta', delta: 'x' }))
+  await settle(); await settle()
+  t.mock.timers.tick(180_001)
+  await assert.rejects(answer, { code: 'CHATGPT_UNAVAILABLE' })
+})

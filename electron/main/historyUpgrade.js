@@ -1,4 +1,7 @@
+const fs = require('node:fs')
+
 const HISTORY_UPGRADE_ERROR_MARKER = 'HISTORY_DB_UPGRADE_FAILED:'
+const HISTORY_DAMAGED_MARKER = 'HISTORY_DB_DAMAGED:'
 
 function extractHistoryUpgradeError(stderr) {
   const text = String(stderr || '')
@@ -26,7 +29,20 @@ function buildHistoryUpgradeFailureDialog(detail) {
   }
 }
 
+/** Move a history file that cannot be read aside, so that a new one can be started. */
+function setAsideDamagedHistory(dbPath, now = new Date()) {
+  const suffix = `.damaged-${now.toISOString().replace(/[:.]/g, '-')}`
+  fs.renameSync(dbPath, `${dbPath}${suffix}`)
+  // SQLite would apply a leftover journal to the new file.
+  for (const journal of ['-wal', '-shm', '-journal']) {
+    if (fs.existsSync(`${dbPath}${journal}`)) fs.renameSync(`${dbPath}${journal}`, `${dbPath}${suffix}${journal}`)
+  }
+  return `${dbPath}${suffix}`
+}
+
 module.exports = {
+  isHistoryDamaged: stderr => String(stderr || '').includes(HISTORY_DAMAGED_MARKER),
+  setAsideDamagedHistory,
   HISTORY_UPGRADE_ERROR_MARKER,
   buildHistoryUpgradeFailureDialog,
   extractHistoryUpgradeError,
