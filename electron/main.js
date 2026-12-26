@@ -2207,14 +2207,20 @@ registerExportIpcHandlers({
   translate: tNative,
 })
 
+// Headless Linux CI has no OS keyring; E2E data is isolated in a temporary profile.
+const useFakeE2ESecureStorage = IS_E2E && process.env.E2E_FAKE_SECURE_STORAGE === '1'
 const chroniclePublishingService = createChroniclePublishingService({
   store,
   getSecret,
-  setSecret,
+  setSecret: useFakeE2ESecureStorage
+    ? async (key, value) => {
+      const result = await setSecret(key, value)
+      return value ? { ...result, persisted: true } : result
+    }
+    : setSecret,
   secretStoreKey: SECRET_STORE_KEYS.chroniclePublisherSecret,
-  // Headless Linux CI has no OS keyring; E2E data is isolated in a temporary profile.
   isEncryptionAvailable: () => secretStorage.getStatus().persistentEncryptionAvailable
-    || (IS_E2E && process.env.E2E_FAKE_SECURE_STORAGE === '1'),
+    || useFakeE2ESecureStorage,
 })
 
 registerChroniclePublishingIpcHandlers({
