@@ -39,9 +39,15 @@ def test_civilian_ship_classes_are_civilian():
         "shipclass_mining_station",
         "shipclass_research_station",
         "shipclass_observation_station",
+        "shipclass_cultural_envoy",
     ):
         fleet = {"ship_class": cls, "military_power": "0"}
         assert classify_owned_fleet(fleet) == "civilian", cls
+
+
+def test_cultural_envoy_ship_class_is_civilian_regardless_of_power():
+    fleet = {"ship_class": "shipclass_cultural_envoy", "military_power": "500"}
+    assert classify_owned_fleet(fleet) == "civilian"
 
 
 def test_legacy_station_flag_is_starbase():
