@@ -531,6 +531,7 @@ function startPythonBackend(settings) {
 
   child.stdout.on('data', (data) => {
     console.log(`[Python] ${data.toString().trim()}`)
+    if (pythonProcess === child && data.includes('STELLARIS_SAVE_DETECTED')) healthCheckManager.checkNow()
   })
 
   child.stderr.on('data', (data) => {

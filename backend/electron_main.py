@@ -593,6 +593,10 @@ def main() -> None:
         logger.info(f"New save detected: {path.name}")
         try:
             ingestion.notify_save(path)
+            # The desktop app then checks the status at once.
+            if sys.stdout is not None:
+                sys.stdout.write("STELLARIS_SAVE_DETECTED\n")
+                sys.stdout.flush()
         except Exception as e:
             logger.error(f"Failed to schedule ingestion: {e}")
 

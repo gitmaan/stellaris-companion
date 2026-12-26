@@ -4,7 +4,7 @@ import logging
 
 # Rust bridge for Clausewitz parsing (required for session mode)
 from stellaris_companion.rust_bridge import ParserError, _get_active_session
-from stellaris_save_extractor.save_values import repeated
+from stellaris_save_extractor.save_values import repeated, text
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +46,8 @@ class ProjectsMixin:
 
         Returns:
             Dict with:
-              - active_projects: List of active special projects with days_until_expiry
+              - active_projects: List of unfinished special projects: the game's key,
+                whether it has been started, and days_until_expiry if it has a limit
               - active_count: Number of pending projects
               - soonest_expiry_days: Days until the next project with a time limit expires
               - completed_chains: List of completed event chain names
@@ -214,7 +215,7 @@ class ProjectsMixin:
             events: Parsed events dict from country entry
 
         Returns:
-            List of active project dicts with id, days_until_expiry, debris_id
+            List of project dicts with key, id, started, days_until_expiry, debris_id
         """
         projects = []
 
@@ -231,10 +232,17 @@ class ProjectsMixin:
             if not isinstance(sp, dict):
                 continue
 
+            # A finished project stays in this list with its status.
+            status = text(sp.get("status"))
+            if status == "completed":
+                continue
+
             project: dict = {}
 
             # Extract project key/type when recorded
-            proj_key = sp.get("key") or sp.get("project") or sp.get("type")
+            proj_key = (
+                sp.get("special_project") or sp.get("key") or sp.get("project") or sp.get("type")
+            )
             if isinstance(proj_key, str) and proj_key:
                 project["key"] = proj_key
 
@@ -265,6 +273,7 @@ class ProjectsMixin:
                     pass
 
             if project:
+                project["started"] = status == "in_progress"
                 projects.append(project)
 
         return projects

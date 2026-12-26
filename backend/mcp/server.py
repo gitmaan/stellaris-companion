@@ -22,6 +22,7 @@ from mcp.server.lowlevel import NotificationOptions, Server
 from mcp.server.stdio import stdio_server
 
 from backend import __version__ as BACKEND_VERSION
+from backend.core.briefing_names import briefing_key_names
 from backend.mcp.context import McpContextError, StellarisMcpContext, _display_identifier
 
 SERVER_NAME = "stellaris-companion"
@@ -1360,9 +1361,13 @@ def _chronicle_archive_text(payload: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _amounts_by_id(amounts: dict[str, Any], ids: list[str], field: str) -> dict[str, Any]:
+    """Undo the in-game names compaction gives resources ("Energy Credits" for energy)."""
+    names = briefing_key_names(ids, "economy", field)
+    return {key: amounts.get(key, amounts.get(names.get(key, key))) for key in ids}
+
+
 def _economy_summary(economy: dict[str, Any]) -> str:
-    net = _dict(economy.get("net_monthly") or economy.get("key_resources") or economy)
-    stockpiles = _dict(_dict(economy.get("resources")).get("stockpiles"))
     resources = [
         ("energy", "Energy"),
         ("minerals", "Minerals"),
@@ -1372,6 +1377,15 @@ def _economy_summary(economy: dict[str, Any]) -> str:
         ("unity", "Unity"),
         ("research_total", "Research"),
     ]
+    ids = [key for key, _ in resources]
+    net = _amounts_by_id(
+        _dict(economy.get("net_monthly") or economy.get("key_resources") or economy),
+        ids,
+        "net_monthly",
+    )
+    stockpiles = _amounts_by_id(
+        _dict(_dict(economy.get("resources")).get("stockpiles")), ids, "stockpiles"
+    )
     monthly = [
         f"{label} {_signed(net.get(key))}/mo"
         for key, label in resources
@@ -1387,6 +1401,18 @@ def _economy_summary(economy: dict[str, Any]) -> str:
     line = "Economy: " + ", ".join(monthly[:8])
     if stock:
         line += ". Stockpiles: " + _capped(stock, 6)
+    by_resource = _dict(_dict(economy.get("budget_breakdown")).get("by_resource"))
+    causes = []
+    for key, label in resources:
+        expenses = _dict(_dict(by_resource.get(key)).get("top_expenses"))
+        amounts = {name: value for name, value in expenses.items() if _is_number(value)}
+        if amounts and _is_number(net.get(key)) and net[key] < 0:
+            largest = max(amounts, key=lambda name: amounts[name])
+            causes.append(f"{label}: {_label(largest)} {_number(amounts[largest])}/mo")
+    if causes:
+        line += ". Largest expense of each falling resource: " + ", ".join(causes)
+    if _is_number(economy.get("empire_size")):
+        line += f". Empire size {_number(economy['empire_size'])}"
     return line + "."
 
 

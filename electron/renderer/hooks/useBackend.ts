@@ -454,6 +454,18 @@ export interface CurrentEra {
   model?: string | null
 }
 
+/** A chapter, or the current era when it has no number, that is still being written. */
+export interface ChronicleDraft {
+  number: number | null
+  /** New text for a chapter that is already saved. */
+  rewrite?: boolean
+  start_date: string | null
+  end_date: string | null
+  title: string
+  epigraph: string
+  sections: NarrativeSection[]
+}
+
 export interface ChronicleResponse {
   story_reset_required?: boolean
   chronicle_revision?: string
@@ -462,6 +474,7 @@ export interface ChronicleResponse {
   chapters: ChronicleChapter[]
   current_era: CurrentEra | null
   pending_chapters: number
+  drafts?: ChronicleDraft[]
   /** New events are waiting: a passive refresh rewrites the current era after this delay. */
   era_refresh_after_ms?: number
   message: string | null

@@ -296,6 +296,39 @@ class EconomyMixin:
                         amounts[resource] = float(value)
         return amounts
 
+    def _monthly_budget(
+        self, budget: dict
+    ) -> tuple[dict[str, dict[str, float]], dict[str, dict[str, float]]]:
+        """This month's income and expenses: each source with the resources it moves.
+
+        The game keeps recurring market trades in blocks of their own, outside ``income``
+        and ``expenses``, but they change the stockpile every month like any other source.
+        """
+        # Legacy saves without current_month list the blocks directly.
+        month = budget.get("current_month")
+        if not isinstance(month, dict):
+            month = budget
+
+        income: dict[str, dict[str, float]] = {}
+        expenses: dict[str, dict[str, float]] = {}
+        for sources, blocks in ((income, "income"), (expenses, "expenses")):
+            block = month.get(blocks)
+            for source, amounts in block.items() if isinstance(block, dict) else ():
+                if isinstance(amounts, dict):
+                    sources[source] = self._resource_amounts(amounts)
+
+        for block_name, side, other in (
+            ("trade_income", income, expenses),
+            ("trade_expenses", expenses, income),
+        ):
+            block = month.get(block_name)
+            for source, amounts in block.items() if isinstance(block, dict) else ():
+                for resource, amount in self._resource_amounts(amounts).items():
+                    # A trade can be listed as negative income: that is an expense.
+                    target = (side if amount >= 0 else other).setdefault(source, {})
+                    target[resource] = target.get(resource, 0.0) + abs(amount)
+        return income, expenses
+
     def _get_resources_rust(self) -> dict:
         """Read the player's stockpiles and this month's income and expenses."""
         result = {
@@ -327,22 +360,15 @@ class EconomyMixin:
             result["error"] = "Could not find budget section"
             return result
 
-        # The budget has current_month which contains income and expenses;
-        # fall back to top-level income/expenses on legacy saves without current_month.
-        current_month = budget.get("current_month")
-        if not isinstance(current_month, dict):
-            current_month = budget
-
         # Each side lists its sources (jobs, ships, ...), each with the resources it moves.
-        totals: dict[str, dict[str, float]] = {}
-        for side in ("income", "expenses"):
-            sources = current_month.get(side, {})
+        totals: list[dict[str, float]] = []
+        for sources in self._monthly_budget(budget):
             total: dict[str, float] = {}
-            for source in sources.values() if isinstance(sources, dict) else ():
-                for resource, amount in self._resource_amounts(source).items():
+            for amounts in sources.values():
+                for resource, amount in amounts.items():
                     total[resource] = total.get(resource, 0) + amount
-            totals[side] = total
-        income_resources, expenses_resources = totals["income"], totals["expenses"]
+            totals.append(total)
+        income_resources, expenses_resources = totals
 
         result["monthly_income"] = income_resources
         result["monthly_expenses"] = expenses_resources
@@ -751,59 +777,22 @@ class EconomyMixin:
             result["error"] = "Could not find player country"
             return result
 
-        # Navigate to budget.current_month (falling back to top-level budget on legacy saves)
         budget = player_entry.get("budget", {})
         if not isinstance(budget, dict):
             result["error"] = "Could not find budget section"
             return result
 
-        current_month = budget.get("current_month")
-        if not isinstance(current_month, dict):
-            current_month = budget
-
-        income_section = current_month.get("income", {})
-        expenses_section = current_month.get("expenses", {})
-
-        # Build income by category across all numeric resources present in the save
-        income_by_cat: dict[str, dict[str, float]] = {}
-        extra_resources: set[str] = set()
-        if isinstance(income_section, dict):
-            for category, resources in income_section.items():
-                if not isinstance(resources, dict):
-                    continue
-                amounts: dict[str, float] = {}
-                for res, val in resources.items():
-                    if isinstance(val, bool):
-                        continue
-                    try:
-                        amount = float(val)
-                    except (ValueError, TypeError):
-                        continue
-                    amounts[res] = amount
-                    if res not in tracked and amount != 0.0:
-                        extra_resources.add(str(res))
-                if amounts:
-                    income_by_cat[category] = amounts
-
-        # Build expenses by category across all numeric resources present in the save
-        expenses_by_cat: dict[str, dict[str, float]] = {}
-        if isinstance(expenses_section, dict):
-            for category, resources in expenses_section.items():
-                if not isinstance(resources, dict):
-                    continue
-                amounts: dict[str, float] = {}
-                for res, val in resources.items():
-                    if isinstance(val, bool):
-                        continue
-                    try:
-                        amount = float(val)
-                    except (ValueError, TypeError):
-                        continue
-                    amounts[res] = amount
-                    if res not in tracked and amount != 0.0:
-                        extra_resources.add(str(res))
-                if amounts:
-                    expenses_by_cat[category] = amounts
+        income_by_cat, expenses_by_cat = (
+            {source: amounts for source, amounts in sources.items() if amounts}
+            for sources in self._monthly_budget(budget)
+        )
+        extra_resources = {
+            resource
+            for sources in (income_by_cat, expenses_by_cat)
+            for amounts in sources.values()
+            for resource, amount in amounts.items()
+            if resource not in tracked and amount != 0.0
+        }
 
         result["income_source_count"] = len(income_by_cat)
         result["expense_source_count"] = len(expenses_by_cat)

@@ -2345,6 +2345,38 @@ def _player_facing_model_context(value: Any) -> Any:
     return context
 
 
+# Resource, then its income and expenses, then each source: cut any earlier, the
+# budget says that something uses up a resource but not what.
+_BUDGET_DEPTH = 4
+
+
+def _budget_amounts_by_source(budget: dict[str, Any]) -> dict[str, Any]:
+    """Write each ``{"source": name, "amount": n}`` list as ``{name: n}``, half the size."""
+
+    def by_source(rows: Any) -> Any:
+        if not isinstance(rows, list) or not all(
+            isinstance(row, dict) and isinstance(row.get("source"), str) for row in rows
+        ):
+            return rows
+        return {row["source"]: row.get("amount") for row in rows}
+
+    by_resource = budget.get("by_resource")
+    if not isinstance(by_resource, dict):
+        return budget
+    return {
+        **budget,
+        "by_resource": {
+            resource: {
+                key: by_source(value) if key in {"top_income", "top_expenses"} else value
+                for key, value in entry.items()
+            }
+            if isinstance(entry, dict)
+            else entry
+            for resource, entry in by_resource.items()
+        },
+    }
+
+
 def _compact_value(
     value: Any,
     *,
@@ -2387,6 +2419,9 @@ def _compact_value(
             items.append({"_truncated_items": len(value) - max_list_items})
         return items
     if isinstance(value, dict):
+        if (section, field) == ("economy", "budget_breakdown"):
+            max_depth = max(max_depth, _BUDGET_DEPTH)
+            value = _budget_amounts_by_source(value)
         result: dict[str, Any] = {}
         key_names = briefing_key_names((str(key) for key in value), section, field)
         for key, item in value.items():

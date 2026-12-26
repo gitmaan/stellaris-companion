@@ -47,6 +47,7 @@ ENGLISH = """l_english:
  tradition_unyielding:0 "Fortification"
  first_claw:0 "Talon"
  corvette:0 "Corvette"
+ CRYSTALS_PROJECT:0 "Crystalline Study"
  picket:0 "Corvette"
  found:0 "Alien System Found"
  r_core:0 "§YIsolated§! £energy£ Core"
@@ -274,6 +275,7 @@ def test_empire_identity_uses_the_players_language_and_keeps_english_for_knowled
         ("diplomacy", "ethics", "xenophile", "Xenophile"),
         ("situation", "war_goal", "wg_independence", "Independence"),
         ("species", "class", "FUN", "Fungoid"),
+        ("projects", "key", "CRYSTALS_PROJECT", "Crystalline Study"),
     ],
 )
 def test_a_briefing_value_is_named_as_the_kind_of_thing_it_is(

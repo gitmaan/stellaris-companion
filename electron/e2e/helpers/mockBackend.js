@@ -88,6 +88,7 @@ function createMockChronicleBackend(options = {}) {
   let chapters = structuredClone(options.chapters ?? [])
   const chapterUndo = new Map()
   const chronicleRequests = []
+  let liveChronicle = options.liveChronicle ?? null
   const chatRequests = []
   const publicationRequests = []
   const publishedStoryId = options.publishedStoryId ?? '84b66f39-ccab-4d60-8d50-82b34537cb5d'
@@ -549,6 +550,10 @@ function createMockChronicleBackend(options = {}) {
       }
 
       if (req.method === 'GET' && action === 'chronicle') {
+        if (liveChronicle) {
+          sendJson(res, 200, liveChronicle.read(saveId))
+          return
+        }
         sendJson(res, 200, campaign.hasChronicle
           ? buildChronicleResponse({
             narrative: campaign.narrative || initialNarrative,
@@ -669,6 +674,12 @@ function createMockChronicleBackend(options = {}) {
       return
     }
 
+    if (req.method === 'POST' && url.pathname === '/api/chronicle/regenerate-chapter' && liveChronicle) {
+      const { status = 200, body: answer } = await liveChronicle.write(await readJsonBody(req))
+      sendJson(res, status, answer)
+      return
+    }
+
     if (req.method === 'POST' && url.pathname === '/api/chronicle') {
       const body = await readJsonBody(req)
       chronicleRequests.push({
@@ -677,6 +688,11 @@ function createMockChronicleBackend(options = {}) {
         chapter_only: !!body.chapter_only,
         refresh_mode: body.refresh_mode || 'balanced',
       })
+      if (liveChronicle) {
+        const { status = 200, body: answer } = await liveChronicle.write(body)
+        sendJson(res, status, answer)
+        return
+      }
       if (chronicleError) {
         chronicleError.beforeFailure?.()
         sendJson(res, chronicleError.status ?? 502, {
@@ -822,6 +838,7 @@ function createMockChronicleBackend(options = {}) {
     setHealth: (payload) => { healthOverrides = payload },
     setChatError: error => { options.chatError = error },
     setChronicleError,
+    setLiveChronicle: live => { liveChronicle = live },
     setEraWait: ms => { eraWaitMs = ms },
     setHistoryUnavailable: value => { options.historyUnavailable = value },
     waitForChronicleRequest,

@@ -44,6 +44,20 @@ _ROMAN_NUMERALS = {
     "X",
 }
 
+# The game's English endings for NEW_COLONY_NAME_1 to _10.
+_COLONY_ORDINALS = {
+    "1": "Prime",
+    "2": "Secundus",
+    "3": "Tertius",
+    "4": "Quartus",
+    "5": "Quintus",
+    "6": "Sextus",
+    "7": "Septimus",
+    "8": "Octantus",
+    "9": "Novantus",
+    "10": "Decimus",
+}
+
 
 def resolve_name(
     value: Any, *, default: str = "Unknown", context: NameContext = "generic"
@@ -209,8 +223,9 @@ def _resolve_planet_template(key: str, variables: Any, *, default: str) -> Resol
                     if isinstance(value, dict):
                         system = resolve_name(value, default="", context="planet").display
                         if system:
+                            ending = _COLONY_ORDINALS.get(colony_num, colony_num)
                             return ResolvedName(
-                                display=f"{system} {colony_num}" if colony_num else system,
+                                display=f"{system} {ending}" if ending else system,
                                 raw_key=key,
                                 source="template",
                                 confidence=0.95,

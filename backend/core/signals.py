@@ -964,7 +964,8 @@ def _extract_crisis_signals(extractor: SaveExtractor) -> dict[str, Any]:
     }
 
     defeated = raw.get("crises_defeated")
-    if isinstance(defeated, list) and defeated:
+    if isinstance(defeated, list):
+        # Kept when empty: a list says nothing was beaten yet, no list says nobody looked.
         result["defeated"] = defeated
 
     player_kills = raw.get("player_crisis_kills")

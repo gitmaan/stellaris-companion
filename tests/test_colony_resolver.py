@@ -208,6 +208,9 @@ class _PlanetsDouble(PlanetsMixin):
     def _get_building_types(self):
         return {"5": "building_research_lab"}
 
+    def _get_district_levels(self):
+        return {"1": 10, "2": 2}
+
     def _get_country_names_map(self):
         return {}
 
@@ -258,6 +261,7 @@ def test_get_planets_uses_colony_state_and_supports_ship_carriers(monkeypatch):
         "stability": 72.0,
         "buildings": ["research_lab"],
         "district_kinds": 2,
+        "district_count": 12,
     }
     assert result["planets"][1]["id"] == "900"
     assert result["planets"][1]["name"] == "Wanderer"
