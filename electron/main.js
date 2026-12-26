@@ -47,6 +47,7 @@ const {
   differsOnlyInModel,
   terminateChildProcess,
   validateBackendHealthResponse,
+  waitForQuitCleanup,
 } = require('./main/backendLifecycle')
 const { createSecretStorage } = require('./main/secureStorage')
 const { createChatGPTService } = require('./main/chatgpt')
@@ -2259,10 +2260,10 @@ registerUpdateIpcHandlers({
     healthCheckManager.setIsQuitting(true)
     discordRelay.disconnectFromDiscordRelay()
     discordOAuth.cancel()
-    await Promise.race([
-      stopPythonBackend().catch(() => {}),
-      new Promise((resolve) => setTimeout(resolve, 3000)),
-    ])
+    await waitForQuitCleanup({
+      stopBackend: stopPythonBackend,
+      flushSecrets: () => secretStorage.flush(),
+    })
   },
   recoverFromFailedUpdateQuit: async () => {
     isQuittingForUpdate = false
@@ -2635,11 +2636,11 @@ app.on('before-quit', (event) => {
   if (quitCleanupStarted) return
   disposeAppServices()
 
-  // Ensure backend shutdown completes (esp. on Windows) before the app exits.
-  Promise.race([
-    Promise.all([stopPythonBackend(), secretStorage.flush()]),
-    new Promise((resolve) => setTimeout(resolve, 3000)),
-  ]).finally(() => app.exit(0))
+  // Ensure backend shutdown and secret writes complete (esp. on Windows) before the app exits.
+  waitForQuitCleanup({
+    stopBackend: stopPythonBackend,
+    flushSecrets: () => secretStorage.flush(),
+  }).finally(() => app.exit(0))
 })
 
 app.on('window-all-closed', () => {
