@@ -1,0 +1,54 @@
+# Temporary: runs the published 1.3.0 app's own updater to the published beta. Not for main.
+name: Update test (temporary)
+on:
+  push:
+    branches: [test/update-from-1.3.0]
+permissions:
+  contents: read
+jobs:
+  update:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, asset: Stellaris-Companion-Setup-1.3.0.exe }
+          - { os: macos-15, asset: Stellaris-Companion-1.3.0-arm64.dmg }
+          - { os: macos-15-intel, asset: Stellaris-Companion-1.3.0.dmg }
+    name: update-${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - shell: bash
+        run: |
+          npm install --no-save --prefix ./update-test @playwright/test@1.54.0
+          curl -fsSL --retry 3 -o "update-test/${{ matrix.asset }}" "https://github.com/gitmaan/stellaris-companion/releases/download/v1.3.0/${{ matrix.asset }}"
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $p = Start-Process "update-test/${{ matrix.asset }}" -ArgumentList '/S','/currentuser' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "installer $($p.ExitCode)" }
+          $exe = Join-Path $env:LOCALAPPDATA 'Programs\stellaris-companion\Stellaris Companion.exe'
+          if (!(Test-Path $exe)) { $exe = (Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter 'Stellaris Companion.exe' | Select-Object -First 1).FullName }
+          "APP_EXE=$exe" | Out-File $env:GITHUB_ENV -Append
+      - if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          hdiutil attach -nobrowse -mountpoint /tmp/sc "update-test/${{ matrix.asset }}"
+          ditto "/tmp/sc/Stellaris Companion.app" "/Applications/Stellaris Companion.app"
+          hdiutil detach /tmp/sc
+          echo "APP_EXE=/Applications/Stellaris Companion.app/Contents/MacOS/Stellaris Companion" >> "$GITHUB_ENV"
+      - shell: bash
+        timeout-minutes: 18
+        run: node update-test/update.cjs
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: update-${{ matrix.os }}
+          path: update-test/out/
+          if-no-files-found: warn
+          retention-days: 7
