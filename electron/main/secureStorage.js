@@ -58,16 +58,22 @@ function createSecretStorage({
   const unreadableSecrets = new Set()
   const latestWrite = new Map()
   const pendingWrites = new Set()
-  let persistenceFailed = false
+  // Secrets whose latest value could not be saved. They last until the app closes.
+  const unsavedSecrets = new Set()
   let refreshing = null
   let status = { backend: null, encryptionAvailable: false, persistentEncryptionAvailable: false }
 
   function getStatus() {
     return {
       ...status,
-      persistentEncryptionAvailable: status.persistentEncryptionAvailable && !persistenceFailed,
+      persistentEncryptionAvailable: status.persistentEncryptionAvailable && unsavedSecrets.size === 0,
       decryptionFailed: unreadableSecrets.size > 0,
     }
+  }
+
+  function isUnprotected(stored) {
+    return platform === 'linux'
+      && Buffer.from(stored, 'base64').subarray(0, 3).toString() === LINUX_UNPROTECTED_PREFIX
   }
 
   async function readStored(key) {
@@ -94,13 +100,15 @@ function createSecretStorage({
       return
     }
     unreadableSecrets.delete(key)
-    if (!status.persistentEncryptionAvailable) {
+    // Only the ciphertext itself shows that it is unprotected. A failed status
+    // check must not remove a secret the keyring protects.
+    if (!status.persistentEncryptionAvailable && isUnprotected(stored)) {
       if (value) sessionSecrets.set(key, value)
       store.delete(key)
       return
     }
     decryptedSecrets.set(key, { stored, value })
-    if (shouldReEncrypt) await reEncrypt(key, stored, value)
+    if (shouldReEncrypt && status.persistentEncryptionAvailable) await reEncrypt(key, stored, value)
   }
 
   // Move a secret to the current OS key, keeping the readable original on failure.
@@ -140,7 +148,8 @@ function createSecretStorage({
     try {
       status = await getSecretStorageStatus(safeStorage, platform)
       if (superseded()) return { persisted: false }
-      if (!getStatus().persistentEncryptionAvailable) {
+      if (!status.persistentEncryptionAvailable) {
+        unsavedSecrets.add(key)
         store.delete(key)
         return { persisted: false }
       }
@@ -149,10 +158,11 @@ function createSecretStorage({
       store.set(key, encrypted)
       decryptedSecrets.set(key, { stored: encrypted, value })
       sessionSecrets.delete(key)
+      unsavedSecrets.delete(key)
       return { persisted: true }
     } catch {
       if (superseded()) return { persisted: false }
-      persistenceFailed = true
+      unsavedSecrets.add(key)
       store.delete(key)
       return { persisted: false }
     }
@@ -166,6 +176,7 @@ function createSecretStorage({
     decryptedSecrets.delete(key)
     if (!value) {
       sessionSecrets.delete(key)
+      unsavedSecrets.delete(key)
       store.delete(key)
       return Promise.resolve({ persisted: false })
     }
@@ -176,7 +187,8 @@ function createSecretStorage({
   }
 
   async function flush() {
-    await Promise.allSettled([...pendingWrites])
+    // A write can start while earlier ones finish.
+    while (pendingWrites.size > 0) await Promise.allSettled([...pendingWrites])
   }
 
   return {
