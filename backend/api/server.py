@@ -165,7 +165,8 @@ class ChatRequest(BaseModel):
     def _reject_blank_message(cls, value: str) -> str:
         if not value.strip():
             raise ValueError("Message cannot be blank")
-        return value
+        # Half of an emoji can be neither stored nor sent on.
+        return value.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
 
 
 def _event_advisor_source(db: Any, source: Any, body: ChatRequest) -> Any:

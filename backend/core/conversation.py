@@ -30,7 +30,8 @@ _RESERVED_CONTEXT_LINE_PATTERN = re.compile(
     r"(?im)^([ \t]*)(?:"
     r"---\s*(?:BEGIN|END)\s+SYSTEM-SUPPLIED\s+QUESTION\s+CONTEXT\s*---|"
     r"GAME\s+MECHANICS\s+(?:SUPPLEMENT|REFERENCE)\b|"
-    r"NAVAL\s+CAPACITY\s+(?:RESPONSE\s+)?POLICY\b|"
+    r"NAVAL\s+CAPACITY\s+(?:(?:RESPONSE\s+)?POLICY|FACTS)\b|"
+    r"CURRENT\s+RESOURCE\s+DEFICITS\b|"
     r"\[INTERNAL\s+(?:GAME\s+KNOWLEDGE|CONTENT\s+EVIDENCE)\b"
     r")"
 )
@@ -291,6 +292,12 @@ class ConversationManager:
             if rolled_back or self._is_expired(session, current_game_date=current_game_date):
                 session = Session()
             self._sessions[session_key] = session
+
+    def last_question(self, session_key: str, *, current_game_date: str | None) -> str | None:
+        """Return the question before this one, while the conversation is still active."""
+        with self._lock:
+            history = self._get_or_create(session_key, current_game_date=current_game_date).history
+            return history[-1].question if history else None
 
     def build_prompt(
         self,

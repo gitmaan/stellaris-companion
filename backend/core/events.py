@@ -432,6 +432,8 @@ _READING_DEPENDENT_EVENT_TYPES = frozenset(
         "military_power_change",
         "military_fleet_change",
         "colony_count_change",
+        "systems_gained",
+        "systems_lost",
         "energy_net_change",
         "alloys_net_change",
         "consumer_goods_net_change",
@@ -444,15 +446,13 @@ _READING_DEPENDENT_EVENT_TYPES = frozenset(
 )
 
 
-def drop_reading_changes(events: list[DetectedEvent], *, same_date: bool) -> list[DetectedEvent]:
-    """Remove what only changed because an app update reads saves differently.
+def drop_reading_changes(events: list[DetectedEvent]) -> list[DetectedEvent]:
+    """Remove what may only have changed because an app update reads saves differently.
 
-    Used when two snapshots were read by different versions. On the same date
-    nothing happened in the game. On a later date the corrected readings cannot
-    be told from real changes, so only those are left out, for this one save.
+    Used when two snapshots were read by different versions. Their corrected
+    readings cannot be told from real changes, so those are left out for this one
+    save. What remains, such as a war starting, happened in the game.
     """
-    if same_date:
-        return []
     return [event for event in events if event.event_type not in _READING_DEPENDENT_EVENT_TYPES]
 
 

@@ -21,7 +21,7 @@ import os
 from datetime import datetime, timezone
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from backend.core.advisor_providers import (
     ADVISOR_PROVIDER_GEMINI,
@@ -77,6 +77,14 @@ class NarrativeSection(BaseModel):
     attribution: str = ""
 
 
+def _written_sections(sections: list[NarrativeSection]) -> list[NarrativeSection]:
+    """Drop empty blocks, and refuse a reply without any story in it."""
+    written = [section for section in sections if section.text.strip()]
+    if not written:
+        raise ValueError("sections must contain the narrative text")
+    return written
+
+
 class ChapterOutput(BaseModel):
     """Structured output schema for chapter generation."""
 
@@ -93,11 +101,22 @@ class ChapterOutput(BaseModel):
         description="2-3 sentences summarizing the key events for context in future chapters."
     )
 
+    _keep_written_sections = field_validator("sections")(_written_sections)
+
+    @field_validator("title", "summary")
+    @classmethod
+    def _not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("must not be blank")
+        return value
+
 
 class CurrentEraOutput(BaseModel):
     """Structured output schema for current era generation."""
 
     sections: list[NarrativeSection]
+
+    _keep_written_sections = field_validator("sections")(_written_sections)
 
 
 def _sections_to_text(sections: list[dict], epigraph: str = "") -> str:
@@ -1039,6 +1058,12 @@ class ChronicleGenerator:
 
         return era_start_date, era_start_snapshot_id
 
+    def _story_context(self, save_id: str, snapshot_id: int | None, language: str) -> str:
+        """Read the earlier empire's story fresh: a stored copy would outlive its deletion."""
+        return story_prompt(
+            StoryContinuity(self.db).context(save_id, snapshot_id=snapshot_id, language=language)
+        )
+
     def regenerate_chapter(
         self,
         session_id: str,
@@ -1138,7 +1163,9 @@ class ChronicleGenerator:
             events=events,
             briefing=briefing,
             previous_chapters=previous_chapters,
-            story_context=source.get("story_context", ""),
+            story_context=self._story_context(
+                save_id, chapter.get("end_snapshot_id"), output_language
+            ),
             start_date=chapter["start_date"],
             end_date=chapter["end_date"],
             custom_instructions=custom_instructions,
@@ -1158,7 +1185,7 @@ class ChronicleGenerator:
         chapter["context_stale"] = False
         chapter["manual_edit_locked"] = False  # This explicitly requested replacement is undoable.
         chapter["source"] = "generated"
-        chapter["source_bundle"] = source
+        chapter["source_bundle"] = {k: v for k, v in source.items() if k != "story_context"}
         chapter["coverage_date"] = source.get("coverage_date")
         chapter["partial_coverage"] = source.get("partial_coverage", False)
         chapter["historical_context_limited"] = source.get("historical_context_limited", False)
@@ -1635,8 +1662,12 @@ class ChronicleGenerator:
                     sim_end_snapshot_id = int(snap["id"])
                     sim_end_date = snap.get("game_date") or target_end_date
                 else:
-                    sim_end_snapshot_id = current_snapshot_id
-                    sim_end_date = current_date or target_end_date
+                    sim_end_snapshot_id, sim_end_date = self._next_recorded_boundary(
+                        save_id,
+                        era_start_snapshot_id,
+                        current_snapshot_id,
+                        current_date or target_end_date,
+                    )
 
             if sim_end_snapshot_id is None or (
                 era_start_snapshot_id is not None
@@ -1658,6 +1689,24 @@ class ChronicleGenerator:
                 break
 
         return count
+
+    def _next_recorded_boundary(
+        self,
+        save_id: str,
+        start_snapshot_id: int | None,
+        latest_snapshot_id: int | None,
+        latest_date: str,
+    ) -> tuple[int | None, str]:
+        """End a chapter at the first save after a long gap, not at the newest save."""
+        if start_snapshot_id is not None:
+            row = self.db.get_first_snapshot_after(
+                save_id=save_id,
+                snapshot_id=int(start_snapshot_id),
+                upper_snapshot_id=latest_snapshot_id,
+            )
+            if isinstance(row, dict) and row.get("id") is not None:
+                return int(row["id"]), row.get("game_date") or latest_date
+        return latest_snapshot_id, latest_date
 
     def _finalize_chapter(
         self,
@@ -1708,9 +1757,13 @@ class ChronicleGenerator:
             else:
                 # The only source before the threshold may be the starting row
                 # itself (or an earlier capture from a rolled-back timeline).
-                # Close sparse chapters at a real advancing source instead.
-                end_snapshot_id = latest_snapshot_id
-                end_date = latest_game_date or target_end_date
+                # Close sparse chapters at the next real source instead.
+                end_snapshot_id, end_date = self._next_recorded_boundary(
+                    save_id,
+                    start_snapshot_id,
+                    latest_snapshot_id,
+                    latest_game_date or target_end_date,
+                )
         else:
             # Prefer the exact triggering event chosen by _should_finalize_chapter
             # so chapters close on that milestone rather than re-scanning for a
@@ -1817,11 +1870,6 @@ class ChronicleGenerator:
             "selected_event_count": len(selected_events),
             "partial_coverage": partial,
             "historical_context_limited": bool(briefing.get("historical_context_limited")),
-            "story_context": story_prompt(
-                StoryContinuity(self.db).context(
-                    save_id, snapshot_id=end_snapshot_id, language=language
-                )
-            ),
         }
         # Generate chapter content
         if self._draft:
@@ -1831,7 +1879,7 @@ class ChronicleGenerator:
             events=chapter_events,
             briefing=briefing,
             previous_chapters=chapters,
-            story_context=source_bundle["story_context"],
+            story_context=self._story_context(save_id, end_snapshot_id, language),
             start_date=start_date,
             end_date=end_date,
             custom_instructions=custom_instructions,

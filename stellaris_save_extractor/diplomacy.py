@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+from collections import Counter
 
 # Rust bridge for Clausewitz parsing (required for session mode)
 from stellaris_companion.rust_bridge import ParserError, _get_active_session
@@ -12,6 +13,7 @@ from .save_values import (
     agreement_in_force,
     block,
     ethics_of,
+    has_truce,
     is_yes,
     one,
     repeated,
@@ -19,6 +21,10 @@ from .save_values import (
 )
 
 logger = logging.getLogger(__name__)
+
+# More than any player has. The history compares the whole list, so a cut one would show
+# subjects as lost.
+MAX_SUBJECTS = 500
 
 # Treaties and stances between two empires, as (name here, key in the save's
 # relation block). The save keys were read off real saves, except defensive_pact,
@@ -141,6 +147,17 @@ def _years_between(earlier: str | None, later: str | None) -> int | None:
     except ValueError:
         return None
     return end[0] - start[0] - (end[1:] < start[1:])
+
+
+def _intel_scores(player_country: dict) -> dict[int, float]:
+    """The player's intel on each empire, by country ID."""
+    intel: dict[int, float] = {}
+    for pair in repeated(block(player_country.get("intel_manager")).get("intel")):
+        if isinstance(pair, list) and len(pair) == 2 and str(pair[0]).isdigit():
+            score = _number(block(pair[1]).get("intel"))
+            if score is not None:
+                intel[int(pair[0])] = score
+    return intel
 
 
 def _fleet_comparison(power: float, our_power: float) -> str:
@@ -337,7 +354,7 @@ class DiplomacyMixin:
                 )
             if is_yes(relation.get("embassy")):
                 relation_info["embassy"] = True
-            if "truce" in relation:
+            if has_truce(relation):
                 relation_info["has_truce"] = True
             if has_contact:
                 relation_info["has_contact"] = True
@@ -383,12 +400,7 @@ class DiplomacyMixin:
         see each other. ``relations`` only holds opinions that involve the player.
         """
         contacted = self._get_contacted_country_ids()
-        intel: dict[int, float] = {}
-        for pair in repeated(block(player_country.get("intel_manager")).get("intel")):
-            if isinstance(pair, list) and len(pair) == 2 and str(pair[0]).isdigit():
-                score = _number(block(pair[1]).get("intel"))
-                if score is not None:
-                    intel[int(pair[0])] = score
+        intel = _intel_scores(player_country)
         if not contacted or not intel:
             return {}
 
@@ -398,8 +410,13 @@ class DiplomacyMixin:
             if isinstance(country, dict) and _is_diplomatic_empire(text(country.get("type"))):
                 empires[country_id] = country
 
+        names = {key: country_names.get(key, f"Empire {key}") for key in empires}
+        shared = {name for name, count in Counter(names.values()).items() if count > 1}
+
         def name_of(country_id: int) -> str:
-            return country_names.get(country_id, f"Empire {country_id}")
+            # Two empires can share a name. The ID keeps their entries apart.
+            name = names[country_id]
+            return f"{name} ({country_id})" if name in shared else name
 
         # Who thinks what of whom, and who rivals whom, as far as intel shows it.
         opinions: list[tuple[int, int, int]] = []
@@ -459,8 +476,7 @@ class DiplomacyMixin:
                     if value
                 }
             )
-            name = name_of(country_id)
-            found[name if name not in found else f"{name} ({country_id})"] = entry
+            found[name_of(country_id)] = entry
         return found
 
     def get_federation_details(self) -> dict:
@@ -1024,9 +1040,11 @@ class DiplomacyMixin:
         subject_entries.sort(key=lambda e: (e.get("preset") or "", e.get("owner_id", 0)))
 
         result["as_overlord"]["count"] = len(overlord_entries)
-        result["as_overlord"]["subjects"] = overlord_entries[: max(0, min(int(limit), 50))]
+        result["as_overlord"]["subjects"] = overlord_entries[
+            : max(0, min(int(limit), MAX_SUBJECTS))
+        ]
         result["as_subject"]["count"] = len(subject_entries)
-        result["as_subject"]["overlords"] = subject_entries[: max(0, min(int(limit), 50))]
+        result["as_subject"]["overlords"] = subject_entries[: max(0, min(int(limit), MAX_SUBJECTS))]
         result["count"] = result["as_overlord"]["count"] + result["as_subject"]["count"]
         unaccepted.sort(key=lambda e: (e["years_ago"] is None, e["years_ago"] or 0))
         result["unaccepted"] = unaccepted
@@ -1115,6 +1133,8 @@ class DiplomacyMixin:
             ),
         }
 
+        intel = _intel_scores(self._get_player_country_entry(player_id) or {})
+
         # Iterate countries once and filter for fallen empires
         # Uses cached country section to avoid redundant Rust IPC
         for cid, country in self._get_countries_cached().items():
@@ -1181,6 +1201,14 @@ class DiplomacyMixin:
                 if player_military > 0:
                     empire_info["power_ratio"] = round(
                         empire_info["military_power"] / player_military, 1
+                    )
+
+            if intel:
+                score = intel.get(cid_int, 0)
+                empire_info["intel"] = int(score)
+                if score >= INTEL_FLEET_COMPARISON and player_military > 0:
+                    empire_info["fleet"] = _fleet_comparison(
+                        empire_info["military_power"], player_military
                     )
 
             # Extract opinion of player from relations_manager
@@ -1490,6 +1518,9 @@ class DiplomacyMixin:
                     player_claims.append(claim_info)
                 # Is this someone claiming a player-owned system?
                 elif system_owner == player_id:
+                    contacted = self._get_contacted_country_ids()
+                    if contacted is not None and claim_owner_id not in contacted:
+                        claim_info["claimant_name"] = UNKNOWN_EMPIRE_NAME
                     claims_against.append(claim_info)
 
         # Sort by system name for readability

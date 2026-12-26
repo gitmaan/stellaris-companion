@@ -1581,3 +1581,59 @@ def test_locked_era_neither_waits_nor_changes(reader):
         assert calls == 0
         assert response["current_era"]["narrative"] == "Mine."
         assert "era_refresh_after_ms" not in response
+
+
+def test_a_long_gap_ends_the_chapter_at_the_next_save_not_the_newest(tmp_path, monkeypatch):
+    with closing(GameDatabase(tmp_path / "gap.db")) as db:
+        session = db.get_or_create_active_session(save_id=SAVE, empire_name="Dated Union")
+        for date in ("2200.01.01", "2208.01.01", "2240.01.01", "2250.01.01"):
+            captured = snapshot(db, session, date)
+            for index in range(8):
+                event(db, session, captured, date, f"Fact {index} of {date}")
+        generator = ChronicleGenerator(db)
+        monkeypatch.setattr(
+            generator, "_generate_structured_content", lambda **kwargs: fake_structured(**kwargs)
+        )
+        result = generator.generate_chronicle(session, force_refresh=True)
+        while result["pending_chapters"]:
+            result = generator.generate_chronicle(session, force_refresh=True)
+        ends = [chapter["end_date"] for chapter in result["chapters"]]
+        assert ends == ["2208.01.01", "2240.01.01"]
+
+
+def test_events_between_two_sessions_are_recorded(tmp_path):
+    with closing(GameDatabase(tmp_path / "sessions.db")) as db:
+        session, _ = ingest(db, "2210.01.01", techs=10, colonies=2)
+        db.end_active_sessions_for_save(save_id=db.get_save_id_for_session(session))
+        later, _ = ingest(db, "2220.01.01", techs=10, colonies=5, wars=["The Great War"])
+        assert later != session
+        kinds = {row["event_type"] for row in db.get_recent_events(session_id=later)}
+        assert {"war_started", "colony_count_change"} <= kinds
+
+
+def test_reloading_an_earlier_save_of_the_same_day_drops_the_later_one(tmp_path):
+    with closing(GameDatabase(tmp_path / "reload.db")) as db:
+        session = db.get_or_create_active_session(save_id=SAVE, empire_name="Dated Union")
+
+        def record(date, save_hash):
+            _, captured = db.insert_snapshot_if_new(
+                session_id=session,
+                game_date=date,
+                save_hash=save_hash,
+                military_power=1,
+                colony_count=1,
+                wars_count=0,
+                energy_net=0,
+                alloys_net=0,
+                full_briefing_json=None,
+                event_state_json="{}",
+            )
+            return captured
+
+        first = record("2210.01.01", "morning")
+        abandoned = record("2210.01.01", "evening")
+        future = record("2212.01.01", "future")
+        reloaded = record("2210.01.01", "morning")
+        path, superseded = db.get_snapshot_timeline(save_id=SAVE)
+        assert [snapshot_id for snapshot_id, _ in path] == [first, reloaded]
+        assert superseded == {abandoned, future}

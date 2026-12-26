@@ -610,6 +610,9 @@ def main() -> None:
     # Initialize save watcher with callback to ingestion.notify_save
     def on_save_detected(path: Path) -> None:
         logger.info(f"New save detected: {path.name}")
+        if ingestion.is_stale_copy(path):
+            logger.info("Ignored: it is older than the save in use, so not written by the game now")
+            return
         try:
             ingestion.notify_save(path)
             # The desktop app then checks the status at once.
