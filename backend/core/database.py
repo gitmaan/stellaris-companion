@@ -1303,7 +1303,8 @@ class GameDatabase:
 
         A second snapshot for the same date would show every corrected number as a
         change in the campaign: as events, and in "Since you last played". Returns
-        False when the same version read both, because then they are two saves.
+        False when they are two saves: the same version read both, or something
+        happened between them that no reading correction explains.
         """
         row = self.get_snapshot_row(snapshot_id) or {}
         try:
@@ -1318,6 +1319,11 @@ class GameDatabase:
 
         stored, state = carry_unread_history(stored, state)
         state = carry_met_empires(stored, state)
+        changes = compute_events(
+            prev=stored, curr=state, from_snapshot_id=snapshot_id, to_snapshot_id=snapshot_id
+        )
+        if drop_reading_changes(changes):
+            return False
         if "chronicle_context" in stored:
             state["chronicle_context"] = stored["chronicle_context"]
         # A value the save no longer yields keeps its earlier reading.
@@ -2028,11 +2034,7 @@ class GameDatabase:
             stored_state = {}
         reading = stored_state.get("reading_version") if isinstance(stored_state, dict) else None
         if prev_state.get("reading_version") != reading:
-            detected = drop_reading_changes(
-                detected,
-                same_date=game_date_key(prev_row.get("game_date"))
-                == game_date_key(curr_row.get("game_date")),
-            )
+            detected = drop_reading_changes(detected)
         payloads = [
             {"event_type": e.event_type, "summary": e.summary, "data": e.data} for e in detected
         ]
