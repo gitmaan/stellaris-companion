@@ -85,6 +85,9 @@ class EndgameMixin:
                 defeated.append(crisis_name)
                 # Leftover fleets of a beaten crisis are not a crisis in progress.
                 active.discard(crisis_name)
+                if crisis_name == "unbidden":
+                    # The game sets this flag once all three Extradimensional factions are gone.
+                    active -= {"aberrant", "vehement"}
             elif (arrived and arrived in flags) or (running and running in flags):
                 active.add(crisis_name)
         crisis_countries = [c for c in crisis_countries if c["type"] in active]

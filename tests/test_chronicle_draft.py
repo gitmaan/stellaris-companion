@@ -219,14 +219,15 @@ def test_emoji_split_over_two_events_is_joined():
     assert json.loads(result.text)["sections"][0]["text"] == "🚀"
 
 
-def test_server_that_refuses_streaming_is_asked_once_and_remembered():
+@pytest.mark.parametrize("status", [400, 406, 501])
+def test_server_that_refuses_streaming_is_asked_once_and_remembered(status):
     bodies = []
 
     def handle(request):
         body = json.loads(request.content)
         bodies.append(body)
         if body["stream"]:
-            return httpx.Response(400, json={"error": {"message": "Unsupported request"}})
+            return httpx.Response(status, json={"error": {"message": "Unsupported request"}})
         return completion(False)
 
     generator = compatible(handle)

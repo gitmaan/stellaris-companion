@@ -49,6 +49,8 @@ function createSecretStorage({
   safeStorage,
   store,
   listKeys = () => listStoredSecretKeys(store),
+  // Secrets nothing can replace. An unprotected copy stays on disk until it can be protected.
+  irreplaceableKeys = [],
   platform = process.platform,
 }) {
   // Values with no current ciphertext on disk: session-only or still being written.
@@ -102,13 +104,14 @@ function createSecretStorage({
     unreadableSecrets.delete(key)
     // Only the ciphertext itself shows that it is unprotected. A failed status
     // check must not remove a secret the keyring protects.
-    if (!status.persistentEncryptionAvailable && isUnprotected(stored)) {
+    const unprotected = isUnprotected(stored)
+    if (!status.persistentEncryptionAvailable && unprotected && !irreplaceableKeys.includes(key)) {
       if (value) sessionSecrets.set(key, value)
       store.delete(key)
       return
     }
     decryptedSecrets.set(key, { stored, value })
-    if (shouldReEncrypt && status.persistentEncryptionAvailable) await reEncrypt(key, stored, value)
+    if ((shouldReEncrypt || unprotected) && status.persistentEncryptionAvailable) await reEncrypt(key, stored, value)
   }
 
   // Move a secret to the current OS key, keeping the readable original on failure.
@@ -143,16 +146,17 @@ function createSecretStorage({
     return decrypted?.stored === stored ? decrypted.value : null
   }
 
-  async function writeSecret(key, value, write) {
+  async function writeSecret(key, value, write, keepPrevious) {
     const superseded = () => latestWrite.get(key) !== write
+    const notSaved = () => {
+      unsavedSecrets.add(key)
+      if (!keepPrevious) store.delete(key)
+      return { persisted: false }
+    }
     try {
       status = await getSecretStorageStatus(safeStorage, platform)
       if (superseded()) return { persisted: false }
-      if (!status.persistentEncryptionAvailable) {
-        unsavedSecrets.add(key)
-        store.delete(key)
-        return { persisted: false }
-      }
+      if (!status.persistentEncryptionAvailable) return notSaved()
       const encrypted = (await safeStorage.encryptStringAsync(value)).toString('base64')
       if (superseded()) return { persisted: false }
       store.set(key, encrypted)
@@ -162,14 +166,13 @@ function createSecretStorage({
       return { persisted: true }
     } catch {
       if (superseded()) return { persisted: false }
-      unsavedSecrets.add(key)
-      store.delete(key)
-      return { persisted: false }
+      return notSaved()
     }
   }
 
   // Resolves once the secret is on disk, or is known to be session-only.
-  function setSecret(key, value) {
+  // keepPrevious leaves the last saved value on disk when the new one cannot be saved.
+  function setSecret(key, value, { keepPrevious = false } = {}) {
     const write = Symbol(key)
     latestWrite.set(key, write)
     unreadableSecrets.delete(key)
@@ -181,7 +184,7 @@ function createSecretStorage({
       return Promise.resolve({ persisted: false })
     }
     sessionSecrets.set(key, value)
-    const pending = writeSecret(key, value, write).finally(() => pendingWrites.delete(pending))
+    const pending = writeSecret(key, value, write, keepPrevious).finally(() => pendingWrites.delete(pending))
     pendingWrites.add(pending)
     return pending
   }

@@ -144,10 +144,12 @@ _SEARCH_STOP_WORDS = frozenset(
         "happen",
         "improve",
         "increase",
+        "like",
         "make",
         "many",
         "much",
         "need",
+        "now",
         "one",
         "other",
         "out",
@@ -163,8 +165,16 @@ _SEARCH_STOP_WORDS = frozenset(
         "worth",
         # Part of many unrelated names: Community, Market, Administration, Halls.
         "galactic",
+        # Would match every rule on Consumer Goods.
+        "good",
     ]
 )
+# Endings of "what's", "I'd" or "empire's". Left alone, the bare "s" matches any
+# rule with a possessive in it.
+_ENGLISH_CONTRACTIONS = re.compile(r"\b[a-z]+n['’]t\b|(?<=[a-z])['’](?:s|d|m|re|ve|ll)\b")
+# Words in the names of the default origin and the most common authority. They
+# match unrelated rules: Unification Wars and Democratic Transference.
+_IDENTITY_STOP_WORDS = frozenset({"unification", "democratic"})
 # Forms of one word that a question and a rule may use differently.
 _WORD_FORMS = {
     "automate": "automation",
@@ -398,6 +408,7 @@ def _apply_applicability(
 def _search_terms(text: str, *, expand_aliases: bool = True) -> frozenset[str]:
     # Cultural Envoys are ships, not the envoys sent on diplomatic missions.
     lowered = text.lower().replace("cultural envoy", "culturalenvoy")
+    lowered = _ENGLISH_CONTRACTIONS.sub(" ", lowered)
     terms = {
         _WORD_FORMS.get(term, term)
         for term in re.findall(r"[^\W_]+", lowered)
@@ -436,7 +447,7 @@ def _partition_relevant_sections(
     alias_terms = _search_terms(topics) - topic_terms
     static_selected: set[int] = set()
     candidates: list[tuple[int, int]] = []
-    identity_terms = _search_terms(identity, expand_aliases=False)
+    identity_terms = _search_terms(identity, expand_aliases=False) - _IDENTITY_STOP_WORDS
     identity_candidates: list[tuple[int, int]] = []
 
     for index, match in enumerate(headings):
@@ -513,7 +524,7 @@ def _select_relevant_sections(content: str, topics: str, *, limit: int, identity
     alias_terms = _search_terms(topics) - topic_terms
     selected: set[int] = set()
     candidates: list[tuple[int, int]] = []
-    identity_terms = _search_terms(identity, expand_aliases=False)
+    identity_terms = _search_terms(identity, expand_aliases=False) - _IDENTITY_STOP_WORDS
     identity_candidates: list[tuple[int, int]] = []
 
     for index, match in enumerate(headings):

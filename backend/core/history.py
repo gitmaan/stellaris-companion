@@ -187,6 +187,12 @@ def extract_snapshot_metrics(briefing: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+# Raise this when an update reads an unchanged save differently in a way that
+# compute_events() would report, such as a corrected income or colony count.
+# Snapshots stored before 1.4.0 have no reading version.
+EVENT_READING_VERSION = 1
+
+
 def build_event_state_from_briefing(briefing: dict[str, Any]) -> dict[str, Any]:
     """Build a compact state snapshot used for event detection and reporting.
 
@@ -254,6 +260,7 @@ def build_event_state_from_briefing(briefing: dict[str, Any]) -> dict[str, Any]:
     history = briefing.get("history") if isinstance(briefing.get("history"), dict) else {}
 
     event_state: dict[str, Any] = {
+        "reading_version": EVENT_READING_VERSION,
         "meta": {
             k: meta.get(k) for k in ("date", "empire_name", "campaign_id", "player_id") if k in meta
         },

@@ -220,9 +220,14 @@ const store = createSettingsStore({
   },
 })
 
-const secretStorage = createSecretStorage({ safeStorage, store })
+const secretStorage = createSecretStorage({
+  safeStorage,
+  store,
+  // Without it, published Chronicles can no longer be changed or removed.
+  irreplaceableKeys: [SECRET_STORE_KEYS.chroniclePublisherSecret],
+})
 const getSecret = key => secretStorage.getSecret(key)
-const setSecret = (key, value) => secretStorage.setSecret(key, value)
+const setSecret = (key, value, options) => secretStorage.setSecret(key, value, options)
 
 const chatgptService = createChatGPTService({
   store, getSecret, setSecret, openExternal: url => shell.openExternal(url),

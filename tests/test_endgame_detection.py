@@ -89,6 +89,16 @@ def test_a_beaten_crisis_is_remembered_and_no_longer_in_progress(read):
     assert crisis["crises_defeated"] == ["prethoryn"]
 
 
+def test_beating_the_extradimensionals_ends_all_three_factions(read):
+    crisis = read(
+        "get_crisis_status",
+        flags=["extradimensional_invasion_happened", "extradimensional_invasion_defeated"],
+        countries=[("extradimensional_2", "Aberrant"), ("extradimensional_3", "Vehement")],
+    )
+    assert crisis["crisis_active"] is False
+    assert crisis["crises_defeated"] == ["unbidden"]
+
+
 def test_the_gray_tempest_and_the_voidworm_plague_are_crises(read):
     crisis = read(
         "get_crisis_status",

@@ -1597,6 +1597,11 @@ _SHARED_WORDS = _words(
 )
 
 
+# English words that are also everyday words elsewhere once accents are gone:
+# Portuguese "for" and "tô", French "or". They never prove a question is English.
+_FOREIGN_LOOKALIKES = _words("for or to")
+
+
 def _fold(text: str) -> str:
     """Lowercase and drop Latin accents, keeping Japanese voicing marks."""
     folded = []
@@ -1624,8 +1629,12 @@ def _wording_pattern(wording: str) -> str:
 
 # Everyday phrases that look like a game term, such as "kriege ich" ("do I get").
 _NOT_TERMS = (
-    # German
-    "krieg ich|kriege ich|ich krieg|ich kriege|kriegen|kriegt|kriegst|einen rat|rat geben|"
+    # German. "Soll ich Krieg führen?" asks about war, so after "ich" only the wordings
+    # that go with "get" count: "Ich krieg keine Energie".
+    "krieg ich|kriege ich|ich krieg kein*|ich krieg nich*|ich krieg nix|ich krieg kaum|"
+    "ich krieg nur|ich krieg zu|ich krieg mehr|ich krieg immer|ich kriege kein*|"
+    "ich kriege nich*|ich kriege nix|ich kriege kaum|ich kriege nur|ich kriege zu|"
+    "ich kriege mehr|ich kriege immer|kriegen|kriegt|kriegst|einen rat|rat geben|"
     "arten von|kompakt*|zum gluck|gestalten|gestaltet|es handelt|handelt es|behandel*|verhandel*|"
     # French
     "comment marche|ca marche|marchent|un conseil|des conseils|conseils pour|au sujet de|"
@@ -1672,7 +1681,9 @@ _USED = "\0"
 def _has_grammar_of(folded: str) -> tuple[bool, bool]:
     """Tell whether a question reads as English, and whether as another language."""
     words = re.findall(r"[^\W_]+", folded)
-    english = sum(word in _ENGLISH_WORDS and word not in _OTHER_WORDS for word in words)
+    english = sum(
+        word in _ENGLISH_WORDS and word not in _OTHER_WORDS | _FOREIGN_LOOKALIKES for word in words
+    )
     other = sum(word in _OTHER_WORDS - _SHARED_WORDS for word in words)
     if _is_cjk(folded):
         return False, True

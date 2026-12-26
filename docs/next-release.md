@@ -1,12 +1,12 @@
-# Beta 1.4.0-beta.1 candidate
+# Stable 1.4.0 candidate
 
-The first beta since
+The next stable release after
 [v1.3.0](https://github.com/gitmaan/stellaris-companion/releases/tag/v1.3.0). It adds
 partial, version-gated rules for Stellaris 4.5.3, 4.6, 4.6.1 and 4.6.2, and reads
 Willpower Ideologies from saves. Sources and limits are in the
 [4.6 audit](../patches/audits/4.6.2.md).
 
-To check during the beta:
+Still to check with real players:
 
 - [ ] New saves appear promptly on Windows while Stellaris itself is writing them.
 - [ ] Chronicle text appears while it is written with ChatGPT sign-in, OpenRouter and

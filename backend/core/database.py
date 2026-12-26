@@ -31,7 +31,12 @@ from backend.core.chronicle_store import (
     source_events,
 )
 from backend.core.event_display import event_display
-from backend.core.events import carry_met_empires, carry_unread_history, compute_events
+from backend.core.events import (
+    carry_met_empires,
+    carry_unread_history,
+    compute_events,
+    drop_reading_changes,
+)
 from backend.core.json_utils import json_dumps
 from backend.core.language import normalize_language
 
@@ -1286,6 +1291,45 @@ class GameDatabase:
                 ),
             )
 
+    def _refresh_reading_after_update(
+        self,
+        *,
+        snapshot_id: int,
+        event_state_json: str,
+        save_hash: str | None,
+        **metrics: float | None,
+    ) -> bool:
+        """Correct the latest snapshot when an updated app reads its save again.
+
+        A second snapshot for the same date would show every corrected number as a
+        change in the campaign: as events, and in "Since you last played". Returns
+        False when the same version read both, because then they are two saves.
+        """
+        row = self.get_snapshot_row(snapshot_id) or {}
+        try:
+            stored = json.loads(row.get("event_state_json") or "{}")
+            state = json.loads(event_state_json)
+        except ValueError:
+            return False
+        if not isinstance(stored, dict) or not isinstance(state, dict):
+            return False
+        if not stored or stored.get("reading_version") == state.get("reading_version"):
+            return False
+
+        stored, state = carry_unread_history(stored, state)
+        state = carry_met_empires(stored, state)
+        if "chronicle_context" in stored:
+            state["chronicle_context"] = stored["chronicle_context"]
+        # A value the save no longer yields keeps its earlier reading.
+        columns = {name: value for name, value in metrics.items() if value is not None}
+        columns |= {"save_hash": save_hash, "event_state_json": json_dumps(state)}
+        with self._lock:
+            self._conn.execute(
+                f"UPDATE snapshots SET {', '.join(f'{name} = ?' for name in columns)} WHERE id = ?;",
+                (*columns.values(), snapshot_id),
+            )
+        return True
+
     def insert_snapshot_if_new(
         self,
         *,
@@ -1344,6 +1388,28 @@ class GameDatabase:
                     research_total=research_total,
                     trade_net=trade_net,
                 )
+                self.update_session(session_id=session_id, last_game_date=game_date)
+                return False, None
+            if (
+                event_state_json
+                and game_date_key(game_date) is not None
+                and game_date_key(latest_date) == game_date_key(game_date)
+                and self._refresh_reading_after_update(
+                    snapshot_id=int(latest["id"]),
+                    event_state_json=event_state_json,
+                    save_hash=save_hash,
+                    military_power=military_power,
+                    colony_count=colony_count,
+                    wars_count=wars_count,
+                    energy_net=energy_net,
+                    alloys_net=alloys_net,
+                    tech_power=tech_power,
+                    economy_power=economy_power,
+                    total_pops=total_pops,
+                    research_total=research_total,
+                    trade_net=trade_net,
+                )
+            ):
                 self.update_session(session_id=session_id, last_game_date=game_date)
                 return False, None
 
@@ -1954,6 +2020,19 @@ class GameDatabase:
             from_snapshot_id=int(prev_id),
             to_snapshot_id=int(snapshot_id),
         )
+        # The stored state names the version that read the save. A retried snapshot
+        # can have been read before the update that is running now.
+        try:
+            stored_state = json.loads(curr_row.get("event_state_json") or "{}")
+        except ValueError:
+            stored_state = {}
+        reading = stored_state.get("reading_version") if isinstance(stored_state, dict) else None
+        if prev_state.get("reading_version") != reading:
+            detected = drop_reading_changes(
+                detected,
+                same_date=game_date_key(prev_row.get("game_date"))
+                == game_date_key(curr_row.get("game_date")),
+            )
         payloads = [
             {"event_type": e.event_type, "summary": e.summary, "data": e.data} for e in detected
         ]

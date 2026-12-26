@@ -122,7 +122,10 @@ function createChatGPTService({ store, getSecret, setSecret, openExternal,
     try { return JSON.parse(getSecret(SECRET_KEY) || '{}') } catch { return {} }
   }
   const saveAccount = account => {
-    const all = accounts(); all[account.id] = account; setSecret(SECRET_KEY, JSON.stringify(all))
+    const all = accounts(); all[account.id] = account
+    // Every account is one secret, so a failed save must not remove the others.
+    // A signed-out account is different: its old tokens must not stay on disk.
+    setSecret(SECRET_KEY, JSON.stringify(all), { keepPrevious: Boolean(account.accessToken) })
   }
   const active = () => accounts()[store.get('chatgpt.activeId')] || null
   const summary = account => ({ id: account.id, email: account.email || '', name: account.name || '', model: account.model || '', modelName: account.modelName || '' })
@@ -214,7 +217,9 @@ function createChatGPTService({ store, getSecret, setSecret, openExternal,
     catalogs.set(account.id, models)
     const current = accounts()[account.id]
     const selected = models.find(item => item.id === current?.model) || preferredModel(models)
-    saveAccount({ ...current, model: selected.id, modelName: selected.name })
+    if (current?.model !== selected.id || current?.modelName !== selected.name) {
+      saveAccount({ ...current, model: selected.id, modelName: selected.name })
+    }
     return models
   }
   async function generate({ model, instructions, input, purpose = 'advisor', schema, schemaName = 'chronicle', allowSchemaFallback = true }, options = {}) {
