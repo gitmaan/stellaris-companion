@@ -1,7 +1,7 @@
 // Published 1.3.0 -> its own updater -> published beta. Fake keys, invented save, no AI calls.
 const fs = require('fs'), path = require('path'), os = require('os'), cp = require('child_process')
 const { _electron } = require('@playwright/test')
-const EXE = process.env.APP_EXE, WIN = process.platform === 'win32', TARGET = '1.4.0-beta.1'
+const EXE = process.env.APP_EXE, WIN = process.platform === 'win32', TARGET = '1.4.0'
 const OUT = path.join(__dirname, 'out'), SAVES = path.join(os.tmpdir(), 'sc-saves'); fs.mkdirSync(OUT, { recursive: true }); fs.mkdirSync(path.join(SAVES, 'aurora'), { recursive: true })
 const KEYS = { googleApiKey: 'AIzaFAKE-google-key-000000000001', openRouterApiKey: 'sk-or-FAKE-0000000000000002', deepSeekApiKey: 'sk-ds-FAKE-0000000000000003', discordToken: 'FAKE.discord.token.00000004' }
 const SK = { googleApiKey: 'google-api-key', openRouterApiKey: 'openrouter-api-key', deepSeekApiKey: 'deepseek-api-key', discordToken: 'discord-token' }
@@ -48,32 +48,10 @@ const healthy = p => until('backend healthy', async () => (await call(p, 'backen
   await keys(p, '1.3.0'); const b = { ev: db('select id,event_type,summary from events order by id'), sn: db('select count(*) from snapshots')[0][0], inst: settings().installId, schema: db('select version from schema_version')[0][0] }
   console.log('before', JSON.stringify(b))
   await call(p, 'saveSettings', { updateChannel: 'beta' }); await app.close(); app = null; await sleep(3000)
-  // Started like a player would: no Node debugger, which would hold the app open when it quits.
-  const env = { ...process.env }; for (const k of Object.keys(env)) if (/^(E2E|STELLARIS_|NODE_ENV)/.test(k)) delete env[k]
-  const child = cp.spawn(EXE, ['--remote-debugging-port=9333'], { env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
-  for (const s of ['stdout', 'stderr']) child[s].on('data', d => log.push('[plain] ' + d))
-  const gone = new Promise(r => child.once('exit', r))
-  const target = await until('window ready', async () => (await (await fetch('http://127.0.0.1:9333/json')).json()).find(t => t.type === 'page' && /index\.html/.test(t.url)), 60000)
-  const ws = new WebSocket(target.webSocketDebuggerUrl); await new Promise((r, j) => { ws.onopen = r; ws.onerror = j })
-  let seq = 0; const wait = new Map(); ws.onmessage = m => { const d = JSON.parse(m.data); wait.get(d.id)?.(d.result?.result?.value) }
-  const ev1 = js => new Promise(r => { wait.set(++seq, r); ws.send(JSON.stringify({ id: seq, method: 'Runtime.evaluate', params: { expression: js, awaitPromise: true, returnByValue: true } })) })
-  const st = await until('update offered and downloaded', async () => { const s = await ev1('window.electronAPI.getUpdateState()'); return s?.downloaded && s }, 300000)
-  console.log('update state', JSON.stringify({ v: st?.version, notes: (st?.releaseNotes || '').length })); ok('offers the beta', st?.version === TARGET, st?.version)
-  ev1('window.electronAPI.installUpdate()').then(r => console.log('install', JSON.stringify(r)))
-  ok('1.3.0 closes to install', await Promise.race([gone.then(() => true), sleep(90000).then(() => false)]))
-  if (WIN) {
-    const look = (name, keys = '') => { try { console.log(name + ': ' + cp.execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'look.ps1'), path.join(OUT, name + '.png'), ...(keys ? [keys] : [])]).toString().trim().replace(/\r?\n/g, ' ;; ')) } catch (e) { console.log(name, e.message.slice(0, 200)) } }
-    await sleep(20000); look('look0'); await sleep(25000)
-    // Every press of the default button that a player would need is counted.
-    for (let i = 1; i <= 6 && !installed().startsWith(TARGET); i++) { look('look' + i, '{ENTER}'); await sleep(12000) }
-    look('lookend'); await sleep(8000); look('lookend2', installed().startsWith(TARGET) && !cp.execSync('tasklist').toString().includes('Stellaris Companion.exe') ? '{ENTER}' : '')
-  }
-  await until('installed version is the beta', () => installed().startsWith(TARGET), 180000); console.log('installed', installed())
-  const name = WIN ? null : 'Stellaris Companion'
-  const running = () => WIN ? cp.execSync('tasklist /FI "IMAGENAME eq Stellaris Companion.exe" /NH').toString().includes('Stellaris Companion') : cp.spawnSync('pgrep', ['-x', name]).status === 0
-  const re = await until('app reopens by itself', running, 90000); await sleep(12000)
-  await until('database upgraded by the reopened app', () => db('select version from schema_version')[0][0] === 16, 60000)
-  if (WIN) cp.spawnSync('taskkill', ['/F', '/T', '/IM', 'Stellaris Companion.exe']); else { cp.spawnSync('osascript', ['-e', 'quit app "Stellaris Companion"'], { timeout: 15000 }); await sleep(4000); cp.spawnSync('pkill', ['-x', name]) }
+  // 1.4.0 is not published yet, so its installer replaces 1.3.0 the way the updater would.
+  if (WIN) { const r = cp.spawnSync(process.env.NEW_INSTALLER, ['--updated', '/S', '/currentuser'], { timeout: 240000 }); ok('installer finished', r.status === 0, r.status) }
+  else { fs.rmSync(path.join(EXE, '../../..'), { recursive: true }); const r = cp.spawnSync('ditto', [process.env.NEW_INSTALLER, path.join(EXE, '../../..')]); ok('app replaced', r.status === 0) ; const g = cp.spawnSync('spctl', ['-a', '-vv', path.join(EXE, '../../..')]); console.log('PASS? gatekeeper', String(g.stderr).trim().replace(/\n/g, ' | ')); ok('macOS accepts the app', g.status === 0) }
+  console.log('installed', installed()); ok('installed version', installed().startsWith(TARGET), installed())
   await sleep(4000)
   ;[p, v] = await launch(); ok('starts on the beta', v === TARGET, v); await healthy(p); const s = await keys(p, 'beta')
   ok('settings kept', s.language === 'ja' && s.uiScale === 1.1 && s.updateChannel === 'beta' && s.saveDir === SAVES, { l: s.language, u: s.uiScale, c: s.updateChannel }); ok('install id kept', settings().installId === b.inst); ok('onboarding not repeated', await call(p, 'onboarding.getStatus') === true)

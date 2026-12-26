@@ -5,13 +5,16 @@ on:
     branches: [test/update-from-1.3.0]
 permissions:
   contents: read
+  actions: read
 jobs:
   update:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: windows-latest, asset: Stellaris-Companion-Setup-1.3.0.exe }
+          - { os: macos-15, asset: Stellaris-Companion-1.3.0-arm64.dmg, build: mac-arm64 }
+          - { os: macos-15-intel, asset: Stellaris-Companion-1.3.0.dmg, build: mac-x64 }
+          - { os: windows-latest, asset: Stellaris-Companion-Setup-1.3.0.exe, build: windows-x64 }
     name: update-${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
@@ -40,6 +43,16 @@ jobs:
           ditto "/tmp/sc/Stellaris Companion.app" "/Applications/Stellaris Companion.app"
           hdiutil detach /tmp/sc
           echo "APP_EXE=/Applications/Stellaris Companion.app/Contents/MacOS/Stellaris Companion" >> "$GITHUB_ENV"
+      - shell: bash
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          gh run download 51945577628 -n "stellaris-companion-1.4.0-${{ matrix.build }}" -D new
+          if [ "$RUNNER_OS" = macOS ]; then
+            hdiutil attach -nobrowse -mountpoint /tmp/new "$(ls new/*.dmg | head -1)"
+            echo "NEW_INSTALLER=/tmp/new/Stellaris Companion.app" >> "$GITHUB_ENV"
+          else
+            echo "NEW_INSTALLER=$(cygpath -w "$PWD/$(ls new/*.exe | head -1)")" >> "$GITHUB_ENV"
+          fi
       - shell: bash
         timeout-minutes: 18
         run: node update-test/update.cjs
