@@ -392,8 +392,12 @@ def resolve_player_colonies(
     selected_or_planets, warnings, needs_reverse = _select_candidate_colony_ids(
         country, player_id_str, colonies
     )
-    controlled_ids = _ids_from_collection(
-        country.get("controlled_colonies"), keys=("colony", "colony_id", "id")
+    # An empty list means the enemy holds every colony; only a missing one says nothing.
+    controlled = country.get("controlled_colonies")
+    controlled_ids = (
+        None
+        if controlled is None
+        else set(_ids_from_collection(controlled, keys=("colony", "colony_id", "id")))
     )
     planet_links: dict[str, list[str]] | None = None
     ship_links: dict[str, list[str]] | None = None
@@ -413,6 +417,11 @@ def resolve_player_colonies(
             planet_links=planet_links,
             ship_links=ship_links,
         )
+        if controlled_ids is not None:
+            occupied = colony_id not in controlled_ids
+        else:
+            controller = _as_id(carrier.get("controller")) if carrier_type == "planet" else None
+            occupied = controller not in (None, player_id_str)
         return ColonyRef(
             colony_id=colony_id,
             colony=colony,
@@ -420,7 +429,7 @@ def resolve_player_colonies(
             carrier_id=carrier_id,
             carrier=carrier,
             schema="colony_carrier",
-            occupied=bool(controlled_ids) and colony_id not in controlled_ids,
+            occupied=occupied,
         )
 
     resolved_refs: list[ColonyRef] = []

@@ -249,6 +249,24 @@ def test_a_xenophobe_ideology_carries_both_of_its_ethics(monkeypatch, tmp_path):
     assert "secondary_ethic" not in ideology["followed"]
 
 
+def test_a_multi_word_ideology_type_is_not_split_into_ethics(monkeypatch, tmp_path):
+    sections = willpower_sections()
+    sections["ideologies"]["ideologies"]["1"]["type"] = "hive_mind"
+    sections["ideologies"]["ideologies"]["2"]["type"] = "xenophobe_militarist"
+    payload = ingest_synthetic_save(monkeypatch, tmp_path, sections, meta=META)
+    others = {
+        entry["name"]: entry
+        for entry in json.loads(payload["briefing_json"])["ideology"]["other_ideologies"]
+    }
+
+    assert others["Rival Creed"]["ethic"] == "hive_mind"
+    assert "secondary_ethic" not in others["Rival Creed"]
+    assert (others["Distant Peace"]["ethic"], others["Distant Peace"]["secondary_ethic"]) == (
+        "xenophobe",
+        "militarist",
+    )
+
+
 def test_full_intel_adds_a_foreign_ideologys_tenets_and_strength(monkeypatch, tmp_path):
     sections = willpower_sections()
     module = sections["country"]["0"]["modules"]["standard_ideology_module"]

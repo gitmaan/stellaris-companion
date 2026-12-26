@@ -27,6 +27,7 @@ CIVILIAN_SHIP_CLASSES = frozenset(
         "shipclass_mining_station",
         "shipclass_research_station",
         "shipclass_observation_station",
+        "shipclass_cultural_envoy",
     }
 )
 
