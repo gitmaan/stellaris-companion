@@ -112,3 +112,22 @@ test('typing into a masked key field starts a new key instead of extending the m
   assert.equal(setup.replaceMaskedKey('...', '...K'), 'K')
   assert.equal(setup.replaceMaskedKey('', 'a...b'), 'a...b')
 })
+
+test('pasting or typing inside a masked key keeps an unambiguous insertion and clears ambiguous or partial edits', () => {
+  const mask = 'AIza...wxyz'
+  // Paste mid-mask
+  assert.equal(setup.replaceMaskedKey(mask, 'AIzaNEWKEY...wxyz'), 'NEWKEY')
+  assert.equal(setup.replaceMaskedKey(mask, 'AIza.NEWKEY..wxyz'), 'NEWKEY')
+  assert.equal(setup.replaceMaskedKey(mask, 'AIza...NEWKEYwxyz'), 'NEWKEY')
+  // Single character typed mid-mask
+  assert.equal(setup.replaceMaskedKey(mask, 'AIzaK...wxyz'), 'K')
+  assert.equal(setup.replaceMaskedKey(mask, 'AIza.K..wxyz'), 'K')
+  assert.equal(setup.replaceMaskedKey('...', '.K..'), 'K')
+  // Ambiguous paste (could be inserted at two positions with different rotations)
+  assert.equal(setup.replaceMaskedKey(mask, 'AIza...wNEWwxyz'), '')
+  assert.equal(setup.replaceMaskedKey(mask, 'AIzaNEWa...wxyz'), '')
+  // Partial deletion or replacement leaving mask dots behind
+  assert.equal(setup.replaceMaskedKey(mask, 'AIza...wxy'), '')
+  assert.equal(setup.replaceMaskedKey(mask, 'AIza..wxyz'), '')
+  assert.equal(setup.replaceMaskedKey(mask, 'AINEWKEY...wxyz'), '')
+})
