@@ -47,12 +47,20 @@ const healthy = p => until('backend healthy', async () => (await call(p, 'backen
   const id = db('select save_id from sessions')[0][0]; await call(p, 'backend.setPlaythroughLabel', id, 'My label'); await sleep(1500)
   await keys(p, '1.3.0'); const b = { ev: db('select id,event_type,summary from events order by id'), sn: db('select count(*) from snapshots')[0][0], inst: settings().installId, schema: db('select version from schema_version')[0][0] }
   console.log('before', JSON.stringify(b))
-  await call(p, 'saveSettings', { updateChannel: 'beta' })
-  const st = await until('update offered and downloaded', async () => { const s = await call(p, 'getUpdateState'); if (s.error) log.push('UPDATE ERR ' + s.error); return s.downloaded && s }, 300000)
+  await call(p, 'saveSettings', { updateChannel: 'beta' }); await app.close(); app = null; await sleep(3000)
+  // Started like a player would: no Node debugger, which would hold the app open when it quits.
+  const env = { ...process.env }; for (const k of Object.keys(env)) if (/^(E2E|STELLARIS_|NODE_ENV)/.test(k)) delete env[k]
+  const child = cp.spawn(EXE, ['--remote-debugging-port=9333'], { env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
+  for (const s of ['stdout', 'stderr']) child[s].on('data', d => log.push('[plain] ' + d))
+  const gone = new Promise(r => child.once('exit', r))
+  const target = await until('window ready', async () => (await (await fetch('http://127.0.0.1:9333/json')).json()).find(t => t.type === 'page' && /index\.html/.test(t.url)), 60000)
+  const ws = new WebSocket(target.webSocketDebuggerUrl); await new Promise((r, j) => { ws.onopen = r; ws.onerror = j })
+  let seq = 0; const wait = new Map(); ws.onmessage = m => { const d = JSON.parse(m.data); wait.get(d.id)?.(d.result?.result?.value) }
+  const ev1 = js => new Promise(r => { wait.set(++seq, r); ws.send(JSON.stringify({ id: seq, method: 'Runtime.evaluate', params: { expression: js, awaitPromise: true, returnByValue: true } })) })
+  const st = await until('update offered and downloaded', async () => { const s = await ev1('window.electronAPI.getUpdateState()'); return s?.downloaded && s }, 300000)
   console.log('update state', JSON.stringify({ v: st?.version, notes: (st?.releaseNotes || '').length })); ok('offers the beta', st?.version === TARGET, st?.version)
-  await p.screenshot({ path: path.join(OUT, 'offer.png') }).catch(() => {})
-  const gone = new Promise(r => app.process().once('exit', r)); call(p, 'installUpdate').then(r => console.log('install', JSON.stringify(r))).catch(() => {})
-  await Promise.race([gone, sleep(90000).then(() => ok('1.3.0 closes to install', false))])
+  ev1('window.electronAPI.installUpdate()').then(r => console.log('install', JSON.stringify(r)))
+  ok('1.3.0 closes to install', await Promise.race([gone.then(() => true), sleep(90000).then(() => false)]))
   await until('installed version is the beta', () => installed().startsWith(TARGET), 180000); console.log('installed', installed())
   const name = WIN ? null : 'Stellaris Companion'
   const running = () => WIN ? cp.execSync('tasklist /FI "IMAGENAME eq Stellaris Companion.exe" /NH').toString().includes('Stellaris Companion') : cp.spawnSync('pgrep', ['-x', name]).status === 0
