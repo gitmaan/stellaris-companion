@@ -2268,7 +2268,11 @@ def create_app() -> FastAPI:
         cached = db.get_cached_chronicle_for_save(save_id, language=output_language)
         response = _cached_chronicle_response(cached)
         saved = {chapter["number"] for chapter in response["chapters"]}
-        return {**response, "drafts": [part for part in drafts if part["number"] not in saved]}
+        # A chapter being rewritten is saved already; its old text stays until the end.
+        return {
+            **response,
+            "drafts": [p for p in drafts if p["rewrite"] or p["number"] not in saved],
+        }
 
     @app.get(
         "/api/playthroughs/{save_id}/chronicle/chapters/{chapter_number}/events",
@@ -2848,12 +2852,16 @@ def create_app() -> FastAPI:
         from backend.core.language import normalize_language
 
         language = normalize_language(body.language)
-        with _chronicle_operation_guard(save_id, language=language):
+        with (
+            _chronicle_operation_guard(save_id, language=language),
+            open_draft(save_id, language) as draft,
+        ):
             from backend.core.chronicle import ChronicleGenerator
 
             shared_gen = _shared_chronicle_provider_generator(request)
             gen_kwargs: dict[str, Any] = {
                 "db": db,
+                "draft": draft,
                 "model_routing_mode": body.model_routing_mode,
             }
             if shared_gen is not None:

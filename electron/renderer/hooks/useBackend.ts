@@ -457,6 +457,8 @@ export interface CurrentEra {
 /** A chapter, or the current era when it has no number, that is still being written. */
 export interface ChronicleDraft {
   number: number | null
+  /** New text for a chapter that is already saved. */
+  rewrite?: boolean
   start_date: string | null
   end_date: string | null
   title: string

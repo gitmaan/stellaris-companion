@@ -674,6 +674,12 @@ function createMockChronicleBackend(options = {}) {
       return
     }
 
+    if (req.method === 'POST' && url.pathname === '/api/chronicle/regenerate-chapter' && liveChronicle) {
+      const { status = 200, body: answer } = await liveChronicle.write(await readJsonBody(req))
+      sendJson(res, status, answer)
+      return
+    }
+
     if (req.method === 'POST' && url.pathname === '/api/chronicle') {
       const body = await readJsonBody(req)
       chronicleRequests.push({

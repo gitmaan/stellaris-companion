@@ -528,11 +528,19 @@ def campaign(tmp_path, monkeypatch):
         def read():
             return client.get(f"/api/playthroughs/{SAVE}/chronicle", headers=HEADERS).json()
 
-        def write(provider):
+        def write(provider, chapter=None):
             monkeypatch.setattr(
                 server, "_shared_chronicle_provider_generator", lambda _request: provider
             )
-            return client.post("/api/chronicle", json={"session_id": session}, headers=HEADERS)
+            if chapter is None:
+                return client.post("/api/chronicle", json={"session_id": session}, headers=HEADERS)
+            body = {
+                "session_id": session,
+                "chapter_number": chapter,
+                "confirm": True,
+                "expected_revision": read()["chronicle_revision"],
+            }
+            return client.post("/api/chronicle/regenerate-chapter", json=body, headers=HEADERS)
 
         yield db, read, write
     db.close()
@@ -649,3 +657,25 @@ def test_reading_while_text_arrives_is_safe():
         writer.join()
         assert lengths == sorted(lengths)
     assert read_draft(SAVE, "en") == []
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_rewritten_chapter_is_shown_beside_the_saved_one_until_it_is_done(campaign, fails):
+    db, read, write = campaign
+    write(LiveProvider())
+    before = read()
+    seen = []
+    provider = LiveProvider(lambda _number: seen.append(read()), fail_on=1 if fails else None)
+    response = write(provider, chapter=1)
+
+    assert [(draft["number"], draft["rewrite"]) for draft in seen[0]["drafts"]] == [(1, True)]
+    assert seen[0]["chapters"] == before["chapters"]
+    after = read()
+    assert after["drafts"] == []
+    assert "rewrite" not in "".join(map(str, db.get_cached_chronicle_for_save(SAVE)))
+    if fails:
+        assert response.status_code == 503
+        assert after["chapters"] == before["chapters"]
+    else:
+        assert response.status_code == 200
+        assert after["chapters"][0]["title"] == "Title 1"

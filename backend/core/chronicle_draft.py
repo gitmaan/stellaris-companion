@@ -61,9 +61,21 @@ class ChronicleDraft:
     def __init__(self) -> None:
         self._parts: list[tuple[dict[str, Any], list[str]]] = []
 
-    def begin(self, number: int | None, start_date: str | None, end_date: str | None) -> None:
+    def begin(
+        self,
+        number: int | None,
+        start_date: str | None,
+        end_date: str | None,
+        *,
+        rewrite: bool = False,
+    ) -> None:
         """Start a chapter, or the current era when it has no number."""
-        about = {"number": number, "start_date": start_date, "end_date": end_date}
+        about = {
+            "number": number,
+            "start_date": start_date,
+            "end_date": end_date,
+            "rewrite": rewrite,
+        }
         self._parts = [*self._parts, (about, [])]
 
     def write(self, piece: str | None) -> None:
