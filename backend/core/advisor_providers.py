@@ -9,12 +9,14 @@ import json
 import logging
 import os
 import queue
+import re
 import ssl
 import threading
 import time
 from collections.abc import Callable, Iterator
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 from urllib.parse import urlparse
 
@@ -801,6 +803,11 @@ def _provider_events(
     yield AdvisorStreamEvent(kind="done", result=result)
 
 
+# Receives text as it is written; None means the text starts again. For display only:
+# the returned result is complete and validated exactly as without it.
+LiveText = Callable[[str | None], None]
+
+
 class AdvisorGenerator(Protocol):
     """Common generation contract shared by Advisor and Chronicle."""
 
@@ -820,6 +827,7 @@ class AdvisorGenerator(Protocol):
         response_schema: type[BaseModel] | None = None,
         schema_name: str | None = None,
         allow_schema_fallback: bool = True,
+        on_text: LiveText | None = None,
     ) -> AdvisorGenerationResult: ...
 
     def close(self) -> None: ...
@@ -850,6 +858,8 @@ def _gemini_generation_config(
 
 class GeminiAdvisorGenerator:
     """Native Gemini adapter retaining the existing quota fallback behavior."""
+
+    supports_live_text = True
 
     def __init__(
         self,
@@ -948,6 +958,7 @@ class GeminiAdvisorGenerator:
         response_schema: type[BaseModel] | None = None,
         schema_name: str | None = None,
         allow_schema_fallback: bool = True,
+        on_text: LiveText | None = None,
     ) -> AdvisorGenerationResult:
         del schema_name, allow_schema_fallback
         requested_limit = max_output_tokens
@@ -1023,9 +1034,7 @@ class GeminiAdvisorGenerator:
             }
             diagnostics.append(call)
             try:
-                response = self.client.models.generate_content(
-                    model=candidate_model, contents=prompt, config=cfg
-                )
+                response = self._generate_content(on_text, candidate_model, prompt, cfg)
             except Exception as exc:
                 code = _gemini_error_code(exc)
                 failure = classify_model_error(exc)
@@ -1167,6 +1176,51 @@ class GeminiAdvisorGenerator:
             )
 
         return _preserve_partial(partial, last_error, diagnostics)
+
+    def _generate_content(
+        self, on_text: LiveText | None, model: str, contents: str, config: Any
+    ) -> Any:
+        """Make one call; with on_text, stream it and return the same response fields."""
+        models = self.client.models
+        stream = getattr(models, "generate_content_stream", None)
+        if on_text is None or not self.supports_live_text or not callable(stream):
+            return models.generate_content(model=model, contents=contents, config=config)
+        on_text(None)
+        pieces: list[str] = []
+        final = SimpleNamespace(
+            candidates=None, prompt_feedback=None, model_version=None, usage_metadata=None
+        )
+        try:
+            with contextlib.closing(
+                stream(model=model, contents=contents, config=config)
+            ) as chunks:
+                for chunk in chunks:
+                    for name in ("prompt_feedback", "model_version", "usage_metadata"):
+                        setattr(final, name, getattr(chunk, name, None) or getattr(final, name))
+                    candidates = getattr(chunk, "candidates", None)
+                    finish = getattr(candidates[0], "finish_reason", None) if candidates else None
+                    if finish:
+                        final.candidates = candidates
+                    if piece := chunk.text:
+                        pieces.append(piece)
+                        if getattr(finish, "value", finish) in (None, "STOP", "MAX_TOKENS"):
+                            on_text(piece)
+        except Exception as exc:
+            if (
+                not pieces
+                and getattr(exc, "code", None) in (400, 404)
+                and not _is_context_limit_error(str(exc))
+            ):
+                # The call was refused, not billed. Use the plain call from now on if it works.
+                response = models.generate_content(model=model, contents=contents, config=config)
+                self.supports_live_text = False
+                return response
+            raise
+        blocked = getattr(final.prompt_feedback, "block_reason", None)
+        if final.candidates is None and not blocked:
+            raise httpx.RemoteProtocolError("Stream ended before the response was complete")
+        final.text = "".join(pieces)
+        return final
 
     def generate_stream(
         self,
@@ -1488,6 +1542,8 @@ def _compatible_client(timeout_seconds: float) -> httpx.Client:
 class OpenAICompatibleAdvisorGenerator:
     """OpenAI Chat Completions adapter used by local and hosted presets."""
 
+    supports_live_text = True
+
     def __init__(
         self,
         *,
@@ -1616,6 +1672,7 @@ class OpenAICompatibleAdvisorGenerator:
         response_schema: type[BaseModel] | None = None,
         schema_name: str | None = None,
         allow_schema_fallback: bool = True,
+        on_text: LiveText | None = None,
         shared_prefix_chars: int = 0,
     ) -> AdvisorGenerationResult:
         del model_routing_mode, thinking_level
@@ -1710,9 +1767,7 @@ class OpenAICompatibleAdvisorGenerator:
             }
             diagnostics.append(call)
             try:
-                response = self.client.post(
-                    f"{self.config.base_url}/chat/completions", headers=headers, json=request_body
-                )
+                response = self._post_completion(on_text, headers, request_body)
                 if not response.is_success:
                     last_error = _compatible_http_error(response, self.config)
                     call["error_code"] = last_error.code
@@ -1918,6 +1973,30 @@ class OpenAICompatibleAdvisorGenerator:
             finally:
                 logger.info("%s generation: %s", self.config.provider, json.dumps(call))
         return _preserve_partial(partial, last_error, diagnostics)
+
+    def _post_completion(
+        self, on_text: LiveText | None, headers: dict[str, str], body: dict[str, Any]
+    ) -> httpx.Response:
+        """Make one call; with on_text, stream it and return the same response payload."""
+        url = f"{self.config.base_url}/chat/completions"
+        if on_text is not None and self.supports_live_text:
+            on_text(None)
+            stream_body = {**body, "stream": True, "stream_options": {"include_usage": True}}
+            with self.client.stream("POST", url, headers=headers, json=stream_body) as response:
+                content_type = (response.headers.get("content-type") or "").lower()
+                if response.is_success and "event-stream" in content_type:
+                    return _read_completion_stream(response, on_text)
+                response.read()
+            if response.is_success or not _should_retry_without_schema(
+                response, provider=self.config.provider
+            ):
+                return response
+            # The call was refused, not billed. Streaming is the reason only if the same
+            # call works without it; the schema or prompt size can be refused as well.
+            plain = self.client.post(url, headers=headers, json=body)
+            self.supports_live_text = not plain.is_success
+            return plain
+        return self.client.post(url, headers=headers, json=body)
 
     def generate_stream(
         self,
@@ -2570,6 +2649,8 @@ class OpenAICompatibleAdvisorGenerator:
 class ChatGPTAdvisorGenerator:
     """Use the desktop OAuth owner for Responses inference and completed output."""
 
+    supports_live_text = True
+
     def __init__(self, *, config: AdvisorProviderConfig, client: httpx.Client | None = None):
         self.config = config
         self._client = client
@@ -2610,6 +2691,7 @@ class ChatGPTAdvisorGenerator:
         response_schema: type[BaseModel] | None = None,
         schema_name: str | None = None,
         allow_schema_fallback: bool = True,
+        on_text: LiveText | None = None,
     ) -> AdvisorGenerationResult:
         del model_routing_mode, thinking_level, temperature, max_output_tokens
         if not self.config.is_configured:
@@ -2636,12 +2718,7 @@ class ChatGPTAdvisorGenerator:
             body["schemaName"] = _structured_schema_name(response_schema, schema_name)
             body["allowSchemaFallback"] = allow_schema_fallback
         try:
-            client = self._get_or_create_client()
-            response = client.post(
-                f"{self.config.base_url}/generate",
-                json=body,
-                headers={"Authorization": f"Bearer {self.config.api_key}"},
-            )
+            response = self._post_generation(on_text, body)
             payload = response.json()
         except (httpx.RequestError, ValueError, OSError) as exc:
             raise AdvisorProviderError(
@@ -2708,6 +2785,36 @@ class ChatGPTAdvisorGenerator:
             schema_fallback_used=payload.get("schemaFallbackUsed") is True,
             completion=completion_data,
         )
+
+    def _post_generation(self, on_text: LiveText | None, body: dict[str, Any]) -> httpx.Response:
+        """Make one call; with on_text, stream it and return the same response payload."""
+        client = self._get_or_create_client()
+        headers = {"Authorization": f"Bearer {self.config.api_key}"}
+        if on_text is not None and self.supports_live_text:
+            on_text(None)
+            event = ""
+            with client.stream(
+                "POST", f"{self.config.base_url}/generate-stream", json=body, headers=headers
+            ) as response:
+                if response.status_code != 404:
+                    if not response.is_success:
+                        response.read()
+                        return response
+                    for line in _iter_sse_lines(response, None):
+                        if line.startswith("event:"):
+                            event = line[6:].strip()
+                        elif line.startswith("data:"):
+                            payload = json.loads(line[5:])
+                            if event == "delta":
+                                on_text(str(payload.get("delta") or ""))
+                            elif event == "done":
+                                return httpx.Response(200, json=payload)
+                            elif event == "error":
+                                status = _token_count(payload.get("status")) or 503
+                                return httpx.Response(status, json=payload)
+                    raise httpx.RemoteProtocolError("Stream ended before it was complete")
+            self.supports_live_text = False
+        return client.post(f"{self.config.base_url}/generate", json=body, headers=headers)
 
     def generate_stream(
         self,
@@ -3183,6 +3290,73 @@ def _delta_content_to_text(content: Any) -> str:
                 parts.append(item["text"])
         return "".join(parts)
     return ""
+
+
+def _read_completion_stream(response: httpx.Response, on_text: LiveText) -> httpx.Response:
+    """Report a streamed completion as it arrives and return it as one ordinary response."""
+    payload: dict[str, Any] = {}
+    pieces: list[str] = []
+    finish: Any = None
+    refusal = ""
+    done = False
+
+    def consume(data: str) -> None:
+        nonlocal finish, refusal, done
+        if data == "[DONE]":
+            done = True
+            return
+        event = json.loads(data)
+        if not isinstance(event, dict):
+            raise ValueError("Invalid stream event")
+        for name in ("model", "usage", "error"):
+            if event.get(name):
+                payload[name] = event[name]
+        choice = (event.get("choices") or [{}])[0]
+        if not isinstance(choice, dict) or not isinstance(choice.get("delta") or {}, dict):
+            raise ValueError("Invalid stream choice")
+        delta = choice.get("delta") or {}
+        finish = choice.get("finish_reason") or finish
+        refusal += str(delta.get("refusal") or "")
+        piece = _delta_content_to_text(delta.get("content"))
+        if piece:
+            pieces.append(piece)
+            if not refusal and finish != "content_filter":
+                on_text(piece)
+
+    data_lines: list[str] = []
+    try:
+        for line in _iter_sse_lines(response, None):
+            if line.startswith("data:"):
+                data_lines.append(line[5:].strip())
+            elif not line and data_lines:
+                consume("\n".join(data_lines))
+                data_lines = []
+                if done or "error" in payload:
+                    break
+        if data_lines:
+            consume("\n".join(data_lines))
+    except httpx.RequestError:
+        if finish is None:
+            raise
+    if "error" in payload:
+        # Without streaming, the server would have answered with this error's status.
+        error = payload["error"]
+        details = error if isinstance(error, dict) else {}
+        code = str(details.get("code") or "")
+        if re.fullmatch(r"[45]\d\d", code):
+            status = int(code)
+        elif code in {"rate_limit_exceeded", "insufficient_quota"}:
+            status = 429
+        else:
+            status = 400 if details.get("type") == "invalid_request_error" else 502
+        return httpx.Response(status, json={"error": error})
+    if finish is None and not done:
+        raise httpx.RemoteProtocolError("Stream ended before the response was complete")
+    # A server may split one escaped emoji over two events. Join its halves again.
+    text = "".join(pieces).encode("utf-16", "surrogatepass").decode("utf-16", "surrogatepass")
+    message = {"content": text, "refusal": refusal or None}
+    payload["choices"] = [{"message": message, "finish_reason": finish}]
+    return httpx.Response(response.status_code, json=payload)
 
 
 def _should_retry_without_schema(response: httpx.Response, *, provider: str) -> bool:

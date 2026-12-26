@@ -37,6 +37,7 @@ from backend.core.advisor_providers import (
     SharedProviderPool,
     normalize_advisor_provider,
 )
+from backend.core.chronicle_draft import open_draft, read_draft
 from backend.core.chronicle_store import ChronicleConflict, cached_chronicle_response, game_date_key
 from backend.core.conversation import MAX_CHAT_MESSAGE_CHARS
 from backend.core.database import PlaythroughNotTrashedError
@@ -2262,8 +2263,12 @@ def create_app() -> FastAPI:
         output_language = normalize_language(language)
         if db.get_playthrough(save_id, language=output_language) is None:
             raise HTTPException(status_code=404, detail={"error": "Playthrough not found"})
+        # Read the draft first, so a chapter saved in between is in one of the two.
+        drafts = read_draft(save_id, output_language)
         cached = db.get_cached_chronicle_for_save(save_id, language=output_language)
-        return _cached_chronicle_response(cached)
+        response = _cached_chronicle_response(cached)
+        saved = {chapter["number"] for chapter in response["chapters"]}
+        return {**response, "drafts": [part for part in drafts if part["number"] not in saved]}
 
     @app.get(
         "/api/playthroughs/{save_id}/chronicle/chapters/{chapter_number}/events",
@@ -2771,12 +2776,16 @@ def create_app() -> FastAPI:
         from backend.core.language import normalize_language
 
         language = normalize_language(body.language)
-        with _chronicle_operation_guard(save_id, language=language):
+        with (
+            _chronicle_operation_guard(save_id, language=language),
+            open_draft(save_id, language) as draft,
+        ):
             from backend.core.chronicle import ChronicleGenerator
 
             shared_gen = _shared_chronicle_provider_generator(request)
             gen_kwargs: dict[str, Any] = {
                 "db": db,
+                "draft": draft,
                 "model_routing_mode": body.model_routing_mode,
             }
             if shared_gen is not None:
