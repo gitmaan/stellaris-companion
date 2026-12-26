@@ -260,7 +260,8 @@ class IdeologyMixin:
         intel_by_id = block(module.get("intel"))
         found = []
         for key, ideology in ideologies.items():
-            intel = _number(block(intel_by_id.get(key)).get("intel"), 0)
+            # Not rounded up: 99.6 does not show yet what full intel shows.
+            intel = _number(block(intel_by_id.get(key)).get("intel"), 4)
             if not intel or intel <= 0:
                 continue
             authority = _id(ideology.get("custodian"))

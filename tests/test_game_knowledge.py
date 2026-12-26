@@ -650,6 +650,17 @@ def test_nomad_identity_brings_reserves_rules_to_generic_questions():
     assert not sections({})
 
 
+@pytest.mark.parametrize("version", ["4.5.3", "4.6.2"])
+@pytest.mark.parametrize("identity", [{"origin": "default"}, {"authority": "democratic"}])
+def test_common_empires_bring_no_unrelated_rules(version, identity):
+    def static(campaign_identity):
+        return split_game_knowledge_prompt(
+            version, purpose="advisor", topics="Hello", campaign_identity=campaign_identity
+        )[0]
+
+    assert static(identity) == static({})
+
+
 _ENVOY_SECTIONS = """### Diplomacy and Subjects
 * **Relations:** An empire can improve relations with another.
 
