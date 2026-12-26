@@ -13,7 +13,6 @@ Before the release:
 
 - [ ] Load a real 4.6 save and check the briefing, Advisor and Chronicle. No 4.6 save
   was available when these rules were written.
-- [ ] Confirm the name a 4.6 save records for the Willpower expansion.
 - [ ] Regenerate `identity_catalog.json` and `technology_catalog.json` from a 4.6.2
   install. Until then, new civics, origins and technologies can appear by their save IDs
   where the player's own game files are not available.

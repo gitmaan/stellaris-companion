@@ -185,6 +185,10 @@ and leviathan rewards and the galaxy-wide species summary are left out. Empires 
 your border are included before first contact, since you can see their borders on
 the map, but under a placeholder instead of their name.
 
+For ordinary empires you have met, the briefing adds the size of their fleet, their
+rivals and who likes or dislikes whom, each only at the intel level where the game
+shows it to you.
+
 Some galaxy-wide context is kept, such as the state of an endgame crisis, so the AI
 can occasionally mention something before you would notice it in the game. The
 filtering covers what the AI receives; it cannot stop a model from guessing.

@@ -171,7 +171,8 @@ def _resolve_name_block(
                 continue
             value = var.get("value")
             for extracted in _extract_concrete_values(value):
-                if extracted and not extracted.startswith("%"):
+                # Without the game's text an Ideology's ending ("ideo_suffix_6") says nothing.
+                if extracted and not extracted.startswith(("%", "ideo_suffix_")):
                     parts.append(resolve_name(extracted, default="", context="generic").display)
 
     parts = [p for p in (p.strip() for p in parts) if p]
