@@ -2011,8 +2011,10 @@ class OpenAICompatibleAdvisorGenerator:
                 response, accepted = self._stream_completion(
                     on_text, url, stream_headers, stream_body
                 )
-            if accepted or not _should_retry_without_schema(
-                response, provider=self.config.provider
+            # 406 and 501 are how some servers refuse streaming itself.
+            if accepted or not (
+                response.status_code in (406, 501)
+                or _should_retry_without_schema(response, provider=self.config.provider)
             ):
                 return response
             # The call was refused, not billed. Streaming is the reason only if the same

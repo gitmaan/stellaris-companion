@@ -123,6 +123,20 @@ def test_a_situation_on_a_colony_names_it(extractor, target):
         assert "target" not in extractor({"1": entry}, **carried).get_active_situations()[0]
 
 
+def test_an_arkship_is_not_mistaken_for_a_planet_with_the_same_id(extractor):
+    carried = {
+        "colonies": {"7": {"carrier": {"type": "ship", "reference": "42"}, "owner": "0"}},
+        "ships": {"42": {"name": {"key": "Arkship Alpha", "literal": "yes"}}},
+    }
+    for target, name in (
+        ({"type": "colony", "id": "7"}, "Arkship Alpha"),
+        ({"type": "planet", "id": "42"}, None),
+    ):
+        entry = situation("situation_planetary_revolt", target=target)
+        found = extractor({"1": entry}, **carried).get_active_situations()[0]
+        assert found.get("target") == name
+
+
 @pytest.mark.parametrize("section", [None, {}, {"situations": "none"}, {"situations": {}}])
 def test_a_save_without_situations_has_none(extractor, section):
     assert extractor({}, situations=section).get_active_situations() == []

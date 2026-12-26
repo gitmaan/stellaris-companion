@@ -85,6 +85,8 @@ class SituationsMixin:
         if kind not in ("colony", "planet"):
             return None
         for ref in self._get_player_colony_resolution().refs:
+            if kind == "planet" and ref.carrier_type == "ship":
+                continue  # An Arkship's ID can equal the ID of an unrelated planet.
             if target_id == (ref.colony_id if kind == "colony" else ref.carrier_id):
                 name = ref.carrier.get("name") or ref.colony.get("name")
                 return self.resolve_name(name, default="", context="planet").display or None

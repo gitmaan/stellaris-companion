@@ -73,6 +73,13 @@ def test_prompts_translate_the_question(question):
         "Das ist der Grund, warum ich frage.",
         "Merci, c'était très utile !",
         "Tu as un conseil ?",
+        "What's going on?",
+        "How’s it going?",
+        "It's 2250, what now?",
+        "I'd like advice",
+        "Don't worry!",
+        "Good morning!",
+        "Is this good?",
         "¿Tienes algún consejo?",
         "Muito obrigado pela ajuda!",
         "どうもありがとう！",
@@ -98,6 +105,8 @@ def test_english_names_survive_in_other_languages():
     ("question", "expected"),
     [
         ("Wie krieg ich mehr Pops?", "pop"),
+        ("Ich krieg keine Energie", "energy"),
+        ("Ich kriege keine Energie", "energy"),
         ("poblacion", "poblacion population"),
         ("Meine Flottenstärke", "military power"),
         ("POPの幸福度", "pop happiness"),
@@ -184,3 +193,31 @@ def test_short_english_phrases_gain_no_other_meaning(phrase):
 )
 def test_words_with_easily_confused_meanings(question, expected):
     assert to_english_game_terms(question) == expected
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Soll ich Krieg führen?",
+        "Kann ich Krieg erklären?",
+        "Muss ich krieg anfangen?",
+        "Wie gewinne ich Kriege?",
+        "Tô em guerra",
+        "Se for para a guerra",
+    ],
+)
+def test_questions_about_war_are_not_mistaken_for_everyday_words(question):
+    assert "war" in to_english_game_terms(question).split()
+
+
+@pytest.mark.parametrize(
+    ("question", "expected"),
+    [
+        ("Quando for construir naves?", "ship"),
+        ("Tô sem energia", "energy"),
+        ("Tô perdendo ligas", "alloy"),
+        ("Or, j'ai besoin d'énergie", "energy"),
+    ],
+)
+def test_words_that_only_look_english_do_not_stop_the_translation(question, expected):
+    assert expected in to_english_game_terms(question).split()
