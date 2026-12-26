@@ -37,6 +37,7 @@ from backend.core.advisor_providers import (
     SharedProviderPool,
     normalize_advisor_provider,
 )
+from backend.core.chronicle_draft import open_draft, read_draft
 from backend.core.chronicle_store import ChronicleConflict, cached_chronicle_response, game_date_key
 from backend.core.conversation import MAX_CHAT_MESSAGE_CHARS
 from backend.core.database import PlaythroughNotTrashedError
@@ -464,6 +465,13 @@ def _provider_health_fields(companion: Any | None) -> dict[str, Any]:
     return fields
 
 
+class AdvisorModelRequest(BaseModel):
+    """Request body for POST /api/advisor-model."""
+
+    model: str
+    model_routing_mode: str
+
+
 def _companion_ui_telemetry(companion: Any | None) -> dict[str, Any]:
     if companion is None:
         return {}
@@ -633,6 +641,23 @@ def create_app() -> FastAPI:
         if instance_nonce:
             result["instance_nonce"] = instance_nonce
         return result
+
+    @app.post("/api/advisor-model", dependencies=[Depends(verify_token)])
+    def apply_advisor_model(request: Request, body: AdvisorModelRequest) -> dict[str, Any]:
+        """Switch the model of the current provider without re-reading the save."""
+        companion = getattr(request.app.state, "companion", None)
+        ingestion = getattr(request.app.state, "ingestion", None)
+        if companion is None or ingestion is None:
+            raise HTTPException(status_code=503, detail={"error": "Backend is not ready"})
+        # A restart also looks for a save again, which helps when none could be read.
+        if ingestion.get_status().get("stage") in ("idle", "error"):
+            raise HTTPException(status_code=409, detail={"error": "No save is loaded"})
+        companion.apply_model_settings(model=body.model, model_routing_mode=body.model_routing_mode)
+        # Chronicle requests read these, and its pool caches a model catalog.
+        os.environ["STELLARIS_ADVISOR_MODEL"] = body.model
+        os.environ["STELLARIS_MODEL_ROUTING_MODE"] = body.model_routing_mode
+        request.app.state.chronicle_provider_pool = SharedProviderPool()
+        return {"ok": True}
 
     @app.get("/api/ingestion-status", dependencies=[Depends(verify_token)])
     def ingestion_status(request: Request) -> dict[str, Any]:
@@ -2238,8 +2263,16 @@ def create_app() -> FastAPI:
         output_language = normalize_language(language)
         if db.get_playthrough(save_id, language=output_language) is None:
             raise HTTPException(status_code=404, detail={"error": "Playthrough not found"})
+        # Read the draft first, so a chapter saved in between is in one of the two.
+        drafts = read_draft(save_id, output_language)
         cached = db.get_cached_chronicle_for_save(save_id, language=output_language)
-        return _cached_chronicle_response(cached)
+        response = _cached_chronicle_response(cached)
+        saved = {chapter["number"] for chapter in response["chapters"]}
+        # A chapter being rewritten is saved already; its old text stays until the end.
+        return {
+            **response,
+            "drafts": [p for p in drafts if p["rewrite"] or p["number"] not in saved],
+        }
 
     @app.get(
         "/api/playthroughs/{save_id}/chronicle/chapters/{chapter_number}/events",
@@ -2747,12 +2780,16 @@ def create_app() -> FastAPI:
         from backend.core.language import normalize_language
 
         language = normalize_language(body.language)
-        with _chronicle_operation_guard(save_id, language=language):
+        with (
+            _chronicle_operation_guard(save_id, language=language),
+            open_draft(save_id, language) as draft,
+        ):
             from backend.core.chronicle import ChronicleGenerator
 
             shared_gen = _shared_chronicle_provider_generator(request)
             gen_kwargs: dict[str, Any] = {
                 "db": db,
+                "draft": draft,
                 "model_routing_mode": body.model_routing_mode,
             }
             if shared_gen is not None:
@@ -2815,12 +2852,16 @@ def create_app() -> FastAPI:
         from backend.core.language import normalize_language
 
         language = normalize_language(body.language)
-        with _chronicle_operation_guard(save_id, language=language):
+        with (
+            _chronicle_operation_guard(save_id, language=language),
+            open_draft(save_id, language) as draft,
+        ):
             from backend.core.chronicle import ChronicleGenerator
 
             shared_gen = _shared_chronicle_provider_generator(request)
             gen_kwargs: dict[str, Any] = {
                 "db": db,
+                "draft": draft,
                 "model_routing_mode": body.model_routing_mode,
             }
             if shared_gen is not None:

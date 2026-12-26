@@ -3,6 +3,7 @@ import { useReducedMotion } from 'framer-motion'
 import Modal from '../components/Modal'
 import { useMediaQuery } from '../hooks/useMediaQuery'
 import { useReadingAnchor } from '../hooks/useReadingAnchor'
+import { useChronicleDrafts } from '../hooks/useChronicleDrafts'
 import { useTranslation } from 'react-i18next'
 import StoryContinuityPanel from '../components/StoryContinuityPanel'
 import type { TFunction } from 'i18next'
@@ -311,6 +312,19 @@ function ChroniclePage({
   const hiddenChapterFinalizeInFlightRef = useRef(false)
   const lastHiddenChapterFinalizeAtRef = useRef(0)
   const visibleCatchupInFlightRef = useRef(false)
+  // Opening or returning to the reader refreshes in full. Saves that arrive while
+  // it then stays open are passive, and the backend spaces out their era rewrites.
+  const readerCaughtUpRef = useRef(false)
+  const eraRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const backendConnectedRef = useRef(true)
+  const clearEraRefreshTimer = () => {
+    if (eraRefreshTimerRef.current) clearTimeout(eraRefreshTimerRef.current)
+    eraRefreshTimerRef.current = null
+  }
+  const scheduleEraRefresh = (delayMs: number) => {
+    clearEraRefreshTimer()
+    eraRefreshTimerRef.current = setTimeout(() => refreshWaitingEraRef.current(), delayMs)
+  }
 
   // A locale or automatically selected campaign can change without the picker.
   // Invalidate responses from the previous reader scope just as picker changes do.
@@ -335,6 +349,32 @@ function ChroniclePage({
     setRegeneratingChapter(null)
     regeneratingChapterRef.current = null
   }, [readerScope])
+
+  // Show unfinished text only where the reader would otherwise wait at an open end.
+  // A story that already has its current era stays as it is until the new one is ready.
+  const drafts = useChronicleDrafts({
+    scope: readerScope,
+    saveId: selectedSaveId,
+    writing: regeneratingChapter !== null
+      || (loading && (!chronicle || (chronicle.chapters.length > 0 && !chronicle.current_era))),
+    isVisible: () => isActive && isDocumentVisible(),
+    read: backend.cachedChronicle,
+    onRead: archive => {
+      // Chapters are saved one by one, so a finished draft moves into the story here.
+      // A rewritten chapter replaces the old one only when the whole request succeeds.
+      if (!chronicleInFlightRef.current || !archive.cached || !archive.chapters.length) return
+      setChronicle(previous => (previous?.chronicle_revision === archive.chronicle_revision ? previous : archive))
+      if (!didInitChapterSelectionRef.current) {
+        didInitChapterSelectionRef.current = true
+        setSelectedChapter(previous => previous ?? 1)
+      }
+    },
+  })
+
+  useEffect(() => {
+    readerCaughtUpRef.current = false
+    return clearEraRefreshTimer
+  }, [isActive, readerScope])
 
   // Load save-scoped campaign summaries. This is metadata-only and never generates
   // or rewrites Chronicle content.
@@ -426,6 +466,7 @@ function ChroniclePage({
     }
 
     if (!chapterOnly) lastChronicleLoadStartedAtRef.current = Date.now()
+    clearEraRefreshTimer()
     chronicleInFlightRef.current = true
     const token = ++chronicleRequestTokenRef.current
 
@@ -466,11 +507,12 @@ function ChroniclePage({
 
       if (autoRefreshPaused || (!forceRefresh && refreshMode === 'manual')) return
 
+      const passive = refreshMode === 'balanced' && !forceRefresh && !chapterOnly && readerCaughtUpRef.current
       const chronicleResult = await backend.chronicle(
         session.id,
         forceRefresh,
         chapterOnly,
-        refreshMode,
+        passive ? 'passive' : refreshMode,
         modelRoutingMode,
       )
 
@@ -496,8 +538,16 @@ function ChroniclePage({
           }))
           setErrorNeedsSettings(isProviderError(chronicleResult.errorCode))
           setUsageLimited(chronicleResult.errorCode === 'CHATGPT_LIMIT')
+          // Chapters finished before the failure are saved under a new revision.
+          const kept = (await backend.cachedChronicle(selectedSaveId)).data
+          if (!isMountedRef.current || token !== chronicleRequestTokenRef.current) return
+          if (kept?.cached && kept.chapters.length > 0) setChronicle(kept)
         }
       } else if (chronicleResult.data) {
+        if (!passive && !chapterOnly) readerCaughtUpRef.current = true
+        const waitMs = chronicleResult.data.era_refresh_after_ms
+        // The player may have come back to the reader while this request was running.
+        if (waitMs) scheduleEraRefresh(readerCaughtUpRef.current ? waitMs : 0)
         setChronicle(chronicleResult.data)
         if (chronicleResult.data.chapters.length === 0) {
           didInitChapterSelectionRef.current = false
@@ -552,6 +602,21 @@ function ChroniclePage({
     t,
   ])
 
+  // Catch up once after the wait, even when no further autosave arrives. A hidden
+  // or inactive reader needs nothing here, because returning to it refreshes in full.
+  const refreshWaitingEra = () => {
+    eraRefreshTimerRef.current = null
+    if (!isMountedRef.current || !isActive || !isDocumentVisible()) return
+    if (latestCommittedSaveIdRef.current && latestCommittedSaveIdRef.current !== selectedSaveId) return
+    if (!navigator.onLine || !backendConnectedRef.current || regeneratingChapterRef.current !== null) {
+      scheduleEraRefresh(60_000)
+      return
+    }
+    void loadChronicle(false, false)
+  }
+  const refreshWaitingEraRef = useRef(refreshWaitingEra)
+  refreshWaitingEraRef.current = refreshWaitingEra
+
   const finalizePendingChaptersHidden = useCallback(async () => {
     if (isDocumentVisible()) return
     if (chronicleConfigured === false) return
@@ -596,7 +661,7 @@ function ChroniclePage({
     if (!isMountedRef.current) return
 
     const catchupStartedAt = Date.now()
-    if (catchupStartedAt - lastChronicleLoadStartedAtRef.current < 2000) return
+    if (!eraRefreshTimerRef.current && catchupStartedAt - lastChronicleLoadStartedAtRef.current < 2000) return
     const requestTokenAtStart = chronicleRequestTokenRef.current
     visibleCatchupInFlightRef.current = true
 
@@ -659,6 +724,7 @@ function ChroniclePage({
 
     const cleanup = window.electronAPI.onBackendStatus((status) => {
       if (!isMountedRef.current) return
+      backendConnectedRef.current = Boolean(status?.connected)
       if (!status?.connected) return
       if (status.save_loaded && status.save_id && status.game_date) {
         const saveId = status.save_id, date = status.game_date
@@ -825,6 +891,7 @@ function ChroniclePage({
   // can advance and external Chronicle edits saved through MCP are picked up.
   useEffect(() => {
     const handleVisible = () => {
+      readerCaughtUpRef.current = false
       const hadPendingRefresh = pendingVisibleChronicleRefreshRef.current
       processPendingVisibleChronicleRefresh()
       if (hadPendingRefresh) return
@@ -888,6 +955,11 @@ function ChroniclePage({
 
   const restoredReadingKeyRef = useRef<string | null>(null)
   useEffect(() => { restoredReadingKeyRef.current = null }, [selectedSaveId, i18n.language])
+  const readingDraft = drafts.length > 0
+  useEffect(() => {
+    // The reader is already in the text. Saving it must not jump to an older position.
+    if (readingDraft && selectedSaveId) restoredReadingKeyRef.current = `chronicle-reading:${readerScope}`
+  }, [readerScope, readingDraft, selectedSaveId])
   useEffect(() => {
     if (!isActive || !chronicle || !selectedSaveId) return
     const container = scrollContainerRef.current
@@ -1015,10 +1087,13 @@ function ChroniclePage({
     const el = document.getElementById(targetId)
     if (el) {
       isScrollingToRef.current = true
-      el.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' })
-      // Re-enable scroll spy after the smooth scroll completes
+      // Animating past whole chapters only delays reading the chosen one.
+      const far = Math.abs(el.getBoundingClientRect().top) > 2 * window.innerHeight
+      el.scrollIntoView({ behavior: reduceMotion || far ? 'auto' : 'smooth', block: 'start' })
+      // Re-enable scroll spy after the scroll completes. An instant one still reports its
+      // scroll event in the next frame, which would select the chapter above a short last one.
       clearTimeout(scrollSpyTimer.current)
-      scrollSpyTimer.current = setTimeout(() => { isScrollingToRef.current = false }, reduceMotion ? 0 : 800)
+      scrollSpyTimer.current = setTimeout(() => { isScrollingToRef.current = false }, reduceMotion ? 0 : far ? 100 : 800)
     }
   }, [regeneratingChapter, reduceMotion])
 
@@ -1388,31 +1463,32 @@ function ChroniclePage({
                 <div className="w-10 h-10 border-2 border-accent-cyan border-t-transparent rounded-full animate-spin-loader shadow-glow-sm" />
                 <p className="text-sm uppercase tracking-wider">{t('chronicle.page.loadingArchives')}</p>
               </div>
-            ) : loading && !chronicle ? (
+            ) : loading && !chronicle && !drafts.length ? (
               <div className="flex flex-col items-center justify-center h-[300px] text-text-secondary gap-4">
                 <div className="w-10 h-10 border-2 border-accent-cyan border-t-transparent rounded-full animate-spin-loader shadow-glow-sm" />
                 <p className="text-sm uppercase tracking-wider">{t('chronicle.page.retrieving')}</p>
               </div>
-            ) : chronicle ? (
+            ) : chronicle || drafts.length ? (
               <ChronicleContent
                 saveId={selectedSaveId}
-                revision={chronicle.chronicle_revision}
-                coverageDate={chronicle.coverage_date}
+                revision={chronicle?.chronicle_revision}
+                coverageDate={chronicle?.coverage_date}
                 mutationBusy={mutationBusy || loading}
                 onEdit={(number, revision, title, narrative) => changeChapter(number, revision, { title, narrative })}
                 onUndo={(number, revision) => void changeChapter(number, revision)}
                 onLoadChapterEvents={handleLoadChapterEvents}
-                onRefreshEra={selectedPlaythrough?.is_current && chronicleConfigured && !chronicle.story_reset_required
+                onRefreshEra={selectedPlaythrough?.is_current && chronicleConfigured && !chronicle?.story_reset_required
                   ? handleRefresh : undefined}
-                onAskEvent={selectedPlaythrough?.is_current && onPrepareEvent ? event => onPrepareEvent({
+                onAskEvent={selectedPlaythrough?.is_current && onPrepareEvent ? (event, line) => onPrepareEvent({
                   empire: empireName,
                   event: { ...event, language: chronicleLanguage },
-                  text: t('chronicle.content.eventPrompt', { date: event.game_date, event: event.summary }),
+                  text: t('chronicle.content.eventPrompt', { date: event.game_date, event: line }),
                 }) : undefined}
                 empireName={empireName}
-                chapters={chronicle.chapters}
-                currentEra={chronicle.current_era}
-                legacyChronicle={chronicle.chronicle}
+                chapters={chronicle?.chapters ?? []}
+                currentEra={chronicle?.current_era ?? null}
+                drafts={drafts}
+                legacyChronicle={chronicle?.chronicle}
                 onRegenerate={handleRegenerateChapter}
                 confirmingRegen={confirmRegen}
                 onCancelRegen={handleCancelRegen}

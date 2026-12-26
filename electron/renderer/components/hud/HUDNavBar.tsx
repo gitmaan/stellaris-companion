@@ -17,10 +17,10 @@ interface HUDNavBarProps {
 export const HUDNavBar: React.FC<HUDNavBarProps> = ({ tabs, activeTab, onTabChange, badges }) => {
   return (
     <nav className="hud-nav flex justify-center items-center py-1 px-4 relative z-50">
-      {/* Decorative center line */}
-      <div className="absolute top-1/2 left-0 right-0 h-px bg-gradient-to-r from-transparent via-white/10 to-transparent -z-10" />
+      {/* Decorative center line, hidden behind the 42rem track so it doesn't cross the labels */}
+      <div className="absolute top-1/2 left-0 right-0 h-px bg-gradient-to-r from-transparent via-white/10 to-transparent [mask-image:linear-gradient(to_right,black_calc(50%-21rem),transparent_0_calc(50%+21rem),black_0)] -z-10" />
 
-      <div className="hud-nav-track grid grid-cols-3 gap-1 p-2 w-full max-w-2xl bg-black/40 backdrop-blur-md rounded-full border border-white/5 shadow-glass">
+      <div className="hud-nav-track grid grid-cols-3 gap-1 p-2 w-full max-w-2xl bg-black/40 rounded-full border border-white/5 shadow-glass">
         {tabs.map((tab) => {
           const badgeCount = badges?.[tab.id] ?? 0;
           return (

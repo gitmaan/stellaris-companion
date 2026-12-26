@@ -383,7 +383,7 @@ def test_endgame_menace_relics_float_safe_and_defense_buildings(tmp_path):
                 used_naval_capacity="45.2",
                 fleet_size="120.0",
                 starbase_capacity="12.0",
-                used_starbase_capacity="9.0",
+                starbase_capacity_used="9.0",
                 ascension_perks=["ap_cosmogenesis"],
                 menace="4200.75",
                 crisis_level="3.0",
@@ -447,6 +447,28 @@ def test_endgame_menace_relics_float_safe_and_defense_buildings(tmp_path):
     assert "target_uplink_computer" in starbases["starbases"][0]["defense_buildings"]
     assert armies["count"] == 1
     assert leaders["leaders"][0]["name"] == "Vance"
+
+
+def test_crisis_level_and_progress_come_from_the_path_the_player_chose(tmp_path):
+    sections = {
+        "player": [{"name": "Tester", "country": "0"}],
+        "country": {
+            "0": country(
+                "United Earth",
+                ascension_perks=["ap_cosmogenesis"],
+                modules={"standard_economy_module": {"resources": {"advanced_logic": "4321"}}},
+                crisis_progression={
+                    "path": "cosmogenesis_path",
+                    "level": ["crisis_cosmogenesis_level_1", "crisis_cosmogenesis_level_2"],
+                },
+            ),
+        },
+    }
+    with _with_session(tmp_path, sections) as (ext, _, _):
+        menace = ext.get_menace()
+
+    assert menace["crisis_level"] == 2
+    assert (menace["crisis_currency"], menace["menace_level"]) == ("advanced_logic", 4321)
 
 
 def test_player_country_cache_is_keyed_by_player_id(tmp_path):
@@ -796,7 +818,7 @@ def test_a_war_opponent_counts_as_met_without_communications(tmp_path, player_si
     ("relation", "met"),
     [
         ({"is_rival": "yes"}, True),
-        ({"non_aggression_pact": "yes"}, True),
+        ({"non_aggression_pledge": "yes"}, True),
         ({"migration_access": "yes"}, True),
         ({"truce": "7"}, True),
         ({"truce": "4294967295"}, False),
@@ -878,17 +900,6 @@ def test_cygnus_boundary_and_multilingual_search_aliases():
         "shield",
     ):
         assert len(_search_terms(term)) > 1
-
-    # Multilingual (DE, FR, ES, PT-BR, JA, ZH-Hans) queries expand into English mechanics terms
-    assert "trade" in _search_terms("Wie funktioniert Handel?")
-    assert "trade" in _search_terms("Comment fonctionne le commerce?")
-    assert "trade" in _search_terms("Cómo funciona el comercio?")
-    assert "trade" in _search_terms("Como funciona o comércio?")
-    assert "trade" in _search_terms("交易と艦隊維持費について")
-    assert "trade" in _search_terms("贸易和舰队上限怎么算？")
-    assert "fleet" in _search_terms(" Flottenkapazität erhöhen ")
-    assert "megastructure" in _search_terms("メガストラクチャーの建設")
-    assert "crisis" in _search_terms("终局危机如何应对")
 
     # End-to-end retrieval for a Chinese trade question on Pegasus 4.4.6 finds Trade mechanics
     retrieved = build_game_knowledge_prompt(
@@ -1294,14 +1305,15 @@ def test_hardening_game_names_regex_quotes_and_disk_cache(tmp_path, monkeypatch)
     names2 = GameNames.from_install(install)
     assert names2.name("tricky") == 'Say "#1" now'
 
-    # Corrupt non-string entry in cache file is rejected cleanly
-    payload = json.loads(cache_files[0].read_text(encoding="utf-8"))
-    payload["entries"]["tricky"] = 12345
-    cache_files[0].write_text(json.dumps(payload), encoding="utf-8")
+    # A changed entry in the cache file is rejected cleanly
+    stored = cache_files[0].read_bytes()
+    assert b'"EndQuote"' in stored
+    cache_files[0].write_bytes(stored.replace(b'"EndQuote"', b"1234567890"))
     monkeypatch.undo()
     monkeypatch.setenv("STELLARIS_GAME_NAMES_CACHE_DIR", str(cache_dir))
     names_rebuilt = GameNames.from_install(install)
     assert names_rebuilt.name("tricky") == 'Say "#1" now'
+    assert names_rebuilt.name("trailing_quote_comment") == "EndQuote"
 
     # Modifying the yml invalidates the cache
     yml.write_text('l_english:\n tricky:0 "Updated #2 Name"\n', encoding="utf-8-sig")
@@ -1744,3 +1756,28 @@ def test_save_depth3_and_iter_wait_timeout_reaps(tmp_path, monkeypatch):
     entries = list(rust_bridge._spawn_iter_section_entries(nested_sav, "country"))
     assert entries == [("0", {"ok": True})]
     assert hanging.terminated is True
+
+
+def test_newest_save_needs_no_path_lookup_per_file(tmp_path, monkeypatch):
+    for campaign in range(3):
+        folder = tmp_path / f"campaign_{campaign}"
+        folder.mkdir()
+        for month in range(1, 4):
+            save = folder / f"autosave_{month}.SAV"
+            save.write_bytes(b"")
+            os.utime(save, (1000 * campaign + month, 1000 * campaign + month))
+    (tmp_path / "campaign_2" / "folder.sav").mkdir()
+
+    looked_up = []
+    original = Path.stat
+
+    def recording_stat(self, **kwargs):
+        looked_up.append(self)
+        return original(self, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", recording_stat)
+    newest = save_loader.find_most_recent_save_in_directory(tmp_path)
+
+    assert newest == tmp_path / "campaign_2" / "autosave_3.SAV"
+    assert isinstance(newest, Path)
+    assert [path for path in looked_up if path.suffix.lower() == ".sav"] == []

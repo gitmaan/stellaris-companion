@@ -313,11 +313,25 @@ export interface CampaignTimelinePoint {
   trade_net: number | null
 }
 
+/** A word the catalogs may translate, with the name to show when they do not. */
+export interface EventTerm {
+  term: string
+  id: string
+  name: string
+}
+
+/** An event line as a message in the `events` catalog; null when only its summary is known. */
+export interface EventDisplay {
+  key: string
+  params: Record<string, string | number | EventTerm>
+}
+
 export interface CampaignMilestone {
   id: number
   game_date: string
   event_type: string
   summary: string
+  display?: EventDisplay | null
 }
 
 export interface CampaignTimelineResponse {
@@ -376,6 +390,7 @@ export interface ChapterSourceEvent {
   game_date: string | null
   event_type: string | null
   summary: string
+  display?: EventDisplay | null
 }
 
 export interface ChapterSourceEventsResponse {
@@ -439,6 +454,18 @@ export interface CurrentEra {
   model?: string | null
 }
 
+/** A chapter, or the current era when it has no number, that is still being written. */
+export interface ChronicleDraft {
+  number: number | null
+  /** New text for a chapter that is already saved. */
+  rewrite?: boolean
+  start_date: string | null
+  end_date: string | null
+  title: string
+  epigraph: string
+  sections: NarrativeSection[]
+}
+
 export interface ChronicleResponse {
   story_reset_required?: boolean
   chronicle_revision?: string
@@ -447,6 +474,9 @@ export interface ChronicleResponse {
   chapters: ChronicleChapter[]
   current_era: CurrentEra | null
   pending_chapters: number
+  drafts?: ChronicleDraft[]
+  /** New events are waiting: a passive refresh rewrites the current era after this delay. */
+  era_refresh_after_ms?: number
   message: string | null
   // Backward compatible
   chronicle: string
@@ -914,7 +944,7 @@ export function useBackend() {
     sessionId: string,
     forceRefresh?: boolean,
     chapterOnly?: boolean,
-    refreshMode?: ChronicleRefreshMode,
+    refreshMode?: ChronicleRefreshMode | 'passive',
     modelRoutingMode?: ModelRoutingMode,
   ): Promise<UseBackendResult<ChronicleResponse>> => {
     return callApi<ChronicleResponse>(() =>

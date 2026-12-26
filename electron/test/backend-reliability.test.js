@@ -7,6 +7,8 @@ const {
   createBackendReadyWatcher,
   createCrashRecoveryScheduler,
   createRestartSerializer,
+  createSettingsApplier,
+  differsOnlyInModel,
   parseBackendReadyLine,
   terminateChildProcess,
   validateBackendHealthResponse,
@@ -117,6 +119,46 @@ test('healthcheck polls faster while a save is loading, then slows down again', 
   manager.stop()
 })
 
+test('healthcheck checks at once when a save is detected, also when a check is already running', async () => {
+  const finish = []
+  const manager = createHealthCheckManager({
+    checkBackendHealth: () => new Promise((resolve) => { finish.push(() => resolve({ status: 'ok' })) }),
+    getMainWindow: () => null,
+    getBackendConfigured: () => true,
+    onStatusPayload: () => {},
+    updateTrayMenu: () => {},
+    intervalMs: 60_000,
+    failThreshold: 2,
+  })
+  const settle = () => new Promise((r) => setTimeout(r, 20))
+
+  manager.checkNow()
+  assert.equal(finish.length, 0)
+
+  manager.start()
+  assert.equal(finish.length, 1)
+  // The running check may have read the state from before the save.
+  manager.checkNow()
+  manager.checkNow()
+  assert.equal(finish.length, 1)
+  finish[0]()
+  await settle()
+  assert.equal(finish.length, 2)
+  finish[1]()
+  await settle()
+  assert.equal(finish.length, 2)
+
+  manager.checkNow()
+  assert.equal(finish.length, 3)
+  finish[2]()
+  await settle()
+  assert.equal(finish.length, 3)
+
+  manager.stop()
+  manager.checkNow()
+  assert.equal(finish.length, 3)
+})
+
 test('healthcheck drops a check that finishes after stop and resumes when quitting is called off', async () => {
   const statuses = []
   let finishCheck
@@ -209,6 +251,57 @@ test('restart serializer enforces latest-settings-wins and aborts when quitting'
   quitting = true
   await pQuit
   assert.equal(events.some((e) => e.startsWith('start:')), false)
+})
+
+test('only a changed model or routing mode leaves the rest of the backend environment equal', () => {
+  const running = {
+    STELLARIS_ADVISOR_PROVIDER: 'custom', STELLARIS_ADVISOR_MODEL: 'old', STELLARIS_ADVISOR_API_KEY: 'key',
+    STELLARIS_MODEL_ROUTING_MODE: 'quality_first', STELLARIS_BACKEND_INSTANCE_NONCE: 'nonce', STELLARIS_LAST_SAVE_PATH: 'a.sav',
+  }
+  const { STELLARIS_ADVISOR_MODEL: _model, STELLARIS_BACKEND_INSTANCE_NONCE: _nonce, ...next } = running
+  assert.equal(differsOnlyInModel(running, { ...next, STELLARIS_MODEL_ROUTING_MODE: 'conserve', STELLARIS_LAST_SAVE_PATH: 'b.sav' }), true)
+  assert.equal(differsOnlyInModel(running, { ...next, STELLARIS_ADVISOR_API_KEY: 'other' }), false)
+  assert.equal(differsOnlyInModel(running, { ...next, STELLARIS_SAVE_DIR: '/saves' }), false)
+  const { STELLARIS_ADVISOR_API_KEY: _key, ...withoutKey } = next
+  assert.equal(differsOnlyInModel(running, withoutKey), false)
+})
+
+test('settings applier runs one save at a time and restarts only for the latest one', async () => {
+  const applying = []
+  const restarts = []
+  const apply = createSettingsApplier({
+    applyInPlace: settings => new Promise((resolve, reject) => { applying.push({ settings, resolve, reject }) }),
+    restart: settings => restarts.push(settings),
+  })
+  const settle = () => new Promise(resolve => setImmediate(resolve))
+
+  apply('v1')
+  apply('v2')
+  const last = apply('v3')
+  await settle()
+  assert.deepEqual(applying.map(call => call.settings), ['v3'])
+  applying[0].resolve(true)
+  await last
+  assert.deepEqual(restarts, [])
+
+  // A failure is left to the newer save that is already waiting.
+  apply('v4')
+  await settle()
+  const newer = apply('v5')
+  applying[1].reject(new Error('timed out'))
+  await settle()
+  assert.equal(applying[2].settings, 'v5')
+  applying[2].resolve(false)
+  await newer
+  assert.deepEqual(restarts, ['v5'])
+
+  // A forced restart does not wait, and the save it replaced cannot restart again.
+  const replaced = apply('v6')
+  await settle()
+  await apply('v7', { forceRestart: true })
+  applying[3].reject(new Error('stopped'))
+  await replaced
+  assert.deepEqual(restarts, ['v5', 'v7'])
 })
 
 test('terminateChildProcess escalates from SIGTERM to SIGKILL on Unix when child hangs', async () => {

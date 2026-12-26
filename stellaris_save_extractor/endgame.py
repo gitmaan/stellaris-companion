@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import re
 
 # Rust bridge for Clausewitz parsing (required for session mode)
 from stellaris_companion.rust_bridge import ParserError, _get_active_session
@@ -14,6 +15,7 @@ from .game_vocabulary import (
     KHAN_RISEN_FLAG,
     LGATE_OPENED_FLAG,
     MARAUDER_COUNTRY_TYPES,
+    MID_GAME_CRISES,
 )
 from .save_values import block, is_yes, one, repeated, text
 
@@ -26,17 +28,26 @@ _PLAYER_CRISIS_PERKS = {
     "ap_galactic_hyperthermia": "galactic_hyperthermia",
 }
 
+# What each path collects to unlock its levels (`crisis_currency` in common/crisis_paths).
+_CRISIS_CURRENCIES = {
+    "galactic_nemesis": "menace",
+    "cosmogenesis": "advanced_logic",
+    "behemoth_fury": "feral_insight",
+    "galactic_hyperthermia": "entropy_crystals",
+}
+_CRISIS_LEVEL = re.compile(r"_level_(\d+)$")
+
 
 class EndgameMixin:
     """Extractors for endgame content: Crisis, L-Gates, Become the Crisis."""
 
     def get_crisis_status(self) -> dict:
-        """Get the end-game crisis in progress, and the crises already beaten.
+        """Get the mid-game or end-game crisis in progress, and the crises already beaten.
 
         Returns:
             Dict with:
               - crisis_active: Whether a crisis is in progress
-              - crisis_type: The crisis (prethoryn, contingency, unbidden, cetana, ...)
+              - crisis_type: The crisis (prethoryn, contingency, gray_tempest, ...)
               - crisis_types_detected: Every crisis in progress
               - crisis_countries: Crisis faction country IDs
               - crises_defeated: Crises the galaxy has already beaten
@@ -52,6 +63,7 @@ class EndgameMixin:
         flags = self._get_global_flags()
         crisis_countries = []
         active = set()
+        with_fleets = set()
         for country_id, country_data in self._get_countries_cached().items():
             crisis_name = CRISIS_COUNTRY_TYPES.get(
                 text(country_data.get("country_type")) or text(country_data.get("type"))
@@ -59,14 +71,21 @@ class EndgameMixin:
             if crisis_name:
                 crisis_countries.append({"country_id": int(country_id), "type": crisis_name})
                 active.add(crisis_name)
+                fleets = block(country_data.get("fleets_manager")).get("owned_fleets")
+                if repeated(fleets):
+                    with_fleets.add(crisis_name)
 
         defeated = []
         for crisis_name, (arrived, running, beaten) in CRISIS_FLAGS.items():
-            if beaten in flags:
+            if beaten is None:
+                # Nothing records the end: it runs while its flag is set and it has fleets.
+                if not (running in flags and crisis_name in with_fleets):
+                    active.discard(crisis_name)
+            elif beaten in flags:
                 defeated.append(crisis_name)
                 # Leftover fleets of a beaten crisis are not a crisis in progress.
                 active.discard(crisis_name)
-            elif arrived in flags or (running and running in flags):
+            elif (arrived and arrived in flags) or (running and running in flags):
                 active.add(crisis_name)
         crisis_countries = [c for c in crisis_countries if c["type"] in active]
 
@@ -74,7 +93,7 @@ class EndgameMixin:
             "crisis_active": bool(active),
             "crisis_type": next(
                 (name for name in ("prethoryn", "contingency", "unbidden") if name in active),
-                min(active) if active else None,
+                min(active, key=lambda name: (name in MID_GAME_CRISES, name), default=None),
             ),
             "crisis_types_detected": sorted(active),
             "crisis_countries": crisis_countries,
@@ -147,7 +166,8 @@ class EndgameMixin:
             Dict with:
               - has_crisis_perk: Whether player has a player crisis ascension perk
               - crisis_path: Identified crisis path name (if any)
-              - menace_level: Current menace accumulated (None when not recorded)
+              - crisis_currency: What the path collects (menace, advanced_logic, ...)
+              - menace_level: Amount of it collected (None when not recorded)
               - crisis_level: Crisis ascension tier (0-5, None when not recorded)
         """
         session = _get_active_session()
@@ -181,15 +201,22 @@ class EndgameMixin:
         if result["has_crisis_perk"]:
             # A value the save does not record is unknown, not zero.
             result["menace_level"] = result["crisis_level"] = None
+            currency = _CRISIS_CURRENCIES[result["crisis_path"]]
+            result["crisis_currency"] = currency
             menace = country_data.get("menace")
             if menace is None:
                 economy = block(block(country_data.get("modules")).get("standard_economy_module"))
-                menace = block(economy.get("resources")).get("menace")
+                menace = block(economy.get("resources")).get(currency)
             if menace is not None:
                 with contextlib.suppress(ValueError, TypeError):
                     result["menace_level"] = int(float(one(menace)))
 
             crisis_level = country_data.get("crisis_level")
+            if crisis_level is None:
+                # Every unlocked level is listed, such as crisis_cosmogenesis_level_2.
+                unlocked = repeated(block(country_data.get("crisis_progression")).get("level"))
+                levels = [_CRISIS_LEVEL.search(text(name)) for name in unlocked]
+                crisis_level = max((int(level[1]) for level in levels if level), default=None)
             if crisis_level is not None:
                 with contextlib.suppress(ValueError, TypeError):
                     result["crisis_level"] = int(float(one(crisis_level)))

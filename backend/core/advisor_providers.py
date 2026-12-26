@@ -9,12 +9,14 @@ import json
 import logging
 import os
 import queue
+import re
 import ssl
 import threading
 import time
 from collections.abc import Callable, Iterator
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 from urllib.parse import urlparse
 
@@ -95,6 +97,20 @@ def gemini_http_options(
     return types.HttpOptions(**kwargs)
 
 
+def _gemini_client_args() -> dict[str, Any]:
+    """Bound connecting separately: the SDK's one timeout also covers generation."""
+    import certifi
+
+    from backend.core.provider_transport import cap_connect_timeout, direct_client_args
+
+    # The same context that the SDK creates when none is given.
+    context = ssl.create_default_context(
+        cafile=os.environ.get("SSL_CERT_FILE", certifi.where()),
+        capath=os.environ.get("SSL_CERT_DIR"),
+    )
+    return {**direct_client_args(context), "event_hooks": {"request": [cap_connect_timeout]}}
+
+
 class LazyGeminiClient:
     """A ``google.genai.Client`` that is created the first time it is used.
 
@@ -113,10 +129,9 @@ class LazyGeminiClient:
             if self._client is None:
                 from google import genai
 
-                self._client = genai.Client(
-                    api_key=self._api_key,
-                    http_options=gemini_http_options(self._timeout_seconds),
-                )
+                http_options = gemini_http_options(self._timeout_seconds)
+                http_options.client_args = _gemini_client_args()
+                self._client = genai.Client(api_key=self._api_key, http_options=http_options)
             return self._client
 
     def __getattr__(self, name: str) -> Any:
@@ -149,6 +164,8 @@ _LOCAL_TRUNCATION_CHECK_PROVIDERS = frozenset(
 )
 _TRANSIENT_HTTP_STATUS_CODES = frozenset({500, 502, 503, 504})
 _TRANSIENT_RETRY_DELAY_SECONDS = 0.2
+# How long a missing-model error may wait for a newer model list.
+_REPLACEMENT_WAIT_SECONDS = 3.0
 
 _PRIVATE_IPV4_NETWORKS = (
     ipaddress.ip_network("10.0.0.0/8"),
@@ -353,6 +370,52 @@ def _openai_reasoning_effort(config: AdvisorProviderConfig, model: str, purpose:
         return None
     efforts = MODEL_CATALOG["openai"]["reasoningEffort"].get(model) or {}
     return efforts.get("chronicle" if purpose == "chronicle" else "advisor")
+
+
+# Claude keeps a marked prefix for five minutes after its last use.
+_CLAUDE_PREFIX_LIFETIME_SECONDS = 300.0
+
+# (base URL, model) pairs that answered only once the prompt cache marker was removed.
+_PROMPT_CACHE_MARKER_REJECTED: set[tuple[str, str]] = set()
+
+
+def _prompt_cache_marker(config: AdvisorProviderConfig, model: str) -> dict[str, Any] | None:
+    """Field that marks a reusable prompt prefix, for models that need one.
+
+    GPT-5.6 and later reuse a prompt only up to a marked point or a message end
+    that an earlier request stored, and Claude stores nothing unless asked. Every
+    model in the OpenAI reasoning table is GPT-5.6 or later.
+    https://developers.openai.com/api/docs/guides/prompt-caching
+    https://openrouter.ai/docs/guides/best-practices/prompt-caching
+    """
+    if (config.base_url, model) in _PROMPT_CACHE_MARKER_REJECTED:
+        return None
+    if _openai_reasoning_effort(config, model, "advisor"):
+        return {"prompt_cache_breakpoint": {"mode": "explicit"}}
+    if config.provider == ADVISOR_PROVIDER_OPENROUTER and model.startswith("anthropic/"):
+        return {"cache_control": {"type": "ephemeral"}}
+    return None
+
+
+def _user_content(
+    prompt: str, shared_prefix_chars: int, marker: dict[str, Any] | None
+) -> str | list[dict[str, Any]]:
+    """The prompt, split after its shared prefix when that prefix is marked."""
+    if not marker:
+        return prompt
+    return [
+        {"type": "text", "text": prompt[:shared_prefix_chars], **marker},
+        {"type": "text", "text": prompt[shared_prefix_chars:]},
+    ]
+
+
+def _may_reject_marker(response: httpx.Response, error: AdvisorProviderError) -> bool:
+    """True for an HTTP 400 that is not about prompt size or blocked content."""
+    return (
+        response.status_code == 400
+        and error.code != "PROVIDER_CONTEXT_LIMIT"
+        and '"invalid_prompt"' not in response.text
+    )
 
 
 def _is_official_deepseek(config: AdvisorProviderConfig) -> bool:
@@ -740,6 +803,11 @@ def _provider_events(
     yield AdvisorStreamEvent(kind="done", result=result)
 
 
+# Receives text as it is written; None means the text starts again. For display only:
+# the returned result is complete and validated exactly as without it.
+LiveText = Callable[[str | None], None]
+
+
 class AdvisorGenerator(Protocol):
     """Common generation contract shared by Advisor and Chronicle."""
 
@@ -759,6 +827,7 @@ class AdvisorGenerator(Protocol):
         response_schema: type[BaseModel] | None = None,
         schema_name: str | None = None,
         allow_schema_fallback: bool = True,
+        on_text: LiveText | None = None,
     ) -> AdvisorGenerationResult: ...
 
     def close(self) -> None: ...
@@ -790,6 +859,8 @@ def _gemini_generation_config(
 class GeminiAdvisorGenerator:
     """Native Gemini adapter retaining the existing quota fallback behavior."""
 
+    supports_live_text = True
+
     def __init__(
         self,
         *,
@@ -801,23 +872,54 @@ class GeminiAdvisorGenerator:
         self.client = client
         self._catalog = catalog if catalog is not None else ModelCatalogCache()
 
-    def _default_models(self, mode: str | None, purpose: str) -> list[str]:
-        fallback = route_models_for(mode=mode, purpose=purpose)
+    def _load_catalog(self) -> list[dict[str, Any]]:
+        return [
+            model.model_dump(exclude_none=True)
+            for model in self.client.models.list(
+                config={"page_size": 1000, "http_options": {"timeout": 10000}}
+            )
+        ]
 
-        def load() -> list[dict[str, Any]]:
-            return [
-                model.model_dump(exclude_none=True)
-                for model in self.client.models.list(
-                    config={"page_size": 1000, "http_options": {"timeout": 10000}}
-                )
-            ]
-
+    def _default_route(
+        self, mode: str | None, purpose: str
+    ) -> tuple[list[str], list[dict[str, Any]] | None]:
+        """Return the automatic route and the catalog it came from, if any."""
         try:
-            entries = self._catalog.get(load)
+            entries = self._catalog.get(self._load_catalog, has_default=True)
         except Exception:
             # Catalog outages must not break the existing built-in route. These
             # shipped stable IDs are a fallback, never a preview/latest alias.
-            return fallback
+            return route_models_for(mode=mode, purpose=purpose), None
+        try:
+            return self._catalog_route(entries, mode, purpose), entries
+        except AdvisorProviderError:
+            newer = self._catalog.newer_than(entries, self._load_catalog)
+            if newer is None:
+                raise
+            return self._catalog_route(newer, mode, purpose), newer
+
+    def _route_without(
+        self,
+        model: str,
+        entries: list[dict[str, Any]] | None,
+        mode: str | None,
+        purpose: str,
+    ) -> list[str] | None:
+        """Return a newer automatic route after its provider no longer had this model."""
+        newer = self._catalog.newer_than(
+            entries, self._load_catalog, timeout=_REPLACEMENT_WAIT_SECONDS
+        )
+        if newer is None:
+            return None
+        try:
+            route = self._catalog_route(newer, mode, purpose)
+        except AdvisorProviderError:
+            return None
+        return None if model in route else route
+
+    @staticmethod
+    def _catalog_route(entries: list[dict[str, Any]], mode: str | None, purpose: str) -> list[str]:
+        fallback = route_models_for(mode=mode, purpose=purpose)
         lite = [
             entry["id"] for entry in stable_family_models(entries, "gemini", "gemini-flash-lite")
         ][:2]
@@ -856,6 +958,7 @@ class GeminiAdvisorGenerator:
         response_schema: type[BaseModel] | None = None,
         schema_name: str | None = None,
         allow_schema_fallback: bool = True,
+        on_text: LiveText | None = None,
     ) -> AdvisorGenerationResult:
         del schema_name, allow_schema_fallback
         requested_limit = max_output_tokens
@@ -873,8 +976,8 @@ class GeminiAdvisorGenerator:
                 response_mime_type="application/json", response_schema=response_schema
             )
         explicit = str(model or "").strip()
-        candidate_models = (
-            [explicit] if explicit else self._default_models(model_routing_mode, purpose)
+        candidate_models, catalog_entries = (
+            ([explicit], None) if explicit else self._default_route(model_routing_mode, purpose)
         )
         requested_model = candidate_models[0]
         route_event = None
@@ -931,9 +1034,7 @@ class GeminiAdvisorGenerator:
             }
             diagnostics.append(call)
             try:
-                response = self.client.models.generate_content(
-                    model=candidate_model, contents=prompt, config=cfg
-                )
+                response = self._generate_content(on_text, candidate_model, prompt, cfg)
             except Exception as exc:
                 code = _gemini_error_code(exc)
                 failure = classify_model_error(exc)
@@ -974,6 +1075,20 @@ class GeminiAdvisorGenerator:
                 logger.info("Gemini generation: %s", json.dumps(call))
                 if can_fallback:
                     continue
+                if (
+                    not explicit
+                    and code == "PROVIDER_MODEL_NOT_FOUND"
+                    and len(diagnostics) < GENERATION_MAX_ATTEMPTS
+                ):
+                    newer_route = self._route_without(
+                        candidate_model, catalog_entries, model_routing_mode, purpose
+                    )
+                    if newer_route:
+                        candidate_models = newer_route
+                        requested_model = newer_route[0]
+                        candidate_index = 0
+                        route_event = None
+                        continue
                 break
 
             candidates = getattr(response, "candidates", None)
@@ -1062,6 +1177,51 @@ class GeminiAdvisorGenerator:
 
         return _preserve_partial(partial, last_error, diagnostics)
 
+    def _generate_content(
+        self, on_text: LiveText | None, model: str, contents: str, config: Any
+    ) -> Any:
+        """Make one call; with on_text, stream it and return the same response fields."""
+        models = self.client.models
+        stream = getattr(models, "generate_content_stream", None)
+        if on_text is None or not self.supports_live_text or not callable(stream):
+            return models.generate_content(model=model, contents=contents, config=config)
+        on_text(None)
+        pieces: list[str] = []
+        final = SimpleNamespace(
+            candidates=None, prompt_feedback=None, model_version=None, usage_metadata=None
+        )
+        try:
+            with contextlib.closing(
+                stream(model=model, contents=contents, config=config)
+            ) as chunks:
+                for chunk in chunks:
+                    for name in ("prompt_feedback", "model_version", "usage_metadata"):
+                        setattr(final, name, getattr(chunk, name, None) or getattr(final, name))
+                    candidates = getattr(chunk, "candidates", None)
+                    finish = getattr(candidates[0], "finish_reason", None) if candidates else None
+                    if finish:
+                        final.candidates = candidates
+                    if piece := chunk.text:
+                        pieces.append(piece)
+                        if getattr(finish, "value", finish) in (None, "STOP", "MAX_TOKENS"):
+                            on_text(piece)
+        except Exception as exc:
+            if (
+                not pieces
+                and getattr(exc, "code", None) in (400, 404)
+                and not _is_context_limit_error(str(exc))
+            ):
+                # The call was refused, not billed. Use the plain call from now on if it works.
+                response = models.generate_content(model=model, contents=contents, config=config)
+                self.supports_live_text = False
+                return response
+            raise
+        blocked = getattr(final.prompt_feedback, "block_reason", None)
+        if final.candidates is None and not blocked:
+            raise httpx.RemoteProtocolError("Stream ended before the response was complete")
+        final.text = "".join(pieces)
+        return final
+
     def generate_stream(
         self,
         *,
@@ -1110,8 +1270,8 @@ class GeminiAdvisorGenerator:
             "http_options": {"retry_options": {"attempts": 1}},
         }
         explicit = str(model or "").strip()
-        candidate_models = (
-            [explicit] if explicit else self._default_models(model_routing_mode, purpose)
+        candidate_models, catalog_entries = (
+            ([explicit], None) if explicit else self._default_route(model_routing_mode, purpose)
         )
         requested_model = candidate_models[0]
         route_event = None
@@ -1268,6 +1428,20 @@ class GeminiAdvisorGenerator:
                 logger.info("Gemini stream generation: %s", json.dumps(call))
                 if can_fallback:
                     continue
+                if (
+                    not explicit
+                    and code == "PROVIDER_MODEL_NOT_FOUND"
+                    and len(diagnostics) < GENERATION_MAX_ATTEMPTS
+                ):
+                    newer_route = self._route_without(
+                        candidate_model, catalog_entries, model_routing_mode, purpose
+                    )
+                    if newer_route:
+                        candidate_models = newer_route
+                        requested_model = newer_route[0]
+                        candidate_index = 0
+                        route_event = None
+                        continue
                 break
             finally:
                 close_stream = getattr(stream_iter, "close", None)
@@ -1355,8 +1529,20 @@ class GeminiAdvisorGenerator:
         yield AdvisorStreamEvent(kind="done", result=preserved)
 
 
+def _compatible_client(timeout_seconds: float) -> httpx.Client:
+    from backend.core.provider_transport import direct_client_args
+
+    return httpx.Client(
+        timeout=httpx.Timeout(timeout_seconds, connect=10.0),
+        follow_redirects=False,
+        **direct_client_args(httpx.create_ssl_context()),
+    )
+
+
 class OpenAICompatibleAdvisorGenerator:
     """OpenAI Chat Completions adapter used by local and hosted presets."""
+
+    supports_live_text = True
 
     def __init__(
         self,
@@ -1369,9 +1555,18 @@ class OpenAICompatibleAdvisorGenerator:
         self._client = client
         self._owns_client = client is None
         self._client_lock = threading.Lock()
+        self._last_shared_prompt: tuple[tuple[str, str, str], float] | None = None
         self._catalog = catalog if catalog is not None else ModelCatalogCache()
 
-    def _resolve_model(self, requested_model: str) -> str:
+    def _load_catalog(self) -> list[dict[str, Any]]:
+        headers = {"Authorization": f"Bearer {self.config.api_key}"} if self.config.api_key else {}
+        response = self.client.get(f"{self.config.base_url}/models", headers=headers, timeout=10.0)
+        if not response.is_success:
+            raise _compatible_http_error(response, self.config)
+        return response.json().get("data")
+
+    def _resolve_model(self, requested_model: str) -> tuple[str, list[dict[str, Any]] | None]:
+        """Return the concrete model and the catalog it came from, if any."""
         try:
             family = selection_family(requested_model, self.config.provider)
         except ValueError as exc:
@@ -1379,23 +1574,10 @@ class OpenAICompatibleAdvisorGenerator:
                 str(exc), code="PROVIDER_MODEL_NOT_FOUND", status_code=400
             ) from exc
         if family is None:
-            return requested_model
-
-        def load() -> list[dict[str, Any]]:
-            headers = (
-                {"Authorization": f"Bearer {self.config.api_key}"} if self.config.api_key else {}
-            )
-            response = self.client.get(
-                f"{self.config.base_url}/models",
-                headers=headers,
-                timeout=10.0,
-            )
-            if not response.is_success:
-                raise _compatible_http_error(response, self.config)
-            return response.json().get("data")
+            return requested_model, None
 
         try:
-            entries = self._catalog.get(load)
+            entries = self._catalog.get(self._load_catalog)
         except AdvisorProviderError:
             raise
         except Exception as exc:
@@ -1405,11 +1587,41 @@ class OpenAICompatibleAdvisorGenerator:
             ) from exc
         candidates = stable_family_models(entries, self.config.provider, family)
         if not candidates:
+            newer = self._catalog.newer_than(entries, self._load_catalog)
+            if newer is not None:
+                entries = newer
+                candidates = stable_family_models(entries, self.config.provider, family)
+        if not candidates:
             raise AdvisorProviderError(
                 "No stable model is available in the selected family. Choose a different model.",
                 code="PROVIDER_MODEL_NOT_FOUND",
                 status_code=400,
             )
+        return candidates[0]["id"], entries
+
+    def _replacement_model(
+        self,
+        requested_model: str,
+        failed_model: str,
+        entries: list[dict[str, Any]] | None,
+        error: AdvisorProviderError,
+    ) -> str | None:
+        """Return the latest-stable model if a newer list no longer has the failed one."""
+        # Providers disagree on 400 or 404 for a removed ID, so the list decides.
+        if entries is None or error.code not in {
+            "PROVIDER_MODEL_NOT_FOUND",
+            "PROVIDER_REQUEST_FAILED",
+        }:
+            return None
+        newer = self._catalog.newer_than(
+            entries, self._load_catalog, timeout=_REPLACEMENT_WAIT_SECONDS
+        )
+        if newer is None:
+            return None
+        family = selection_family(requested_model, self.config.provider)
+        candidates = stable_family_models(newer, self.config.provider, family or "")
+        if not candidates or any(entry["id"] == failed_model for entry in candidates):
+            return None
         return candidates[0]["id"]
 
     @property
@@ -1417,11 +1629,27 @@ class OpenAICompatibleAdvisorGenerator:
         """Lazily create one connection pool for this generator's lifetime."""
         with self._client_lock:
             if self._client is None:
-                self._client = httpx.Client(
-                    timeout=httpx.Timeout(self.config.timeout_seconds, connect=10.0),
-                    follow_redirects=False,
-                )
+                self._client = _compatible_client(self.config.timeout_seconds)
             return self._client
+
+    def _shared_prefix_marker(
+        self, model: str, system_prompt: str, prefix: str
+    ) -> dict[str, Any] | None:
+        """The marker for a prefix that is worth storing.
+
+        Claude charges extra to store it, so only once a follow-up question has come
+        within the time that it is kept. A single question costs no more than before.
+        """
+        marker = _prompt_cache_marker(self.config, model)
+        if marker is None or "cache_control" not in marker:
+            return marker
+        prompt = (model, system_prompt, prefix)
+        now = time.monotonic()
+        with self._client_lock:
+            last_prompt, last_sent = self._last_shared_prompt or (None, 0.0)
+            self._last_shared_prompt = (prompt, now)
+        is_follow_up = last_prompt == prompt and now - last_sent < _CLAUDE_PREFIX_LIFETIME_SECONDS
+        return marker if is_follow_up else None
 
     def close(self) -> None:
         """Close the connection pool when this generator created it."""
@@ -1444,6 +1672,8 @@ class OpenAICompatibleAdvisorGenerator:
         response_schema: type[BaseModel] | None = None,
         schema_name: str | None = None,
         allow_schema_fallback: bool = True,
+        on_text: LiveText | None = None,
+        shared_prefix_chars: int = 0,
     ) -> AdvisorGenerationResult:
         del model_routing_mode, thinking_level
         if not self.config.is_configured:
@@ -1454,7 +1684,7 @@ class OpenAICompatibleAdvisorGenerator:
             )
 
         requested_model = str(model or self.config.model).strip()
-        resolved_model = self._resolve_model(requested_model)
+        resolved_model, catalog_entries = self._resolve_model(requested_model)
         reasoning_effort = _openai_reasoning_effort(self.config, resolved_model, purpose)
         is_official_deepseek = _is_official_deepseek(self.config)
         deepseek_effort = _deepseek_reasoning_effort(self.config, resolved_model, purpose)
@@ -1469,6 +1699,15 @@ class OpenAICompatibleAdvisorGenerator:
                 response_schema=response_schema,
             )
 
+        cache_marker = (
+            self._shared_prefix_marker(
+                resolved_model, system_prompt, effective_user_prompt[:shared_prefix_chars]
+            )
+            if shared_prefix_chars > 0
+            else None
+        )
+        marker_removed = False
+
         headers = {"Content-Type": "application/json"}
         if self.config.api_key:
             headers["Authorization"] = f"Bearer {self.config.api_key}"
@@ -1480,7 +1719,12 @@ class OpenAICompatibleAdvisorGenerator:
             "model": resolved_model,
             "messages": [
                 {"role": "system", "content": system_prompt},
-                {"role": "user", "content": effective_user_prompt},
+                {
+                    "role": "user",
+                    "content": _user_content(
+                        effective_user_prompt, shared_prefix_chars, cache_marker
+                    ),
+                },
             ],
             token_limit_key: output_limit,
             "stream": False,
@@ -1523,19 +1767,39 @@ class OpenAICompatibleAdvisorGenerator:
             }
             diagnostics.append(call)
             try:
-                response = self.client.post(
-                    f"{self.config.base_url}/chat/completions", headers=headers, json=request_body
-                )
+                response = self._post_completion(on_text, headers, request_body)
                 if not response.is_success:
                     last_error = _compatible_http_error(response, self.config)
                     call["error_code"] = last_error.code
-                    if (
-                        attempt + 1 < GENERATION_MAX_ATTEMPTS
-                        and "response_format" in request_body
+                    drop_schema = (
+                        "response_format" in request_body
                         and allow_schema_fallback
                         and last_error.code != "PROVIDER_CONTEXT_LIMIT"
                         and _should_retry_without_schema(response, provider=self.config.provider)
+                    )
+                    # OpenRouter's 404 for unsupported parameters is not about the model.
+                    schema_unsupported = drop_schema and response.status_code == 404
+                    if (
+                        attempt + 1 < GENERATION_MAX_ATTEMPTS
+                        and not schema_unsupported
+                        and (
+                            replacement := self._replacement_model(
+                                requested_model, resolved_model, catalog_entries, last_error
+                            )
+                        )
                     ):
+                        resolved_model = request_body["model"] = replacement
+                        continue
+                    if (
+                        attempt + 1 < GENERATION_MAX_ATTEMPTS
+                        and cache_marker
+                        and _may_reject_marker(response, last_error)
+                    ):
+                        cache_marker = None
+                        marker_removed = True
+                        request_body["messages"][1]["content"] = effective_user_prompt
+                        continue
+                    if attempt + 1 < GENERATION_MAX_ATTEMPTS and drop_schema:
                         request_body.pop("response_format", None)
                         request_body.pop("provider", None)
                         schema_fallback_used = True
@@ -1550,6 +1814,8 @@ class OpenAICompatibleAdvisorGenerator:
                         continue
                     break
 
+                if marker_removed:
+                    _PROMPT_CACHE_MARKER_REJECTED.add((self.config.base_url, resolved_model))
                 payload = response.json()
                 choice = payload["choices"][0]
                 if not isinstance(choice, dict) or not isinstance(choice.get("message"), dict):
@@ -1579,7 +1845,7 @@ class OpenAICompatibleAdvisorGenerator:
                     cached_raw = usage.get("prompt_cache_hit_tokens")
                 call["cached_token_count"] = _token_count(cached_raw)
                 prompt_chars = len(system_prompt) + len(
-                    str(request_body["messages"][1].get("content") or "")
+                    _delta_content_to_text(request_body["messages"][1].get("content"))
                 )
                 truncation = _detect_prompt_truncation(
                     provider=self.config.provider,
@@ -1651,9 +1917,11 @@ class OpenAICompatibleAdvisorGenerator:
                     request_body[token_limit_key] = min(
                         request_body[token_limit_key] * 2, retry_ceiling
                     )
-                    request_body["messages"][1]["content"] = (
+                    request_body["messages"][1]["content"] = _user_content(
                         effective_user_prompt
-                        + "\n\nReturn a shorter, complete response within the requested format."
+                        + "\n\nReturn a shorter, complete response within the requested format.",
+                        shared_prefix_chars,
+                        cache_marker,
                     )
                     continue
                 if not response_text.strip():
@@ -1696,13 +1964,39 @@ class OpenAICompatibleAdvisorGenerator:
                 call["error_code"] = last_error.code
                 if last_error.code not in {"PROVIDER_INVALID_RESPONSE", "PROVIDER_EMPTY_RESPONSE"}:
                     break
-                request_body["messages"][1]["content"] = (
+                request_body["messages"][1]["content"] = _user_content(
                     effective_user_prompt
-                    + "\n\nReturn a non-empty, complete response. Return only JSON when a schema is provided."
+                    + "\n\nReturn a non-empty, complete response. Return only JSON when a schema is provided.",
+                    shared_prefix_chars,
+                    cache_marker,
                 )
             finally:
                 logger.info("%s generation: %s", self.config.provider, json.dumps(call))
         return _preserve_partial(partial, last_error, diagnostics)
+
+    def _post_completion(
+        self, on_text: LiveText | None, headers: dict[str, str], body: dict[str, Any]
+    ) -> httpx.Response:
+        """Make one call; with on_text, stream it and return the same response payload."""
+        url = f"{self.config.base_url}/chat/completions"
+        if on_text is not None and self.supports_live_text:
+            on_text(None)
+            stream_body = {**body, "stream": True, "stream_options": {"include_usage": True}}
+            with self.client.stream("POST", url, headers=headers, json=stream_body) as response:
+                content_type = (response.headers.get("content-type") or "").lower()
+                if response.is_success and "event-stream" in content_type:
+                    return _read_completion_stream(response, on_text)
+                response.read()
+            if response.is_success or not _should_retry_without_schema(
+                response, provider=self.config.provider
+            ):
+                return response
+            # The call was refused, not billed. Streaming is the reason only if the same
+            # call works without it; the schema or prompt size can be refused as well.
+            plain = self.client.post(url, headers=headers, json=body)
+            self.supports_live_text = not plain.is_success
+            return plain
+        return self.client.post(url, headers=headers, json=body)
 
     def generate_stream(
         self,
@@ -1718,6 +2012,7 @@ class OpenAICompatibleAdvisorGenerator:
         response_schema: type[BaseModel] | None = None,
         schema_name: str | None = None,
         allow_schema_fallback: bool = True,
+        shared_prefix_chars: int = 0,
         cancel_event: threading.Event | None = None,
     ) -> Iterator[AdvisorStreamEvent]:
         """Stream SSE deltas from OpenAI-compatible Chat Completions endpoints."""
@@ -1735,6 +2030,7 @@ class OpenAICompatibleAdvisorGenerator:
                 response_schema=response_schema,
                 schema_name=schema_name,
                 allow_schema_fallback=allow_schema_fallback,
+                shared_prefix_chars=shared_prefix_chars,
             )
             _check_cancelled(cancel_event)
             if result.text:
@@ -1751,13 +2047,22 @@ class OpenAICompatibleAdvisorGenerator:
             )
 
         requested_model = str(model or self.config.model).strip()
-        resolved_model = self._resolve_model(requested_model)
+        resolved_model, catalog_entries = self._resolve_model(requested_model)
         reasoning_effort = _openai_reasoning_effort(self.config, resolved_model, purpose)
         deepseek_effort = _deepseek_reasoning_effort(self.config, resolved_model, purpose)
         token_limit_key = "max_completion_tokens" if reasoning_effort else "max_tokens"
         output_limit, retry_ceiling = generation_output_limits(
             self.config, resolved_model, purpose, max_output_tokens
         )
+
+        cache_marker = (
+            self._shared_prefix_marker(
+                resolved_model, system_prompt, user_prompt[:shared_prefix_chars]
+            )
+            if shared_prefix_chars > 0
+            else None
+        )
+        marker_removed = False
 
         headers = {"Content-Type": "application/json", "Accept": "text/event-stream"}
         if self.config.api_key:
@@ -1770,7 +2075,10 @@ class OpenAICompatibleAdvisorGenerator:
             "model": resolved_model,
             "messages": [
                 {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
+                {
+                    "role": "user",
+                    "content": _user_content(user_prompt, shared_prefix_chars, cache_marker),
+                },
             ],
             token_limit_key: output_limit,
             "stream": True,
@@ -1799,10 +2107,7 @@ class OpenAICompatibleAdvisorGenerator:
         # Use a per-stream client when we own the transport so cancel_event can
         # close the TCP socket immediately even before the first response byte.
         dedicated_client = (
-            httpx.Client(
-                timeout=httpx.Timeout(self.config.timeout_seconds, connect=10.0),
-                follow_redirects=False,
-            )
+            _compatible_client(self.config.timeout_seconds)
             if (cancel_event is not None and self._owns_client)
             else None
         )
@@ -1843,6 +2148,16 @@ class OpenAICompatibleAdvisorGenerator:
                                     response.read()
                                     last_error = _compatible_http_error(response, self.config)
                                     call["error_code"] = last_error.code
+                                    if attempt + 1 < GENERATION_MAX_ATTEMPTS and (
+                                        replacement := self._replacement_model(
+                                            requested_model,
+                                            resolved_model,
+                                            catalog_entries,
+                                            last_error,
+                                        )
+                                    ):
+                                        resolved_model = request_body["model"] = replacement
+                                        continue
                                     err_lower = (response.text or "").lower()
                                     if (
                                         attempt + 1 < GENERATION_MAX_ATTEMPTS
@@ -1851,6 +2166,15 @@ class OpenAICompatibleAdvisorGenerator:
                                         and "stream_options" in err_lower
                                     ):
                                         request_body.pop("stream_options", None)
+                                        continue
+                                    if (
+                                        attempt + 1 < GENERATION_MAX_ATTEMPTS
+                                        and cache_marker
+                                        and _may_reject_marker(response, last_error)
+                                    ):
+                                        cache_marker = None
+                                        marker_removed = True
+                                        request_body["messages"][1]["content"] = user_prompt
                                         continue
                                     if (
                                         response.status_code in (400, 422)
@@ -1867,6 +2191,9 @@ class OpenAICompatibleAdvisorGenerator:
                                             temperature=temperature,
                                             max_output_tokens=max_output_tokens,
                                             purpose=purpose,
+                                            shared_prefix_chars=(
+                                                shared_prefix_chars if cache_marker else 0
+                                            ),
                                         )
                                         _check_cancelled(cancel_event)
                                         if fallback_result.text:
@@ -1889,6 +2216,10 @@ class OpenAICompatibleAdvisorGenerator:
                                         continue
                                     break
 
+                                if marker_removed:
+                                    _PROMPT_CACHE_MARKER_REJECTED.add(
+                                        (self.config.base_url, resolved_model)
+                                    )
                                 content_type = (response.headers.get("content-type") or "").lower()
                                 chunks_text: list[str] = []
                                 finish: str | None = None
@@ -2136,7 +2467,7 @@ class OpenAICompatibleAdvisorGenerator:
                         details = details if isinstance(details, dict) else {}
                         call["thoughts_token_count"] = _token_count(details.get("reasoning_tokens"))
                         prompt_chars = len(system_prompt) + len(
-                            str(request_body["messages"][1].get("content") or "")
+                            _delta_content_to_text(request_body["messages"][1].get("content"))
                         )
                         truncation = _detect_prompt_truncation(
                             provider=self.config.provider,
@@ -2221,9 +2552,11 @@ class OpenAICompatibleAdvisorGenerator:
                             request_body[token_limit_key] = min(
                                 request_body[token_limit_key] * 2, retry_ceiling
                             )
-                            request_body["messages"][1]["content"] = (
+                            request_body["messages"][1]["content"] = _user_content(
                                 user_prompt
-                                + "\n\nReturn a shorter, complete response within the requested format."
+                                + "\n\nReturn a shorter, complete response within the requested format.",
+                                shared_prefix_chars,
+                                cache_marker,
                             )
                             continue
                         if not response_text.strip():
@@ -2283,8 +2616,10 @@ class OpenAICompatibleAdvisorGenerator:
                             emitted_any_delta or last_error.code != "PROVIDER_INVALID_RESPONSE"
                         ):
                             break
-                        request_body["messages"][1]["content"] = (
-                            user_prompt + "\n\nReturn a non-empty, complete response."
+                        request_body["messages"][1]["content"] = _user_content(
+                            user_prompt + "\n\nReturn a non-empty, complete response.",
+                            shared_prefix_chars,
+                            cache_marker,
                         )
                     except (httpx.RequestError, RuntimeError):
                         _check_cancelled(cancel_event)
@@ -2313,6 +2648,8 @@ class OpenAICompatibleAdvisorGenerator:
 
 class ChatGPTAdvisorGenerator:
     """Use the desktop OAuth owner for Responses inference and completed output."""
+
+    supports_live_text = True
 
     def __init__(self, *, config: AdvisorProviderConfig, client: httpx.Client | None = None):
         self.config = config
@@ -2354,6 +2691,7 @@ class ChatGPTAdvisorGenerator:
         response_schema: type[BaseModel] | None = None,
         schema_name: str | None = None,
         allow_schema_fallback: bool = True,
+        on_text: LiveText | None = None,
     ) -> AdvisorGenerationResult:
         del model_routing_mode, thinking_level, temperature, max_output_tokens
         if not self.config.is_configured:
@@ -2380,12 +2718,7 @@ class ChatGPTAdvisorGenerator:
             body["schemaName"] = _structured_schema_name(response_schema, schema_name)
             body["allowSchemaFallback"] = allow_schema_fallback
         try:
-            client = self._get_or_create_client()
-            response = client.post(
-                f"{self.config.base_url}/generate",
-                json=body,
-                headers={"Authorization": f"Bearer {self.config.api_key}"},
-            )
+            response = self._post_generation(on_text, body)
             payload = response.json()
         except (httpx.RequestError, ValueError, OSError) as exc:
             raise AdvisorProviderError(
@@ -2452,6 +2785,36 @@ class ChatGPTAdvisorGenerator:
             schema_fallback_used=payload.get("schemaFallbackUsed") is True,
             completion=completion_data,
         )
+
+    def _post_generation(self, on_text: LiveText | None, body: dict[str, Any]) -> httpx.Response:
+        """Make one call; with on_text, stream it and return the same response payload."""
+        client = self._get_or_create_client()
+        headers = {"Authorization": f"Bearer {self.config.api_key}"}
+        if on_text is not None and self.supports_live_text:
+            on_text(None)
+            event = ""
+            with client.stream(
+                "POST", f"{self.config.base_url}/generate-stream", json=body, headers=headers
+            ) as response:
+                if response.status_code != 404:
+                    if not response.is_success:
+                        response.read()
+                        return response
+                    for line in _iter_sse_lines(response, None):
+                        if line.startswith("event:"):
+                            event = line[6:].strip()
+                        elif line.startswith("data:"):
+                            payload = json.loads(line[5:])
+                            if event == "delta":
+                                on_text(str(payload.get("delta") or ""))
+                            elif event == "done":
+                                return httpx.Response(200, json=payload)
+                            elif event == "error":
+                                status = _token_count(payload.get("status")) or 503
+                                return httpx.Response(status, json=payload)
+                    raise httpx.RemoteProtocolError("Stream ended before it was complete")
+            self.supports_live_text = False
+        return client.post(f"{self.config.base_url}/generate", json=body, headers=headers)
 
     def generate_stream(
         self,
@@ -2927,6 +3290,73 @@ def _delta_content_to_text(content: Any) -> str:
                 parts.append(item["text"])
         return "".join(parts)
     return ""
+
+
+def _read_completion_stream(response: httpx.Response, on_text: LiveText) -> httpx.Response:
+    """Report a streamed completion as it arrives and return it as one ordinary response."""
+    payload: dict[str, Any] = {}
+    pieces: list[str] = []
+    finish: Any = None
+    refusal = ""
+    done = False
+
+    def consume(data: str) -> None:
+        nonlocal finish, refusal, done
+        if data == "[DONE]":
+            done = True
+            return
+        event = json.loads(data)
+        if not isinstance(event, dict):
+            raise ValueError("Invalid stream event")
+        for name in ("model", "usage", "error"):
+            if event.get(name):
+                payload[name] = event[name]
+        choice = (event.get("choices") or [{}])[0]
+        if not isinstance(choice, dict) or not isinstance(choice.get("delta") or {}, dict):
+            raise ValueError("Invalid stream choice")
+        delta = choice.get("delta") or {}
+        finish = choice.get("finish_reason") or finish
+        refusal += str(delta.get("refusal") or "")
+        piece = _delta_content_to_text(delta.get("content"))
+        if piece:
+            pieces.append(piece)
+            if not refusal and finish != "content_filter":
+                on_text(piece)
+
+    data_lines: list[str] = []
+    try:
+        for line in _iter_sse_lines(response, None):
+            if line.startswith("data:"):
+                data_lines.append(line[5:].strip())
+            elif not line and data_lines:
+                consume("\n".join(data_lines))
+                data_lines = []
+                if done or "error" in payload:
+                    break
+        if data_lines:
+            consume("\n".join(data_lines))
+    except httpx.RequestError:
+        if finish is None:
+            raise
+    if "error" in payload:
+        # Without streaming, the server would have answered with this error's status.
+        error = payload["error"]
+        details = error if isinstance(error, dict) else {}
+        code = str(details.get("code") or "")
+        if re.fullmatch(r"[45]\d\d", code):
+            status = int(code)
+        elif code in {"rate_limit_exceeded", "insufficient_quota"}:
+            status = 429
+        else:
+            status = 400 if details.get("type") == "invalid_request_error" else 502
+        return httpx.Response(status, json={"error": error})
+    if finish is None and not done:
+        raise httpx.RemoteProtocolError("Stream ended before the response was complete")
+    # A server may split one escaped emoji over two events. Join its halves again.
+    text = "".join(pieces).encode("utf-16", "surrogatepass").decode("utf-16", "surrogatepass")
+    message = {"content": text, "refusal": refusal or None}
+    payload["choices"] = [{"message": message, "finish_reason": finish}]
+    return httpx.Response(response.status_code, json=payload)
 
 
 def _should_retry_without_schema(response: httpx.Response, *, provider: str) -> bool:

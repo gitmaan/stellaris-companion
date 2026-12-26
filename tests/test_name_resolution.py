@@ -32,7 +32,7 @@ def test_resolve_planet_templates() -> None:
             },
             context="planet",
         ).display
-        == "Alpha Centauri 1"
+        == "Alpha Centauri Prime"
     )
 
     assert (

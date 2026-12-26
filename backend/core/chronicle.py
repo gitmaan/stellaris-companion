@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 from datetime import datetime, timezone
 from typing import Any, Literal
@@ -31,6 +32,7 @@ from backend.core.advisor_providers import (
     LazyGeminiClient,
     create_advisor_generator,
 )
+from backend.core.chronicle_draft import ChronicleDraft
 from backend.core.chronicle_store import (
     ChronicleConflict,
     cached_chronicle_response,
@@ -196,6 +198,7 @@ NOTABLE_EVENT_TYPES = {
     "lgate_opened",
     "crisis_level_increased",
     "megastructure_construction_completed",
+    "megastructure_gained",
     "megastructure_restored",
     "megastructure_ruined",
     "ruler_changed",
@@ -205,6 +208,7 @@ NOTABLE_EVENT_TYPES = {
     "galactic_community_joined",
     "galactic_community_left",
     "galactic_community_council_joined",
+    "galactic_community_council_left",
     "tradition_tree_completed",
     "precursor_homeworld_discovered",
     # Subjects / Vassals
@@ -242,14 +246,20 @@ AUTO_CHAPTER_PENDING_INTERVAL_SECONDS = 30
 # Refresh current-era teaser only after meaningful event growth.
 CURRENT_ERA_REGEN_MIN_NEW_EVENTS = 3
 ENHANCED_CURRENT_ERA_REGEN_MIN_NEW_EVENTS = 1
+# While the reader only stays open, autosaves arrive far faster than the teaser is read.
+# Major events do not wait.
+PASSIVE_CURRENT_ERA_REWRITE_INTERVAL_SECONDS = 10 * 60
 CHRONICLE_REFRESH_MODE_BALANCED = "balanced"
 CHRONICLE_REFRESH_MODE_ENHANCED = "enhanced"
 CHRONICLE_REFRESH_MODE_MANUAL = "manual"
+# Balanced, for new saves arriving while the reader stays open. Never a user setting.
+CHRONICLE_REFRESH_MODE_PASSIVE = "passive"
 DEFAULT_CHRONICLE_REFRESH_MODE = CHRONICLE_REFRESH_MODE_BALANCED
 CHRONICLE_REFRESH_MODES = {
     CHRONICLE_REFRESH_MODE_BALANCED,
     CHRONICLE_REFRESH_MODE_ENHANCED,
     CHRONICLE_REFRESH_MODE_MANUAL,
+    CHRONICLE_REFRESH_MODE_PASSIVE,
 }
 
 CHRONICLE_EVIDENCE_RULES = """=== EVIDENCE RULES ===
@@ -273,6 +283,17 @@ def normalize_chronicle_refresh_mode(value: Any) -> str:
     if normalized in CHRONICLE_REFRESH_MODES:
         return normalized
     return DEFAULT_CHRONICLE_REFRESH_MODE
+
+
+def _passive_rewrite_wait_ms(current_era_cache: dict[str, Any]) -> int:
+    """Return how long an open reader keeps this current era before its next rewrite."""
+    written = _parse_iso_datetime(current_era_cache.get("generated_at"))
+    if written is None:
+        return 0
+    age = (datetime.now(timezone.utc) - written).total_seconds()
+    if age < 0:  # The clock went back, so the real age is unknown.
+        return 0
+    return max(0, math.ceil((PASSIVE_CURRENT_ERA_REWRITE_INTERVAL_SECONDS - age) * 1000))
 
 
 def _chapter_continuity(chapter: dict[str, Any]) -> str:
@@ -441,8 +462,10 @@ class ChronicleGenerator:
         model_routing_mode: str | None = None,
         provider_config: AdvisorProviderConfig | None = None,
         provider_generator: AdvisorGenerator | None = None,
+        draft: ChronicleDraft | None = None,
     ):
         self.db = db
+        self._draft = draft
         self.api_key = api_key or os.environ.get("GOOGLE_API_KEY")
         self.provider_config = (
             provider_config
@@ -618,6 +641,46 @@ class ChronicleGenerator:
                 )
             return cached_briefing
 
+        saved = cached
+        after_reset = bool(chapters_data.get("reset_tombstone"))
+        event_count: int | None = None
+
+        def _save(era: Any, *, new_prose: bool = True) -> dict[str, Any]:
+            """Commit the archive as written so far and build on the new revision."""
+            nonlocal event_count, expected_revision
+            # Coverage advances only when prose was written from a frozen source, never
+            # because a cache was viewed or background scheduling metadata was updated.
+            if new_prose:
+                dates = [ch.get("coverage_date") for ch in chapters_data.get("chapters", [])]
+                if isinstance(era, dict):
+                    dates.append(era.get("coverage_date"))
+                known_dates = [date for date in dates if isinstance(date, str) and date]
+                chapters_data["coverage_date"] = max(known_dates, default=None)
+                chapters_data["content_generated_at"] = datetime.now(timezone.utc).isoformat()
+                chapters_data["story_revision"] = story["revision"]
+                chapters_data["story_linked"] = bool(story["parts"])
+            elif cached:
+                chapters_data.setdefault("content_generated_at", cached.get("generated_at"))
+            chapters_data.pop("auto_chapter_sync", None)
+            if event_count is None:
+                all_events = self.db.get_events_in_snapshot_range(
+                    save_id=save_id,
+                    to_snapshot_id=current_snapshot_id,
+                )
+                event_count = len(all_events)
+            committed = self.db.commit_chronicle(
+                save_id=save_id,
+                session_id=session_id,
+                language=output_language,
+                expected_revision=expected_revision,
+                chapters_data=chapters_data,
+                event_count=event_count,
+                snapshot_count=snapshot_range.get("snapshot_count", 0),
+                expected_story_revision=story["revision"],
+            )
+            expected_revision = chronicle_revision(self._load_chapters_data(committed))
+            return committed
+
         # Check if we need to finalize any chapters
         chapters_finalized = 0
         pending_chapters = 0
@@ -662,6 +725,13 @@ class ChronicleGenerator:
                 if not finalized:
                     break
                 chapters_finalized += 1
+                # A later provider failure must not discard this paid-for chapter. The
+                # previous era text stays until its replacement has been written.
+                # After a reset, saving any text would end the undo, so wait for all of it.
+                if not after_reset:
+                    saved = _save(prior_era)
+                    if self._draft:
+                        self._draft.clear()
 
             # Count remaining pending chapters
             pending_chapters = self._count_pending_chapters(
@@ -709,6 +779,7 @@ class ChronicleGenerator:
         )
 
         regenerate_for_event_growth = False
+        era_refresh_after_ms = 0
 
         if cached_current_era and cached_current_era.get("manual_edit_locked"):
             # External/player prose remains protected even after a chapter boundary moves.
@@ -738,14 +809,26 @@ class ChronicleGenerator:
                     chapters_data.pop("current_era_cache", None)
         else:
             if cache_matches_era and not force_refresh:
+                growth = {
+                    "save_id": save_id,
+                    "era_start_snapshot_id": era_start_snapshot_id,
+                    "cached_current_era": cached_current_era,
+                    "refresh_mode": refresh_mode,
+                    "current_snapshot_id": current_snapshot_id,
+                    "current_date": current_date,
+                }
                 regenerate_for_event_growth = self._should_regenerate_current_era_for_event_growth(
-                    save_id=save_id,
-                    era_start_snapshot_id=era_start_snapshot_id,
-                    cached_current_era=cached_current_era,
-                    refresh_mode=refresh_mode,
-                    current_snapshot_id=current_snapshot_id,
-                    current_date=current_date,
+                    **growth
                 )
+                if (
+                    regenerate_for_event_growth
+                    and refresh_mode == CHRONICLE_REFRESH_MODE_PASSIVE
+                    and not self._should_regenerate_current_era_for_event_growth(
+                        **growth, major_events_only=True
+                    )
+                ):
+                    era_refresh_after_ms = _passive_rewrite_wait_ms(current_era_cache)
+                    regenerate_for_event_growth = era_refresh_after_ms == 0
                 if not regenerate_for_event_growth:
                     used_cached_current_era = True
                     current_era = cached_current_era
@@ -766,6 +849,8 @@ class ChronicleGenerator:
                 if current_era_cache and not used_cached_current_era:
                     chapters_data.pop("current_era_cache", None)
 
+                if self._draft:
+                    self._draft.begin(None, era_start_date, current_date)
                 current_era = self._generate_current_era(
                     save_id=save_id,
                     chapters_data=chapters_data,
@@ -798,44 +883,15 @@ class ChronicleGenerator:
                         era_start_snapshot_id,
                     )
 
-        # Coverage advances only when prose was written from a frozen source, never
-        # because a cache was viewed or background scheduling metadata was updated.
-        if chapters_finalized or (current_era and not used_cached_current_era):
-            dates = [ch.get("coverage_date") for ch in chapters_data.get("chapters", [])]
-            if current_era:
-                dates.append(current_era.get("coverage_date"))
-            known_dates = [date for date in dates if isinstance(date, str) and date]
-            chapters_data["coverage_date"] = max(known_dates, default=None)
-            chapters_data["content_generated_at"] = datetime.now(timezone.utc).isoformat()
-        elif cached:
-            chapters_data.setdefault("content_generated_at", cached.get("generated_at"))
-
-        content_changed = bool(chapters_finalized or (current_era and not used_cached_current_era))
-        if content_changed:
-            chapters_data["story_revision"] = story["revision"]
-            chapters_data["story_linked"] = bool(story["parts"])
+        era_written = bool(current_era and not used_cached_current_era)
+        content_changed = bool(chapters_finalized or era_written)
         removed_era = bool(current_era_cache and "current_era_cache" not in chapters_data)
-        if not content_changed and not removed_era and (cached or chapter_only):
-            # Viewing existing prose or running a no-op chapter_only check keeps
-            # revision, coverage, and writing date untouched (sync cooldown lives
-            # in chronicle_sync_state, never rotating revision_id).
-            saved = cached
-        else:
-            all_events = self.db.get_events_in_snapshot_range(
-                save_id=save_id,
-                to_snapshot_id=current_snapshot_id,
-            )
-            event_count = len(all_events)
-            saved = self.db.commit_chronicle(
-                save_id=save_id,
-                session_id=session_id,
-                language=output_language,
-                expected_revision=expected_revision,
-                chapters_data=chapters_data,
-                event_count=event_count,
-                snapshot_count=snapshot_range.get("snapshot_count", 0),
-                expected_story_revision=story["revision"],
-            )
+        # Finalized chapters are otherwise already saved. Viewing existing prose or running a
+        # no-op chapter_only check keeps revision, coverage, and writing date untouched
+        # (sync cooldown lives in chronicle_sync_state, never rotating revision_id).
+        chapters_unsaved = after_reset and chapters_finalized
+        if era_written or removed_era or chapters_unsaved or not (saved or chapter_only):
+            saved = _save(current_era, new_prose=content_changed)
         response = cached_chronicle_response(saved)
         response.update(
             cached=bool(cached) and not content_changed and not removed_era,
@@ -847,6 +903,8 @@ class ChronicleGenerator:
             ),
             model_routing=self._model_routing_response(),
         )
+        if era_refresh_after_ms:
+            response["era_refresh_after_ms"] = era_refresh_after_ms
         return response
 
     def _should_regenerate_current_era_for_event_growth(
@@ -858,6 +916,7 @@ class ChronicleGenerator:
         refresh_mode: str = DEFAULT_CHRONICLE_REFRESH_MODE,
         current_snapshot_id: int | None = None,
         current_date: str | None = None,
+        major_events_only: bool = False,
     ) -> bool:
         """Refresh current era when enough new events accumulated for this era."""
         if era_start_snapshot_id is None:
@@ -889,6 +948,8 @@ class ChronicleGenerator:
             for event in recent_events
         ):
             return True
+        if major_events_only:
+            return False
 
         return new_events >= get_current_era_regen_min_new_events(refresh_mode)
 
@@ -1068,6 +1129,10 @@ class ChronicleGenerator:
         previous_chapters = chapters[: chapter_number - 1]
 
         # Regenerate the chapter
+        if self._draft:
+            self._draft.begin(
+                chapter_number, chapter["start_date"], chapter["end_date"], rewrite=True
+            )
         new_content = self._generate_chapter_content(
             chapter_number=chapter_number,
             events=events,
@@ -1200,6 +1265,9 @@ class ChronicleGenerator:
         )
         if game_knowledge_context:
             system_prompt = f"{system_prompt}\n\n{game_knowledge_context}"
+        live: dict[str, Any] = {}
+        if self._draft and getattr(self.provider_generator, "supports_live_text", False) is True:
+            live["on_text"] = self._draft.write
         result = self.provider_generator.generate(
             system_prompt=system_prompt,
             user_prompt=contents,
@@ -1214,6 +1282,7 @@ class ChronicleGenerator:
             ),
             schema_name=purpose_label,
             allow_schema_fallback=bool(config.get("allow_schema_fallback", True)),
+            **live,
         )
         self._record_model_generation(result)
         return result
@@ -1755,6 +1824,8 @@ class ChronicleGenerator:
             ),
         }
         # Generate chapter content
+        if self._draft:
+            self._draft.begin(chapter_number, start_date, end_date)
         content = self._generate_chapter_content(
             chapter_number=chapter_number,
             events=chapter_events,
