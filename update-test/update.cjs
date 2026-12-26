@@ -61,6 +61,13 @@ const healthy = p => until('backend healthy', async () => (await call(p, 'backen
   console.log('update state', JSON.stringify({ v: st?.version, notes: (st?.releaseNotes || '').length })); ok('offers the beta', st?.version === TARGET, st?.version)
   ev1('window.electronAPI.installUpdate()').then(r => console.log('install', JSON.stringify(r)))
   ok('1.3.0 closes to install', await Promise.race([gone.then(() => true), sleep(90000).then(() => false)]))
+  if (WIN) {
+    const look = (name, keys = '') => { try { console.log(name + ': ' + cp.execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'look.ps1'), path.join(OUT, name + '.png'), ...(keys ? [keys] : [])]).toString().trim().replace(/\r?\n/g, ' ;; ')) } catch (e) { console.log(name, e.message.slice(0, 200)) } }
+    await sleep(20000); look('look0'); await sleep(25000)
+    // Every press of the default button that a player would need is counted.
+    for (let i = 1; i <= 6 && !installed().startsWith(TARGET); i++) { look('look' + i, '{ENTER}'); await sleep(12000) }
+    look('lookend'); await sleep(8000); look('lookend2', installed().startsWith(TARGET) && !cp.execSync('tasklist').toString().includes('Stellaris Companion.exe') ? '{ENTER}' : '')
+  }
   await until('installed version is the beta', () => installed().startsWith(TARGET), 180000); console.log('installed', installed())
   const name = WIN ? null : 'Stellaris Companion'
   const running = () => WIN ? cp.execSync('tasklist /FI "IMAGENAME eq Stellaris Companion.exe" /NH').toString().includes('Stellaris Companion') : cp.spawnSync('pgrep', ['-x', name]).status === 0
