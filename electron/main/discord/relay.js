@@ -239,6 +239,7 @@ function createDiscordRelay({
       clearTimeout(discordRelayReconnectTimer)
       discordRelayReconnectTimer = null
     }
+    dropSocket('Sign-in required')
     updateDiscordRelayConnectionState('disconnected')
     sendToRenderer('discord-auth-required', { reason })
   }
@@ -400,22 +401,20 @@ function createDiscordRelay({
     discordRelayHeartbeatTimer.unref?.()
   }
 
+  // Detach the socket before closing it, so its later close event is ignored.
+  function dropSocket(reason) {
+    const socket = discordRelaySocket
+    discordRelaySocket = null
+    stopHeartbeat()
+    try { socket?.close(1000, reason) } catch { /* ignore */ }
+  }
+
   async function connectToDiscordRelay(relayToken, userId, generation = ++connectGeneration) {
     if (isAttemptCancelled(generation)) {
       return false
     }
 
-    // Detach any existing socket BEFORE closing it so its asynchronous close event is ignored
-    const previousSocket = discordRelaySocket
-    discordRelaySocket = null
-    stopHeartbeat()
-    if (previousSocket) {
-      try {
-        previousSocket.close(1000, 'Reconnecting')
-      } catch {
-        // ignore
-      }
-    }
+    dropSocket('Reconnecting')
 
     if (discordRelayReconnectTimer) {
       clearTimeout(discordRelayReconnectTimer)
@@ -674,6 +673,7 @@ function createDiscordRelay({
         } else if (tokenResult.transient) {
           scheduleSessionRetry(tokenResult.userId || tokens.userId, generation, tokenResult.retryAfterMs)
         } else {
+          dropSocket('Connection refused')
           updateDiscordRelayConnectionState('disconnected')
         }
       } else {
@@ -749,7 +749,13 @@ function createDiscordRelay({
   async function resolveValidTokens(generation) {
     const stored = await safeGetDiscordTokens()
     if (isAttemptCancelled(generation)) return { tokens: null, aborted: true }
-    if (!stored || !stored.accessToken) return { tokens: null, error: 'Not connected to Discord' }
+    if (!stored || !stored.accessToken) {
+      if (discordRelaySocket) {
+        dropSocket('Not connected to Discord')
+        updateDiscordRelayConnectionState('disconnected')
+      }
+      return { tokens: null, error: 'Not connected to Discord' }
+    }
     try {
       const valid = await ensureValidTokens()
       if (isAttemptCancelled(generation)) return { tokens: null, aborted: true }
@@ -801,6 +807,7 @@ function createDiscordRelay({
       if (tokenResult.transient) {
         scheduleSessionRetry(tokenResult.userId || tokens.userId, generation, tokenResult.retryAfterMs)
       } else {
+        dropSocket('Connection refused')
         updateDiscordRelayConnectionState('error', 'The Discord relay refused the connection')
       }
       return
@@ -822,6 +829,10 @@ function createDiscordRelay({
       return { resumed: false, reason: 'blocked' }
     }
     if (!stored || !stored.accessToken) {
+      if (discordRelaySocket) {
+        dropSocket('Not connected to Discord')
+        updateDiscordRelayConnectionState('disconnected')
+      }
       return { resumed: false, reason: 'not_connected' }
     }
     console.log('Discord relay: system resumed, resetting retry budget and reconnecting')
@@ -863,6 +874,7 @@ function createDiscordRelay({
       if (tokenResult.transient) {
         scheduleSessionRetry(tokenResult.userId || tokens.userId, generation, tokenResult.retryAfterMs)
       } else {
+        dropSocket('Connection refused')
         updateDiscordRelayConnectionState('error', 'The Discord relay refused the connection')
       }
       return { success: false, error: 'Failed to get relay token' }

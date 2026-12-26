@@ -1225,11 +1225,16 @@ function createHeartbeatFixture(t, overrides = {}) {
       this.readyState = HeartbeatSocket.OPEN
       this.pings = 0
       this.terminated = false
+      this.sent = []
+      this.closedWith = null
       sockets.push(this)
     }
-    send() {}
+    send(data) { this.sent.push(JSON.parse(data)) }
     ping() { this.pings += 1 }
-    close() { this.readyState = 3 }
+    close(code, reason) {
+      this.readyState = 3
+      this.closedWith = { code, reason }
+    }
     terminate() {
       this.terminated = true
       this.readyState = 3
@@ -1382,4 +1387,202 @@ test('Discord relay times out a stalled session request and retries with backoff
   assert.equal(sockets.length, 1)
   sockets[0].emit('open')
   assert.equal(state().state, 'connected')
+})
+
+test('Discord relay closes an active socket on 401, 403, expired token, or missing tokens and ignores stale /ask', async (t) => {
+  const cases = [
+    {
+      name: '401 on relay session',
+      trigger: async ({ relay, setFetch }) => {
+        setFetch(async () => ({ ok: false, status: 401, headers: new Headers() }))
+        const res = await relay.connectFromStoredTokens()
+        assert.equal(res.success, false)
+      },
+      expectedState: 'disconnected',
+      expectAuthRequired: true,
+    },
+    {
+      name: '403 refusal on manual connect',
+      trigger: async ({ relay, setFetch }) => {
+        setFetch(async () => ({ ok: false, status: 403, headers: new Headers() }))
+        const res = await relay.connectFromStoredTokens()
+        assert.equal(res.success, false)
+      },
+      expectedState: 'error',
+      expectAuthRequired: false,
+    },
+    {
+      name: '403 refusal on startup connect',
+      trigger: async ({ relay, setFetch }) => {
+        setFetch(async () => ({ ok: false, status: 403, headers: new Headers() }))
+        await relay.startDiscordRelayIfConnected()
+      },
+      expectedState: 'error',
+      expectAuthRequired: false,
+    },
+    {
+      name: '403 refusal during reconnect retry',
+      trigger: async ({ relay, setFetch, advance }) => {
+        let calls = 0
+        setFetch(async () => {
+          calls += 1
+          return { ok: false, status: calls === 1 ? 503 : 403, headers: new Headers() }
+        })
+        await relay.connectFromStoredTokens()
+        assert.equal(relay.getDiscordRelayConnectionState().state, 'reconnecting')
+        await advance(1_000)
+      },
+      expectedState: 'disconnected',
+      expectAuthRequired: false,
+    },
+    {
+      name: 'expired token',
+      trigger: async ({ relay, setEnsure }) => {
+        setEnsure(async () => { throw new Error('TOKEN_EXPIRED') })
+        const res = await relay.connectFromStoredTokens()
+        assert.equal(res.success, false)
+      },
+      expectedState: 'disconnected',
+      expectAuthRequired: true,
+    },
+    {
+      name: 'missing tokens on connect',
+      trigger: async ({ relay, setTokens }) => {
+        setTokens(() => null)
+        const res = await relay.connectFromStoredTokens()
+        assert.equal(res.success, false)
+      },
+      expectedState: 'disconnected',
+      expectAuthRequired: false,
+    },
+    {
+      name: 'missing tokens on system resume',
+      trigger: async ({ relay, setTokens }) => {
+        setTokens(() => null)
+        const res = await relay.handleSystemResume()
+        assert.deepEqual(res, { resumed: false, reason: 'not_connected' })
+      },
+      expectedState: 'disconnected',
+      expectAuthRequired: false,
+    },
+  ]
+
+  for (const scenario of cases) {
+    await t.test(scenario.name, async (st) => {
+      let asks = 0
+      const rendererEvents = []
+      let tokensImpl = () => ({ accessToken: 'tok-1', userId: 'u-1' })
+      let ensureImpl = async () => ({ accessToken: 'tok-1', userId: 'u-1' })
+      let fetchImpl = async () => ({ ok: true, json: async () => ({ relay_token: 'relay-tok' }) })
+
+      const { relay, sockets, state, advance } = createHeartbeatFixture(st, {
+        getMainWindow: () => ({
+          isDestroyed: () => false,
+          webContents: { send: (ch, payload) => rendererEvents.push({ ch, payload }) },
+        }),
+        callBackendApiOrThrow: async () => {
+          asks += 1
+          return { text: 'ok' }
+        },
+        getDiscordTokens: () => tokensImpl(),
+        ensureValidTokens: (opts) => ensureImpl(opts),
+        fetchImpl: (...args) => fetchImpl(...args),
+      })
+
+      await relay.connectFromStoredTokens()
+      const staleSocket = sockets[0]
+      staleSocket.emit('open')
+      assert.equal(state().state, 'connected')
+
+      await scenario.trigger({
+        relay,
+        advance,
+        setTokens: (fn) => { tokensImpl = fn },
+        setEnsure: (fn) => { ensureImpl = fn },
+        setFetch: (fn) => { fetchImpl = fn },
+      })
+
+      assert.equal(staleSocket.readyState, 3)
+      assert.equal(staleSocket.closedWith?.code, 1000)
+      assert.equal(state().state, scenario.expectedState)
+      assert.equal(
+        rendererEvents.some((event) => event.ch === 'discord-auth-required'),
+        scenario.expectAuthRequired,
+      )
+
+      // Heartbeat pings must stop and late error/close events on the detached socket must be absorbed.
+      await advance(50_000)
+      assert.equal(staleSocket.pings, 0)
+      assert.equal(staleSocket.terminated, false)
+      assert.doesNotThrow(() => staleSocket.emit('error', new Error('closed mid-handshake')))
+      staleSocket.emit('close', 1000, 'closed')
+      assert.equal(sockets.length, 1)
+
+      // Incoming /ask on the closed/detached socket must be ignored.
+      staleSocket.emit('message', JSON.stringify({
+        type: 'ask',
+        interactionToken: 'tok-stale',
+        question: 'Should be ignored',
+        userId: 'u-1',
+      }))
+      await advance(0)
+      assert.equal(asks, 0)
+    })
+  }
+})
+
+test('Discord relay keeps an active socket open on transient 503 until retry replaces it', async (t) => {
+  let asks = 0
+  let failOnce = false
+  const { relay, sockets, state, advance } = createHeartbeatFixture(t, {
+    callBackendApiOrThrow: async () => {
+      asks += 1
+      return { text: 'Still answering.' }
+    },
+    fetchImpl: async () => {
+      if (failOnce) {
+        failOnce = false
+        return { ok: false, status: 503, headers: new Headers() }
+      }
+      return { ok: true, json: async () => ({ relay_token: 'relay-tok' }) }
+    },
+  })
+
+  await relay.connectFromStoredTokens()
+  const activeSocket = sockets[0]
+  activeSocket.emit('open')
+  assert.equal(state().state, 'connected')
+
+  failOnce = true
+  const retryResult = await relay.connectFromStoredTokens()
+  assert.equal(retryResult.success, false)
+  assert.equal(state().state, 'reconnecting')
+  assert.equal(activeSocket.readyState, 1)
+  assert.equal(activeSocket.closedWith, null)
+
+  // While waiting for the transient retry, the existing open socket keeps serving /ask.
+  activeSocket.emit('message', JSON.stringify({
+    type: 'ask',
+    interactionToken: 'tok-live',
+    question: 'Still connected?',
+    userId: 'u-1',
+  }))
+  await advance(0)
+  assert.equal(asks, 1)
+  assert.equal(
+    activeSocket.sent.some((msg) => msg.type === 'response' && msg.interactionToken === 'tok-live'),
+    true,
+  )
+
+  // When the retry succeeds, the new connection replaces and closes the old socket.
+  await advance(1_000)
+  assert.equal(sockets.length, 2)
+  assert.equal(activeSocket.readyState, 3)
+  assert.equal(activeSocket.closedWith?.code, 1000)
+  sockets[1].emit('open')
+  assert.equal(state().state, 'connected')
+
+  await advance(25_000)
+  assert.equal(activeSocket.pings, 0)
+  assert.equal(sockets[1].pings, 1)
 })
