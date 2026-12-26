@@ -351,3 +351,22 @@ def test_mcp_answers_name_every_empire_before_creatures(monkeypatch, tmp_path):
         assert diplomacy["known_empires"]["Bitter Kingdom"]["rivals"] == "Watched Union"
     first = [relation["empire_name"] for relation in answers[0]["diplomacy"]["relations"][:3]]
     assert set(first) == {"Watched Union", "Bitter Kingdom", "Friendly Order"}
+
+
+@pytest.mark.parametrize(
+    ("intel", "exact", "fleet"),
+    [("10", False, None), ("30", False, "much stronger than ours"), ("90", True, None)],
+)
+def test_a_fallen_empires_strength_needs_intel(briefing_of, intel, exact, fleet):
+    sections = galaxy(_1=intel)
+    sections["country"]["1"].update(type="fallen_empire", military_power="482315")
+    briefing = briefing_of(sections)
+    model = build_model_briefing(briefing)
+    entry = model["fallen_empires"]["fallen_empires"][0]
+
+    assert ("military_power" in entry) is exact
+    assert ("power_ratio" in entry) is exact
+    if fleet:
+        assert entry["fleet"] == fleet
+    if not exact:
+        assert "482315" not in json.dumps(model)

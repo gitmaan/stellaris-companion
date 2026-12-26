@@ -278,8 +278,8 @@ def test_full_intel_adds_a_foreign_ideologys_tenets_and_strength(monkeypatch, tm
     assert rival["authority_strength"] == 810.25
 
 
-@pytest.mark.parametrize(("intel", "shown"), [("99.6", 99), ("0.4", 0)])
-def test_partial_intel_is_never_rounded_to_none_or_full(monkeypatch, tmp_path, intel, shown):
+@pytest.mark.parametrize(("intel", "shown"), [("99.6", 99), ("10.4", 10)])
+def test_partial_intel_is_never_rounded_up_to_full(monkeypatch, tmp_path, intel, shown):
     sections = willpower_sections()
     module = sections["country"]["0"]["modules"]["standard_ideology_module"]
     module["intel"]["1"]["intel"] = intel
@@ -289,6 +289,17 @@ def test_partial_intel_is_never_rounded_to_none_or_full(monkeypatch, tmp_path, i
     assert (rival["name"], rival["intel"]) == ("Rival Creed", shown)
     assert "tenets" not in rival
     assert "authority_strength" not in rival
+
+
+def test_a_foreign_ideology_below_low_intel_is_left_out(monkeypatch, tmp_path):
+    sections = willpower_sections()
+    module = sections["country"]["0"]["modules"]["standard_ideology_module"]
+    module["intel"]["1"]["intel"] = "9.9"
+    payload = ingest_synthetic_save(monkeypatch, tmp_path, sections, meta=META)
+
+    assert "Rival Creed" not in json.dumps(
+        json.loads(payload["briefing_json"])["ideology"].get("other_ideologies", [])
+    )
 
 
 def test_only_the_players_fanatic_factions_are_listed(ideology):

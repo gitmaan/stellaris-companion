@@ -24,7 +24,7 @@ from stellaris_companion.technology_names import (
     technology_names_for,
     technology_variant_names,
 )
-from stellaris_save_extractor.diplomacy import opinion_summary
+from stellaris_save_extractor.diplomacy import INTEL_ALL_FLEETS, opinion_summary
 
 MODEL_BRIEFING_SCHEMA_VERSION = 3
 
@@ -983,6 +983,11 @@ def _strip_model_spoilers(briefing: dict[str, Any]) -> None:
     if isinstance(top_fallen, dict):
         fe_list = top_fallen.get("fallen_empires")
         if isinstance(fe_list, list):
+            for fe in fe_list:
+                # Exact strength needs high intel; ``fleet`` holds what lower intel shows.
+                if isinstance(fe, dict) and fe.get("intel", 100) < INTEL_ALL_FLEETS:
+                    fe.pop("military_power", None)
+                    fe.pop("power_ratio", None)
             kept_fe: list[Any] = []
             hidden_fe: list[Any] = []
             for fe in fe_list:

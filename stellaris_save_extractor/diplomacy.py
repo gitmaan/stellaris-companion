@@ -148,6 +148,17 @@ def _years_between(earlier: str | None, later: str | None) -> int | None:
     return end[0] - start[0] - (end[1:] < start[1:])
 
 
+def _intel_scores(player_country: dict) -> dict[int, float]:
+    """The player's intel on each empire, by country ID."""
+    intel: dict[int, float] = {}
+    for pair in repeated(block(player_country.get("intel_manager")).get("intel")):
+        if isinstance(pair, list) and len(pair) == 2 and str(pair[0]).isdigit():
+            score = _number(block(pair[1]).get("intel"))
+            if score is not None:
+                intel[int(pair[0])] = score
+    return intel
+
+
 def _fleet_comparison(power: float, our_power: float) -> str:
     if our_power:
         ratio = power / our_power
@@ -388,12 +399,7 @@ class DiplomacyMixin:
         see each other. ``relations`` only holds opinions that involve the player.
         """
         contacted = self._get_contacted_country_ids()
-        intel: dict[int, float] = {}
-        for pair in repeated(block(player_country.get("intel_manager")).get("intel")):
-            if isinstance(pair, list) and len(pair) == 2 and str(pair[0]).isdigit():
-                score = _number(block(pair[1]).get("intel"))
-                if score is not None:
-                    intel[int(pair[0])] = score
+        intel = _intel_scores(player_country)
         if not contacted or not intel:
             return {}
 
@@ -1122,6 +1128,8 @@ class DiplomacyMixin:
             ),
         }
 
+        intel = _intel_scores(self._get_player_country_entry(player_id) or {})
+
         # Iterate countries once and filter for fallen empires
         # Uses cached country section to avoid redundant Rust IPC
         for cid, country in self._get_countries_cached().items():
@@ -1188,6 +1196,14 @@ class DiplomacyMixin:
                 if player_military > 0:
                     empire_info["power_ratio"] = round(
                         empire_info["military_power"] / player_military, 1
+                    )
+
+            if intel:
+                score = intel.get(cid_int, 0)
+                empire_info["intel"] = int(score)
+                if score >= INTEL_FLEET_COMPARISON and player_military > 0:
+                    empire_info["fleet"] = _fleet_comparison(
+                        empire_info["military_power"], player_military
                     )
 
             # Extract opinion of player from relations_manager

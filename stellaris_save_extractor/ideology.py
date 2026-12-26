@@ -41,6 +41,7 @@ MOMENTUM_MONTHS = 120
 # facts each lower level shows is not in the game's data files, so its Tenets and its
 # Authority's Strength are only reported at full intel (IDEOLOGY_INTEL_FULL).
 FULL_INTEL = 100
+LOW_INTEL = 10  # IDEOLOGY_INTEL_LOW: below this the game shows nothing
 
 CULTURAL_ENVOY_CLASS = "shipclass_cultural_envoy"
 CONVERT_ORDER = "cultural_envoy_convert_order"
@@ -262,7 +263,7 @@ class IdeologyMixin:
         for key, ideology in ideologies.items():
             # Not rounded up: 99.6 does not show yet what full intel shows.
             intel = _number(block(intel_by_id.get(key)).get("intel"), 4)
-            if not intel or intel <= 0:
+            if not intel or intel < LOW_INTEL:
                 continue
             authority = _id(ideology.get("custodian"))
             entry: dict[str, Any] = {
