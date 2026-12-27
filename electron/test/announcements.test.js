@@ -37,6 +37,12 @@ test('illustrated release announcements match the stable version and its article
   }
 })
 
+test('the 1.4 recap reaches every 1.4 release, for people who skipped 1.4.0', () => {
+  const recap = require('../../announcements.json').announcements.find(item => item.id === 'recap-1.4')
+  const seen = version => filterAnnouncements(feed({ ...recap, publishedAt: '2020-01-01T00:00:00Z' }), version).length === 1
+  assert.deepEqual(['1.3.0', '1.4.0', '1.4.1', '1.5.0'].map(seen), [false, true, true, false])
+})
+
 test('a release feedback campaign is offered only to its stable version during its active window', async (t) => {
   const now = Date.now()
   const current = announcement('release-feedback', {

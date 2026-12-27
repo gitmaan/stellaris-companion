@@ -1,6 +1,6 @@
-# Beta 1.4.1-beta.1 candidate
+# Stable 1.4.1 candidate
 
-A beta of the fix release after
+A fix release after
 [v1.4.0](https://github.com/gitmaan/stellaris-companion/releases/tag/v1.4.0), from a
 round of trying to break it.
 
@@ -17,8 +17,8 @@ are done. Older release records are in this file's Git history.
 
 # Release checklist
 
-- [ ] Write 3 to 5 short highlights in `electron/release-notes.md`. The app and the
-  GitHub release both show them.
+- [ ] Write 3 to 5 short highlights at the top of `electron/release-notes.md`. The app
+  shows the first five bullets; the GitHub release shows the whole file.
 - [ ] For an illustrated release, deploy the site article first and add its link after
   the highlights.
 - [ ] Run the `electron-release.yml` workflow by hand for all four platforms. A manual
