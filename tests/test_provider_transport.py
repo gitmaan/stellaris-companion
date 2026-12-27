@@ -10,12 +10,13 @@ import sys
 import threading
 import time
 from contextlib import closing, suppress
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpcore
 import httpx
 import pytest
 
-from backend.core import provider_transport
+from backend.core import advisor_providers, provider_transport
 from backend.core.advisor_providers import (
     AdvisorProviderConfig,
     AdvisorProviderError,
@@ -512,3 +513,55 @@ def test_gemini_connects_are_capped_separately_from_generation(network, monkeypa
     assert raised.value.code == "PROVIDER_TIMEOUT"
     assert network.connects == [(target, 10.0)]
     assert [(timeout["connect"], timeout["read"]) for timeout in seen] == [(10.0, 180.0)]
+
+
+@pytest.mark.parametrize("status", [302, 307])
+@pytest.mark.parametrize("stream", [False, True])
+def test_a_gemini_key_never_follows_a_redirect(monkeypatch, status, stream):
+    reached = []
+
+    class Trap(BaseHTTPRequestHandler):
+        def do_POST(self):
+            reached.append(self.headers.get("x-goog-api-key"))
+            self.send_error(500)
+
+        do_GET = do_POST
+
+        def log_message(self, *args):
+            pass
+
+    trap = ThreadingHTTPServer(("127.0.0.1", 0), Trap)
+
+    class Redirect(Trap):
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("content-length") or 0))
+            self.send_response(status)
+            self.send_header("Location", f"http://127.0.0.1:{trap.server_port}/")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        do_GET = do_POST
+
+    front = ThreadingHTTPServer(("127.0.0.1", 0), Redirect)
+    for server in (trap, front):
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setattr(
+        advisor_providers, "GEMINI_BASE_URL", f"http://127.0.0.1:{front.server_port}"
+    )
+    generator = GeminiAdvisorGenerator(
+        client=LazyGeminiClient("fixture-key", 5),
+        config=AdvisorProviderConfig(
+            provider="gemini", model=advisor_providers.GEMINI_FLASH_MODEL, api_key="fixture-key"
+        ),
+    )
+    try:
+        with pytest.raises(AdvisorProviderError):
+            if stream:
+                list(generator.generate_stream(system_prompt="Test", user_prompt="Ask"))
+            else:
+                generator.generate(system_prompt="Test", user_prompt="Ask")
+    finally:
+        for server in (trap, front):
+            server.shutdown()
+            server.server_close()
+    assert reached == []

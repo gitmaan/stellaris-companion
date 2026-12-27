@@ -9,7 +9,7 @@ const windows = process.platform === 'win32'
 const enabled = process.env.COMPACT_NATIVE_TEST === '1' && process.env.E2E_SHOW_WINDOWS === '1' &&
   (windows ? process.env.RUNNER_ENVIRONMENT === 'github-hosted'
     : process.platform === 'linux' && process.env.DISPLAY && process.env.PRIVATE_XVFB_FOR_TEST === process.env.DISPLAY)
-const run = (cmd, ...args) => execFileSync(cmd, args, { encoding: 'utf8', windowsHide: true, timeout: 10000 }).trim()
+const run = (cmd, ...args) => execFileSync(cmd, args, { encoding: 'utf8', windowsHide: true, timeout: 30000 }).trim()
 const ps = (...args) => run('powershell.exe', '-NoProfile', '-NonInteractive', '-File',
   path.join(__dirname, 'helpers/foreground.ps1'), ...args)
 const active = () => windows ? Number(ps('read')) : Number(run('xprop', '-root', '_NET_ACTIVE_WINDOW').split(' ').pop())

@@ -190,7 +190,7 @@ def extract_snapshot_metrics(briefing: dict[str, Any]) -> dict[str, Any]:
 # Raise this when an update reads an unchanged save differently in a way that
 # compute_events() would report, such as a corrected income or colony count.
 # Snapshots stored before 1.4.0 have no reading version.
-EVENT_READING_VERSION = 1
+EVENT_READING_VERSION = 2
 
 
 def build_event_state_from_briefing(briefing: dict[str, Any]) -> dict[str, Any]:

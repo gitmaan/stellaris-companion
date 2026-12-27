@@ -265,7 +265,7 @@ function CampaignHistoryDialog({
   }
 
   return (
-    <Modal open={isOpen} onClose={workingId || bulkMoving ? undefined : onClose} labelledBy="campaign-history-title" className="flex w-full max-w-5xl flex-col overflow-hidden">
+    <Modal open={isOpen} onClose={workingId || bulkMoving ? undefined : onClose} labelledBy="campaign-history-title" className="flex w-full max-w-5xl flex-col overflow-y-auto">
             <header className="flex items-start gap-4 border-b border-border p-5">
               <div className="flex-1">
                 <p className="mb-1 text-[10px] uppercase tracking-[0.25em] text-accent-teal">
@@ -345,7 +345,7 @@ function CampaignHistoryDialog({
               </div>
             )}
 
-            <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-5">
+            <div className="min-h-48 flex-1 overflow-y-auto p-4 sm:p-5">
               {visible.length === 0 ? (
                 <div className="flex min-h-48 items-center justify-center text-sm text-text-muted">
                   {tab === 'trash' ? t('chronicle.history.trashEmpty') : t('chronicle.history.noMatches')}

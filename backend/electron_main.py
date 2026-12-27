@@ -32,6 +32,7 @@ import contextlib
 import logging
 import os
 import socket
+import sqlite3
 import sys
 import threading
 import time
@@ -64,20 +65,23 @@ def configure_logging() -> None:
     log_dir_raw = os.environ.get("STELLARIS_LOG_DIR")
     if log_dir_raw:
         log_dir = Path(log_dir_raw)
-        log_dir.mkdir(parents=True, exist_ok=True)
         requested_log_name = os.environ.get(
             "STELLARIS_LOG_FILE_NAME", "stellaris-companion-backend.log"
         )
         log_name = Path(requested_log_name).name or "stellaris-companion-backend.log"
-        logfile = log_dir / log_name
-        handlers.append(
-            RotatingFileHandler(
-                logfile,
-                maxBytes=5_000_000,
-                backupCount=3,
-                encoding="utf-8",
+        try:
+            log_dir.mkdir(parents=True, exist_ok=True)
+            handlers.append(
+                RotatingFileHandler(
+                    log_dir / log_name,
+                    maxBytes=5_000_000,
+                    backupCount=3,
+                    encoding="utf-8",
+                )
             )
-        )
+        except OSError as error:
+            # The app works without its log file, so a read-only folder must not stop it.
+            print(f"Log file unavailable: {error}", file=sys.stderr)
 
     logging.basicConfig(
         level=level,
@@ -516,6 +520,20 @@ def _preload_gemini(companion: Any) -> None:
     threading.Thread(target=_load, name="gemini-preload", daemon=True).start()
 
 
+def _history_failure_marker(error: BaseException | None) -> str:
+    """Name why the history database did not open, for the Electron shell."""
+    # A failed upgrade can wrap the database error that caused it.
+    while error is not None:
+        message = str(error).lower()
+        if isinstance(error, sqlite3.DatabaseError):
+            if "malformed" in message or "not a database" in message:
+                return "HISTORY_DB_DAMAGED"
+            if "locked" in message or "busy" in message:
+                return "HISTORY_DB_BUSY"
+        error = error.__cause__ or error.__context__
+    return "HISTORY_DB_UPGRADE_FAILED"
+
+
 def main() -> None:
     """Main entry point for the Electron backend."""
     args = parse_args()
@@ -567,9 +585,10 @@ def main() -> None:
         db = get_default_db()
         logger.info(f"History DB ready: {db.path}")
     except Exception as e:
-        # The Electron shell recognizes this marker and shows a focused recovery
+        # The Electron shell recognizes these markers and shows a focused recovery
         # message instead of leaving the user with a generic disconnected state.
-        logger.error(f"HISTORY_DB_UPGRADE_FAILED: {e}")
+        # A database that is only busy gets no marker, so the shell tries again.
+        logger.error(f"{_history_failure_marker(e)}: {e}")
         sys.exit(1)
 
     # Initialize companion (Electron ingestion manager owns save loading + precompute).
@@ -591,6 +610,9 @@ def main() -> None:
     # Initialize save watcher with callback to ingestion.notify_save
     def on_save_detected(path: Path) -> None:
         logger.info(f"New save detected: {path.name}")
+        if ingestion.is_stale_copy(path):
+            logger.info("Ignored: it is older than the save in use, so not written by the game now")
+            return
         try:
             ingestion.notify_save(path)
             # The desktop app then checks the status at once.

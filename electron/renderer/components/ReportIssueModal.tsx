@@ -67,6 +67,7 @@ interface ReportIssueModalProps {
 
 const CATEGORIES = ['Bug', 'Strange LLM Response', 'Missing Content', 'Suggestion', 'Other'] as const
 const ISSUE_URL = import.meta.env.VITE_ISSUES_URL || 'https://github.com/gitmaan/stellaris-companion/issues/new'
+const SUBMIT_TIMEOUT_MS = 30_000
 const REPORT_ENDPOINT = import.meta.env.VITE_REPORT_ENDPOINT || ''
 
 export default function ReportIssueModal({ isOpen, onClose, prefill, onDonateSave }: ReportIssueModalProps) {
@@ -89,9 +90,11 @@ export default function ReportIssueModal({ isOpen, onClose, prefill, onDonateSav
   const [captureHidden, setCaptureHidden] = useState(false)
   const captureSequence = useRef(0)
   // Closing the dialog keeps unsent text for the next time it opens for the same reason.
-  const draftCategory = useRef<string | null>(null)
+  const draftReason = useRef<string | null>(null)
+  const submission = useRef<AbortController | null>(null)
 
   const [busy, setBusy] = useState(false)
+  const [sending, setSending] = useState(false)
   const [status, setStatus] = useState<string | null>(null)
 
   useEffect(() => {
@@ -112,11 +115,13 @@ export default function ReportIssueModal({ isOpen, onClose, prefill, onDonateSav
     })().catch(() => setContext(null))
 
     const initial = prefill?.category || ''
-    if (draftCategory.current !== initial) {
+    // Two answers, or two errors, share a category but not a description.
+    const reason = JSON.stringify([initial, prefill?.error?.message, prefill?.llm?.lastPrompt, prefill?.llm?.lastResponse])
+    if (draftReason.current !== reason) {
       setCategory(initial)
       setDescription('')
     }
-    draftCategory.current = initial
+    draftReason.current = reason
     setIncludeDiagnostics(false)
     setIncludeBackendLogs(false)
     setIncludeScreenshot(false)
@@ -456,25 +461,45 @@ export default function ReportIssueModal({ isOpen, onClose, prefill, onDonateSav
         if (!result.ok) {
           if (result.attachmentId) {
             setSubmitted(true)
-            draftCategory.current = null
+            draftReason.current = null
           }
           throw new Error(result.error)
         }
         setSubmitted(true)
-        draftCategory.current = null
+        draftReason.current = null
         setStatus(t('report.saves.uploaded'))
         return
       }
 
-      const res = await fetch(REPORT_ENDPOINT, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      })
-
-      const data = await res.json().catch(() => ({}))
+      const controller = new AbortController()
+      submission.current = controller
+      setSending(true)
+      const deadline = setTimeout(() => controller.abort(), SUBMIT_TIMEOUT_MS)
+      let res: Response
+      let data: { issueUrl?: unknown; error?: unknown }
+      try {
+        res = await fetch(REPORT_ENDPOINT, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+          signal: controller.signal,
+        })
+        data = await res.json().catch(error => {
+          if (controller.signal.aborted) throw error
+          return {}
+        })
+      } catch (error) {
+        // The server may have received the report before it stopped answering.
+        if (controller.signal.aborted) throw new Error(t('report.submitNoAnswer'))
+        throw error
+      } finally {
+        clearTimeout(deadline)
+        if (submission.current === controller) submission.current = null
+        setSending(false)
+      }
       if (res.ok) {
-        draftCategory.current = null
+        setSubmitted(true)
+        draftReason.current = null
         const issueUrl = typeof data.issueUrl === 'string' ? data.issueUrl : undefined
         setStatus(issueUrl ? t('report.submittedIssue', { issueUrl }) : t('report.submitted'))
       } else {
@@ -512,7 +537,7 @@ export default function ReportIssueModal({ isOpen, onClose, prefill, onDonateSav
         setStatus(t('report.copyFailed'))
         return
       }
-      const title = encodeURIComponent(`[${category}] ${description.trim().slice(0, 60)}`)
+      const title = encodeURIComponent(`[${category}] ${description.trim().slice(0, 60).replace(/[\uD800-\uDBFF]$/, '')}`)
       const body = encodeURIComponent(t('report.markdown.issueBody'))
       const url = `${ISSUE_URL}?title=${title}&body=${body}`
       await window.electronAPI?.openExternal?.(url)
@@ -524,8 +549,15 @@ export default function ReportIssueModal({ isOpen, onClose, prefill, onDonateSav
     }
   }
 
+  // Waiting for the server must not keep the player out of the rest of the app.
+  function close() {
+    submission.current?.abort()
+    onClose()
+  }
+  const canClose = !busy || sending
+
   return (
-    <Modal open={isOpen} onClose={busy ? undefined : onClose} captureHidden={captureHidden} labelledBy="report-issue-title" className="w-full max-w-lg p-6 overflow-y-auto custom-scrollbar">
+    <Modal open={isOpen} onClose={canClose ? close : undefined} captureHidden={captureHidden} labelledBy="report-issue-title" className="w-full max-w-lg p-6 overflow-y-auto custom-scrollbar">
           <div className="absolute top-0 left-0 w-4 h-4 border-l-2 border-t-2 border-accent-cyan/60" />
           <div className="absolute top-0 right-0 w-4 h-4 border-r-2 border-t-2 border-accent-cyan/60" />
           <div className="absolute bottom-0 left-0 w-4 h-4 border-l-2 border-b-2 border-accent-cyan/60" />
@@ -671,8 +703,8 @@ export default function ReportIssueModal({ isOpen, onClose, prefill, onDonateSav
 
             <HUDButton
               variant="ghost"
-              onClick={onClose}
-              disabled={busy}
+              onClick={close}
+              disabled={!canClose}
               className="w-full"
             >
               {t('report.close')}

@@ -25,6 +25,9 @@ from stellaris_save_extractor import SaveExtractor
 
 logger = logging.getLogger(__name__)
 
+# A file that appears with a time this far in the past was not written by the game now.
+_STALE_COPY_AGE_SECONDS = 300.0
+_MAX_META_BYTES = 4 * 1024 * 1024
 # A save nobody has written to for this long is not being written now.
 _SETTLED_SAVE_AGE_SECONDS = 10.0
 
@@ -142,6 +145,30 @@ def _is_later_autosave(path: Path, *, than: Path) -> bool:
         return False
     try:
         return path.parent.resolve(strict=False) == than.parent.resolve(strict=False)
+    except OSError:
+        return False
+
+
+def _is_ironman_rewrite(path: Path, *, of: Path) -> bool:
+    """True if the game wrote its one Ironman save again.
+
+    The worker holds the whole save in memory, and a save that changed while it was being
+    loaded is read again, so the running read can finish first.
+    """
+    return path == of and path.name.lower() == "ironman.sav"
+
+
+def _is_stale_copy(path: Path, *, newest: Path) -> bool:
+    """True for a file that appeared now but was written before ``newest``.
+
+    Cloud sync and backups restore old saves with their old times. The game's own saves
+    always carry the current time, also after an earlier save was loaded.
+    """
+    try:
+        written = path.stat().st_mtime
+        return time.time() - written > _STALE_COPY_AGE_SECONDS and (
+            written < newest.stat().st_mtime
+        )
     except OSError:
         return False
 
@@ -351,6 +378,12 @@ class IngestionManager:
         with self._lock:
             return request_id != self._request_id or self._stop_event.is_set()
 
+    def is_stale_copy(self, save_path: Path) -> bool:
+        """Whether a file that just appeared is older than the save already in use."""
+        with self._lock:
+            newest = self._last_requested_save_path or self._status.current_save_path
+        return newest is not None and _is_stale_copy(Path(save_path), newest=Path(newest))
+
     def notify_save(self, save_path: Path) -> None:
         path = Path(save_path)
         briefing_lock = getattr(self._companion, "_briefing_lock", contextlib.nullcontext())
@@ -359,8 +392,14 @@ class IngestionManager:
             if (
                 read is not None
                 and read.request_id == self._request_id
-                and _is_later_autosave(path, than=read.path)
+                and (
+                    _is_later_autosave(path, than=read.path)
+                    or _is_ironman_rewrite(path, of=read.path)
+                )
             ):
+                waiting = self._waiting_save_path
+                if waiting is not None and _is_stale_copy(path, newest=waiting):
+                    return
                 if time.monotonic() - read.started < read.limit:
                     self._waiting_save_path = path
                     self._last_requested_save_path = path
@@ -489,7 +528,10 @@ class IngestionManager:
                 for entry, end in zip(entries, ends, strict=True):
                     if entry.header_offset + entry.compress_size >= end:
                         return False
-                archive.read("meta")
+                with archive.open("meta") as meta:
+                    # Reading to the end checks it. A real header is a few kilobytes.
+                    if len(meta.read(_MAX_META_BYTES + 1)) > _MAX_META_BYTES:
+                        return False
                 # Opening checks that the entry starts where the index says.
                 archive.open("gamestate").close()
                 return True

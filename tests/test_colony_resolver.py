@@ -303,5 +303,5 @@ def test_naval_cap_jobs_include_ship_carried_colonies(monkeypatch):
         researched_techs=set(),
     )
 
-    assert result["flat_additions"] == {"Soldier jobs": 2.0}
+    assert result["flat_additions"] == {"Soldier jobs": 4.0}
     assert result["unresolved_source_families"] == set()

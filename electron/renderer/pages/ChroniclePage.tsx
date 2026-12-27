@@ -155,6 +155,7 @@ function getChronicleProviderErrorMessage({
     PROVIDER_CONTEXT_LIMIT: 'providerContextLimit',
     PROVIDER_INVALID_RESPONSE: 'providerInvalidResponse',
     PROVIDER_EMPTY_RESPONSE: 'providerEmptyResponse',
+    PROVIDER_LENGTH_LIMIT: 'providerLengthLimit',
     PROVIDER_REQUEST_FAILED: 'providerRequestFailed',
   }
   const errorKey = code ? providerErrorKeys[code] : null

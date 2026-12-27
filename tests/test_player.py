@@ -6,6 +6,8 @@ import sys
 # Add parent directory to path for imports
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import pytest
+
 from stellaris_save_extractor.player import PlayerMixin
 
 
@@ -228,3 +230,31 @@ def test_get_naval_capacity_includes_modeled_job_and_starbase_bonuses():
         == 0.1
     )
     assert analysis["breakdown"]["multiplier_additions"]["Edict (grand_fleet)"] == 0.2
+
+
+def _naval_analysis(**country):
+    extractor = DummyPlayerExtractor(
+        {"used_naval_capacity": "60", "government": {"civics": []}, **country}, difficulty=None
+    )
+    return extractor.get_naval_capacity()["analysis"]
+
+
+@pytest.mark.parametrize(
+    ("country", "limit"),
+    [
+        ({"government": {"civics": ["civic_sovereign_guardianship"]}}, 50),
+        ({"government": {"civics": ["civic_scorched_earth"]}}, 75),
+        ({"government": {"civics": ["civic_hive_scorched_earth"]}}, 75),
+        ({"ethos": {"ethics": ["ethic_absolute_militarist"]}}, 55),
+    ],
+)
+def test_naval_capacity_uses_the_games_own_modifiers(country, limit):
+    analysis = _naval_analysis(**country)
+    assert analysis["derived_limit"] == limit
+    assert analysis["safe_to_claim_limit"] is True
+
+
+def test_naval_capacity_is_an_estimate_with_an_edict_that_depends_on_a_tenet():
+    analysis = _naval_analysis(edicts=[{"edict": "peaceful_prosperity"}])
+    assert analysis["safe_to_claim_limit"] is False
+    assert "tenets" in analysis["unresolved_source_families"]

@@ -185,6 +185,8 @@ function isCompactWelcomeViewport(): boolean {
 
 interface Message {
   id: string
+  /** Set on a question loaded from history. Earlier messages end just before it. */
+  turnId?: string
   role: 'user' | 'assistant'
   content: string
   timestamp: Date
@@ -208,7 +210,7 @@ interface Message {
 
 function restoreMessages(turns: AdvisorTurn[]): Message[] {
   return capMessages(turns.flatMap(turn => [
-    { id: `${turn.id}-question`, role: 'user' as const, content: turn.question, timestamp: new Date(turn.created_at * 1000) },
+    { id: `${turn.id}-question`, turnId: turn.id, role: 'user' as const, content: turn.question, timestamp: new Date(turn.created_at * 1000) },
     { id: turn.id, role: 'assistant' as const, content: turn.answer, timestamp: new Date(turn.created_at * 1000), gameDate: turn.game_date, historySaved: true, responseTimeMs: turn.response_time_ms, model: turn.model, modelDisplay: turn.model_display, modelRouting: turn.model_routing, completion: turn.completion, resourceEstimates: turn.resource_estimates, chronicleEvent: turn.chronicle_event ?? undefined, retryQuestion: turn.completion?.status === 'truncated' ? turn.question : undefined },
   ]))
 }
@@ -284,6 +286,7 @@ function getProviderErrorMessage({
     PROVIDER_CONTEXT_LIMIT: 'providerContextLimit',
     PROVIDER_INVALID_RESPONSE: 'providerInvalidResponse',
     PROVIDER_EMPTY_RESPONSE: 'providerEmptyResponse',
+    PROVIDER_LENGTH_LIMIT: 'providerLengthLimit',
     PROVIDER_REQUEST_FAILED: 'providerRequestFailed',
   }
   const errorKey = code ? providerErrorKeys[code] : null
@@ -484,6 +487,15 @@ function ChatPage({
     }, 500)
     return () => window.clearInterval(timer)
   }, [isLoading])
+
+  // New messages push the oldest ones out of view. Keep them reachable.
+  useEffect(() => {
+    if (messages.length < MAX_CHAT_MESSAGES) return
+    const oldest = messages.find(message => message.role === 'user')?.turnId
+    if (oldest && oldest === firstTurnId) return
+    setFirstTurnId(oldest)
+    setHasEarlierMessages(true)
+  }, [messages, firstTurnId])
 
   // Subscribe to backend status to get empire type
   useEffect(() => {

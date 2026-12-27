@@ -329,3 +329,11 @@ def test_deficit_trigger_tracks_every_shipped_question() -> None:
     assert is_deficit_question("Why am I running out of energy?")
     assert is_deficit_question("Fix my food shortage.")
     assert not is_deficit_question("Who is my nearest neighbour?")
+
+
+def test_missing_allies_is_not_a_resource_deficit():
+    from backend.core.model_briefing import is_deficit_question
+
+    assert not is_deficit_question("Sinto falta de aliados")
+    assert is_deficit_question("Estou com falta de energia")
+    assert is_deficit_question("Tengo falta de minerales")

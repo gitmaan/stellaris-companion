@@ -41,6 +41,7 @@ MOMENTUM_MONTHS = 120
 # facts each lower level shows is not in the game's data files, so its Tenets and its
 # Authority's Strength are only reported at full intel (IDEOLOGY_INTEL_FULL).
 FULL_INTEL = 100
+LOW_INTEL = 10  # IDEOLOGY_INTEL_LOW: below this the game shows nothing
 
 CULTURAL_ENVOY_CLASS = "shipclass_cultural_envoy"
 CONVERT_ORDER = "cultural_envoy_convert_order"
@@ -104,7 +105,13 @@ class IdeologyMixin:
         module = self._ideology_module(country)
         force_of_will = self._force_of_will(country)
         if not ideologies and not force_of_will:
-            return {}
+            # The player founds the first Ideology through one of these.
+            factions = (
+                self._fanatic_factions(session, {}, player_id)
+                if "Willpower" in self.get_metadata().get("required_dlcs", [])
+                else []
+            )
+            return {"followed": None, "fanatic_factions": factions} if factions else {}
 
         followed_id = _id(module.get("adopted_ideology"))
         tenets = block(sections.get("tenets"))
@@ -262,7 +269,7 @@ class IdeologyMixin:
         for key, ideology in ideologies.items():
             # Not rounded up: 99.6 does not show yet what full intel shows.
             intel = _number(block(intel_by_id.get(key)).get("intel"), 4)
-            if not intel or intel <= 0:
+            if not intel or intel < LOW_INTEL:
                 continue
             authority = _id(ideology.get("custodian"))
             entry: dict[str, Any] = {

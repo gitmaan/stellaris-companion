@@ -52,6 +52,12 @@ def one(value: Any) -> Any:
     return value
 
 
+def has_truce(relation: dict) -> bool:
+    """Whether a relation entry refers to a truce; 4294967295 means none."""
+    truce = str(one(relation.get("truce")) or "")
+    return truce.isdigit() and truce != "4294967295"
+
+
 def text(value: Any, default: str = "") -> str:
     """A key's value as text; ``default`` when it is absent or holds a block."""
     value = one(value)

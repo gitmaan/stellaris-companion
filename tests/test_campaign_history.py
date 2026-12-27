@@ -3,7 +3,7 @@ import sqlite3
 
 import pytest
 
-from backend.core.chronicle_store import load_chapters_data
+from backend.core.chronicle_store import cached_chronicle_response, load_chapters_data
 from backend.core.database import GameDatabase
 
 
@@ -368,4 +368,27 @@ def test_malformed_legacy_chapters_do_not_break_campaign_listing(tmp_path):
     assert db.get_cached_chronicle_for_save("legacy")["chronicle_text"] == (
         "Chronicle for Legacy League"
     )
+    db.close()
+
+
+def test_a_damaged_chronicle_can_be_reset(tmp_path):
+    db = GameDatabase(tmp_path / "history.db")
+    _add_campaign(db, save_id="damaged", empire_name="Damaged League")
+    db.execute("UPDATE cached_chronicles SET chapters_json='{broken' WHERE save_id='damaged'")
+    shown = cached_chronicle_response(db.get_cached_chronicle_for_save("damaged"))
+    db.reset_chronicle("damaged", expected_revision=shown["chronicle_revision"])
+    assert db.get_cached_chronicle_for_save("damaged")["chronicle_text"] == ""
+    assert db.undo_chronicle_reset("damaged") is True
+    assert db.get_cached_chronicle_for_save("damaged")["chapters_json"] == "{broken"
+    db.close()
+
+
+def test_undoing_a_reset_keeps_the_current_style_text(tmp_path):
+    db = GameDatabase(tmp_path / "history.db")
+    _add_campaign(db, save_id="styled", empire_name="Styled League")
+    db.update_chronicle_custom_instructions("styled", "Old style")
+    db.reset_chronicle("styled")
+    db.update_chronicle_custom_instructions("styled", "New style")
+    assert db.undo_chronicle_reset("styled") is True
+    assert db.get_chronicle_custom_instructions("styled") == "New style"
     db.close()

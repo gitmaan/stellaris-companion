@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next'
 import { ResourceEstimates } from './ResourceEstimates'
 import { HUDMicro } from './hud/HUDText'
 import type { ModelRoutingEvent, GenerationCompletion, ResourceEstimate } from '../hooks/useBackend'
+import { markdownPlugins, tableComponents } from './markdownTables'
 import { motionTiming } from '../lib/motion'
 
 interface ChatMessageProps {
@@ -57,6 +58,7 @@ function isSafeHttpUrl(href: string): boolean {
 
 function createMarkdownComponents(blockedLinkTitle: string): Components {
   return {
+    ...tableComponents,
     a: ({ href, children }) => {
     const safeHref = typeof href === 'string' && isSafeHttpUrl(href) ? href : null
 
@@ -100,7 +102,7 @@ function createMarkdownComponents(blockedLinkTitle: string): Components {
 
 const MessageMarkdown = memo(function MessageMarkdown({ content, blockedLinkTitle }: { content: string; blockedLinkTitle: string }) {
   const components = useMemo(() => createMarkdownComponents(blockedLinkTitle), [blockedLinkTitle])
-  return <ReactMarkdown skipHtml components={components}>{content}</ReactMarkdown>
+  return <ReactMarkdown skipHtml remarkPlugins={markdownPlugins} components={components}>{content}</ReactMarkdown>
 })
 
 const ChatMessage = forwardRef<HTMLDivElement, ChatMessageProps>(function ChatMessage(

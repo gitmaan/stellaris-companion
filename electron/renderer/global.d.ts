@@ -322,6 +322,7 @@ declare global {
         onChanged: (callback: (status: ChatGPTStatus) => void) => () => void
       }
       getSettings: () => Promise<unknown>
+      getPreferences: () => Promise<unknown>
       saveSettings: (settings: unknown) => Promise<{ success: boolean; language?: string; resolvedLanguage?: string }>
       showFolderDialog: () => Promise<string | null>
       advisorProviders: {

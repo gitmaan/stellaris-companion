@@ -108,6 +108,7 @@
       "providerContextLimit": "Das aktive Kontextfenster passt nicht zu diesem Kampagnenbriefing. Erhöhen Sie die Kontexteinstellung des Anbieters auf mindestens 32K oder wählen Sie ein Modell mit größerem Kontext.",
       "providerInvalidResponse": "{{provider}} hat eine unvollständige oder unlesbare Antwort zurückgegeben. Bitte versuche es erneut.",
       "providerEmptyResponse": "{{provider}} hat eine leere Antwort zurückgegeben. Versuchen Sie es erneut oder wählen Sie ein anderes Modell.",
+      "providerLengthLimit": "Das Modell hat sein gesamtes Antwortlimit verbraucht, bevor es eine Antwort geschrieben hat. Verringere den Denkaufwand oder wähle ein anderes Modell.",
       "providerRequestFailed": "{{provider}} konnte nicht antworten. In der KI-Einrichtung die Verbindung prüfen und erneut versuchen.",
       "advisorInternal": "Beim Berater ist ein unerwarteter interner Fehler aufgetreten. Bitte erneut versuchen. Falls es wieder passiert, diese Nachricht melden, damit wir sie nachverfolgen können.",
       "reference": "Referenz: {{reference}}",
@@ -1133,6 +1134,16 @@
       "title": "Stellaris Companion ist abgestürzt",
       "message": "In der App ist ein unerwarteter Fehler aufgetreten."
     },
+    "damaged": {
+      "settingsTitle": "Einstellungen konnten nicht gelesen werden",
+      "settingsMessage": "Deine Einstellungsdatei war beschädigt. Die App wurde mit Standardeinstellungen gestartet.",
+      "settingsDetail": "Dein Kampagnenverlauf ist nicht betroffen. Füge deinen KI-Schlüssel erneut hinzu oder melde dich wieder an. Die beschädigte Datei wurde hier aufbewahrt:",
+      "historyTitle": "Kampagnenverlauf konnte nicht gelesen werden",
+      "historyMessage": "Die Datei mit deinen Kampagnen, Chats und Chroniken ist beschädigt.",
+      "historyDetail": "Es wurde nichts gelöscht. Du kannst jetzt einen neuen Verlauf beginnen; die beschädigte Datei bleibt daneben erhalten. Wenn du eine Sicherung hast, wähle „Nicht jetzt“, schließe die App und ersetze die Datei durch die Sicherung.",
+      "startNew": "Neuen Verlauf beginnen",
+      "notNow": "Nicht jetzt"
+    },
     "discord": {
       "generic": "Prüfe Stellaris Companion auf deinem Computer und versuche es erneut.",
       "expired": "Die Anfrage ist abgelaufen, bevor sie den Berater erreichte. Versuche es erneut.",
@@ -1210,6 +1221,7 @@
     "submittedIssue": "Gesendet. Ticket: {{issueUrl}}",
     "submitted": "Gesendet. Vielen Dank!",
     "submitFailedDetail": "Senden fehlgeschlagen. {{detail}}",
+    "submitNoAnswer": "Der Server hat nicht rechtzeitig geantwortet. Dein Bericht ist möglicherweise trotzdem angekommen.",
     "copied": "Bericht kopiert. Füge ihn in dein Ticket oder Feedback ein.",
     "copyFailed": "Bericht konnte nicht kopiert werden.",
     "buildFailedDetail": "Bericht konnte nicht erstellt werden. {{detail}}",

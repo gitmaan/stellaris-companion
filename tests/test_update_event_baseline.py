@@ -60,14 +60,22 @@ WAR = {"7": "Synthetic War"}
 def test_rereading_the_same_save_after_an_update_corrects_its_snapshot(tmp_path, reading):
     with closing(GameDatabase(tmp_path / "history.db")) as db:
         _record(db, _briefing("2300.01.01", energy=250, colonies=19), reading=reading)
-        _record(db, _briefing("2300.01.01", energy=-80, colonies=17, wars=WAR), is_new=False)
+        _record(db, _briefing("2300.01.01", energy=-80, colonies=17), is_new=False)
         assert _event_types(db) == set()
         rows = db.execute("SELECT colony_count, energy_net FROM snapshots;").fetchall()
         assert [tuple(row) for row in rows] == [(17, -80)]
 
         # The corrected reading is the new baseline, so real changes count again.
-        _record(db, _briefing("2301.01.01", energy=200, colonies=21, wars=WAR))
+        _record(db, _briefing("2301.01.01", energy=200, colonies=21))
         assert {"energy_net_change", "colony_count_change"} <= _event_types(db)
+
+
+def test_another_save_from_the_same_date_after_an_update_keeps_its_war(tmp_path):
+    with closing(GameDatabase(tmp_path / "history.db")) as db:
+        _record(db, _briefing("2300.01.01", energy=250, colonies=19), reading=None)
+        _record(db, _briefing("2300.01.01", energy=-80, colonies=17, wars=WAR))
+        # The readings are still from different versions, so only the war is trusted.
+        assert _event_types(db) == {"war_started"}
 
 
 def test_a_later_save_after_an_update_keeps_only_events_that_can_be_trusted(tmp_path):

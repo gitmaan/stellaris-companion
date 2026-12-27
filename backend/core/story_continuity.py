@@ -18,6 +18,7 @@ from backend.core.chronicle_store import (
     assemble_chronicle,
     game_date_key,
     load_chapters_data,
+    load_chapters_data_or_empty,
     source_events,
 )
 from backend.core.json_utils import json_dumps
@@ -77,12 +78,85 @@ def remove_story_source(db: GameDatabase, save_id: str) -> None:
     db.execute("DELETE FROM campaign_sources WHERE save_id=?", (save_id,))
     db.execute("DELETE FROM story_continuations WHERE save_id=?", (save_id,))
     for row in db.execute("SELECT save_id, history_json FROM story_continuations").fetchall():
-        history = json.loads(row["history_json"])
-        retained = [part for part in history if part["save_id"] != save_id]
-        if retained != history:
+        history = _story_history(row["history_json"])
+        # A row that cannot be read may hold the deleted empire, so it is cleared too.
+        retained = [part for part in history or [] if part.get("save_id") != save_id]
+        if retained == history:
+            continue
+        db.execute(
+            "UPDATE story_continuations SET history_json=?, revision=? WHERE save_id=?",
+            (json_dumps(retained), uuid.uuid4().hex, row["save_id"]),
+        )
+        if not retained:
+            # Nothing is left to continue, so another earlier empire can be linked.
             db.execute(
-                "UPDATE story_continuations SET history_json=?, revision=? WHERE save_id=?",
-                (json_dumps(retained), uuid.uuid4().hex, row["save_id"]),
+                """UPDATE story_continuations SET decision='separate', predecessor_save_id=NULL
+                   WHERE save_id=? AND decision='continue'""",
+                (row["save_id"],),
+            )
+        _forget_stored_story_context(db, row["save_id"])
+
+
+def _story_history(raw: str | None) -> list[dict[str, Any]] | None:
+    """The stored earlier empires, or None when the record is damaged."""
+    try:
+        history = json.loads(raw or "")
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(history, list) or not all(isinstance(part, dict) for part in history):
+        return None
+    return history
+
+
+def _forget_stored_story_context(db: GameDatabase, save_id: str) -> None:
+    """Older chapters kept a copy of the earlier empire's story and Advisor questions."""
+
+    def scrub(raw: Any) -> str | None:
+        try:
+            data = json.loads(raw)
+        except (TypeError, ValueError):
+            return None
+        found = False
+        pending = [data]
+        while pending:
+            item = pending.pop()
+            if isinstance(item, dict):
+                found |= item.pop("story_context", None) is not None
+                pending.extend(item.values())
+            elif isinstance(item, list):
+                pending.extend(item)
+        if not found:
+            return None
+        if isinstance(data, dict):
+            # A rewrite already in progress still holds the copy; it must start again.
+            data["revision_id"] = uuid.uuid4().hex
+        return json_dumps(data)
+
+    for row in db.execute(
+        """SELECT id, chapters_json FROM cached_chronicles
+           WHERE save_id=? OR session_id IN (SELECT id FROM sessions WHERE save_id=?)""",
+        (save_id, save_id),
+    ).fetchall():
+        if (clean := scrub(row["chapters_json"])) is not None:
+            db.execute(
+                "UPDATE cached_chronicles SET chapters_json=? WHERE id=?", (clean, row["id"])
+            )
+    for row in db.execute(
+        "SELECT id, payload_json FROM chronicle_revisions WHERE save_id=?", (save_id,)
+    ).fetchall():
+        try:
+            payload = json.loads(row["payload_json"])
+        except (TypeError, ValueError):
+            continue
+        changed = False
+        for cached in payload if isinstance(payload, list) else []:
+            if isinstance(cached, dict) and (clean := scrub(cached.get("chapters_json"))):
+                cached["chapters_json"] = clean
+                changed = True
+        if changed:
+            db.execute(
+                "UPDATE chronicle_revisions SET payload_json=? WHERE id=?",
+                (json_dumps(payload), row["id"]),
             )
 
 
@@ -118,7 +192,7 @@ class StoryContinuity:
             if row["anchor_snapshot_id"] not in {sid for sid, _ in path}:
                 return {**empty, "status": "rewound", "revision": row["revision"] + ":rewound"}
             parts = []
-            for part in json.loads(row["history_json"]):
+            for part in _story_history(row["history_json"]) or []:
                 if not self._visible(part["save_id"]):
                     continue
                 archive = (part.get("archives") or {}).get(normalized_language) or {}
@@ -233,7 +307,9 @@ class StoryContinuity:
                 if parent and parent_context["status"] == "continued":
                     allowed = {p["save_id"] for p in parent_context["parts"]}
                     history = [
-                        p for p in json.loads(parent["history_json"]) if p["save_id"] in allowed
+                        p
+                        for p in _story_history(parent["history_json"]) or []
+                        if p["save_id"] in allowed
                     ]
                 history.append(self._freeze(candidate))
             self.db.execute(
@@ -261,7 +337,10 @@ class StoryContinuity:
                    (SELECT id FROM sessions WHERE save_id=?))""",
             (save_id, save_id),
         ).fetchall():
-            data = load_chapters_data(dict(row))
+            try:
+                data = load_chapters_data(dict(row))
+            except ValueError:
+                continue
             data["revision_id"] = uuid.uuid4().hex
             self.db.execute(
                 "UPDATE cached_chronicles SET chapters_json=? WHERE id=?",
@@ -281,7 +360,7 @@ class StoryContinuity:
             (save_id, save_id),
         ).fetchall():
             row = self.db.get_cached_chronicle_for_save(save_id, language=language["language"])
-            data = load_chapters_data(row)
+            data = load_chapters_data_or_empty(row)
             chapters = []
             for chapter in data.get("chapters", []):
                 # Unknown legacy coverage and abandoned prose remain in their original archive.
@@ -336,6 +415,7 @@ class StoryContinuity:
             """SELECT * FROM advisor_turns
                WHERE save_id=?
                  AND json_extract(response_json, '$.chronicle_event') IS NULL
+                 AND COALESCE(json_extract(response_json, '$.completion.status'), '') != 'truncated'
                ORDER BY created_at DESC""",
             (save_id,),
         ).fetchall():

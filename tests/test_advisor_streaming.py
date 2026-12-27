@@ -1050,3 +1050,183 @@ def test_stream_disconnect_after_commit_replays_once_without_regeneration(tmp_pa
 
     asyncio.run(asyncio.wait_for(run(), timeout=5))
     assert calls == 1
+
+
+def _custom_generator(respond) -> OpenAICompatibleAdvisorGenerator:
+    return OpenAICompatibleAdvisorGenerator(
+        config=AdvisorProviderConfig(
+            provider="custom", model="test", base_url="https://fixture.example/v1"
+        ),
+        client=httpx.Client(transport=httpx.MockTransport(respond)),
+    )
+
+
+def _sse(*frames: object, content_type: str = "text/event-stream") -> httpx.Response:
+    return httpx.Response(
+        200,
+        headers={"content-type": content_type},
+        text="".join(f"data: {json.dumps(frame)}\n\n" for frame in frames) + "data: [DONE]\n\n",
+    )
+
+
+def _delta(text: str, finish: str | None = None) -> dict:
+    return {"choices": [{"delta": {"content": text}, "finish_reason": finish}]}
+
+
+def _answer(text: str, finish: str = "stop") -> dict:
+    return {"choices": [{"message": {"content": text}, "finish_reason": finish}]}
+
+
+def _ask(generator, **kwargs) -> list:
+    return list(generator.generate_stream(system_prompt="Test", user_prompt="Ask", **kwargs))
+
+
+@pytest.mark.parametrize(
+    ("status", "message"),
+    [
+        (406, "Not acceptable"),
+        (501, "Not implemented"),
+        (400, "Streaming is not supported"),
+        (422, "Invalid value for stream"),
+    ],
+)
+def test_a_service_that_cannot_stream_still_answers_in_chat(status: int, message: str) -> None:
+    bodies = []
+
+    def respond(request):
+        body = json.loads(request.content)
+        bodies.append(body)
+        if body.get("stream"):
+            return httpx.Response(status, json={"error": {"message": message}})
+        assert "stream_options" not in body
+        return httpx.Response(200, json=_answer("Whole answer"))
+
+    generator = _custom_generator(respond)
+    events = _ask(generator)
+    assert [event.delta for event in events if event.kind == "delta"] == ["Whole answer"]
+    assert events[-1].result.completion["attempts"] == 1
+    assert len(bodies) == 2
+    # The next question goes straight to the way that works.
+    assert _ask(generator)[-1].result.text == "Whole answer"
+    assert len(bodies) == 3
+
+
+def test_an_upstream_rejection_is_not_mistaken_for_refused_streaming() -> None:
+    requests = []
+
+    def respond(request):
+        requests.append(request)
+        return httpx.Response(400, json={"error": {"message": "Upstream rejected this prompt"}})
+
+    with pytest.raises(AdvisorProviderError):
+        _ask(_custom_generator(respond))
+    assert len(requests) == 1
+
+
+def test_stop_during_the_plain_fallback_sends_nothing_more() -> None:
+    cancel = threading.Event()
+    requests = []
+
+    def respond(request):
+        requests.append(request)
+        if json.loads(request.content).get("stream"):
+            return httpx.Response(400, json={"error": {"message": "Streaming unsupported"}})
+        cancel.set()
+        return httpx.Response(200, json=_answer("Cut off", "length"))
+
+    with pytest.raises(AdvisorRequestCancelledError):
+        _ask(_custom_generator(respond), cancel_event=cancel)
+    assert len(requests) == 2
+
+
+def test_refused_options_and_streaming_leave_two_generation_calls() -> None:
+    bodies = []
+
+    def respond(request):
+        body = json.loads(request.content)
+        bodies.append(body)
+        if "stream_options" in body:
+            return httpx.Response(400, json={"error": {"message": "Unknown: stream_options"}})
+        if body["stream"]:
+            return httpx.Response(400, json={"error": {"message": "Streaming unsupported"}})
+        return httpx.Response(200, json=_answer(""))
+
+    with pytest.raises(AdvisorProviderError):
+        _ask(_custom_generator(respond))
+    assert len([body for body in bodies if not body["stream"]]) == 2
+    assert len(bodies) == 4
+
+
+def test_a_character_sent_in_two_halves_is_joined() -> None:
+    events = _ask(
+        _custom_generator(lambda _: _sse(_delta("Go \ud83d"), _delta("\ude80 now", "stop")))
+    )
+    assert "".join(event.delta for event in events) == "Go 🚀 now"
+    assert events[-1].result.text == "Go 🚀 now"
+    lone = _ask(_custom_generator(lambda _: _sse(_delta("Go \ud83d"), _delta(" now", "stop"))))
+    assert lone[-1].result.text.encode("utf-8") == "Go \ufffd now".encode()
+
+
+def test_thinking_written_into_the_answer_is_left_out() -> None:
+    frames = [
+        _delta(text) for text in ("\n<th", "ink>secret ", "plan</th", "ink>\n\nBuild ", "<b>")
+    ]
+    events = _ask(_custom_generator(lambda _: _sse(*frames, _delta("", "stop"))))
+    assert "secret" not in "".join(event.delta for event in events)
+    assert events[-1].result.text == "Build <b>"
+    whole = _custom_generator(
+        lambda _: httpx.Response(200, json=_answer("<think>secret</think>Build"))
+    )
+    assert whole.generate(system_prompt="Test", user_prompt="Ask").text == "Build"
+    plain = _ask(_custom_generator(lambda _: _sse(_delta("<"), _delta("5 ships", "stop"))))
+    assert plain[-1].result.text == "<5 ships"
+
+
+@pytest.mark.parametrize("finish", [None, "stop"])
+def test_an_event_cut_off_half_way_is_not_asked_for_again(finish: str | None) -> None:
+    requests = []
+
+    def respond(request):
+        requests.append(request)
+        start = f"data: {json.dumps(_delta('Done', finish))}\n\n" if finish else ""
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            text=start + 'data: {"choices":[{"delta":{"cont',
+        )
+
+    generator = _custom_generator(respond)
+    if finish:
+        assert _ask(generator)[-1].result.text == "Done"
+    else:
+        with pytest.raises(AdvisorProviderError):
+            _ask(generator)
+    assert len(requests) == 1
+
+
+def test_a_plain_text_error_never_becomes_an_answer() -> None:
+    generator = _custom_generator(
+        lambda _: _sse(_delta("Start the war only if"), {"error": "model crashed: out of memory"})
+    )
+    with pytest.raises(AdvisorProviderError, match="out of memory"):
+        _ask(generator)
+
+
+def test_answers_labelled_as_plain_text_are_read() -> None:
+    whole = _custom_generator(
+        lambda _: httpx.Response(
+            200, headers={"content-type": "text/plain"}, text=json.dumps(_answer("Whole"), indent=2)
+        )
+    )
+    assert _ask(whole)[-1].result.text == "Whole"
+    pieces = _custom_generator(
+        lambda _: _sse(_delta("In "), _delta("pieces", "stop"), content_type="text/plain")
+    )
+    assert _ask(pieces)[-1].result.text == "In pieces"
+
+
+def test_a_model_that_only_thinks_gets_its_own_message() -> None:
+    generator = _custom_generator(lambda _: _sse(_delta("<think>hmm", "length")))
+    with pytest.raises(AdvisorProviderError) as caught:
+        _ask(generator)
+    assert caught.value.code == "PROVIDER_LENGTH_LIMIT"

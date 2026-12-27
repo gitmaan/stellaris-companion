@@ -61,7 +61,10 @@ async function verifyIdentityToken(token, clientId, nonce, keys) {
 
 // Accept SSE frames across arbitrary network chunk boundaries. Never accept a
 // partial stream as completed output, including an error after text deltas.
-async function readResponseStream(response, onDelta = null) {
+const STREAM_SILENCE_MS = 180_000
+const STREAM_LIMIT_MS = 15 * 60_000
+
+async function readResponseStream(response, onDelta = null, onActivity = null) {
   if (!response.body) throw new ChatGPTError('CHATGPT_INVALID_RESPONSE')
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
@@ -92,6 +95,7 @@ async function readResponseStream(response, onDelta = null) {
   try {
     while (true) {
       const { value, done } = await reader.read()
+      onActivity?.()
       buffer += done ? decoder.decode() : decoder.decode(value, { stream: true })
       buffer = buffer.replace(/\r\n/g, '\n')
       let end
@@ -232,6 +236,13 @@ function createChatGPTService({ store, getSecret, setSecret, openExternal,
     if (!models.some(item => item.id === model)) throw new ChatGPTError('CHATGPT_MODEL', 400)
     if (generation !== epoch || signal?.aborted) throw new ChatGPTError('CHATGPT_CANCELLED', 409)
     const controller = new AbortController(); requests.add(controller)
+    // A long answer keeps arriving for minutes, so only silence ends it early.
+    const stalled = new AbortController()
+    let stallTimer = null
+    const waitForMore = () => {
+      clearTimeout(stallTimer)
+      stallTimer = setTimeout(() => stalled.abort(), STREAM_SILENCE_MS)
+    }
     const onExternalAbort = () => controller.abort()
     if (signal) signal.addEventListener('abort', onExternalAbort, { once: true })
     const body = { model, instructions, input: [{ role: 'user', content: input }], store: false, stream: true }
@@ -239,10 +250,11 @@ function createChatGPTService({ store, getSecret, setSecret, openExternal,
     if (effort) body.reasoning = { effort }
     if (schema) body.text = { format: { type: 'json_schema', name: schemaName, strict: true, schema } }
     try {
+      waitForMore()
       const response = await authorizedFetch(account, `${RESOURCE}/responses`, { method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-        body: JSON.stringify(body), signal: controller.signal,
-      }, 180_000)
+        body: JSON.stringify(body), signal: AbortSignal.any([controller.signal, stalled.signal]),
+      }, STREAM_LIMIT_MS)
       if (!response.ok) {
         const data = await response.json().catch(() => ({}))
         // Prompt-based JSON fallback only for an explicit schema incompatibility.
@@ -252,13 +264,14 @@ function createChatGPTService({ store, getSecret, setSecret, openExternal,
         }
         throw apiError(response.status, data.error)
       }
-      const result = await readResponseStream(response, onDelta)
+      const result = await readResponseStream(response, onDelta, waitForMore)
       if (generation !== epoch || signal?.aborted) throw new ChatGPTError('CHATGPT_CANCELLED', 409)
       return { ...result, model: result.model || model, schemaFallbackUsed: false }
     } catch (error) {
       if (error instanceof ChatGPTError) throw error
       throw new ChatGPTError(controller.signal.aborted || signal?.aborted ? 'CHATGPT_CANCELLED' : 'CHATGPT_UNAVAILABLE', 503)
     } finally {
+      clearTimeout(stallTimer)
       if (signal) signal.removeEventListener('abort', onExternalAbort)
       requests.delete(controller)
     }
@@ -292,6 +305,9 @@ function createChatGPTService({ store, getSecret, setSecret, openExternal,
     cancel()
     const previous = profileId ? accounts()[profileId] : !newAccount ? active() : null
     if (profileId && !previous) throw new ChatGPTError('CHATGPT_RECONNECT', 401)
+    // Continue with ChatGPT after signing out, or with an account that cannot be used here,
+    // may be meant for a different account.
+    const mayChangeAccount = !profileId && !(previous?.accessToken && previous.verified)
     const clientId = previous?.clientId || store.get('chatgpt.pendingClientId') || 'dynamic_agent_client'
     const state = crypto.randomBytes(32).toString('base64url'), nonce = crypto.randomBytes(32).toString('base64url')
     const verifier = crypto.randomBytes(64).toString('base64url'), controller = new AbortController()
@@ -318,10 +334,10 @@ function createChatGPTService({ store, getSecret, setSecret, openExternal,
           const tokens = await tokenRequest(new URLSearchParams({ grant_type: 'authorization_code', code, client_id: issued,
             code_verifier: verifier, redirect_uri: redirectUri, resource: RESOURCE }), controller.signal)
           const identity = await verifyIdentity(tokens.id_token, issued, nonce)
-          if (previous && identity.sub !== previous.subject) throw new ChatGPTError('CHATGPT_RECONNECT', 401)
+          if (previous && !mayChangeAccount && identity.sub !== previous.subject) throw new ChatGPTError('CHATGPT_RECONNECT', 401)
           if (controller.signal.aborted) throw new ChatGPTError('CHATGPT_CANCELLED', 409)
           const account = withTokens({ id: issued, clientId: issued, subject: identity.sub,
-            email: identity.email || '', name: identity.name || '', model: previous?.model || '' }, tokens)
+            email: identity.email || '', name: identity.name || '', model: (previous?.subject === identity.sub && previous.model) || '' }, tokens)
           saveAccount(account); store.delete('chatgpt.pendingClientId')
           abortRequests(); store.set('chatgpt.activeId', account.id)
           resolve(account)
@@ -337,7 +353,7 @@ function createChatGPTService({ store, getSecret, setSecret, openExternal,
           scope: SCOPES, resource: RESOURCE, state, nonce, code_challenge_method: 'S256',
           code_challenge: crypto.createHash('sha256').update(verifier).digest('base64url') }).toString()
         if (clientId === 'dynamic_agent_client') url.searchParams.set('agent_name_hint', 'Stellaris Companion')
-        if (previous?.idToken) url.searchParams.set('id_token_hint', previous.idToken)
+        if (previous?.idToken && !mayChangeAccount) url.searchParams.set('id_token_hint', previous.idToken)
         if (previous?.accessToken && !previous.scopes?.includes('chatgpt.tokens.use.direct')) url.searchParams.set('prompt', 'consent')
         if (pending?.controller === controller) pending.authorizeUrl = url.href
         onChange(status())

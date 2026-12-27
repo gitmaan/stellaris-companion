@@ -1785,3 +1785,34 @@ class TestSectionsToText:
         """Empty sections list produces empty string."""
         result = _sections_to_text([])
         assert result == ""
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        {
+            "title": " ",
+            "epigraph": "",
+            "sections": [{"type": "prose", "text": "x"}],
+            "summary": "s",
+        },
+        {"title": "T", "epigraph": "", "sections": [{"type": "prose", "text": "x"}], "summary": ""},
+        {
+            "title": "T",
+            "epigraph": "",
+            "sections": [{"type": "prose", "text": "  "}],
+            "summary": "s",
+        },
+        {"title": "T", "epigraph": "", "sections": [], "summary": "s"},
+    ],
+)
+def test_a_blank_chapter_reply_is_refused(reply):
+    with pytest.raises(ValueError):
+        ChapterOutput.model_validate(reply)
+
+
+def test_empty_blocks_are_dropped_from_a_written_reply():
+    era = CurrentEraOutput.model_validate(
+        {"sections": [{"type": "quote", "text": " "}, {"type": "prose", "text": "The age turned."}]}
+    )
+    assert [section.text for section in era.sections] == ["The age turned."]

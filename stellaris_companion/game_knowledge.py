@@ -250,6 +250,9 @@ _SEARCH_ALIASES: dict[str, tuple[str, ...]] = {
     "shield": ("armor", "fleet", "starbase", "combat", "upkeep"),
 }
 
+# Sections kept from the question before a short follow-up.
+_PREVIOUS_TOPIC_SECTIONS = 2
+
 KnowledgeStatus = Literal["exact", "partial", "unsupported_newer", "unavailable"]
 KnowledgePurpose = Literal["advisor", "chronicle"]
 
@@ -430,7 +433,12 @@ def _search_terms(text: str, *, expand_aliases: bool = True) -> frozenset[str]:
 
 
 def _partition_relevant_sections(
-    content: str, topics: str, *, limit: int, identity: str = ""
+    content: str,
+    topics: str,
+    *,
+    limit: int,
+    identity: str = "",
+    previous_topics: str | None = None,
 ) -> tuple[str, str]:
     """Split selected mechanics into campaign-static and per-question sections.
 
@@ -501,6 +509,15 @@ def _partition_relevant_sections(
             index
             for score, index in candidates[:limit]
             if score >= minimum_score and index not in static_selected
+        )
+    if previous_topics and limit > 0:
+        _, previous = _partition_relevant_sections(
+            content, previous_topics, limit=_PREVIOUS_TOPIC_SECTIONS, identity=identity
+        )
+        topic_selected.update(
+            index
+            for index, match in enumerate(headings)
+            if index not in static_selected and match.group(0) in previous
         )
 
     def _render_indices(indices: set[int]) -> str:
@@ -819,6 +836,7 @@ def split_game_knowledge_prompt(
     *,
     purpose: KnowledgePurpose,
     topics: str,
+    previous_topics: str | None = None,
     campaign_metadata: dict | None = None,
     campaign_identity: dict | None = None,
     experimental_applicability: bool = False,
@@ -838,6 +856,9 @@ def split_game_knowledge_prompt(
     - ``dynamic_topic_block`` carries only extra per-question topic sections,
       headed with the exact status-appropriate coverage caveat (never escalating
       partial or notes-only rules to full authority).
+
+    ``previous_topics`` is the question before a short follow-up. Its best sections are
+    added, because "how much does it cost?" does not say what "it" is.
     """
     topics = to_english_game_terms(topics)
     knowledge = load_game_knowledge(
@@ -863,6 +884,7 @@ def split_game_knowledge_prompt(
             topics,
             limit=max(0, max_topic_sections),
             identity=identity_names,
+            previous_topics=to_english_game_terms(previous_topics) if previous_topics else None,
         )
         if experimental_applicability:
             scopes = load_scope_registry(patches_dir / "applicability.json")

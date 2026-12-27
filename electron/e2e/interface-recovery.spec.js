@@ -278,3 +278,82 @@ test('Settings follows zoom shortcuts, cancels Discord sign-in and keeps an unse
     await expect(description).toHaveValue('The fleet total looks wrong.')
   })
 })
+
+const twoCampaigns = [
+  { saveId: 'save-1', empireName: 'United Nations of Earth', current: true, hasChronicle: true, snapshotCount: 3, eventCount: 2 },
+  { saveId: 'save-2', empireName: 'Tzynn Empire', current: false, hasChronicle: false, snapshotCount: 1, eventCount: 0 },
+]
+
+test('unsaved chapter text survives a look at another campaign', async () => {
+  await withApp(createMockChronicleBackend({ chapters: [chapter], campaigns: twoCampaigns }), async page => {
+    const choose = async name => {
+      await openChapterNavigation(page)
+      await page.locator('[aria-haspopup="listbox"]').click()
+      await page.getByRole('option', { name }).click()
+    }
+    await open(page, 'chronicle')
+    const block = page.locator('#chapter-1')
+    await block.locator('summary').click()
+    await block.getByRole('button', { name: en.continuity.editText, exact: true }).click()
+    const text = page.getByRole('textbox', { name: en.continuity.chapterText, exact: true })
+    await text.fill('Three careful paragraphs.')
+    await choose(/Tzynn Empire/)
+    await expect(text).toHaveCount(0)
+    await choose(/United Nations of Earth/)
+    await expect(text).toHaveValue('Three careful paragraphs.')
+
+    // Cancel still throws the text away.
+    await block.getByRole('button', { name: en.chronicle.content.cancel, exact: true }).click()
+    await choose(/Tzynn Empire/)
+    await choose(/United Nations of Earth/)
+    await expect(block).toBeVisible()
+    await expect(text).toHaveCount(0)
+  })
+})
+
+test('a question cut off by a campaign change is kept with its follow-up', async () => {
+  const backend = createMockChronicleBackend({ onChat: () => new Promise(() => {}) })
+  await withApp(backend, async page => {
+    const input = page.locator('#page-chat textarea')
+    await input.fill('Which war should I fight first?')
+    await input.press('Enter')
+    await expect.poll(() => backend.getChatRequests().length).toBe(1)
+    await input.fill('And with which fleet?')
+    backend.setHealth({ save_id: 'save-2', empire_name: 'Second nation' })
+    await expect(input).toHaveValue('')
+    backend.setHealth({ save_id: 'save-1', empire_name: 'United Nations of Earth' })
+    await expect(input).toHaveValue('Which war should I fight first?\n\nAnd with which fleet?')
+  })
+})
+
+test('a new message in a long chat keeps every earlier message reachable', async () => {
+  const turns = Array.from({ length: 160 }, (_, i) => ({ id: `turn-${i}`, question: `Question ${i}.`, answer: `Answer ${i}.`, game_date: '2205.01.01', created_at: 1000 + i }))
+  const conversations = [{ id: 'long', save_id: 'save-1', title: 'Long chat', created_at: 1000, updated_at: 2000, turns }]
+  await withApp(createMockChronicleBackend({ conversations }), async page => {
+    const input = page.locator('#page-chat textarea')
+    await expect(page.getByText('Answer 159.', { exact: true })).toBeVisible()
+    await input.fill('One more')
+    await input.press('Enter')
+    await expect(page.getByText('Mock strategic response.')).toBeVisible()
+    await page.getByRole('button', { name: en.continuity.earlierMessages, exact: true }).click()
+    // Question 10 was the first one pushed out of view.
+    await expect(page.getByText('Question 10.', { exact: true })).toBeVisible()
+  })
+})
+
+test('campaigns can be reached in the smallest window with large text', async () => {
+  await withApp(createMockChronicleBackend({ chapters: [chapter], campaigns: twoCampaigns }), async (page, app) => {
+    await app.evaluate(({ BrowserWindow }) => {
+      const window = BrowserWindow.getAllWindows()[0]
+      window.setSize(420, 500)
+      window.webContents.setZoomFactor(1.4)
+    })
+    await open(page, 'chronicle')
+    await expect(page.locator('button[aria-controls="chronicle-navigation"]')).toBeVisible()
+    await openChapterNavigation(page)
+    await page.getByRole('button', { name: en.chronicle.sidebar.manageCampaigns }).click()
+    const row = page.getByRole('dialog', { name: en.chronicle.history.title }).getByText('Tzynn Empire')
+    await row.scrollIntoViewIfNeeded()
+    await expect(row).toBeInViewport()
+  })
+})

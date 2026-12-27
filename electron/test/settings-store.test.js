@@ -44,3 +44,27 @@ test('a new user can choose Lite and keep it after restart', t => {
   open().set('modelRoutingMode', 'conserve')
   assert.equal(open().get('modelRoutingMode'), 'conserve')
 })
+
+for (const [name, text] of [['empty', ''], ['cut-off', '{"hasCompletedOnboarding":true,"language":'], ['not an object', 'null']]) {
+  test(`a settings file that is ${name} is kept aside and the app starts with defaults`, t => {
+    const open = profile(t, {})
+    const store = open()
+    const directory = path.dirname(store.path)
+    fs.writeFileSync(store.path, text)
+    let damaged
+    const reopened = createSettingsStore({ cwd: directory, projectVersion: '1.0.0', defaults: { language: 'system' }, onDamaged: file => { damaged = file } })
+    assert.equal(reopened.get('language'), 'system')
+    // The player's choice is unknown, so take the one that uses less of their quota.
+    assert.equal(reopened.get('modelRoutingMode'), 'conserve')
+    assert.equal(fs.readFileSync(damaged, 'utf8'), text)
+    assert.equal(open().get('modelRoutingMode'), 'conserve')
+  })
+}
+
+test('a byte-order mark added by a text editor does not lose the settings', t => {
+  const open = profile(t, { language: 'de' })
+  const store = open()
+  fs.writeFileSync(store.path, `\uFEFF${JSON.stringify({ language: 'fr' })}`)
+  assert.equal(open().get('language'), 'fr')
+  assert.deepEqual(fs.readdirSync(path.dirname(store.path)), ['settings.json'])
+})

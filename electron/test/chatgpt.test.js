@@ -552,3 +552,68 @@ test('opening the model list again writes nothing, and only a sign-out may drop 
   await h.service.disconnect()
   assert.equal(writes.at(-1).keepPrevious, false)
 })
+
+test('a long answer is not cut off while text keeps arriving, but silence ends it', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const settle = () => new Promise(resolve => setImmediate(resolve))
+  const encode = event => new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`)
+  let body, signedIn = false
+  const h = harness({ fetch: request => {
+    if (!signedIn || !request.url.endsWith('/responses')) return undefined
+    return new Response(new ReadableStream({ start(controller) {
+      body = controller
+      request.signal.addEventListener('abort', () => controller.error(request.signal.reason))
+    } }))
+  } })
+  await h.signIn()
+  signedIn = true
+  let answer
+  const ask = async () => {
+    body = null
+    answer = h.service.generate({ instructions: 'Advisor', input: 'Ask' })
+    answer.catch(() => {})
+    while (!body) await settle()
+  }
+
+  await ask()
+  for (let minute = 0; minute < 6; minute += 1) {
+    body.enqueue(encode({ type: 'response.output_text.delta', delta: 'x' }))
+    await settle(); await settle()
+    t.mock.timers.tick(60_000)
+  }
+  body.enqueue(encode(completed('xxxxxx'))); body.close()
+  assert.equal((await answer).text, 'xxxxxx')
+
+  await ask()
+  body.enqueue(encode({ type: 'response.output_text.delta', delta: 'x' }))
+  await settle(); await settle()
+  t.mock.timers.tick(180_001)
+  await assert.rejects(answer, { code: 'CHATGPT_UNAVAILABLE' })
+})
+
+test('after signing out, or with an account that cannot be used here, another account can sign in', async () => {
+  let subject = 'commander', scope = 'openid email'
+  const authorizationURLs = []
+  const h = harness({ service: {
+    verifyIdentity: async () => ({ sub: subject, email: `${subject}@example.test` }),
+    openExternal: value => { authorizationURLs.push(new URL(value)) },
+  }, fetch: request => request.url.endsWith('/oauth/token') ? Response.json({ access_token: 'access-secret',
+    refresh_token: 'refresh-secret', id_token: 'identity-secret', token_type: 'Bearer', expires_in: 3600, scope }) : null })
+  async function signInAs(name) {
+    subject = name
+    const attempt = h.service.signIn()
+    attempt.catch(() => {})
+    await new Promise(resolve => setImmediate(resolve))
+    await h.callback({}, authorizationURLs.at(-1))
+    return attempt
+  }
+  try {
+    await assert.rejects(signInAs('ineligible'), { code: 'CHATGPT_PERMISSION' })
+    scope = 'openid chatgpt.tokens.use.direct'
+    assert.equal((await signInAs('commander')).account.email, 'commander@example.test')
+    assert.equal(authorizationURLs.at(-1).searchParams.get('id_token_hint'), null)
+    await h.service.disconnect()
+    assert.equal((await signInAs('second')).account.email, 'second@example.test')
+    assert.equal(h.service.status().ready, true)
+  } finally { h.service.close() }
+})

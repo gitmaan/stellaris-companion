@@ -4,6 +4,7 @@ import ReactMarkdown from 'react-markdown'
 import { ResourceEstimates } from '../components/ResourceEstimates'
 import { isCompositionKey } from '../lib/compositionKey'
 import { CHAT_MESSAGE_MAX_LENGTH } from '../lib/chatLimits'
+import { markdownPlugins, tableComponents } from '../components/markdownTables'
 import type { PanelAction, PanelState } from './protocol'
 import './compact.css'
 
@@ -15,7 +16,7 @@ type Props = {
 // Preserve link labels without allowing provider content to navigate or load assets.
 const CompactAnswer = memo(function CompactAnswer({ text }: { text: string }) {
   return (
-    <ReactMarkdown skipHtml disallowedElements={['a', 'img']} unwrapDisallowed>
+    <ReactMarkdown skipHtml remarkPlugins={markdownPlugins} components={tableComponents} disallowedElements={['a', 'img']} unwrapDisallowed>
       {text}
     </ReactMarkdown>
   )

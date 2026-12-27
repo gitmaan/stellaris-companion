@@ -255,3 +255,16 @@ def test_every_name_looked_for_is_checked_against_the_installed_game(tmp_path):
         "country type swarm",
         "global flag great_khan_dead",
     ]
+
+
+@pytest.mark.parametrize(
+    ("flag", "country"),
+    [
+        ("prethoryn_invasion_happened", ("swarm", "NAME_Prethoryn_Scourge")),
+        ("ai_invasion_happened", ("ai_empire", "NAME_Contingency")),
+    ],
+)
+def test_the_first_warning_of_a_crisis_is_not_the_invasion(read, flag, country):
+    crisis = read("get_crisis_status", flags=[flag], countries=[country])
+    assert crisis["crisis_active"] is False
+    assert crisis["crisis_countries"] == []

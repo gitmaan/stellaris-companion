@@ -204,6 +204,37 @@ test('compact formats replies and shows only the current turn’s localized rese
   }, { language: 'de' })
 })
 
+test('tables in a reply are shown as tables in the full chat and in Compact', async () => {
+  const answer = [
+    'Expect ~5 fleets and ~10 planets.',
+    '',
+    '| Planet | Job | Alloys per month | Energy per month | Recommendation |',
+    '| --- | --- | ---: | ---: | --- |',
+    '| Earth | Metallurgist | 42 | -18 | Add another forge district here |',
+    '| Mars | Technician | 0 | 31 | Keep |',
+  ].join('\n')
+  await withAdvisor(async context => {
+    const { app, page } = context
+    const panel = await openPanel(context)
+    for (const [view, name] of [[page, 'chat'], [panel, 'compact']]) {
+      const table = view.locator('.markdown-table')
+      await expect(table.getByRole('columnheader')).toHaveCount(5)
+      await expect(table.getByRole('cell', { name: 'Metallurgist', exact: true })).toBeVisible()
+      await expect(view.locator('.markdown-content, .answer').first()).not.toContainText('| ---')
+      await expect(view.locator('del')).toHaveCount(0)
+      await expect(table.getByRole('columnheader').first()).toHaveCSS('border-top-width', '1px')
+      // A wide table scrolls by itself instead of widening the page.
+      expect(await view.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+      await capture(app, view, 'table-' + name)
+    }
+  }, {
+    conversations: [{
+      id: 'table', save_id: 'save-1', title: 'Table', created_at: 1, updated_at: 2, turn_count: 1,
+      turns: [{ id: 't1', request_id: 't1', game_date: '2205.01.01', created_at: 1, language: 'en', question: 'Compare?', answer }],
+    }],
+  })
+})
+
 test('a new panel opens on the latest answer and cannot send stale actions', async () => {
   await withAdvisor(async context => {
     const { app, input, page, backend } = context

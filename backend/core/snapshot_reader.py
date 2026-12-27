@@ -414,7 +414,14 @@ def get_systems(briefing: dict[str, Any]) -> dict[str, Any]:
 def get_system_count(briefing: dict[str, Any]) -> int | None:
     """Get total system count."""
     systems = get_systems(briefing)
-    count = systems.get("count") or systems.get("system_count") or systems.get("celestial_bodies")
+    count = next(
+        (
+            systems[key]
+            for key in ("count", "system_count", "celestial_bodies")
+            if systems.get(key) is not None  # An empire that lost everything has 0.
+        ),
+        None,
+    )
     try:
         return int(count) if count is not None else None
     except Exception:

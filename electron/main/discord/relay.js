@@ -436,8 +436,6 @@ function createDiscordRelay({
       socket.on('open', () => {
         if (socket !== discordRelaySocket) return
         console.log('Discord relay WebSocket connected')
-        discordRelayRetryCount = 0
-        discordRelayRetryDelay = RECONNECT_CONFIG.initialDelayMs
         discordRelayLastConnectedAt = now()
         updateDiscordRelayConnectionState('connected')
         startHeartbeat(socket)
@@ -597,6 +595,10 @@ function createDiscordRelay({
       switch (type) {
         case 'auth_ok':
           console.log('Discord relay authenticated successfully')
+          // Only now is the relay known to work. One that accepts and then drops
+          // every connection must not be retried each second forever.
+          discordRelayRetryCount = 0
+          discordRelayRetryDelay = RECONNECT_CONFIG.initialDelayMs
           break
 
         case 'auth_error':

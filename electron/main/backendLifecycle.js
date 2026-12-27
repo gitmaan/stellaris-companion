@@ -108,7 +108,13 @@ function createRestartSerializer({
         // Latest settings win: if newer settings arrived while stopping/waiting, skip stale launch.
         if (pendingSettings !== null) continue
 
-        await startBackend(nextSettings)
+        try {
+          await startBackend(nextSettings)
+        } catch (error) {
+          // Settings saved during a failed start have not been tried yet.
+          if (pendingSettings !== null) continue
+          throw error
+        }
         if (!isQuitting() && typeof startHealthCheck === 'function') {
           startHealthCheck()
         }
@@ -373,7 +379,7 @@ function createCrashRecoveryScheduler({
 
   function handleUnexpectedExit({ reason = 'crash' } = {}) {
     clearStableTimer()
-    if (isQuitting() || isRestartInFlight() || reason === 'history_upgrade_failed') {
+    if (isQuitting() || isRestartInFlight() || ['history_upgrade_failed', 'history_damaged'].includes(reason)) {
       return { scheduled: false, exhausted: false }
     }
     return scheduleAttempt()

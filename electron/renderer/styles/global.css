@@ -659,6 +659,25 @@ html, body, #root { height: 100%; overflow: hidden; }
     @apply bg-transparent p-0;
   }
 
+  .markdown-table {
+    @apply my-2 overflow-x-auto;
+  }
+
+  .markdown-table table {
+    @apply border-collapse;
+  }
+
+  .markdown-table :is(th, td) {
+    @apply border border-border px-2 py-1 align-top;
+    min-width: 5em;
+    /* Break long names, but never single words into letters. */
+    overflow-wrap: break-word;
+  }
+
+  .markdown-table th {
+    @apply bg-bg-tertiary font-semibold text-accent-cyan;
+  }
+
   .markdown-content blockquote {
     @apply border-l-[3px] border-accent-teal pl-3 my-2 text-text-secondary italic;
   }

@@ -150,7 +150,9 @@ function createSecretStorage({
     const superseded = () => latestWrite.get(key) !== write
     const notSaved = () => {
       unsavedSecrets.add(key)
-      if (!keepPrevious) store.delete(key)
+      try {
+        if (!keepPrevious) store.delete(key)
+      } catch { /* A full disk: the old value stays until the next successful save. */ }
       return { persisted: false }
     }
     try {

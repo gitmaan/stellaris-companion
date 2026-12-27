@@ -217,3 +217,9 @@ def test_single_player_name_falls_back_to_meta_name():
         assert ext.is_multiplayer_save() is False
         # Single-player keeps the existing meta-derived name (unchanged behavior).
         assert ext.get_player_empire_name() == "United Nations of Earth"
+
+
+def test_an_override_does_not_change_the_empire_of_a_single_player_save():
+    entries = _normalize_player_entries([{"name": "tester", "country": "0"}])
+    country_id, info = _select_player_country_id(entries, override_country_id=5)
+    assert (country_id, info["method"]) == (0, "single")

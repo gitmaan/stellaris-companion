@@ -14,6 +14,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import sys
 import threading
 import time
@@ -112,6 +113,39 @@ FALLBACK_SYSTEM_PROMPT = (
     "Interpret evidence, identify problems and recommend next actions.\n\n"
     + build_evidence_prompt("advisor")
 )
+
+
+_UPKEEP_WORDS = re.compile(
+    r"\b(?:upkeep|maintenance(?! drones?)|entretien|mantenimiento|manutenção)\b"
+    r"|unterhalt(?:s?kosten)?\b|維持費|维护费|维持费"
+)
+_FLEET_WORDS = re.compile(
+    r"\b(?:ships?|warships?|fleets?|navy|naval|corvettes?|destroyers?|cruisers?|battleships?"
+    r"|marine|flottes?|vaisseaux?|navires?|naves?|flotas?|buques?|frotas?|navios?)\b"
+    r"|schiff|flotte|艦|舰|战舰"
+)
+# A follow-up such as "how much does it cost?" says nothing about its subject.
+_FOLLOW_UP_MAX_WORDS = 8
+_FOLLOW_UP_MAX_CJK_CHARS = 20
+
+
+def _is_short_question(question: str) -> bool:
+    if any(ord(char) > 0x2E7F for char in question):
+        return len(question) <= _FOLLOW_UP_MAX_CJK_CHARS
+    return len(question.split()) <= _FOLLOW_UP_MAX_WORDS
+
+
+def _names_another_empire(question: str, briefing: str | dict[str, Any] | None) -> bool:
+    """True when the question is about an empire the player has met, by name."""
+    if not isinstance(briefing, dict):
+        return False
+    known = (briefing.get("diplomacy") or {}).get("known_empires")
+    folded = question.casefold()
+    return isinstance(known, dict) and any(
+        len(name) > 3 and re.search(rf"(?<!\w){re.escape(name.casefold())}(?!\w)", folded)
+        for name in known
+        if isinstance(name, str)
+    )
 
 
 class Companion:
@@ -949,23 +983,8 @@ class Companion:
             )
         )
 
-        if any(
-            token in normalized
-            for token in (
-                "ship upkeep",
-                "fleet upkeep",
-                "maintenance",
-                "upkeep",
-                "schiffsunterhalt",
-                "flottenunterhalt",
-                "unterhalt",
-                "entretien",
-                "mantenimiento",
-                "manutenção",
-                "維持費",
-                "维护费",
-            )
-        ):
+        # Buildings, edicts and Pops have upkeep too, so the question must be about ships.
+        if _UPKEEP_WORDS.search(normalized) and _FLEET_WORDS.search(normalized):
             return "upkeep"
         if has_anchorages and has_ships:
             return "ships_vs_anchorages"
@@ -973,12 +992,9 @@ class Companion:
             return "capacity_investment"
         if has_ships:
             return "fleet_expansion"
-        if any(
+        if re.search(r"\b(?:naval|fleet) cap(?:s|acity|acities)?\b", normalized) or any(
             token in normalized
             for token in (
-                "naval cap",
-                "naval capacity",
-                "fleet cap",
                 "flottenkapazität",
                 "capacité navale",
                 "capacidad naval",
@@ -1021,6 +1037,18 @@ class Companion:
 
         naval_capacity, analysis = self._extract_naval_capacity_context(briefing_json)
         used = naval_capacity.get("used")
+        if _names_another_empire(question, briefing_json):
+            limit = analysis.get("limit") or analysis.get("derived_limit") or "unknown"
+            return "\n".join(
+                (
+                    "NAVAL CAPACITY FACTS:",
+                    f"- The PLAYER's own naval usage is {used if used is not None else 'unknown'}; "
+                    f"the player's own naval capacity is {limit}.",
+                    "- The question names another empire. Never answer about that empire with the "
+                    "player's figures. Use only what EMPIRE STATE shows about it, and say its "
+                    "naval capacity is unknown unless EMPIRE STATE gives it.",
+                )
+            )
         confirmed_limit = analysis.get("limit")
         derived_limit = analysis.get("derived_limit")
         safe_to_claim = bool(analysis.get("safe_to_claim_over_cap"))
@@ -1360,11 +1388,19 @@ class Companion:
         #    question text) so provider prefix/KV caches hit on
         #    `system_prompt + EMPIRE STATE` across questions.
         version_str = str(captured_meta.get("version") or "unknown")
+        previous_question = (
+            self._conversations.last_question(
+                language_scoped_session_key, current_game_date=game_date
+            )
+            if not stateless and _is_short_question(cleaned_question)
+            else None
+        )
         if build_game_knowledge_prompt is _DEFAULT_BUILD_GAME_KNOWLEDGE_PROMPT:
             static_game_knowledge, topic_knowledge_supplement = split_game_knowledge_prompt(
                 version_str,
                 purpose="advisor",
                 topics=cleaned_question,
+                previous_topics=previous_question,
                 campaign_metadata=captured_meta,
                 campaign_identity=parsed_briefing.get("identity"),
             )
@@ -1376,6 +1412,7 @@ class Companion:
                 version_str,
                 purpose="advisor",
                 topics=cleaned_question,
+                previous_topics=previous_question,
                 campaign_metadata=captured_meta,
                 campaign_identity=parsed_briefing.get("identity"),
                 **build_game_knowledge_prompt.keywords,

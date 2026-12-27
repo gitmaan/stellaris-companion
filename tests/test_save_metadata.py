@@ -79,3 +79,19 @@ def test_a_save_made_with_mods_names_them(tmp_path):
 
 def test_a_save_without_mods_has_none(tmp_path):
     assert _metadata(tmp_path, META)["mods"] == []
+
+
+def test_quotes_in_an_empire_name_are_read_as_the_player_typed_them(tmp_path):
+    metadata = _metadata(tmp_path, META.replace("Flagellant Concord", 'The \\"Free\\" Stars'))
+    assert metadata["name"] == 'The "Free" Stars'
+
+
+def test_a_byte_order_mark_does_not_hide_the_version(tmp_path):
+    metadata = _metadata(tmp_path, "\ufeff" + META)
+    assert metadata["version"] == "Cygnus v4.5.3"
+
+
+def test_an_empire_name_cannot_pass_for_a_dlc_list(tmp_path):
+    name = 'Empire of required_dlcs={ \\"Fake\\" }'
+    metadata = _metadata(tmp_path, META.replace("Flagellant Concord", name))
+    assert metadata["required_dlcs"] == ["Federations", "Utopia"]

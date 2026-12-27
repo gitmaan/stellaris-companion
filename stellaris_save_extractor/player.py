@@ -83,10 +83,10 @@ def _select_player_country_id(
     """Choose the player's country ID from the normalized ``player`` entries.
 
     Priority (per the multiplayer selection fix):
-      1. Explicit ``override_country_id`` (from backend config).
-      2. Explicit ``override_name`` matched against the players' names
+      1. A single entry (single-player) -> that entry, no warning.
+      2. Explicit ``override_country_id`` (from backend config).
+      3. Explicit ``override_name`` matched against the players' names
          (case/whitespace-insensitive).
-      3. A single entry (single-player) -> that entry, no warning.
       4. Fallback to the first entry (legacy behavior) -- the caller logs a
          warning listing every candidate so users can set an override.
 
@@ -98,6 +98,12 @@ def _select_player_country_id(
 
     if not entries:
         return 0, info
+
+    # An override picks between the players of a multiplayer save. With one player it would
+    # show another empire, so it only applies when it names that player.
+    if len(entries) == 1:
+        info["method"] = "single"
+        return entries[0]["country"], info
 
     if override_country_id is not None:
         info["method"] = "country_id_override"
@@ -112,10 +118,6 @@ def _select_player_country_id(
                 return entry["country"], info
         # No match -> record it so the caller can warn, then fall through.
         info["override_name_unmatched"] = override_name
-
-    if len(entries) == 1:
-        info["method"] = "single"
-        return entries[0]["country"], info
 
     info["method"] = "first_fallback"
     return entries[0]["country"], info
@@ -198,7 +200,22 @@ _NAVAL_CAP_CIVIC_MULTS = {
     "hive_subspace_ephapse": 0.15,
     "hive_devouring_swarm": 0.33,
     "machine_terminator": 0.33,
-    "sovereign_guardianship": 0.50,
+    "scorched_earth": 0.50,
+    "hive_scorched_earth": 0.50,
+    "diadochi": 0.15,
+}
+
+_NAVAL_CAP_ETHIC_MULTS = {
+    "ethic_absolute_militarist": 0.10,
+}
+
+# Their effect depends on the tier or on how many jobs are worked, so the limit is only
+# an estimate while one of these is active.
+_NAVAL_CAP_VARIABLE_EDICTS = {"peaceful_prosperity"}
+_NAVAL_CAP_VARIABLE_TENETS = {
+    "tenet_chain_of_command",
+    "tenet_life_reverence",
+    "tenet_readiness",
 }
 
 _NAVAL_CAP_MEGASTRUCTURE_ADDS = {
@@ -225,13 +242,17 @@ _NAVAL_CAP_SUBJECT_TERM_MULTS = {
     "naval_cap_satrapy": -0.30,
 }
 
+# Per 100 workforce, as the game's job files count it. The Knight Commander is one pop.
 _NAVAL_CAP_JOB_BASE_ADDS = {
-    "soldier": 2.0,
+    "soldier": 4.0,
+    "battle_thrall": 4.0,
     "warrior_drone": 4.0,
     "duelist": 2.0,
     "knight": 4.0,
-    "knight_commander": 4.0,
+    "knight_commander": 600.0,
 }
+# Ground Defense Planning adds one more for these.
+_NAVAL_CAP_SOLDIER_JOBS = {"soldier", "battle_thrall", "warrior_drone", "knight"}
 
 _NAVAL_CAP_LEADER_TRAIT_HINTS = {
     "leader_trait_armada_logistician",
@@ -242,6 +263,12 @@ _NAVAL_CAP_LEADER_TRAIT_HINTS = {
     "leader_trait_crew_trainer_2",
     "leader_trait_shroudshaper",
     "leader_trait_has_backup_clone",
+    "leader_trait_legendary_military_knowledge",
+    "leader_trait_legendary_military_knowledge_2",
+    "leader_trait_legendary_military_knowledge_3",
+    "leader_trait_legendary_hoplofobia",
+    "leader_trait_bellicose",
+    "leader_trait_academia_recruiter",
 }
 
 _NAVAL_CAP_TIMED_MODIFIER_HINTS = {
@@ -251,6 +278,23 @@ _NAVAL_CAP_TIMED_MODIFIER_HINTS = {
     "resolution_commerce_leveraged_privateering",
     "resolution_commerce_holistic_asset_coordination",
     "resolution_rulesofwar_demobilization_initiative",
+    "resolution_custodian_galactic_mobilization",
+    "resolution_custodian_gdf_3",
+    "agenda_we_come_in_peace",
+    "agenda_military_buildup_nomads",
+    "covenant_end_of_the_cycle",
+    "community_champion",
+    "cybernetic_creed_war_robot_points_modifier",
+    "cybercreed_tithe_navy",
+    "synth_queen_war_preparations",
+    "synth_queen_advanced_war_preparations",
+    "galatron_naval_cap",
+    "primal_calling_assimilate_modifier",
+    "sweet_tooth_blockade",
+    "limit_of_the_cradle",
+    "mercenary_enclave_logistic_help",
+    "champs_of_empire_mil_effect",
+    "refurbishment_fleet_capacity",
 }
 
 
@@ -835,6 +879,11 @@ class PlayerMixin:
             if civic in {"distinguished_admiralty", "nationalistic_zeal"}:
                 unresolved_families.add("councilor_civic_modifiers")
 
+        for ethic in sorted(ethics_of(player_country)):
+            amount = _NAVAL_CAP_ETHIC_MULTS.get(ethic)
+            if amount:
+                add_mult(f"Ethic ({ethic})", amount, "ethics")
+
         researched_techs = self._get_researched_technology_levels(player_id)
         for tech in sorted(researched_techs):
             amount = _NAVAL_CAP_TECH_ADDS.get(tech)
@@ -872,6 +921,15 @@ class PlayerMixin:
             amount = _NAVAL_CAP_EDICT_MULTS.get(edict)
             if amount:
                 add_mult(f"Edict ({edict})", amount, "edicts")
+            elif edict in _NAVAL_CAP_VARIABLE_EDICTS:
+                unresolved_families.add("tenets")
+
+        if self._get_active_tenet_types() & _NAVAL_CAP_VARIABLE_TENETS:
+            unresolved_families.add("tenets")
+
+        if self._is_nomadic_empire():
+            # Arkship modules and Nomad Soldiers add capacity that is not modelled.
+            unresolved_families.add("nomad_modifiers")
 
         for starbase in self.get_starbases().get("starbases", []):
             if not isinstance(starbase, dict):
@@ -890,6 +948,9 @@ class PlayerMixin:
                         anchorage_count * 3.0,
                         "starbases",
                     )
+
+            if "mercenary_garrison" in buildings:
+                add_flat("Mercenary Garrisons", 5.0, "starbases")
 
             orbital_count = modules.count("orbital_ring_anchorage")
             if orbital_count:
@@ -936,7 +997,7 @@ class PlayerMixin:
             unresolved_families.add("galactic_community_resolutions")
 
         relics = set(self.get_relics().get("relics", []))
-        if "r_core_of_the_reckoning" in relics:
+        if relics & {"r_core_of_the_reckoning", "r_khans_throne"}:
             unresolved_families.add("relic_effects")
 
         relevant_traits = self._get_naval_cap_leader_trait_hits()
@@ -1023,6 +1084,27 @@ class PlayerMixin:
         if not isinstance(civics, list):
             return set()
         return {civic.replace("civic_", "") for civic in civics if isinstance(civic, str) and civic}
+
+    def _is_nomadic_empire(self) -> bool:
+        """Whether the player's empire is Nomadic."""
+        read = getattr(self, "get_nomad_economy", None)
+        if callable(read):
+            with contextlib.suppress(Exception):
+                return bool(read().get("is_nomadic"))
+        return False
+
+    def _get_active_tenet_types(self) -> set[str]:
+        """Return the active Tenets of the Ideology the player follows."""
+        read = getattr(self, "get_ideology_state", None)
+        state: dict = {}
+        if callable(read):
+            with contextlib.suppress(Exception):
+                state = read()
+        return {
+            tenet["type"]
+            for tenet in (state.get("followed") or {}).get("tenets") or []
+            if tenet.get("active")
+        }
 
     @staticmethod
     def _get_country_traditions(player_country: dict) -> set[str]:
@@ -1315,17 +1397,20 @@ class PlayerMixin:
                 if abs(workforce) < 1e-6:
                     continue
                 job_units = workforce / 100.0
+                if job_type == "knight_commander":
+                    flat_additions["Knight Commander jobs"] += (
+                        job_units * _NAVAL_CAP_JOB_BASE_ADDS[job_type]
+                    )
+                    continue
                 if abs(job_units) < 0.05:
                     continue
 
-                if job_type == "soldier":
-                    flat_additions["Soldier jobs"] += job_units * (2.0 + soldier_bonus)
-                elif job_type == "warrior_drone":
-                    flat_additions["Warrior drone jobs"] += job_units * (4.0 + soldier_bonus)
-                elif job_type in {"duelist", "knight", "knight_commander"}:
-                    flat_additions[f"{job_type.replace('_', ' ').title()} jobs"] += (
-                        job_units * _NAVAL_CAP_JOB_BASE_ADDS[job_type]
-                    )
+                if job_type in _NAVAL_CAP_JOB_BASE_ADDS:
+                    per_unit = _NAVAL_CAP_JOB_BASE_ADDS[job_type]
+                    if job_type in _NAVAL_CAP_SOLDIER_JOBS:
+                        per_unit += soldier_bonus
+                    label = job_type.replace("_", " ").capitalize()
+                    flat_additions[f"{label} jobs"] += job_units * per_unit
                 elif job_type == "telepath":
                     if "eater_covenant_rank_1" in country_flags:
                         flat_additions["Telepath jobs"] += job_units * 1.5
@@ -1346,6 +1431,9 @@ class PlayerMixin:
                     "skywatcher",
                     "skywatcher_drone",
                     "squire",
+                    # Both raise capacity only in a militarist empire.
+                    "culture_worker",
+                    "culture_worker_gestalt",
                 }:
                     unresolved.add("specialist_job_variants")
 

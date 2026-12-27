@@ -5,6 +5,7 @@ import json
 import os
 import queue
 import random
+import shutil
 import subprocess
 import sys
 import threading
@@ -906,6 +907,42 @@ def test_other_saves_still_cancel_the_running_read(held_reads, new_save):
     held_reads.wait_until(lambda: held_reads.manager._current_read is None)
     assert held_reads.recorded_dates() == [new_save["date"]]
     assert "autosave_2350.05.15.sav" not in held_reads.started
+
+
+def test_ironman_saves_faster_than_a_read_do_not_cancel_it(held_reads):
+    first = held_reads.save("2350.01.01", name="ironman.sav")
+    held_reads.wait_for_read(first)
+    for month in (2, 3, 4):
+        held_reads.save(f"2350.0{month}.01", name="ironman.sav")
+    assert held_reads.cancelled == []
+    held_reads.finish(first, "2350.01.01")
+    held_reads.wait_for_read(first, count=2)
+    held_reads.finish(first, "2350.04.01")
+    held_reads.wait_until(lambda: held_reads.recorded_dates() == ["2350.01.01", "2350.04.01"])
+
+
+def test_an_old_save_restored_by_cloud_sync_does_not_replace_a_newer_one(held_reads):
+    manager = held_reads.manager
+    first = held_reads.save("2350.01.01")
+    held_reads.wait_for_read(first)
+    newest = held_reads.save("2350.09.01")
+
+    restored = first.with_name("autosave_2350.05.01.sav")
+    shutil.copy(first, restored)
+    os.utime(restored, (time.time() - 3600, time.time() - 3600))
+    assert manager.is_stale_copy(restored)
+    manager.notify_save(restored)
+    assert manager._waiting_save_path == newest
+
+    # The game writes an earlier date too, after an earlier save was loaded.
+    rewound = first.with_name("autosave_2350.04.01.sav")
+    shutil.copy(first, rewound)
+    os.utime(rewound)
+    assert not manager.is_stale_copy(rewound)
+    held_reads.finish(first, "2350.01.01")
+    held_reads.wait_for_read(newest)
+    held_reads.finish(newest, "2350.09.01")
+    held_reads.wait_until_shown(newest, "2350.09.01")
 
 
 def test_a_failed_read_does_not_hold_up_the_waiting_save(held_reads):

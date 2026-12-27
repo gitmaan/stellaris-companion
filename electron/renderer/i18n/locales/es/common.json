@@ -108,6 +108,7 @@
       "providerContextLimit": "La ventana de contexto activo no puede ajustarse a este informe de campaña. Aumente la configuración de contexto del proveedor a al menos 32K o elija un modelo de contexto más grande.",
       "providerInvalidResponse": "{{provider}} devolvió una respuesta incompleta o ilegible. Inténtalo de nuevo.",
       "providerEmptyResponse": "{{provider}} devolvió una respuesta vacía. Inténtalo de nuevo o elige otro modelo.",
+      "providerLengthLimit": "El modelo agotó todo su límite de respuesta antes de escribir una respuesta. Reduce su nivel de razonamiento o elige otro modelo.",
       "providerRequestFailed": "{{provider}} no pudo responder. Comprueba la conexión en Configuración de IA e inténtalo de nuevo.",
       "advisorInternal": "El Asesor tuvo un error interno inesperado. Inténtalo de nuevo. Si vuelve a ocurrir, informa de este mensaje para que podamos rastrearlo.",
       "reference": "Referencia: {{reference}}",
@@ -1143,6 +1144,16 @@
       "title": "Stellaris Companion se ha cerrado inesperadamente",
       "message": "Se produjo un error inesperado en la aplicación."
     },
+    "damaged": {
+      "settingsTitle": "No se pudo leer la configuración",
+      "settingsMessage": "El archivo de configuración estaba dañado. La aplicación se inició con la configuración predeterminada.",
+      "settingsDetail": "El historial de tus campañas no se ha visto afectado. Vuelve a añadir tu clave de IA o a iniciar sesión. El archivo dañado se conserva aquí:",
+      "historyTitle": "No se pudo leer el historial de campañas",
+      "historyMessage": "El archivo que contiene tus campañas, chats y crónicas está dañado.",
+      "historyDetail": "No se ha eliminado nada. Puedes empezar un historial nuevo ahora; el archivo dañado se conservará junto a él. Si tienes una copia de seguridad, elige «Ahora no», cierra la aplicación y sustituye el archivo por la copia.",
+      "startNew": "Empezar un historial nuevo",
+      "notNow": "Ahora no"
+    },
     "discord": {
       "generic": "Revisa Stellaris Companion en tu equipo y vuelve a intentarlo.",
       "expired": "La solicitud caducó antes de llegar al asesor. Inténtalo de nuevo.",
@@ -1220,6 +1231,7 @@
     "submittedIssue": "Enviado. Incidencia: {{issueUrl}}",
     "submitted": "Enviado. ¡Gracias!",
     "submitFailedDetail": "No se pudo enviar. {{detail}}",
+    "submitNoAnswer": "El servidor no respondió a tiempo. Es posible que tu informe haya llegado de todos modos.",
     "copied": "Informe copiado. Pégalo en tu incidencia o comentario.",
     "copyFailed": "No se pudo copiar el informe.",
     "buildFailedDetail": "No se pudo crear el informe. {{detail}}",

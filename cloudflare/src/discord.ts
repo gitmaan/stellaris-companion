@@ -431,6 +431,11 @@ export async function editInteractionResponse(
   )
 }
 
+/** Whether cutting here would leave half of an emoji, which Discord cannot show. */
+function splitsEmoji(text: string, index: number): boolean {
+  return /[\uD800-\uDBFF]/.test(text.charAt(index - 1)) && /[\uDC00-\uDFFF]/.test(text.charAt(index))
+}
+
 /**
  * Split a long response into multiple chunks for Discord's 2000 character limit,
  * capping the total number of outgoing webhook chunks.
@@ -487,6 +492,7 @@ export function splitResponse(
     // Fall back to hard split
     if (splitIndex <= 0) {
       splitIndex = maxLength
+      if (splitIndex > 1 && splitsEmoji(remaining, splitIndex)) splitIndex -= 1
     }
 
     const chunk = remaining.slice(0, splitIndex).trim()
@@ -503,7 +509,9 @@ export function splitResponse(
       const base =
         chunks[lastIdx].length <= maxBaseLength
           ? chunks[lastIdx]
-          : chunks[lastIdx].slice(0, maxBaseLength).trimEnd()
+          : chunks[lastIdx]
+              .slice(0, splitsEmoji(chunks[lastIdx], maxBaseLength) ? maxBaseLength - 1 : maxBaseLength)
+              .trimEnd()
       chunks[lastIdx] = `${base}${TRUNCATION_SUFFIX}`
     } else {
       chunks[lastIdx] = chunks[lastIdx].slice(0, maxLength)

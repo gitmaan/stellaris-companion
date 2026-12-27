@@ -24,6 +24,12 @@ interface PendingSubmission {
   restored: boolean
 }
 
+/** Drop a question that was answered after all, but not a follow-up written below it. */
+function withoutSent(draft: string, sent: string): string {
+  if (draft.trim() === sent) return ''
+  return draft.startsWith(`${sent}\n\n`) ? draft.slice(sent.length + 2) : draft
+}
+
 // One editor state for the full chat and the compact window. Ordinary drafts
 // stay in memory with their campaign, including across a temporary loss of health.
 export function useAdvisorDraft({
@@ -61,7 +67,9 @@ export function useAdvisorDraft({
     for (const entry of pendingRef.current.values()) {
       if (!entry.restored && (entry.campaignId !== activeCampaignId || entry.identityKey !== identityKey)) {
         entry.restored = true
-        setDraftFor(entry.campaignId, current => current || entry.text)
+        // The transcript is about to go, so this is the only copy left. Keep it above
+        // a follow-up the player has already started.
+        setDraftFor(entry.campaignId, current => current ? `${entry.text}\n\n${current}` : entry.text)
       }
     }
   }, [identityKey, activeCampaignId, setDraftFor])
@@ -90,7 +98,7 @@ export function useAdvisorDraft({
           entry.restored = true
         }
       }
-      setDraftFor(targetCampaign, current => current.trim() === text ? '' : current)
+      setDraftFor(targetCampaign, current => withoutSent(current, text))
     }
   }, [consumedDraft, setDraftFor])
 
@@ -128,7 +136,7 @@ export function useAdvisorDraft({
           if (eventDraft) {
             setEventDrafts(current => current.filter(d => !sameEvent(d.event, eventDraft.event) || d.text.trim() !== sent))
           } else if (pending?.restored) {
-            setDraftFor(originCampaign, current => current.trim() === sent ? '' : current)
+            setDraftFor(originCampaign, current => withoutSent(current, sent))
           }
         } else if (!eventDraft && !pending?.restored) {
           setDraftFor(originCampaign, current => current || sent)

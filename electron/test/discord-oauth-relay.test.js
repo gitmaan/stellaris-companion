@@ -954,6 +954,8 @@ test('Discord relay recovers via slow steady retry, synchronous token getter on 
   assert.equal(createdSockets.length, 3)
   createdSockets[2].emit('open')
   assert.equal(relay.getDiscordRelayConnectionState().state, 'connected')
+  // The relay confirms every accepted sign-in, and only that ends the outage.
+  createdSockets[2].emit('message', '{"type":"auth_ok"}')
   assert.equal(relay.getDiscordRelayConnectionState().retryCount, 0)
 
   // System resume works with synchronous getDiscordTokens() and reconnects cleanly
@@ -1585,4 +1587,19 @@ test('Discord relay keeps an active socket open on transient 503 until retry rep
   await advance(25_000)
   assert.equal(activeSocket.pings, 0)
   assert.equal(sockets[1].pings, 1)
+})
+
+test('Discord relay slows down when connections open but are dropped at once', async (t) => {
+  const { relay, sockets, advance } = createHeartbeatFixture(t)
+  await relay.startDiscordRelayIfConnected()
+  for (let second = 0; second < 30; second += 1) {
+    const socket = sockets.at(-1)
+    if (!socket.dropped) {
+      socket.dropped = true
+      socket.emit('open')
+      socket.emit('close', 1011, '')
+    }
+    await advance(1000)
+  }
+  assert.ok(sockets.length > 1 && sockets.length <= 7, `${sockets.length} connections in 30 seconds`)
 })
