@@ -10,6 +10,24 @@ GitHub Release body. The in-app update modal displays these as "What's New".
 - Keep each bullet to one sentence; avoid internal-only wording and PR numbers.
 - For a release with no user-facing change, include one stability/maintenance bullet.
 
+## Website (Required for stable releases)
+
+The release workflow updates the installer links on
+[galacticfilingcabinet.com](https://galacticfilingcabinet.com) by itself. The rest of
+the site is written by hand in `gitmaan/stellaris-companion-site`, and it fell two
+releases behind when this step was skipped.
+
+- Before publishing a stable release, follow that repository's
+  `docs/release-checklist.md`: the changelog page, the supported Stellaris version,
+  system requirements and the Field Manual pages the release changes.
+- When the release has a changelog page, end the release body with a Markdown link
+  to it, after the bullets:
+  `[See what's new in 1.5.0](https://galacticfilingcabinet.com/changelog/stellaris-companion-1-5-0)`.
+  The update dialog links to the site only when the notes contain that URL in
+  parentheses; otherwise it links to the GitHub release.
+- The site repository's "Release coverage" workflow opens an issue there when the
+  site is behind the released app.
+
 ## Maintainer saves
 
 Never record anything about the maintainer's own saves in the repository, commits,
